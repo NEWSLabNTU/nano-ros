@@ -490,10 +490,10 @@ pub(crate) fn mark_resolved(source: &str) {
 pub(crate) fn load_platforms_tree(
     roots: &[PathBuf],
 ) -> std::result::Result<
-    nros_board_common::platform_config::PlatformsTree,
-    nros_board_common::platform_config::ConfigError,
+    nros_board_build::platform_config::PlatformsTree,
+    nros_board_build::platform_config::ConfigError,
 > {
-    let tree = nros_board_common::platform_config::PlatformsTree::load_search_path(roots)?;
+    let tree = nros_board_build::platform_config::PlatformsTree::load_search_path(roots)?;
     if RECORDER.with_borrow(Option::is_some) {
         for file in tree.source_files() {
             let _ = read_external(file);
@@ -572,7 +572,7 @@ impl Search {
     fn listing(self, root: &Path) -> Option<Vec<PathBuf>> {
         let dirs = match self {
             Search::Platforms => {
-                nros_board_common::platform_config::platform_descriptor_dirs(root).ok()?
+                nros_board_build::platform_config::platform_descriptor_dirs(root).ok()?
             }
             Search::Boards => {
                 let mut dirs = Vec::new();
@@ -2730,7 +2730,7 @@ mod tests {
         let root = tmp("external-platform-root");
         let pkg = root.join("acme");
         std::fs::create_dir_all(&pkg).unwrap();
-        let descriptor = pkg.join(nros_board_common::platform_config::PLATFORM_CONFIG_FILENAME);
+        let descriptor = pkg.join(nros_board_build::platform_config::PLATFORM_CONFIG_FILENAME);
         std::fs::write(&descriptor, "names = [\"acme\"]\n").unwrap();
         begin_external_reads();
         // The read the board catalog makes; the answer does not matter here.

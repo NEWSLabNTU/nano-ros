@@ -126,7 +126,7 @@ fn heap_peak_bytes(output: &str) -> Option<usize> {
 /// heap peak fits the non-zenoh default `FreeRTOSConfig.h` states.
 ///
 /// That default is derived from this image (`default_dds_heap_bytes` in
-/// `nros-board-common`): it is the emulated twin of the link-only S32Z270 row,
+/// `nros-board-facts`): it is the emulated twin of the link-only S32Z270 row,
 /// the only in-tree image that compiles the default. The board itself states
 /// 32 MiB, so the peak printed here is unconstrained — what the image NEEDS,
 /// not what it was given. A peak above the default means the default is now
@@ -168,7 +168,7 @@ fn an536_cyclonedds_cpp_entry_delivers_within_the_dds_heap_default() {
         peak <= budget,
         "the AN536 Cyclone entry peaks at {peak} bytes of heap, above the {budget}-byte \
          non-zenoh default in nros-board-freertos/config/nros_freertos_family_config.h — re-derive \
-         `default_dds_heap_bytes` (nros-board-common) from this line (issue 1624).\n\
+         `default_dds_heap_bytes` (nros-board-facts) from this line (issue 1624).\n\
          qemu: {cmdline}"
     );
 }

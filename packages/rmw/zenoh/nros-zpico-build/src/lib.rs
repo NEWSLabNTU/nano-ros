@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-use nros_board_common::{manifest, policy::LinkFeatures};
+use nros_board_build::{manifest, policy::LinkFeatures};
 
 pub mod runner;
 
@@ -929,13 +929,13 @@ pub fn platform_arch<'a>(
 
 /// Returns `true` when the `[arch.*]` predicates allow the current target triple.
 ///
-/// The predicate now has ONE spelling, in `nros_board_common`
+/// The predicate now has ONE spelling, in `nros_board_build`
 /// beside [`manifest::ArchEntry`] itself. This is kept as the name every zpico
 /// caller already uses; it must never regrow a body (CLAUDE.md: add one shared
 /// helper, never a second spelling — the class that produced the sizes-header
 /// mirror six times).
 pub fn arch_matches(arch: &manifest::ArchEntry, target: &str) -> bool {
-    nros_board_common::arch_flags::arch_matches(arch, target)
+    nros_board_build::arch_flags::arch_matches(arch, target)
 }
 
 /// What a `zenoh-sources.txt` record selects.

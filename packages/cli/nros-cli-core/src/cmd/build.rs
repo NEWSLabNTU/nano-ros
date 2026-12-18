@@ -2028,7 +2028,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 if let Some(n) = &image_net {
                     crate::orchestration::image_net::write(&root.join("build"), &image_id, n)
                         .map_err(|e| eyre::eyre!("{e}"))?;
-                    env.insert(nros_board_common::image_net::ENV.to_string(), n.text());
+                    env.insert(nros_board_facts::image_net::ENV.to_string(), n.text());
                 }
                 // Phase-535 W6 — the image's connect identity, as the
                 // single-package road states it: an OWNED entry's board reads
@@ -2827,7 +2827,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // owned-define: NROS_IMAGE_NET
                     a.push(format!(
                         "-D{}={}",
-                        nros_board_common::image_net::ENV,
+                        nros_board_facts::image_net::ENV,
                         n.text()
                     ));
                 }
@@ -8180,7 +8180,7 @@ fn board_heap_budget(
     nano_ros_root: Option<&std::path::Path>,
 ) -> Option<usize> {
     let path = board_descriptor_file(descriptor, nano_ros_root)?;
-    nros_board_common::platform_config::BoardKnobsFile::load_for_board(&path, Some(board))
+    nros_board_build::platform_config::BoardKnobsFile::load_for_board(&path, Some(board))
         .ok()?
         .knobs
         .memory
@@ -8563,7 +8563,7 @@ pub(crate) fn descriptor_board_net(
     descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
     board: &str,
     nano_ros_root: Option<&std::path::Path>,
-) -> Result<nros_board_common::platform_config::BoardNet> {
+) -> Result<nros_board_build::platform_config::BoardNet> {
     match board_descriptor_file(descriptor, nano_ros_root) {
         Some(path) => {
             crate::orchestration::image_net::board_net(&path, board).map_err(|e| eyre::eyre!("{e}"))
@@ -17660,7 +17660,7 @@ mod board_net_file_tests {
     /// each at its own address.
     #[test]
     fn the_workspace_road_resolves_interfaces_from_board_net_files() {
-        use nros_board_common::image_net::Address;
+        use nros_board_facts::image_net::Address;
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../..")
             .canonicalize()

@@ -927,14 +927,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nros-board-common"
-version = "0.6.0"
-dependencies = [
- "nros-board-build",
- "nros-board-facts",
-]
-
-[[package]]
 name = "nros-board-facts"
 version = "0.6.0"
 dependencies = [
@@ -996,7 +988,8 @@ dependencies = [
  "indexmap",
  "libc",
  "minijinja",
- "nros-board-common",
+ "nros-board-build",
+ "nros-board-facts",
  "nros-build-paths",
  "nros-cargo-profile",
  "nros-core",

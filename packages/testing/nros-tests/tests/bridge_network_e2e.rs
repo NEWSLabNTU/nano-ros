@@ -7,7 +7,7 @@
 //! 192.0.3.1/24), each guest at its own static address, both dialing the
 //! router on the bridge. The launcher takes each guest's `-nic` from the
 //! image's resolved network (`build/nros/net/<image>.toml`) through
-//! `nros_board_common::image_net::qemu_nic` — the function `nros ws qemu-nic`
+//! `nros_board_facts::image_net::qemu_nic` — the function `nros ws qemu-nic`
 //! uses — so nothing here spells `bridge,br=…`.
 //!
 //! A host bridge needs root to provision, so no lane claims one

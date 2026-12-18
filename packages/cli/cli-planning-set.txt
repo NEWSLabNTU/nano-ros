@@ -7,7 +7,6 @@
 # this file disagrees with cargo's resolve or with the reach walk.
 #
 # Regenerate: python3 scripts/gen-cli-planning-set.py
-+ packages/boards/nros-board-common
 + packages/cli/Cargo.lock
 + packages/cli/Cargo.toml
 + packages/cli/cargo-nano-ros

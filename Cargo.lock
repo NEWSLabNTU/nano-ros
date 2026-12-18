@@ -1973,7 +1973,8 @@ dependencies = [
  "json5",
  "libc",
  "nros",
- "nros-board-common",
+ "nros-board-build",
+ "nros-board-facts",
  "nros-build-paths",
  "nros-builtin-interfaces",
  "nros-cargo-profile",
@@ -2038,7 +2039,7 @@ version = "0.6.0"
 dependencies = [
  "cbindgen",
  "cc",
- "nros-board-common",
+ "nros-board-build",
  "nros-build-paths",
  "nros-cc-flags",
  "nros-sizing-descriptor",

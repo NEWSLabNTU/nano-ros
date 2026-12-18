@@ -116,7 +116,7 @@ pub struct CargoConfigSpec {
 
 /// Issue 2692 — the image's `[arch.*]` profile as `CFLAGS_<triple>` /
 /// `CXXFLAGS_<triple>` rows, the ONE carrier every cc-rs build of the image's
-/// triple reads, whichever crate it is in (`nros_board_common::arch_flags::
+/// triple reads, whichever crate it is in (`nros_board_build::arch_flags::
 /// arch_cflags_rows` holds the merge rule). `platform` is the descriptor's
 /// platform name (`freertos`, `nuttx`, …), `nano_ros_root` the tree whose
 /// `packages/platform` and `config` hold the descriptors (a checkout or an
@@ -155,7 +155,7 @@ fn arch_cflags_env_with(
     }
     let shell = |k: &str| std::env::var(k).ok();
     let env = |k: &str| board_then_caller(k, target, board, &shell);
-    let rows = nros_board_common::arch_flags::arch_cflags_rows(&roots, platform, target, &env)?;
+    let rows = nros_board_build::arch_flags::arch_cflags_rows(&roots, platform, target, &env)?;
     let mut out = BTreeMap::new();
     for r in rows {
         if let Some((var, user)) = &r.merged {

@@ -38,7 +38,7 @@ cc = "1.0"
 # issue 0383 — strict C diagnostics (implicit-function-declaration,
 # int-conversion) as ERRORS at every `cc::Build` below. One shared spelling.
 nros-cc-flags = { path = "../../../tooling/nros-cc-flags" }
-nros-board-common = { path = "../../../boards/nros-board-common", features = ["build-helpers"] }
+nros-board-build = { path = "../../../tooling/nros-board-build" }
 nros-build-paths = { path = "../../../tooling/nros-build-paths" }
 # phase-455 W5 / issue 1341 — the ONE derivation of "how many TRANSIENT_LOCAL
 # publishers does this image declare". `nros-rmw-zenoh` sizes its retention pool

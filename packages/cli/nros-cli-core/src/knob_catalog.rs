@@ -81,7 +81,7 @@ fn linked_words(
 /// the tree under `nano_ros_root`; `None` when none does or the tree does not
 /// load (the check then sees the image's own word only, as before).
 fn canonical_platform_name(name: &str, nano_ros_root: &Path) -> Option<String> {
-    use nros_board_common::platform_config::PlatformsTree;
+    use nros_board_build::platform_config::PlatformsTree;
     let tree = PlatformsTree::load_search_path(&PlatformsTree::default_search_path(
         nano_ros_root,
         std::env::var("NROS_PLATFORMS_DIR").ok().as_deref(),

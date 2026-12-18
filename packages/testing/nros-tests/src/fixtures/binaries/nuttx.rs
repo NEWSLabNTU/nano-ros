@@ -148,7 +148,7 @@ fn elf_machine(path: &Path) -> Option<u16> {
 ///   never the shared tree's kernel ELF;
 /// * that fixture links `nros-nuttx-export-<arch>/{libs,startup,scripts}` and
 ///   compiles against its `include/` — phase-339's build-once-link-many
-///   snapshot (`nros_board_common::nuttx_export`,
+///   snapshot (`nros_board_build::nuttx_export`,
 ///   `nros_build_paths::nuttx_include_root`, `nano-ros-nuttx.cmake`), with
 ///   `check-nuttx-links-snapshot.sh` gating that no consumer reaches back into
 ///   the live tree.

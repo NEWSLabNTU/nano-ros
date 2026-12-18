@@ -203,7 +203,7 @@ impl ImageTables {
 }
 
 /// The router an image on `board` dials when it states no `locator`:
-/// `nros_board_common::board_net::default_locator_over`, the one rule the
+/// `nros_board_build::board_net::default_locator_over`, the one rule the
 /// board crates and the cmake entry-locator rung read too, over the board's
 /// network with the image's own interface applied (`image_net`, the
 /// `NROS_IMAGE_NET` text).
@@ -259,7 +259,7 @@ fn board_net_locator(
     nano_ros_root: Option<&Path>,
     image_net: Option<&str>,
 ) -> Result<Option<String>, String> {
-    use nros_board_common::board_net::{ResolvedNet, default_locator_over, resolve};
+    use nros_board_build::board_net::{ResolvedNet, default_locator_over, resolve};
     let Some(file) = crate::cmd::build::board_descriptor_file(descriptor, nano_ros_root) else {
         return Ok(None);
     };
@@ -267,7 +267,7 @@ fn board_net_locator(
         .map_err(|e| format!("{}: {e}", file.display()))?;
     if let Some(t) = image_net.filter(|t| !t.is_empty())
         && let Some(i) =
-            nros_board_common::image_net::primary(t).map_err(|e| format!("image network: {e}"))?
+            nros_board_facts::image_net::primary(t).map_err(|e| format!("image network: {e}"))?
     {
         net = net.with_interface(&i);
     }
@@ -713,7 +713,7 @@ fn resolve_run(i: Inputs<'_>) -> Result<RunPlan, ResolveError> {
                         })?,
                         IMAGE,
                     ),
-                    None => (nros_board_common::image_net::slirp_nic(model), BOARD),
+                    None => (nros_board_facts::image_net::slirp_nic(model), BOARD),
                 };
                 plan.args.insert("nic".into(), nic);
                 prov.set("args.nic", rung);
@@ -724,9 +724,9 @@ fn resolve_run(i: Inputs<'_>) -> Result<RunPlan, ResolveError> {
             // The image's network, when it states one, names the MAC its
             // firmware answers to; the ladder's default is peer 0's.
             let stated = match i.tables.net.as_deref() {
-                Some(text) => nros_board_common::image_net::primary(text)
+                Some(text) => nros_board_facts::image_net::primary(text)
                     .map_err(|e| ResolveError::Unresolved(format!("image `{}`: {e}", i.image)))?
-                    .map(|n| nros_board_common::image_net::format_mac(n.mac)),
+                    .map(|n| nros_board_facts::image_net::format_mac(n.mac)),
                 None => None,
             };
             if let Some(mac) = stated {
@@ -747,7 +747,7 @@ fn resolve_run(i: Inputs<'_>) -> Result<RunPlan, ResolveError> {
 /// QEMU's `-nic` value for the primary interface of an image's resolved
 /// network (`text`), on a NIC of `model`.
 fn image_nic(text: &str, model: &str) -> Result<String, String> {
-    use nros_board_common::image_net;
+    use nros_board_facts::image_net;
     let primary = image_net::primary(text)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "its network resolved no interface".to_string())?;

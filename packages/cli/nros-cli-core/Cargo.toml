@@ -140,7 +140,8 @@ nros-zephyr-build = { path = "../../tooling/nros-zephyr-build" }
 # with a package's build script (`nros-knob-build`).
 nros-knob-catalog = { path = "../../tooling/nros-knob-catalog" }
 # phase-290 W4 — the RFC-0049 platform/board knob resolver for `nros config explain`.
-nros-board-common = { path = "../../boards/nros-board-common", features = ["build-helpers"] }
+nros-board-build = { path = "../../tooling/nros-board-build" }
+nros-board-facts = { path = "../../tooling/nros-board-facts", features = ["std"] }
 
 # Reuse the codegen implementation that still lives in the
 # cargo-nano-ros library crate. The canonical CLI surface is

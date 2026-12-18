@@ -1653,7 +1653,7 @@ fn cmake_dep_info_newer_source(binary_path: &Path) -> Option<PathBuf> {
     // corrosion staticlib's own dep-info (`<profile>/libnros_c.d`), which lists
     // EVERY rustc input for that unit — the target-side crates, the C shim the
     // `cc` crate compiled, AND the whole build-script closure
-    // (`nros-zpico-build`, `nros-board-common`, `nros-cc-flags`,
+    // (`nros-zpico-build`, `nros-board-build`, `nros-cc-flags`,
     // `nros-build-paths`). So this is the same "ask the tool that owns the
     // graph" move phase-363 made for the `cc` inputs, one level up, read
     // through the SAME `.d` helper the pure-cargo and Zephyr arms already use.

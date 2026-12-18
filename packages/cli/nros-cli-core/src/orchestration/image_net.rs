@@ -29,7 +29,7 @@
 //!
 //! The answer is written to `<build>/nros/net/<image>.toml` for a person to
 //! read, and handed to the build as ONE text, `NROS_IMAGE_NET`
-//! (`nros_board_common::image_net`), which every carrier reads: the
+//! (`nros_board_facts::image_net`), which every carrier reads: the
 //! `nros::main!` overlay, a board that boots a C app from its own `main.rs`,
 //! and `nros board net --image-net` on the cmake road.
 //!
@@ -51,10 +51,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nros_board_common::{
-    image_net::{self as text, Address},
-    platform_config::{BoardNet, StackOwner},
-};
+use nros_board_build::platform_config::{BoardNet, StackOwner};
+use nros_board_facts::image_net::{self as text, Address};
 use nros_extension::plan::HostPeer;
 use nros_orchestration_ir::system_net::{
     self, ImageNetIf, NetworkDef, QEMU_FIRST_GUEST, QEMU_NETWORK, StatedAddress,
@@ -237,7 +235,7 @@ impl ImageNet {
             }
             out.push_str(&format!(
                 "netmask = {:?}\n",
-                dotted(nros_board_common::netmask_from_prefix(i.prefix))
+                dotted(nros_board_facts::netmask_from_prefix(i.prefix))
             ));
             if let Some(g) = i.gateway {
                 out.push_str(&format!("gateway = {:?}\n", dotted(g)));
@@ -876,7 +874,7 @@ pub fn board_facts(path: &Path, board: &str) -> Result<BoardFacts, String> {
 /// catalog's `NROS_BOARD_TOML`). A descriptor that states none is the empty
 /// table: no interfaces, so an image naming one is refused.
 pub fn board_net(path: &Path, board: &str) -> Result<BoardNet, String> {
-    let file = nros_board_common::platform_config::BoardKnobsFile::load(path)
+    let file = nros_board_build::platform_config::BoardKnobsFile::load(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(file
         .board_net(Some(board))
@@ -984,7 +982,7 @@ pub fn zephyr_conf(net: &ImageNet, board: &BoardNet, image: &str) -> Result<Stri
             ));
             out.push_str(&format!(
                 "CONFIG_NET_CONFIG_MY_IPV4_NETMASK=\"{}\"\n",
-                dotted(nros_board_common::netmask_from_prefix(i.prefix))
+                dotted(nros_board_facts::netmask_from_prefix(i.prefix))
             ));
         }
         Address::Dhcp => {
@@ -1075,7 +1073,7 @@ pub fn write_zephyr_conf(build_dir: &Path, image: &str, body: &str) -> Result<Pa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nros_board_common::platform_config::{InterfaceDecl, InterfaceTable};
+    use nros_board_build::platform_config::{InterfaceDecl, InterfaceTable};
 
     fn qemu_board() -> BoardNet {
         BoardNet {
@@ -1152,7 +1150,7 @@ mod tests {
         assert_eq!(&i.mac[..3], &[0x02, 0x00, 0x00], "the default prefix");
         // The text every carrier reads round-trips.
         let t = n.text();
-        let back = nros_board_common::image_net::primary(&t).unwrap().unwrap();
+        let back = nros_board_facts::image_net::primary(&t).unwrap().unwrap();
         assert_eq!(back.ip(), Some([10, 0, 2, 15]));
         assert_eq!(back.mac, i.mac);
     }
@@ -1213,11 +1211,11 @@ mod tests {
         .unwrap();
         // A physical-only network: the launcher refuses an emulated image.
         let t_text = t.text();
-        let ti = nros_board_common::image_net::primary(&t_text)
+        let ti = nros_board_facts::image_net::primary(&t_text)
             .unwrap()
             .unwrap();
         assert!(
-            nros_board_common::image_net::qemu_nic(&ti, "lan9118")
+            nros_board_facts::image_net::qemu_nic(&ti, "lan9118")
                 .unwrap_err()
                 .contains("physical-only")
         );
@@ -1227,11 +1225,11 @@ mod tests {
         let tb = run(&bridged, "talker", &board, router).unwrap().unwrap();
         assert!(tb.text().ends_with(",bridge=qemu-br"), "{}", tb.text());
         let tb_text = tb.text();
-        let bi = nros_board_common::image_net::primary(&tb_text)
+        let bi = nros_board_facts::image_net::primary(&tb_text)
             .unwrap()
             .unwrap();
         assert!(
-            nros_board_common::image_net::qemu_nic(&bi, "lan9118")
+            nros_board_facts::image_net::qemu_nic(&bi, "lan9118")
                 .unwrap()
                 .starts_with("bridge,br=qemu-br,model=lan9118,mac=")
         );
@@ -1402,7 +1400,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let t = n.text();
-        let ifs: Vec<_> = nros_board_common::image_net::interfaces(&t)
+        let ifs: Vec<_> = nros_board_facts::image_net::interfaces(&t)
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(ifs.len(), 2);

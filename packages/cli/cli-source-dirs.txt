@@ -9,7 +9,6 @@ cmake/recording
 data
 examples/templates/multi-node-workspace
 examples/templates/multi-node-workspace-cpp
-packages/boards/nros-board-common
 packages/core/nros-core
 packages/core/nros-log-wire
 packages/core/nros-orchestration-ir

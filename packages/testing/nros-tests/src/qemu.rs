@@ -1555,10 +1555,10 @@ pub fn image_nic(net_file: &Path, model: &str) -> TestResult<String> {
         .get("text")
         .and_then(|v| v.as_str())
         .ok_or_else(|| TestError::BuildFailed(format!("{}: no `text`", net_file.display())))?;
-    let i = nros_board_common::image_net::primary(text)
+    let i = nros_board_facts::image_net::primary(text)
         .map_err(|e| TestError::BuildFailed(format!("{}: {e}", net_file.display())))?
         .ok_or_else(|| TestError::BuildFailed(format!("{}: no interface", net_file.display())))?;
-    nros_board_common::image_net::qemu_nic(&i, model).map_err(TestError::BuildFailed)
+    nros_board_facts::image_net::qemu_nic(&i, model).map_err(TestError::BuildFailed)
 }
 
 /// The `-icount` value for an MPS2-AN385 cell that asserts a bound on a
@@ -1781,7 +1781,7 @@ impl DescriptorBoard {
     }
 
     /// The board's boot with its NIC on QEMU's user network
-    /// (`nros_board_common::image_net::slirp_nic`): guest `10.0.2.15`, host
+    /// (`nros_board_facts::image_net::slirp_nic`): guest `10.0.2.15`, host
     /// `10.0.2.2`, no privileges.
     ///
     /// # Errors
@@ -1789,7 +1789,7 @@ impl DescriptorBoard {
     /// The descriptor cannot be read, or states no `[board.run.qemu]` or no
     /// NIC model.
     pub fn networked_boot(&self) -> TestResult<crate::run::QemuBoot> {
-        let nic = nros_board_common::image_net::slirp_nic(&self.nic_model()?);
+        let nic = nros_board_facts::image_net::slirp_nic(&self.nic_model()?);
         Ok(self.boot()?.arg("nic", &nic))
     }
 
@@ -2049,7 +2049,7 @@ mod tests {
         let model = MPS2_AN385.nic_model().unwrap();
         assert_eq!(
             nic.args.get("nic"),
-            Some(&nros_board_common::image_net::slirp_nic(&model))
+            Some(&nros_board_facts::image_net::slirp_nic(&model))
         );
     }
 

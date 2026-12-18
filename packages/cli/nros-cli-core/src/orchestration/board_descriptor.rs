@@ -1709,10 +1709,10 @@ struct BoardFile {
     /// tenant holds are carried by `cmd::leaf_settings::board_rung`.
     #[serde(
         default,
-        deserialize_with = "nros_board_common::platform_config::Knobs::deserialize_board_opt"
+        deserialize_with = "nros_board_build::platform_config::Knobs::deserialize_board_opt"
     )]
     #[allow(dead_code)] // validated by parsing; read by `BoardKnobsFile`
-    knobs: Option<nros_board_common::platform_config::Knobs>,
+    knobs: Option<nros_board_build::platform_config::Knobs>,
 }
 
 impl BoardFile {
@@ -1870,13 +1870,13 @@ impl BoardFile {
                         .unwrap_or_default();
                     return Err(<toml::de::Error as serde::de::Error>::custom(format!(
                         "board {names}: {}",
-                        nros_board_common::platform_config::retired_board_knobs_refusal()
+                        nros_board_build::platform_config::retired_board_knobs_refusal()
                     )));
                 }
                 if let toml::Value::Table(t) = entry
                     && let Some(net) = t.remove("net")
                 {
-                    net.try_into::<nros_board_common::platform_config::BoardNet>()?;
+                    net.try_into::<nros_board_build::platform_config::BoardNet>()?;
                     stripped = true;
                 }
             }
@@ -2044,7 +2044,7 @@ pub struct BoardCatalog {
 #[derive(Debug, Default)]
 pub struct PlatformFamilies {
     roots: Vec<PathBuf>,
-    tree: std::cell::OnceCell<Result<nros_board_common::platform_config::PlatformsTree, String>>,
+    tree: std::cell::OnceCell<Result<nros_board_build::platform_config::PlatformsTree, String>>,
 }
 
 impl PlatformFamilies {
@@ -2069,7 +2069,7 @@ impl PlatformFamilies {
         roots.extend(extra_roots.iter().cloned());
         for dir in pkg_dirs {
             if dir
-                .join(nros_board_common::platform_config::PLATFORM_CONFIG_FILENAME)
+                .join(nros_board_build::platform_config::PLATFORM_CONFIG_FILENAME)
                 .is_file()
                 && let Some(parent) = dir.parent()
             {

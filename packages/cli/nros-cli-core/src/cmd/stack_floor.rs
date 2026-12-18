@@ -12,7 +12,7 @@
 //! 2. [`check`] asks cargo again, with `--message-format=json`, which build
 //!    scripts ran for THIS image. That rebuilds nothing. The board's script
 //!    writes the stack it resolved into its `OUT_DIR`
-//!    (`nros_board_common::stack_stated`). The walker reads cargo's messages
+//!    (`nros_board_build::stack_stated`). The walker reads cargo's messages
 //!    through `scripts/lib/cargo_out_dir.py`, the one reader of that stream
 //!    (`--stated-by-build`), and checks the floor against the stated stack
 //!    under the same rule as every road: a MEASURED image (one with an
@@ -34,7 +34,7 @@ use crate::{
     cmd::{build::ResolvedBuild, build_next::BuildOutput},
 };
 
-/// The file a board's build script writes; `nros_board_common::stack_stated::FILE`.
+/// The file a board's build script writes; `nros_board_build::stack_stated::FILE`.
 pub const STATED_FILE: &str = "nros-stack-stated.json";
 
 /// Host-image platforms whose board states a stack the walk cannot reach.
@@ -49,7 +49,7 @@ pub const STATED_FILE: &str = "nros-stack-stated.json";
 const HOST_MEASURED_PLATFORMS: &[&str] = &["threadx-linux"];
 
 /// Platforms whose boards state a stack on the cargo road. A platform joins
-/// when its board build scripts call `nros_board_common::stack_stated::emit`;
+/// when its board build scripts call `nros_board_build::stack_stated::emit`;
 /// until then its images are reported as not checked, and pay nothing.
 /// Bare metal states the mps2-an385 main stack (root `main`) since issue 2494.
 /// NuttX states its init task's stack (root `nros_nuttx_entry`, the kernel's
