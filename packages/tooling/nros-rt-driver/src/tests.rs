@@ -818,6 +818,7 @@ fn every_enum_in_a_level_has_a_stable_wire_name() {
             wire(Outcome::Refused {
                 construct: "c".into(),
                 rule: "r",
+                also_missing: Vec::new(),
             }),
             json!({"kind": "refused", "construct": "c", "rule": "r"}),
         ),

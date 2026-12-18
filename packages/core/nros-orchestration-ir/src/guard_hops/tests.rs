@@ -198,6 +198,7 @@ fn a_server_task_takes_its_worst_verdict_across_cores() {
     unanalysable.outcome = Outcome::Refused {
         construct: "rmw-lock-io".into(),
         rule: "an RMW lock held across a socket write has no bound",
+        also_missing: Vec::new(),
     };
     let r = resolve_hops(
         &[h()],

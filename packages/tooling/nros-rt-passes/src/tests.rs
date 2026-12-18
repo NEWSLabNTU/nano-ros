@@ -551,6 +551,7 @@ fn a_refused_verdict_is_named_by_the_horizon_under_a_denied_code() {
     refused.outcome = Outcome::Refused {
         construct: "the response arrivals of the service client `/a/cb`".into(),
         rule: nros_orchestration_ir::rta::CLIENT_RESPONSE_RULE,
+        also_missing: Vec::new(),
     };
     let mut results = Results::default();
     results.by_name.insert(

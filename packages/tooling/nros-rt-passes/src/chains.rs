@@ -169,8 +169,12 @@ impl<'a> Facts<'a> {
                     }
                     return Err(Held::none(facts));
                 }
-                Outcome::Refused { construct, rule } => {
-                    return Err(Held::refused(
+                Outcome::Refused {
+                    construct,
+                    rule,
+                    also_missing,
+                } => {
+                    let mut held = Held::refused(
                         Refusal {
                             construct: construct.clone(),
                             rule: (*rule).to_string(),
@@ -179,7 +183,17 @@ impl<'a> Facts<'a> {
                             step: path.clone(),
                             why: format!("its response time is refused: {construct}"),
                         },
-                    ));
+                    );
+                    // GitHub #6820 -- the refusal first, then every fact the
+                    // analysis also found unstated, so the reader's to-do
+                    // list outlives the refusal.
+                    for g in also_missing {
+                        let g = gap_fact(path, &c, g);
+                        if !held.gaps.contains(&g) {
+                            held.gaps.push(g);
+                        }
+                    }
+                    return Err(held);
                 }
                 Outcome::Misses { why, .. } => {
                     return Err(Held::none(vec![Gap::Step {

@@ -248,6 +248,18 @@ impl TailPiece {
                 .collect(),
         }
     }
+
+    /// Whether its stated cost is above zero: a C, or a bounded wait
+    /// mid-run. An unstated cost is a missing fact wherever it is charged,
+    /// so it takes no time here.
+    #[must_use]
+    pub fn takes_time(&self) -> bool {
+        let wait = match self.suspension {
+            Some(super::Suspension::Bounded { s_us }) => s_us,
+            _ => 0,
+        };
+        self.c_us.is_some_and(|c| c + wait > 0)
+    }
 }
 
 /// Every node's tail pieces with the cost `wcet` states for each in its
@@ -370,9 +382,12 @@ fn piece_level(core: &Core, lp: &LevelPiece) -> usize {
 /// every job costs, `preemption` what a more urgent one adds.
 ///
 /// A tick runs at the end of a pass in which one of its component's own
-/// callbacks ran, so it is charged once per release of each of them, at
-/// that callback's own release (several in one pass still give one tick, so
-/// this is an upper bound). It rides its callback's job, which already pays
+/// callbacks ran, so it is charged once per release of each of them,
+/// released at that callback's completion: its period, and its release
+/// jitter J plus its response time R from the round before
+/// ([`Core::completions`]; several in one pass still give one tick, so this
+/// is an upper bound). A callback whose response has no bound leaves the
+/// tick's release a missing `release`. It rides its callback's job, which already pays
 /// the job's overheads. A callback with no release of its own (unstated, or
 /// served by a budget) leaves the tick's release a missing `release`; a
 /// component whose callbacks all run once ticks in no steady state. A
@@ -415,10 +430,30 @@ pub(super) fn piece_loads(
                 );
                 match (t.service, t.arrival) {
                     (super::Service::Direct, Some(a)) if a.period_us > 0 => {
+                        // GitHub #6820 -- released at its callback's
+                        // completion: J + R, R from the round before.
+                        let base = cb.split(super::STREAM).next().unwrap_or(cb);
+                        let r = match core.completions.get(base) {
+                            None => 0,
+                            Some(super::Completion::Within(r)) => *r,
+                            Some(super::Completion::Unbounded(why)) => {
+                                out.missing.push(gap(
+                                    "release",
+                                    &format!(
+                                        "{shown}, whose response time has no bound, so the \
+                                         tick's release has none: {why}"
+                                    ),
+                                ));
+                                continue;
+                            }
+                        };
                         if let Some(c) = c {
                             let load = Load {
                                 c,
-                                arrival: a,
+                                arrival: Arrival {
+                                    period_us: a.period_us,
+                                    jitter_us: a.jitter_us.saturating_add(r),
+                                },
                                 carry_in: 0,
                             };
                             out.push(load, more_urgent);
