@@ -103,13 +103,18 @@ int nros_freertos_init_network(
         srand(seed);
     }
 
-    lwip_socket_thread_init();
-
     /* Start lwIP's tcpip_thread (scheduler must be running) */
     tcpip_init(tcpip_init_done_cb, NULL);
     while (!lwip_init_done) {
         vTaskDelay(1);
     }
+
+    /* This task's per-thread netconn semaphore, now that lwIP is up: the
+     * allocation is lwIP's mem_malloc, whose heap tcpip_init has just set up.
+     * Before it, mem_malloc ran on an uninitialised heap (lwIP asserts
+     * "mutex->mut != NULL" where its heap takes a mutex).
+     * GitHub #7105. */
+    lwip_socket_thread_init();
 
     /* Delegate netif registration to the board overlay.
      * Default weak impl returns -1 (no Ethernet); LAN9118 / STM ETH
