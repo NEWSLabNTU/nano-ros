@@ -145,9 +145,10 @@ fn no_example_workspace_declares_a_driver_it_cannot_be_built_by() {
     );
 }
 
-/// RFC-0098 D9 — no example workspace tracks a root build file. The builder
-/// refuses an authored `[workspace]` root, so one committed here would break
-/// every cargo image of that workspace, not merely be untidy.
+/// RFC-0098 D9 — no example workspace tracks a root build file. Examples are
+/// what a user copies, and they show the layout nano-ros needs: none. (A
+/// user's own root `[workspace]` builds since GitHub #7057; it is the
+/// user's choice, never the template's.)
 #[test]
 fn no_example_workspace_has_a_root_build_file_on_disk_from_git() {
     for entry in std::fs::read_dir(repo().join("examples/workspaces")).expect("dir") {

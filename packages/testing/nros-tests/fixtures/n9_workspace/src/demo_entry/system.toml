@@ -11,8 +11,8 @@
 # `linux_main_macro_misuse.rs` checks the copy differs in exactly that line.
 #
 # `nros configure` REFUSES this image, and that is intended (#5322): the
-# fixture's root `Cargo.toml` is an authored cargo `[workspace]`, which
-# RFC-0098 D9 refuses for an image, and the image has no launch file. No row
+# image has no launch file. (The fixture's authored root `[workspace]` is
+# no longer a refusal, GitHub #7057.) No row
 # builds it: they run the sync (`nros dev bindings`) and `cargo check`. The
 # image is here only because form 1 reads its board from it.
 # `nros-cli-core`'s `n9_fixture_image_refused` test pins that shape.

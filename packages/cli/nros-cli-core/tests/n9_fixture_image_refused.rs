@@ -10,13 +10,12 @@
 //! `demo_entry/system.toml` keeps `[image.linux] board = "linux"` because form 1
 //! (`nros::main!()`, no args) reads its board from there.
 //!
-//! An image under an authored `[workspace]` is refused by RFC-0098 D9 ("a
-//! workspace has no root build file"), so a full `nros configure` of the
-//! fixture exits non-zero, which `build_verb_pipeline.rs` asserts for that
-//! shape in general. This test pins the fixture to it: if the fixture stops
-//! being the refused shape (its root manifest goes, or its image does), the
-//! comment in `compile-check-fixtures.sh` and the fixture's own notes are
-//! wrong, and this fails so someone re-reads them.
+//! The image has no launch file, so a full `nros configure` of the fixture
+//! exits non-zero. (The authored root `[workspace]` is not a refusal since
+//! GitHub #7057.) This test pins the fixture's shape: if its root manifest
+//! goes, or its image does, the comment in `compile-check-fixtures.sh` and
+//! the fixture's own notes are wrong, and this fails so someone re-reads
+//! them.
 
 use std::path::{Path, PathBuf};
 

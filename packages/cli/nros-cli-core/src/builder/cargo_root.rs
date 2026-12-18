@@ -21,12 +21,22 @@
 //! ## What is left
 //!
 //! Roots written by the OLD builder still sit, gitignored, in every checkout
-//! that ran it. A stale one is not harmless: its `[workspace]` claims the
-//! generated entries below it, and cargo then refuses them with "current
-//! package believes it's in a workspace when it's not". So [`retire`] deletes a
-//! root carrying [`GENERATED_MARKER`] — our own build output — and REFUSES an
-//! authored one rather than deleting a user's file: D9 says a workspace has no
-//! root build file, and the user is the one who has to remove it.
+//! that ran it. A stale one is not harmless: it lists members that may since
+//! have been deleted, and cargo refuses to load such a workspace at manifest
+//! parse. So [`retire`] deletes a root carrying [`GENERATED_MARKER`] — our own
+//! build output.
+//!
+//! ## An authored root is the user's, and it is left alone
+//!
+//! A repository with its own root `[workspace]` (crates outside `src/`, shared
+//! `[workspace.package]` keys) is an ordinary layout, and the image builds
+//! under it (GitHub #7057). The generated entry carries its own `[workspace]`
+//! table, so cargo's upward walk stops at the entry and the user's root never
+//! claims it. A crate the entry reaches through the `_ws` link walks up from
+//! its own manifest, meets the user's root first, and resolves
+//! `edition.workspace = true` (and every other inherited key) from it.
+//! RFC-0098 D9's refusal predates the entry's own table: its negative control
+//! was measured against an entry that had none.
 
 use std::path::{Path, PathBuf};
 
@@ -65,8 +75,8 @@ pub fn state(root: &Path) -> RootState {
     }
 }
 
-/// Remove a generated workspace root (and the lock it produced); refuse an
-/// authored one.
+/// Remove a generated workspace root (and the lock it produced); leave an
+/// authored one untouched.
 ///
 /// Returns the path removed, if any.
 pub fn retire(root: &Path) -> Result<Option<PathBuf>, String> {
@@ -81,18 +91,9 @@ pub fn retire(root: &Path) -> Result<Option<PathBuf>, String> {
             let _ = std::fs::remove_file(root.join("Cargo.lock"));
             Ok(Some(manifest))
         }
-        // RFC-0098 D9.
-        RootState::Authored => Err(format!(
-            "{} declares a cargo `[workspace]`, and a workspace has no root build file.\n\
-             \n\
-             `nros build` gives each image its own cargo root — the generated entry under \
-             `build/<coord>/` — and a `[workspace]` above it claims that entry, which cargo \
-             refuses (\"current package believes it's in a workspace when it's not\").\n\
-             \n\
-             Delete {} (and its `Cargo.lock`); the packages under `src/` need nothing else.",
-            manifest.display(),
-            manifest.display()
-        )),
+        // GitHub #7057 — the user's file, and no obstacle: the entry is its
+        // own cargo root.
+        RootState::Authored => Ok(None),
     }
 }
 
@@ -123,12 +124,16 @@ mod tests {
     }
 
     #[test]
-    fn an_authored_root_is_refused_and_never_deleted() {
+    fn an_authored_root_is_kept_and_never_deleted() {
         let tmp = tempfile::tempdir().unwrap();
         let authored = "[workspace]\nmembers = [\"src/a\"]\n";
         std::fs::write(tmp.path().join("Cargo.toml"), authored).unwrap();
-        let e = retire(tmp.path()).expect_err("refused");
-        assert!(e.contains("a workspace has no root build file"), "{e}");
+        assert_eq!(state(tmp.path()), RootState::Authored);
+        assert_eq!(
+            retire(tmp.path()).unwrap(),
+            None,
+            "an authored root is not ours to remove"
+        );
         assert_eq!(
             std::fs::read_to_string(tmp.path().join("Cargo.toml")).unwrap(),
             authored,

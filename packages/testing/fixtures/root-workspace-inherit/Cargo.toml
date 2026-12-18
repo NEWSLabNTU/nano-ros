@@ -1,0 +1,15 @@
+# An AUTHORED root cargo workspace, the layout under test (GitHub #7057).
+#
+# A repository may keep its own crates outside `src/` and share package keys
+# through `[workspace.package]`. `nros build` must build the image anyway: the
+# generated entry is its own cargo root, and `crates/board_hal` resolves its
+# inherited keys from this file. The node packages under `src/` are not
+# members: `nros build` reaches them as path dependencies of the entry.
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
+version = "0.3.0"
+edition = "2021"
+license = "Apache-2.0"

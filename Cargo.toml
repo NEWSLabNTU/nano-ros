@@ -462,6 +462,13 @@ exclude = [
     # package's walk-up, which would otherwise land here.
     "packages/testing/nros-tests/fixtures/orchestration_sched_tasks_native",
     "packages/testing/nros-tests/fixtures/orchestration_sched_tasks_freertos",
+    # GitHub #7057 — a workspace-road tree whose root `Cargo.toml` is an
+    # AUTHORED `[workspace]` (the shape under test). It must sit under no
+    # member's directory: cargo resolves `*.workspace = true` against a root it
+    # has already loaded when that root lists a member whose path covers the
+    # crate, and an explicit member outranks this `exclude`. Under
+    # `packages/testing/nros-tests/` the fixture inherited THIS file's keys.
+    "packages/testing/fixtures/root-workspace-inherit",
     # Phase 218 — `packages/cli/` is the merged-in nros-cli tree, a
     # SUB-WORKSPACE with its own `[workspace]` table + `Cargo.lock`.
     # Cargo's auto-discovery stops at sub-workspace boundaries, so the

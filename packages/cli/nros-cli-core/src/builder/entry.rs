@@ -1813,6 +1813,21 @@ mod tests {
     }
 
     #[test]
+    fn the_entry_is_a_cargo_root_of_its_own() {
+        // GitHub #7057 — this table is what lets a user keep a root
+        // `[workspace]` above `build/`: cargo's upward walk stops at the entry,
+        // so the user's root never claims it. Remove it and every image under
+        // an authored root fails with "current package believes it's in a
+        // workspace when it's not".
+        let m = render_manifest(&spec(), &hosted(), Path::new(DIR)).expect("renders");
+        let table = m
+            .split("\n[")
+            .find(|t| t.starts_with("workspace]"))
+            .unwrap_or_else(|| panic!("no `[workspace]` table: {m}"));
+        assert!(table.contains("exclude = [\"_ws\"]"), "{table}");
+    }
+
+    #[test]
     fn every_path_is_relative() {
         // W3.c — an absolute path is a manifest that only builds on the machine
         // that wrote it.
