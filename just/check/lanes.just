@@ -3244,6 +3244,29 @@ cpp-runtime:
             packages/api/nros-cpp/tests/compile/tf2_freestanding_probe.cpp \
             || { echo "check-cpp: the tf2 port does not parse freestanding (${_tf2_arm:-host libstdc++})" >&2; exit 1; }
     done
+    # GitHub #7069 / #7075 (RFC-0156 D5) -- `angles` and `tl_expected`, each
+    # upstream's header mirrored without the non-freestanding includes. The
+    # runtime checks pass against ROS Humble's own headers too (measured);
+    # here they run against nano-ros's, then each header parses freestanding.
+    _pl_inc=(-Ipackages/api/nros-angles/include -Ipackages/api/nros-tl-expected/include)
+    for _pl in angles tl_expected; do
+        for _pl_f in "${_pl}_port_runtime.cpp" "${_pl}_freestanding_probe.cpp"; do
+            test -f "packages/api/nros-cpp/tests/compile/$_pl_f" || { echo "ERROR: $_pl_f is MISSING -- this check would pass on absence." >&2; exit 1; }
+        done
+        echo "  - nano-ros's $_pl computes upstream's values, and parses freestanding (GitHub #7069 / #7075)"
+        "$_cxx" -std=c++17 -Wall -Wextra -Werror "${_pl_inc[@]}" \
+            -o "$gen/nros-cpp-tests-runtime/${_pl}_port_runtime" \
+            "packages/api/nros-cpp/tests/compile/${_pl}_port_runtime.cpp" -lm
+        "$gen/nros-cpp-tests-runtime/${_pl}_port_runtime"
+        for _pl_arm in "" "packages/boards/nros-board-threadx-qemu-riscv64/cxx-compat" "zephyr/cxx-compat"; do
+            _pl_shim=()
+            if [ -n "$_pl_arm" ]; then _pl_shim=(-nostdinc++ -isystem "$_pl_arm"); fi
+            "$_cxx" -std=c++14 -ffreestanding -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+                "${_pl_shim[@]}" "${_pl_inc[@]}" -fsyntax-only \
+                "packages/api/nros-cpp/tests/compile/${_pl}_freestanding_probe.cpp" \
+                || { echo "check-cpp: $_pl does not parse freestanding (${_pl_arm:-host libstdc++})" >&2; exit 1; }
+        done
+    done
     # GitHub #7074 (RFC-0156) -- Eigen 3.4.0, the submodule at
     # third-party/eigen/eigen, as Autoware uses it. Run twice: upstream's
     # defaults, then the embedded configuration with assertions ON, where

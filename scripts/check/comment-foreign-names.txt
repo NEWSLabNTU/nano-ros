@@ -601,5 +601,9 @@ CDR_ENC_IS_VALID
 _c_int00
 _nop
 
+# ROS angles (its doc comments, kept in nano-ros's mirror)
+from_angle
+to_angle
+
 # Eigen (its assertion macro, named in nano-ros's embedded-defaults header)
 eigen_assert
