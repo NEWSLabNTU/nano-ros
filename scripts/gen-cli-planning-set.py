@@ -70,6 +70,9 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "scripts" / "lib"))
+import source_lex  # noqa: E402
+from source_lex import rust_blank, rust_cfg_test_ranges  # noqa: E402
 OUT_REL = "packages/cli/cli-planning-set.txt"
 OUT = REPO / OUT_REL
 
@@ -139,101 +142,20 @@ def git_ls(*paths):
 
 # --------------------------------------------------------------------------
 # Lexing: blank comments and literals, keeping offsets (so a span found in the
-# blanked text cuts the same span out of the raw one).
+# blanked text cuts the same span out of the raw one). The shared lexer
+# (GitHub #7130).
 
 def blank(text):
-    out = list(text)
-    i, n = 0, len(text)
-
-    def wipe(a, b):
-        for k in range(a, b):
-            if out[k] != "\n":
-                out[k] = " "
-
-    while i < n:
-        c = text[i]
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            wipe(i, j)
-            i = j
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif text.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-            wipe(i, j)
-            i = j
-        elif (c == "r" or (c == "b" and text.startswith("br", i))) and \
-                re.match(r"b?r#*\"", text[i:i + 40]) and \
-                (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            m = re.match(r"b?r(#*)\"", text[i:])
-            close = '"' + m.group(1)
-            j = text.find(close, i + m.end())
-            j = n if j < 0 else j + len(close)
-            wipe(i + 1, j)
-            i = j
-        elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            wipe(i + 1, j)
-            i = j + 1
-        elif c == "'":
-            m = re.match(r"'(?:\\.[^']{0,8}|[^'\\])'", text[i:])
-            if m:
-                wipe(i + 1, i + m.end() - 1)
-                i += m.end()
-            else:
-                i += 1  # a lifetime
-        else:
-            i += 1
-    return "".join(out)
+    return rust_blank(text)
 
 
-CFG_TEST = re.compile(r"#\[cfg\((?:test|all\(\s*test\b[^\]]*)\)\]")
-
-
-def item_end(clean, i):
-    """End of the item starting at `i`: its `;` or its matching `}`."""
-    n = len(clean)
-    while True:  # skip further attributes
-        m = re.compile(r"\s*#\[").match(clean, i)
-        if not m:
-            break
-        j, depth = m.end(), 1
-        while j < n and depth:
-            depth += {"[": 1, "]": -1}.get(clean[j], 0)
-            j += 1
-        i = j
-    depth = 0
-    while i < n:
-        c = clean[i]
-        if c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return i + 1
-        elif c == ";" and depth == 0:
-            return i + 1
-        i += 1
-    return n
+CFG_TEST = source_lex.CFG_TEST
 
 
 def strip_tests(raw):
     clean = blank(raw)
-    spans = []
-    for m in CFG_TEST.finditer(clean):
-        spans.append((m.start(), item_end(clean, m.end())))
     keep_clean, keep_raw, last = [], [], 0
-    for a, b in sorted(spans):
-        if a < last:
-            continue
+    for a, b in rust_cfg_test_ranges(raw):
         keep_clean.append(clean[last:a])
         keep_raw.append(raw[last:a])
         last = b

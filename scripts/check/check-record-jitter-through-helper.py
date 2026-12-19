@@ -30,6 +30,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+from source_lex import rust_blank  # noqa: E402
 SCOPES = ("packages/core/nros-orchestration-ir/src", "packages/tooling")
 SCOPE_RX = re.compile(
     r"^(packages/core/nros-orchestration-ir/src/|packages/tooling/nros-rt-[^/]+/src/)")
@@ -48,56 +50,9 @@ ALLOW = (
 
 def blank_comments_and_literals(text):
     """`text` with comments and string/char literal contents replaced by spaces
-    (newlines kept), so braces and patterns are read from code alone."""
-    out = list(text)
-    i, n = 0, len(text)
-
-    def blank(a, b):
-        for k in range(a, b):
-            if out[k] != "\n":
-                out[k] = " "
-
-    while i < n:
-        c = text[i]
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            blank(i, j)
-            i = j
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif text.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-            blank(i, j)
-            i = j
-        elif c == "r" and re.match(r'r(#*)"', text[i:i + 260]) and (
-                i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            hashes = re.match(r'r(#*)"', text[i:]).group(1)
-            end = text.find('"' + hashes, i + 2 + len(hashes))
-            j = n if end < 0 else end + 1 + len(hashes)
-            blank(i + 1, j)
-            i = j
-        elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            blank(i + 1, j)
-            i = j + 1
-        elif c == "'":
-            m = re.match(r"'(\\.[^']*|[^\\'])'", text[i:])
-            if m:
-                blank(i + 1, i + m.end() - 1)
-                i += m.end()
-            else:
-                i += 1  # a lifetime
-        else:
-            i += 1
-    return "".join(out)
+    (newlines kept), so braces and patterns are read from code alone. The
+    shared lexer (GitHub #7130)."""
+    return rust_blank(text)
 
 
 def item_end(code, start):

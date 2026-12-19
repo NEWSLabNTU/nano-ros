@@ -36,6 +36,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+from source_lex import rust_blank  # noqa: E402
+
 CRATE = ROOT / "packages/testing/nros-tests"
 # The predicate's own module defines it and walks nothing.
 SKIP = {CRATE / "src/treewalk.rs"}
@@ -48,37 +51,9 @@ WORKLIST = re.compile(r"while\s+let\s+Some\s*\([^)]*\)\s*=\s*[A-Za-z_][A-Za-z0-9
 
 def strip_strings(text: str) -> str:
     """Blank string and char literals (keeping length), so braces inside them
-    do not unbalance the body scan. Comments are kept: the exemption is one."""
-    out = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            out.append(text[i:j])
-            i = j
-        elif c == "r" and re.match(r'r#*"', text[i:]):
-            m = re.match(r'r(#*)"', text[i:])
-            hashes = m.group(1)
-            end = text.find('"' + hashes, i + len(m.group(0)))
-            end = n if end < 0 else end + 1 + len(hashes)
-            out.append(" " * (end - i))
-            i = end
-        elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            out.append(" " * (min(j + 1, n) - i))
-            i = j + 1
-        elif c == "'" and re.match(r"'(\\.|[^\\'])'", text[i:]):
-            m = re.match(r"'(\\.|[^\\'])'", text[i:])
-            out.append(" " * len(m.group(0)))
-            i += len(m.group(0))
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
+    do not unbalance the body scan. Comments are kept: the exemption is one.
+    The shared lexer (GitHub #7130)."""
+    return rust_blank(text, comments=False)
 
 
 def functions(text: str) -> list[tuple[str, int, str]]:

@@ -74,6 +74,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import cli_aliases  # noqa: E402
 import issue_status as issue_resolver  # noqa: E402
+from source_lex import cmake_blank, rust_spans  # noqa: E402
 
 USER_TREES = ("examples/", "integrations/", "packages/cli/cargo-nano-ros/templates/")
 ROOT_DOCS = ("README.md",)
@@ -188,29 +189,8 @@ def stale_markers(rel: str, lines: list[str], used: set[int]) -> list[str]:
 
 def cmake_strip_comments(text: str) -> str:
     """Blank out `#` comments (line and `#[[ ]]` bracket), keeping strings and
-    line structure."""
-    out, i, n, in_str = [], 0, len(text), False
-    while i < n:
-        c = text[i]
-        if in_str:
-            if c == "\\" and i + 1 < n:
-                out.append(text[i:i + 2]); i += 2; continue
-            if c == '"':
-                in_str = False
-            out.append(c); i += 1; continue
-        if c == '"':
-            in_str = True; out.append(c); i += 1; continue
-        if c == "#":
-            m = _CMAKE_BRACKET_OPEN.match(text, i)
-            if m:
-                end = text.find("]" + m.group(1) + "]", i)
-                end = n if end < 0 else end + len(m.group(1)) + 2
-            else:
-                end = text.find("\n", i)
-                end = n if end < 0 else end
-            out.append(re.sub(r"[^\n]", " ", text[i:end])); i = end; continue
-        out.append(c); i += 1
-    return "".join(out)
+    line structure. The shared lexer (GitHub #7130)."""
+    return cmake_blank(text)
 
 
 MESSAGE = re.compile(r"(?<![\w])message\s*\(", re.I)
@@ -297,54 +277,37 @@ def strip_comments(rel: str, text: str) -> str:
     return re.sub(r"(^|\s)#[^\n]*", lambda m: m.group(1), text)
 
 
-_CMAKE_BRACKET_OPEN = re.compile(r"#\[(=*)\[")
-_RUST_CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'])'")
-_RUST_RAW_OPEN = re.compile(r'b?r(#*)"')
-
 # --- D. CLI Rust string literals ----------------------------------------------
 
 def rust_strings(text: str) -> list[tuple[str, list[int]]]:
     """(content, source offset per char) of every string literal outside
-    comments. Handles escapes, backslash-newline continuations, raw strings
-    and char literals (so a quote char literal opens nothing)."""
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith("//", i):
-            j = text.find("\n", i); i = n if j < 0 else j; continue
-        if text.startswith("/*", i):
-            j = text.find("*/", i + 2); i = n if j < 0 else j + 2; continue
-        if c == "'":
-            m = _RUST_CHAR.match(text, i)
-            i = m.end() if m else i + 1
+    comments. The shared lexer finds the literals (GitHub #7130); this decodes
+    a plain string's escapes and backslash-newline continuations, keeping each
+    char's source offset. A raw string is its body as written."""
+    out, n = [], len(text)
+    for sp in rust_spans(text):
+        if sp.kind == "raw_string":
+            out.append((text[sp.body_start:sp.body_end], list(range(sp.body_start, sp.body_end))))
             continue
-        # Only `r` or `b` can open a raw string, so most characters skip the
-        # match. And it matches AT `i`, never on `text[i:]`: slicing copied
-        # the rest of the file once per character, which made this scan
-        # quadratic (77 s of the fast line's 700 s, 2026-12-19).
-        m = _RUST_RAW_OPEN.match(text, i) if c in "rb" else None
-        if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            close = '"' + m.group(1)
-            s = m.end()
-            j = text.find(close, s)
-            j = n if j < 0 else j
-            out.append((text[s:j], list(range(s, j))))
-            i = j + len(close); continue
-        if c == '"':
+        if sp.kind != "string":
+            continue
+        chars, offs = [], []
+        i, end = sp.body_start, sp.body_end
+        while i < end:
+            if text[i] == "\\" and i + 1 < n:
+                if text[i + 1] == "\n":
+                    i += 2
+                    while i < end and text[i] in " \t":
+                        i += 1
+                    continue
+                chars.append({"n": "\n", "t": "\t"}.get(text[i + 1], text[i + 1]))
+                offs.append(i)
+                i += 2
+                continue
+            chars.append(text[i])
+            offs.append(i)
             i += 1
-            chars, offs = [], []
-            while i < n and text[i] != '"':
-                if text[i] == "\\" and i + 1 < n:
-                    if text[i + 1] == "\n":
-                        i += 2
-                        while i < n and text[i] in " \t":
-                            i += 1
-                        continue
-                    chars.append({"n": "\n", "t": "\t"}.get(text[i + 1], text[i + 1]))
-                    offs.append(i); i += 2; continue
-                chars.append(text[i]); offs.append(i); i += 1
-            out.append(("".join(chars), offs)); i += 1; continue
-        i += 1
+        out.append(("".join(chars), offs))
     return out
 
 
