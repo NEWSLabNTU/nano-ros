@@ -237,6 +237,22 @@ config NROS_PUBSUB_QOS_DEPTH
 config NROS_RMW_SUBSCRIBER_SLOTS
     int
 
+# SLOT_LARGE_COUNT not stated: the module default (`knobs slot.large_count`, `-DNROS_OVERRIDE_SLOT_LARGE_COUNT`)
+config NROS_SLOT_LARGE_COUNT
+    int
+
+# SLOT_LARGE_SLOT_BYTES not stated: the module default (`knobs slot.large_slot_bytes`, `-DNROS_OVERRIDE_SLOT_LARGE_SLOT_BYTES`)
+config NROS_SLOT_LARGE_SLOT_BYTES
+    int
+
+# SLOT_SMALL_COUNT not stated: the module default (`knobs slot.small_count`, `-DNROS_OVERRIDE_SLOT_SMALL_COUNT`)
+config NROS_SLOT_SMALL_COUNT
+    int
+
+# SLOT_SMALL_SLOT_BYTES not stated: the module default (`knobs slot.small_slot_bytes`, `-DNROS_OVERRIDE_SLOT_SMALL_SLOT_BYTES`)
+config NROS_SLOT_SMALL_SLOT_BYTES
+    int
+
 # SNTP_SERVER not stated: the module default (`knobs sntp.server`, `-DNROS_OVERRIDE_SNTP_SERVER`)
 config NROS_SNTP_SERVER
     string
