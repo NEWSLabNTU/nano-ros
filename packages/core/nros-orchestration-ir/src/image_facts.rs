@@ -74,6 +74,14 @@ pub struct ImageFacts {
     /// states them (`[[rmw.facts.tasks]]`); `None` when nobody states them.
     pub rmw_tasks: Option<Vec<crate::rta::BackendTaskFact>>,
 
+    // GitHub #6767.
+    /// What a write under the RMW's socket-writing lock does on the image's
+    /// board, from the timing profile it selects, already applied to
+    /// `rmw_locks` and `rmw_tasks`. The routes read it: a `dropped` write
+    /// loses messages, a `deferred` one delays them. `None` when the board
+    /// states none.
+    pub rmw_write: Option<crate::timing_profile::WriteSemantics>,
+
     // GitHub #6852.
     /// Who reads the image's RMW sessions: a task of the backend's own, or
     /// the executor's boot worker, with the board's cost of one drain. `None`
@@ -230,6 +238,14 @@ impl ImageFactsFile {
                         );
                     }
                 }
+            }
+            // GitHub #6767.
+            if let Some(w) = &f.rmw_write {
+                let table = match image {
+                    Some(id) => format!("image.{}.rmw_write", toml_key(id)),
+                    None => format!("{SYSTEM}.rmw_write"),
+                };
+                render_table(&mut out, &table, w);
             }
             if let Some(e) = &f.executors {
                 let table = match image {
@@ -418,6 +434,15 @@ impl ImageFactsFile {
                         .map_err(|e| format!("{}: {e}", origin.display()))?,
                 ),
             };
+            let rmw_write = match t.get("rmw_write") {
+                None => None,
+                Some(v) => Some(v.clone().try_into().map_err(|e| {
+                    format!(
+                        "{}: `{at}.rmw_write` is not a write table: {e}",
+                        origin.display()
+                    )
+                })?),
+            };
             let executors = match t.get("executors") {
                 None => None,
                 Some(v) => Some(v.clone().try_into().map_err(|e| {
@@ -455,6 +480,7 @@ impl ImageFactsFile {
                 startup,
                 rmw_locks,
                 rmw_tasks,
+                rmw_write,
                 session_drive,
                 executors,
             })
@@ -589,6 +615,7 @@ mod tests {
             rmw_locks: None,
             rmw_tasks: None,
             session_drive: None,
+            rmw_write: None,
         }
     }
 
@@ -879,6 +906,7 @@ mod tests {
                         },
                     ],
                 }]),
+                rmw_write: None,
             },
         );
         f.images.insert(
@@ -914,6 +942,7 @@ mod tests {
                 // Stated as none, which is not unstated.
                 rmw_locks: Some(vec![]),
                 rmw_tasks: Some(vec![]),
+                rmw_write: None,
             },
         );
         let text = f.render();

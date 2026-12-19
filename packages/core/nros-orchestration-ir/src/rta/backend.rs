@@ -215,6 +215,70 @@ impl BackendTaskFact {
         Ok(out)
     }
 
+    // GitHub #6767 -- RFC-0151 D18.
+    /// The backend's locks and tasks with one board's write semantics
+    /// (`[timing.profiles.<p>.rmw.<backend>.write]`) applied. Every lock a
+    /// holder writes to a socket under (`io`) becomes a bounded one: each
+    /// holder's section is the write's `c_us`, at the weaker of the lock's
+    /// and the write's evidence. A `deferred` write is sent again by its
+    /// retry holder, which takes the lock once more: a second section of
+    /// `c_us` on every such lock, and, per job, up to `queue` sends added to
+    /// each part of its work, since one job can drain the whole queue.
+    ///
+    /// # Errors
+    ///
+    /// A statement that does not bound the section
+    /// ([`crate::timing_profile::WriteSemantics::incomplete`]), or a retry
+    /// holder the backend does not state as a task.
+    pub fn with_board_write(
+        locks: &[super::RmwLockFact],
+        tasks: &[BackendTaskFact],
+        write: &crate::timing_profile::WriteSemantics,
+        run: Option<&str>,
+    ) -> Result<(Vec<super::RmwLockFact>, Vec<BackendTaskFact>), String> {
+        if let Some(why) = write.incomplete() {
+            return Err(format!("the write does not bound its section: {why}"));
+        }
+        let known = names(tasks.iter().map(|t| t.name.as_str()));
+        let mut locks = locks.to_vec();
+        let mut tasks = tasks.to_vec();
+        let retry = match &write.retry_holder {
+            None => None,
+            Some(name) => Some(tasks.iter_mut().find(|t| &t.name == name).ok_or_else(|| {
+                format!(
+                    "the write's `retry_holder` is `{name}`, which the backend does not state \
+                     as a task (it states {known})"
+                )
+            })?),
+        };
+        let retry_name = retry.as_ref().map(|t| t.name.clone());
+        if let Some(task) = retry {
+            let sends = u64::from(write.queue.unwrap_or(1));
+            for w in &mut task.work {
+                let own = task_part_evidence(task.evidence, w);
+                w.c_us = w.c_us.map(|c| c + sends * write.c_us);
+                w.evidence = Some(own.min(write.evidence));
+                if write.evidence == Evidence::Measured && w.run.is_none() {
+                    w.run = run.map(str::to_string);
+                }
+            }
+        }
+        for lock in locks.iter_mut().filter(|l| l.io) {
+            lock.io = false;
+            lock.evidence = lock.evidence.min(write.evidence);
+            for u in &mut lock.users {
+                u.cs_us = write.c_us;
+            }
+            if let Some(name) = &retry_name {
+                lock.users.push(super::HolderUse {
+                    holder: super::Holder::Task { name: name.clone() },
+                    cs_us: write.c_us,
+                });
+            }
+        }
+        Ok((locks, tasks))
+    }
+
     /// The rows as one TOML value, in the spelling [`Self::parse_rows`] reads.
     pub fn render_rows(rows: &[BackendTaskFact]) -> toml::Value {
         let int = |n: u64| toml::Value::from(i64::try_from(n).unwrap_or(i64::MAX));
@@ -261,6 +325,12 @@ impl BackendTaskFact {
         };
         toml::Value::Array(rows.iter().map(row).collect())
     }
+}
+
+/// A part's evidence against its task's, as [`BackendTaskFact::part_evidence`]
+/// reads it, for a caller that holds the part mutably.
+fn task_part_evidence(task: Evidence, work: &BackendWork) -> Evidence {
+    work.evidence.unwrap_or(task)
 }
 
 /// `names` quoted and joined for a message.
@@ -1264,6 +1334,89 @@ mod tests {
             v[0].gaps.iter().any(|g| g.dim == "rmw-lock-io"),
             "{:#?}",
             v[0]
+        );
+    }
+
+    // GitHub #6767 -- a board's write semantics.
+    fn write(full: crate::timing_profile::FullBuffer) -> crate::timing_profile::WriteSemantics {
+        use crate::timing_profile::FullBuffer;
+        let deferred = full == FullBuffer::Deferred;
+        crate::timing_profile::WriteSemantics {
+            blocks: false,
+            full_buffer: full,
+            c_us: 4,
+            evidence: Evidence::Measured,
+            deferral_us: deferred.then_some(500),
+            queue: deferred.then_some(2),
+            retry_holder: deferred.then(|| "zpico_exec".to_string()),
+        }
+    }
+
+    // RFC-0151 D18 (142's ruling (a)): a non-blocking write with a stated
+    // cost makes the socket-writing lock an ordinary one, so the task and
+    // the callbacks it blocks get a bound; a blocking write keeps the
+    // refusal.
+    #[test]
+    fn a_non_blocking_write_bounds_the_socket_writing_lock() {
+        use crate::timing_profile::FullBuffer;
+        let recs = [rec("/n/sub_a", CallbackKind::Subscription, Some(1_000))];
+        let c = core(vec![cb_task("/n/tick", 10_000, 100)]);
+        let tx = [lock("tx", true, &[(callbacks(), 0), (exec_holder(), 0)])];
+        let (locks, tasks) =
+            BackendTaskFact::with_board_write(&tx, &[exec()], &write(FullBuffer::Dropped), None)
+                .unwrap();
+        assert!(!locks[0].io);
+        assert!(locks[0].users.iter().all(|u| u.cs_us == 4));
+        assert_eq!(tasks, [exec()], "a dropped write adds no retry");
+        let v = backend_verdicts(&c, &tasks, &recs, Some(&locks));
+        assert!(
+            v[0].gaps.iter().all(|g| g.dim != "rmw-lock-io"),
+            "{:#?}",
+            v[0]
+        );
+        // The callback's own section blocks the task once: 15 + 4.
+        assert_eq!(r_of(&v[0]), 19, "{:#?}", v[0]);
+
+        let blocking = crate::timing_profile::WriteSemantics {
+            blocks: true,
+            ..write(FullBuffer::Dropped)
+        };
+        let err = BackendTaskFact::with_board_write(&tx, &[exec()], &blocking, None).unwrap_err();
+        assert!(err.contains("`blocks = true`"), "{err}");
+    }
+
+    // 142's ruling (c): the retry takes the lock again, a second section of
+    // `c_us` charged to the holder that sends it, and one job of it can send
+    // the whole queue.
+    #[test]
+    fn a_deferred_write_charges_its_retry_holder_a_section_per_queued_send() {
+        use crate::timing_profile::FullBuffer;
+        let tx = [lock("tx", true, &[(callbacks(), 0), (exec_holder(), 0)])];
+        let (locks, tasks) = BackendTaskFact::with_board_write(
+            &tx,
+            &[exec()],
+            &write(FullBuffer::Deferred),
+            Some("r1"),
+        )
+        .unwrap();
+        let exec_uses: Vec<u64> = locks[0]
+            .users
+            .iter()
+            .filter(|u| u.holder == exec_holder())
+            .map(|u| u.cs_us)
+            .collect();
+        assert_eq!(exec_uses, [4, 4], "its own section and the retry's");
+        // Each part: its own cost plus `queue` (2) sends of 4.
+        let costs: Vec<Option<u64>> = tasks[0].work.iter().map(|w| w.c_us).collect();
+        assert_eq!(costs, [Some(18), Some(13)]);
+        assert!(tasks[0].work.iter().all(|w| w.run.as_deref() == Some("r1")));
+
+        let mut stranger = write(FullBuffer::Deferred);
+        stranger.retry_holder = Some("zpico_rx".into());
+        let err = BackendTaskFact::with_board_write(&tx, &[exec()], &stranger, None).unwrap_err();
+        assert!(
+            err.contains("`zpico_rx`") && err.contains("`zpico_exec`"),
+            "{err}"
         );
     }
 

@@ -162,6 +162,9 @@ pub const SAFETY_DENY: &[&str] = &[
     "rt-chain-unbounded",
     "rt-chain-unanalysable",
     "rt-chain-misses",
+    // GitHub #6767: a deferred write's drain time is a stated claim about
+    // the link; a safety image accepts it explicitly.
+    "rt-link-assumption",
 ];
 
 pub use nros_rt_passes::{diag_for, help_for};
@@ -209,12 +212,47 @@ impl Diagnostic {
     }
 }
 
+/// One assumption a compilation's evidence rests on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assumed {
+    /// What is assumed.
+    pub text: String,
+    /// The GitHub issue whose check will replace it; `None` for an
+    /// assumption the image states and no check can replace (a claim about
+    /// the network).
+    pub issue: Option<u32>,
+    /// The finding that reports it.
+    pub diag: Diag,
+}
+
+// GitHub #6767 -- RFC-0151 D18.
+/// The assumption a deferred write's bound rests on: the link drains the
+/// socket's buffer within the stated time. `None` without a deferred write.
+fn link_assumption(ir: &nros_rt_passes::Ir) -> Option<Assumed> {
+    let w = ir.rir.as_ref()?.rmw_write.as_ref()?;
+    let d = w.deferral_us?;
+    Some(Assumed {
+        text: format!("the link drains the socket's buffer within {d} µs (`deferral_us`)"),
+        issue: None,
+        diag: Diag::RtLinkAssumption,
+    })
+}
+
 impl Compilation {
     /// The unchecked assumptions this image's evidence rests on. No `[lints]`
     /// row removes one: a row sets how loudly the build says it.
     #[must_use]
-    pub fn assumptions(&self) -> &'static [Assumption] {
-        if self.safety { SAFETY_ASSUMPTIONS } else { &[] }
+    pub fn assumptions(&self) -> Vec<Assumed> {
+        let fixed = if self.safety { SAFETY_ASSUMPTIONS } else { &[] };
+        fixed
+            .iter()
+            .map(|a| Assumed {
+                text: a.text.to_string(),
+                issue: Some(a.issue),
+                diag: a.diag,
+            })
+            .chain(link_assumption(&self.ir))
+            .collect()
     }
 
     /// What `road` prints: every diagnostic not at `allow`, one line each,
@@ -271,6 +309,7 @@ fn diagnostics_of(
     schedule: &DerivedSchedule,
     findings: &[nros_rt_passes::Finding],
     safety: bool,
+    link: Option<Assumed>,
     opts: &Options,
 ) -> Vec<Diagnostic> {
     let deny: &[&str] = if safety { SAFETY_DENY } else { &[] };
@@ -311,6 +350,17 @@ fn diagnostics_of(
                 None,
             ));
         }
+    }
+    if let Some(a) = link {
+        out.push(leveled(
+            a.diag,
+            "<system>".into(),
+            format!(
+                "the timing evidence assumes, as the board states, that {}",
+                a.text
+            ),
+            None,
+        ));
     }
     out
 }
@@ -367,7 +417,7 @@ pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, opts: &Options) -> Comp
     if safety {
         refuse_unbounded_derived_releases(&mut schedule, &results);
     }
-    let diagnostics = diagnostics_of(&schedule, &findings, safety, opts);
+    let diagnostics = diagnostics_of(&schedule, &findings, safety, link_assumption(&ir), opts);
     Compilation {
         schedule,
         safety,

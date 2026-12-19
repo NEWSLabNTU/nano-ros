@@ -2331,6 +2331,7 @@ mod tests {
                     rmw_locks: None,
                     rmw_tasks: None,
                     session_drive: None,
+                    rmw_write: None,
                 },
             )
         };

@@ -47,3 +47,4 @@ NROS-0038 RtChainUnanalysable live
 NROS-0039 RtChainMisses live
 NROS-0043 RtLateCreation live
 NROS-0044 InterfacePackageUnreadable live
+NROS-0046 RtLinkAssumption live

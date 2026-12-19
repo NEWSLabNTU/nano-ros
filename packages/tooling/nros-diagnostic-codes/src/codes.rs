@@ -410,4 +410,18 @@ diagnostics! {
                  underlay that provides it or add its directory to `[workspace] package_paths` \
                  in nros.toml; `nros ws interface-paths` prints the list that was searched",
     }
+
+    // GitHub #6767, RFC-0151 D18.
+    /// A board states that its RMW defers a write the socket cannot take, and
+    /// how soon the link drains the buffer. That drain time is a claim about
+    /// the network, which no measurement on the node can back, so a bound
+    /// resting on it rests on a stated assumption.
+    0046 RtLinkAssumption {
+        title: "a bound rests on a stated assumption about how soon the link drains",
+        surfaces: [Cli, BuildScript],
+        remedy: "confirm the board's `deferral_us` against the network the image runs on; the \
+                 report lists it as an assumption. A safety image accepts it explicitly with \
+                 `[lints] rt-link-assumption = \"warn\"`",
+        lint: ("rt-link-assumption", Warn),
+    }
 }

@@ -38,7 +38,9 @@ use serde_json::{Map, Value, json};
 // `refused` (a construct and a rule), never `unanalysable` (#6711).
 // 4: the report lists `assumptions` (#6819). Raised for an added field, because
 // an older safety report without the list would read as assuming nothing.
-pub const SCHEMA_VERSION: u32 = 4;
+// 5: an assumption's `issue` is `null` for one the image states and no check
+// replaces (#6767), which a reader of 4 would print as an issue number.
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// Something a compilation can write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

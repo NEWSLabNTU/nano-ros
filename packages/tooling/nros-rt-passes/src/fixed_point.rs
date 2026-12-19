@@ -467,6 +467,33 @@ fn path_response(f: &Facts<'_>, cores: &[CoreVerdicts], path: &CallbackRef) -> O
     worst
 }
 
+// GitHub #6767 -- RFC-0151 D18.
+/// How long a deferred write waits before it is sent: the board's stated
+/// `deferral_us`, an assumption about the link, plus the response time of the
+/// backend task that sends it. `None` when the board states no deferred
+/// write; `Err` with the holder's name when its response has no bound. One
+/// helper for the fixed point's arrivals and the routes' terms.
+pub(crate) fn deferral(
+    write: Option<&nros_orchestration_ir::timing_profile::WriteSemantics>,
+    cores: &[CoreVerdicts],
+) -> Option<Result<Premised, String>> {
+    let w = write?;
+    let (Some(d), Some(holder)) = (w.deferral_us, &w.retry_holder) else {
+        return None;
+    };
+    let retry = cores
+        .iter()
+        .flat_map(|c| &c.backend)
+        .filter(|v| &v.callback == holder)
+        .map(bounded_response)
+        .collect::<Option<Vec<_>>>()
+        .and_then(|rs| rs.into_iter().max_by_key(|p| p.us));
+    Some(match retry {
+        Some(r) => Ok(Premised::new(d.saturating_add(r.us), Evidence::Declared)),
+        None => Err(holder.clone()),
+    })
+}
+
 /// `model` behind a path whose response time is `r`: its jitter grows by `r`
 /// (`R⁻` is 0), so a periodic model keeps its period, and a sporadic one's
 /// minimum distance shrinks and its longest gap grows by `r`.
@@ -712,6 +739,25 @@ fn inputs_of(
                         .because(cause_of(f, cores, upstream, p)),
                     );
                     continue;
+                };
+                // GitHub #6767 -- a deferred write waits in the session's
+                // queue for the link to drain and its retry holder to send
+                // it: the next hop's jitter grows by that residence too.
+                let r = match deferral(f.ir.rir.as_ref().and_then(|r| r.rmw_write.as_ref()), cores)
+                {
+                    None => r,
+                    Some(Ok(d)) => Premised::new(
+                        r.us.saturating_add(d.us),
+                        Evidence::weakest([r.evidence, d.evidence]).unwrap_or(Evidence::Declared),
+                    ),
+                    Some(Err(holder)) => {
+                        missing.push(Absent::on(
+                            i.topic.clone(),
+                            &format!("a response time of the retry holder `{holder}`"),
+                            &format!("the release jitter of `{}`", i.callback),
+                        ));
+                        continue;
+                    }
                 };
                 if latency.is_none_or(|l| r.us > l.us) {
                     latency = Some(r);
