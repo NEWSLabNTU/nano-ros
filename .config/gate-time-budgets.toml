@@ -57,12 +57,7 @@ reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
 name = "fast::check::config-reads-through-registry"
-cpu_s = 18
-reason = "already this slow when the budget landed; lower it as it is fixed"
-
-[[gate]]
-name = "fast::check::cpp-capability-layout"
-cpu_s = 38
+cpu_s = 11
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
@@ -72,7 +67,7 @@ reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
 name = "fast::check::default-gates-run-somewhere"
-cpu_s = 19
+cpu_s = 8
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
@@ -112,7 +107,7 @@ reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
 name = "fast::check::interop-verdict-ledger"
-cpu_s = 24
+cpu_s = 10
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
@@ -167,7 +162,7 @@ reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
 name = "fast::check::user-surface-ids"
-cpu_s = 34
+cpu_s = 25
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
