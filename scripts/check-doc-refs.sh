@@ -82,10 +82,17 @@ load_migrated() {  # ROOT
     for id in $ids; do migrated["$id"]=1; done
 }
 
+# dir_of PATH VAR / base_of PATH VAR -- `dirname` / `basename` for the
+# relative, slash-normalised paths `git grep` prints, without a fork. A hit
+# loop runs ~4,000 times and forked them several times a hit: most of this
+# gate's ~8 s.
+dir_of() { case "$1" in */*) printf -v "$2" '%s' "${1%/*}" ;; *) printf -v "$2" '.' ;; esac; }
+base_of() { printf -v "$2" '%s' "${1##*/}"; }
+
 is_migrated_ref() {  # REF -> 0 when it names a migrated issue's file
     local base
     case "$1" in */issues/*|issues/*) ;; *) return 1 ;; esac
-    base="$(basename "$1")"
+    base_of "$1" base
     [[ "$base" =~ ^([0-9]{4})- ]] || return 1
     [ -n "${migrated[${BASH_REMATCH[1]}]:-}" ]
 }
@@ -102,6 +109,7 @@ is_record() {  # SRC
 # of an archived document (one line per hit), for the ratchet below.
 scan() {
     local broken=0 hit src rest line ref series resolved unarchived _gg=""
+    local rdir rbase rpar sdir spar udir ubase
     local tally="$2"
     cd "$1" || exit 2
     load_migrated "$1"
@@ -131,8 +139,9 @@ scan() {
         # Resolved issues / superseded RFCs move to <series>/archived/<same-name>.
         # That still RESOLVES, so prose stays readable, but the live spelling is
         # stale: it is counted, and the ratchet refuses a new one.
-        series="$(dirname "$ref")"
-        if [ -f "$series/archived/$(basename "$ref")" ]; then
+        dir_of "$ref" series
+        base_of "$ref" rbase
+        if [ -f "$series/archived/$rbase" ]; then
             is_record "$src" || printf '%s\n' "$src" >> "$tally"
             continue
         fi
@@ -164,16 +173,19 @@ scan() {
         ref="${ref%)}"
         # Absolute-from-repo-root spellings are already covered by the scan above.
         case "$ref" in docs/*) continue ;; esac
-        resolved="$(dirname "$src")/$ref"
+        dir_of "$src" sdir
+        resolved="$sdir/$ref"
         [ -f "$resolved" ] && continue
         # A bare-filename sibling link is written when both docs sit in the same
         # directory, and stays behind when EITHER of them is archived. So the two
         # dirs are one series for resolution purposes and both directions count:
         # active -> archived (the doc completed) and archived -> active (this doc
         # completed, the one it cites has not).
-        [ -f "$(dirname "$resolved")/archived/$(basename "$resolved")" ] && continue
-        case "$(dirname "$resolved")" in
-            */archived) [ -f "$(dirname "$(dirname "$resolved")")/$(basename "$resolved")" ] && continue ;;
+        dir_of "$resolved" rdir
+        base_of "$resolved" rbase
+        [ -f "$rdir/archived/$rbase" ] && continue
+        case "$rdir" in
+            */archived) dir_of "$rdir" rpar; [ -f "$rpar/$rbase" ] && continue ;;
         esac
         # The SOURCE moved. A `../design/NNNN-*.md` written from `docs/issues/` is
         # correct until that issue is archived, at which point `../` lands in
@@ -183,17 +195,20 @@ scan() {
         # reader still follows without trouble. Re-resolve as if the source were
         # still un-archived, and only then call it broken.
         is_migrated_ref "$ref" && continue
-        case "$(dirname "$src")" in
+        case "$sdir" in
             */archived)
-                unarchived="$(dirname "$(dirname "$src")")/$ref"
+                dir_of "$sdir" spar
+                unarchived="$spar/$ref"
                 [ -f "$unarchived" ] && continue
-                [ -f "$(dirname "$unarchived")/archived/$(basename "$unarchived")" ] && continue
+                dir_of "$unarchived" udir
+                base_of "$unarchived" ubase
+                [ -f "$udir/archived/$ubase" ] && continue
                 ;;
         esac
         if [ "$broken" -eq 0 ]; then
             echo "check-doc-refs: references to documents that do not exist:" >&2
         fi
-        echo "  $src:$line -> $ref (relative to $(dirname "$src"))" >&2
+        echo "  $src:$line -> $ref (relative to $sdir)" >&2
         broken=$((broken + 1))
     done <<<"$_gg"
 
