@@ -200,7 +200,7 @@ def main() -> int:
         print("       Shell: use `nros_router_exec <locator>` (scripts/dev/zenohd.sh).")
         print("       Prose: `nros_router_hint` prints the line; it is")
         print("              ZENOH_CONFIG_OVERRIDE='listen/endpoints=[\"<loc>\"];"
-              "scouting/multicast/enabled=false' ros2 run rmw_zenoh_cpp rmw_zenohd")
+              "scouting/multicast/enabled=false;<nros_router_overrides>' ros2 run rmw_zenoh_cpp rmw_zenohd")
         return 1
 
     if path_hits or ghost_hits:

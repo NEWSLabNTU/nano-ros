@@ -667,6 +667,13 @@ zenohd-resolution-parity:
 zenohd-router-skips:
     @python3 scripts/check-zenohd-router-skips.py
 
+# GitHub #7143 — every router we start takes the shared router config
+# (`router-overrides.txt`), so a new starter cannot come up without the drop
+# deadline that keeps a zenoh-pico session delivering under load.
+# guideline: GL-0065
+zenohd-router-overrides:
+    @python3 scripts/check-zenohd-router-overrides.py
+
 # Issue 0573 — ZenohRouter must stay the only zenohd spawner.
 zenohd-spawn-sites:
     @bash scripts/check-zenohd-spawn-sites.sh

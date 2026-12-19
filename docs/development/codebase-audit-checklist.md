@@ -132,7 +132,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0039](../guidelines/0039-bootstrap-docs-match-reality.md) | F3 | Setup docs match what the scripts do | convention | 0 |
 | [GL-0040](../guidelines/0040-dependencies-through-package-xml.md) | F4 | Dependencies are declared in `package.xml` and resolved through one list | `prereq-roles`, `rosdep-snapshot`, `dist-runtime-deps`, `workflow-indexed-apt`, `sysdep-remedies` | 1 |
 | [GL-0064](../guidelines/0064-activate-after-clone.md) | — | Activate the environment after cloning, entering a worktree or switching branch | `activate-shells` | 0 |
-| [GL-0065](../guidelines/0065-router-through-the-helpers.md) | — | Find, start and name the zenoh router through the helpers | `zenohd-flag-invocations` | 0 |
+| [GL-0065](../guidelines/0065-router-through-the-helpers.md) | — | Find, start and name the zenoh router through the helpers | `zenohd-flag-invocations`, `zenohd-router-overrides` | 0 |
 | [GL-0104](../guidelines/0104-launch-resolver-absolute-path.md) | — | Init `play_launch` non-recursively and call the resolver by absolute path | convention | 0 |
 | [GL-0118](../guidelines/0118-pair-a-hand-started-router.md) | — | A router started by hand runs with its own zenoh library | `router-sourced-twins` | 0 |
 | [GL-0119](../guidelines/0119-dist-floor-is-measured.md) | — | A dist row's floor is measured off the artifact | `dist-floors` | 0 |

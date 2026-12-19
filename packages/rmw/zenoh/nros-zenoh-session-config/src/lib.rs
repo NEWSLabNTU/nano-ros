@@ -417,8 +417,59 @@ fn lower_leaf(path: &str, leaf: &Leaf, v: &Value, out: &mut Vec<Property>) -> Re
     Ok(())
 }
 
+/// The router config every router nano-ros starts runs with, as
+/// `ZENOH_CONFIG_OVERRIDE` entries (`key=value`), in file order.
+///
+/// `nros run`, the test harness's router fixture and `scripts/dev/zenohd.sh`
+/// all read the one file, `router-overrides.txt` beside this crate's
+/// manifest, so the router a user starts from `nros_router_hint` and the ones
+/// CI starts cannot disagree. The file says why each entry is there.
+pub fn router_overrides() -> impl Iterator<Item = &'static str> {
+    include_str!("../router-overrides.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+}
+
+/// [`router_overrides`] joined into one `ZENOH_CONFIG_OVERRIDE` fragment
+/// (`;`-separated), to append to a router's own entries.
+#[cfg(any(feature = "std", test))]
+pub fn router_overrides_joined() -> String {
+    router_overrides().collect::<Vec<_>>().join(";")
+}
+
 #[cfg(test)]
 mod tests {
+    /// GitHub #7143 -- the book prints the router line a user types, so it
+    /// must carry every entry the list does.
+    #[test]
+    fn the_book_router_line_carries_every_router_override() {
+        let book = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../book/src/guide/rmw/configure-zenoh.md");
+        let text = std::fs::read_to_string(&book).expect("read the zenoh book page");
+        for e in router_overrides() {
+            assert!(text.contains(e), "{} does not carry `{e}`", book.display());
+        }
+    }
+
+    /// GitHub #7143 -- the router's drop deadline is stated, and every entry
+    /// parses as the override entries `rmw_zenohd` reads.
+    #[test]
+    fn router_overrides_state_the_drop_deadline() {
+        let all: Vec<&str> = router_overrides().collect();
+        assert!(
+            all.contains(
+                &"transport/link/tx/queue/congestion_control/drop/wait_before_drop=200000"
+            ),
+            "{all:?}"
+        );
+        for e in &all {
+            let (k, v) = e.split_once('=').expect("key=value");
+            assert!(!k.is_empty() && !v.is_empty() && !e.contains(';'), "{e}");
+        }
+        assert_eq!(router_overrides_joined().split(';').count(), all.len());
+    }
+
     use super::*;
 
     fn props(src: &str) -> Vec<(String, String)> {

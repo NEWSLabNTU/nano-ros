@@ -60,7 +60,7 @@ if ! zenohd="$(nros_zenohd_bin)"; then
     echo "zenoh-thread-mode: no rmw_zenohd (source /opt/ros/<distro>/setup.bash)" >&2
     exit 2
 fi
-ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"$locator\"];scouting/multicast/enabled=false" \
+ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"$locator\"];scouting/multicast/enabled=false;$(nros_router_overrides)" \
     taskset -c "$router_core" "$zenohd" >"$logs/router.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 100); do

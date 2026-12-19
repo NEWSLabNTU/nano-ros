@@ -81,7 +81,7 @@ if ! listening; then
         echo "threadx-linux-starvation: no rmw_zenohd (source /opt/ros/<distro>/setup.bash)" >&2
         exit 2
     fi
-    ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"$locator\"];scouting/multicast/enabled=false" \
+    ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"$locator\"];scouting/multicast/enabled=false;$(nros_router_overrides)" \
         taskset -c "$core" "$zenohd" >"$logs/router.log" 2>&1 &
     pids+=($!)
     router="on core $core"
