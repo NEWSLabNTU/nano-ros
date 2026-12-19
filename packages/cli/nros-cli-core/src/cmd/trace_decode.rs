@@ -23,17 +23,17 @@ use serde::Serialize;
 use serde_json::Value;
 
 /// The capture's magic.
-const MAGIC: &[u8; 4] = b"NRTR";
+pub(crate) const MAGIC: &[u8; 4] = b"NRTR";
 /// The format version this decoder reads.
-const VERSION: u16 = 1;
+pub(crate) const VERSION: u16 = 1;
 /// Header bytes.
-const HEADER_BYTES: usize = 48;
+pub(crate) const HEADER_BYTES: usize = 48;
 /// Entry bytes.
-const ENTRY_BYTES: usize = 16;
+pub(crate) const ENTRY_BYTES: usize = 16;
 /// The header's entry count for a stream.
-const ENTRIES_TO_EOF: u32 = u32::MAX;
+pub(crate) const ENTRIES_TO_EOF: u32 = u32::MAX;
 /// The file's gap entry id.
-const GAP: u32 = u32::MAX;
+pub(crate) const GAP: u32 = u32::MAX;
 /// The file's drain entry id.
 const DRAIN: u32 = u32::MAX - 1;
 /// The last application marker id.

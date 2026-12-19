@@ -59,6 +59,27 @@
 //! The capacity is a power of two so the slot index stays continuous when the
 //! 32-bit write counter wraps.
 //!
+//! ## The write count, 64 bits wide on a 32-bit target
+//!
+//! A reader outside the image (the host reading guest memory) must say how many events were lost, and that is the write
+//! count less what it recovered: a number that outgrows 32 bits on a long run.
+//! `thumbv7m` has no 64-bit atomic, so the count is two words, never one
+//! `u64`. `next` is the 32-bit counter every writer reserves its slot with;
+//! `epoch` counts the HALF-LAPS of `next` that writers have acknowledged: the
+//! writer that reserves sequence `2^31`, and the one that reserves `0` once the
+//! ring has been full, each add one. Half-laps rather than laps make the pair
+//! unambiguous to a reader that catches the acknowledging writer late: `next`'s
+//! top bit says which half the counter is in, so an `epoch` whose parity
+//! disagrees is one behind, and [`written_total`] adds it. This holds while
+//! that writer is less than 2^31 events late, which no preempted writer is.
+//!
+//! ## Read from outside the image
+//!
+//! [`RING`] is exported as `nros_trace_ring`, `#[repr(C)]`, and
+//! [`LAYOUT`] as `nros_trace_ring_layout`: the offsets and sizes a reader
+//! needs, so the host reads the ring from a memory image without compiling
+//! this file's layout into itself.
+//!
 //! ## Size and default install
 //!
 //! The ring is `trace.ring_bytes` (`NROS_TRACE_RING_BYTES`) rounded down to a
@@ -68,7 +89,7 @@
 
 #![cfg(feature = "trace-ring")]
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering, fence};
+use core::sync::atomic::{AtomicU32, Ordering, fence};
 
 /// Bytes one record takes.
 pub const RECORD_BYTES: usize = 16;
@@ -140,12 +161,37 @@ impl Slot {
 }
 
 /// An overwrite-oldest ring of `N` records; `N` is a power of two.
+///
+/// `#[repr(C)]`: a reader outside the image reads it from memory, at the
+/// offsets [`LAYOUT`] states.
+// GitHub #7073.
+#[repr(C)]
 pub struct Ring<const N: usize> {
     next: AtomicU32,
-    /// Set once every slot has been written: after the 32-bit counter wraps,
-    /// it alone cannot say the ring is full.
-    full: AtomicBool,
+    /// Half-laps of `next` acknowledged by writers; see the module docs.
+    epoch: AtomicU32,
+    /// 1 once every slot has been written: after the 32-bit counter wraps,
+    /// it alone cannot say the ring is full. A word, not a bool, so the layout
+    /// a reader outside the image sees has no padding to guess.
+    full: AtomicU32,
     slots: [Slot; N],
+}
+
+/// The 64-bit write count from the ring's two words: `next` (the 32-bit
+/// counter) and `epoch` (its half-laps, as writers acknowledged them; see the
+/// module docs). An `epoch` whose parity disagrees with `next`'s top bit is
+/// one half-lap behind and is corrected. The one spelling of this rule in the
+/// image; the host's reader mirrors it.
+// RFC-0142 D7.
+#[must_use]
+pub const fn written_total(next: u32, epoch: u32) -> u64 {
+    let half = next >> 31;
+    let acknowledged = if (epoch & 1) == half {
+        epoch as u64
+    } else {
+        epoch as u64 + 1
+    };
+    ((acknowledged >> 1) << 32) | next as u64
 }
 
 impl<const N: usize> Default for Ring<N> {
@@ -166,7 +212,8 @@ impl<const N: usize> Ring<N> {
         let () = Self::POW2;
         Self {
             next: AtomicU32::new(0),
-            full: AtomicBool::new(false),
+            epoch: AtomicU32::new(0),
+            full: AtomicU32::new(0),
             slots: [Slot::EMPTY; N],
         }
     }
@@ -175,7 +222,12 @@ impl<const N: usize> Ring<N> {
     pub fn push(&self, marker_id: u32, arg: u32, t_ns: u64) {
         let seq = self.next.fetch_add(1, Ordering::Relaxed);
         if seq as usize == N - 1 {
-            self.full.store(true, Ordering::Relaxed);
+            self.full.store(1, Ordering::Relaxed);
+        }
+        // A half-lap boundary: `2^31`, or `0` once the counter has wrapped
+        // (the ring is full long before either, since N <= 2^31).
+        if seq & 0x7fff_ffff == 0 && self.full.load(Ordering::Relaxed) != 0 {
+            self.epoch.fetch_add(1, Ordering::Relaxed);
         }
         let slot = &self.slots[(seq as usize) & (N - 1)];
         slot.head
@@ -193,7 +245,7 @@ impl<const N: usize> Ring<N> {
     /// Visit the records the ring holds, oldest first, and say what was lost.
     pub fn snapshot(&self, mut f: impl FnMut(TraceRecord)) -> RingStats {
         let end = self.next.load(Ordering::Acquire);
-        let held = if self.full.load(Ordering::Relaxed) {
+        let held = if self.full.load(Ordering::Relaxed) != 0 {
             N as u32
         } else {
             (end as usize).min(N) as u32
@@ -214,6 +266,14 @@ impl<const N: usize> Ring<N> {
             overwritten: end.wrapping_sub(held),
             skipped,
         }
+    }
+
+    /// Events written since the ring was last cleared, all 64 bits of it.
+    pub fn written_total(&self) -> u64 {
+        // `epoch` before `next`: a half-lap acknowledged in between makes
+        // the parity agree early, never late, and the correction covers late.
+        let epoch = self.epoch.load(Ordering::Acquire);
+        written_total(self.next.load(Ordering::Acquire), epoch)
     }
 
     fn read(&self, seq: u32) -> Option<TraceRecord> {
@@ -281,13 +341,61 @@ impl<const N: usize> Ring<N> {
         for slot in &self.slots {
             slot.head.store(BUSY_ID << 24, Ordering::Relaxed);
         }
-        self.full.store(false, Ordering::Relaxed);
+        self.full.store(0, Ordering::Relaxed);
+        self.epoch.store(0, Ordering::Relaxed);
         self.next.store(0, Ordering::Release);
     }
 }
 
-/// The image's ring.
+/// The image's ring, exported as `nros_trace_ring` for a reader outside the
+/// image.
+// GitHub #7073.
+#[unsafe(export_name = "nros_trace_ring")]
 pub static RING: Ring<CAPACITY> = Ring::new();
+
+/// What a reader outside the image needs to read [`RING`] from memory: its
+/// shape, the field offsets, and the clock. Exported as
+/// `nros_trace_ring_layout`; every field is a little-endian `u32`. The
+/// resolution is written once, at install, because the platform answers it
+/// at run time; `0` there means not stated.
+// GitHub #7073; the table is in RFC-0142 D7.
+#[repr(C)]
+pub struct Layout {
+    magic: [u8; 4],
+    version: u32,
+    capacity: u32,
+    record_bytes: u32,
+    next_offset: u32,
+    epoch_offset: u32,
+    full_offset: u32,
+    slots_offset: u32,
+    clock_id: u32,
+    resolution_ns_lo: AtomicU32,
+    resolution_ns_hi: AtomicU32,
+}
+
+/// The layout descriptor's magic, `NRTL`.
+pub const LAYOUT_MAGIC: [u8; 4] = *b"NRTL";
+/// The layout descriptor's version.
+pub const LAYOUT_VERSION: u32 = 1;
+
+/// The image's layout descriptor (see [`Layout`]).
+#[unsafe(export_name = "nros_trace_ring_layout")]
+pub static LAYOUT: Layout = Layout {
+    magic: LAYOUT_MAGIC,
+    version: LAYOUT_VERSION,
+    capacity: CAPACITY as u32,
+    record_bytes: RECORD_BYTES as u32,
+    next_offset: core::mem::offset_of!(Ring<CAPACITY>, next) as u32,
+    epoch_offset: core::mem::offset_of!(Ring<CAPACITY>, epoch) as u32,
+    full_offset: core::mem::offset_of!(Ring<CAPACITY>, full) as u32,
+    slots_offset: core::mem::offset_of!(Ring<CAPACITY>, slots) as u32,
+    clock_id: CLOCK_PLATFORM_MONOTONIC_NS,
+    resolution_ns_lo: AtomicU32::new(0),
+    resolution_ns_hi: AtomicU32::new(0),
+};
+
+const _: () = assert!(core::mem::size_of::<Slot>() == RECORD_BYTES);
 
 /// The recorder's sink: stamps the event with the platform monotonic clock and
 /// records it in [`RING`]. Installed by default (see the module docs); an
@@ -310,6 +418,13 @@ fn now_ns() -> u64 {
 /// Install the ring as the trace sink unless a sink is already installed.
 /// The executor calls this once per assembly.
 pub fn install_default() -> bool {
+    let resolution = nros_core::clock::steady_resolution_ns().unwrap_or(0);
+    LAYOUT
+        .resolution_ns_lo
+        .store(resolution as u32, Ordering::Relaxed);
+    LAYOUT
+        .resolution_ns_hi
+        .store((resolution >> 32) as u32, Ordering::Relaxed);
     super::callback_trace::set_trace_sink_if_unset(nros_trace_ring_sink)
 }
 
@@ -662,7 +777,7 @@ mod tests {
         let ring: Ring<4> = Ring::new();
         // 2^32 - 2 events in: long past the first lap.
         ring.next.store(u32::MAX - 1, Ordering::Relaxed);
-        ring.full.store(true, Ordering::Relaxed);
+        ring.full.store(1, Ordering::Relaxed);
         for i in 0..4u32 {
             ring.push(19, i, u64::from(i));
         }
@@ -670,6 +785,78 @@ mod tests {
         let args: Vec<u32> = recs.iter().map(|r| r.arg).collect();
         assert_eq!(args, [0, 1, 2, 3]);
         assert_eq!(stats.skipped, 0);
+    }
+
+    /// GitHub #7073 -- the write count stays exact past 2^32 with no 64-bit
+    /// atomic: both half-lap boundaries are acknowledged, and a pair read
+    /// before the acknowledging writer got there is corrected by parity.
+    #[test]
+    fn the_write_count_is_exact_across_the_32_bit_wrap() {
+        let ring: Ring<4> = Ring::new();
+        for _ in 0..3 {
+            ring.push(19, 0, 0);
+        }
+        assert_eq!(ring.written_total(), 3);
+        // Just short of the first half-lap boundary.
+        ring.next.store((1 << 31) - 1, Ordering::Relaxed);
+        ring.full.store(1, Ordering::Relaxed);
+        ring.push(19, 0, 0);
+        assert_eq!(ring.written_total(), 1 << 31);
+        ring.push(19, 0, 0); // reserves 2^31: one half-lap
+        assert_eq!(ring.epoch.load(Ordering::Relaxed), 1);
+        assert_eq!(ring.written_total(), (1 << 31) + 1);
+        // Through the wrap: reserving 0 again is the second half-lap.
+        ring.next.store(u32::MAX, Ordering::Relaxed);
+        ring.push(19, 0, 0);
+        ring.push(19, 0, 0);
+        assert_eq!(ring.epoch.load(Ordering::Relaxed), 2);
+        assert_eq!(ring.written_total(), (1 << 32) + 1);
+        // Two more full laps.
+        ring.next.store(u32::MAX, Ordering::Relaxed);
+        ring.epoch.store(5, Ordering::Relaxed);
+        ring.push(19, 0, 0);
+        assert_eq!(ring.written_total(), 3 << 32);
+    }
+
+    /// GitHub #7073 -- a reader that sees `next` past a boundary before the
+    /// writer that reserved it has acknowledged the half-lap.
+    #[test]
+    fn an_unacknowledged_half_lap_is_counted() {
+        // Past 2^31, nothing acknowledged yet.
+        assert_eq!(written_total((1 << 31) + 5, 0), (1 << 31) + 5);
+        assert_eq!(written_total((1 << 31) + 5, 1), (1 << 31) + 5);
+        // Wrapped, the wrap not yet acknowledged.
+        assert_eq!(written_total(7, 1), (1 << 32) + 7);
+        assert_eq!(written_total(7, 2), (1 << 32) + 7);
+        // The first event of all: no boundary.
+        assert_eq!(written_total(0, 0), 0);
+        // The very first reservation never bumps the epoch: the ring is not
+        // full, so sequence 0 is the start, not a wrap.
+        let ring: Ring<4> = Ring::new();
+        ring.push(19, 0, 0);
+        assert_eq!(ring.epoch.load(Ordering::Relaxed), 0);
+    }
+
+    /// GitHub #7073 -- the descriptor states the offsets the host reads at.
+    #[test]
+    fn the_layout_descriptor_matches_the_ring() {
+        assert_eq!(LAYOUT.magic, *b"NRTL");
+        assert_eq!(LAYOUT.capacity as usize, CAPACITY);
+        assert_eq!(LAYOUT.record_bytes as usize, RECORD_BYTES);
+        assert_eq!(
+            (
+                LAYOUT.next_offset,
+                LAYOUT.epoch_offset,
+                LAYOUT.full_offset,
+                LAYOUT.slots_offset
+            ),
+            (0, 4, 8, 12)
+        );
+        assert_eq!(
+            core::mem::size_of::<Ring<CAPACITY>>(),
+            12 + CAPACITY * RECORD_BYTES
+        );
+        assert_eq!(core::mem::size_of::<Layout>(), 44);
     }
 
     #[test]

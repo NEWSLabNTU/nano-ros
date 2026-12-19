@@ -297,6 +297,11 @@ pub const TRACE_CAPTURE_FREERTOS_POSIX_PORT: u16 = aux_port(PlatformId::Freertos
 /// (it has no platform axis of its own).
 pub const TRACE_CAPTURE_AN536_PORT: u16 = aux_port(PlatformId::FreertosMps2, 5);
 
+/// GitHub #7073 -- the same image with an 8-record ring (image
+/// `an536_small_ring`), read from guest memory. A slot of its own, so it runs
+/// beside the image above.
+pub const TRACE_CAPTURE_AN536_SMALL_RING_PORT: u16 = aux_port(PlatformId::FreertosMps2, 6);
+
 /// Does this cell's image BAKE its isolation values at build time?
 ///
 /// Native cells are ephemeral (runtime ports, `unique_ros_domain_id`); every

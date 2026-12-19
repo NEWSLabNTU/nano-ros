@@ -204,6 +204,19 @@ impl GradeArgs {
     }
 }
 
+/// Where `--trace` gets the trace (GitHub #7073).
+#[derive(clap::ValueEnum, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TraceFrom {
+    /// The image writes it.
+    #[default]
+    Stream,
+    /// `nros` reads the ring out of a QEMU guest's memory.
+    Memory,
+}
+
+/// `--trace-poll-ms`'s default.
+const TRACE_POLL_DEFAULT_MS: u64 = 200;
+
 /// The flags that only matter when the plan is executed.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct ExecArgs {
@@ -236,6 +249,23 @@ pub struct ExecArgs {
     // GitHub #7073 -- the image streams its trace ring to `NROS_TRACE_OUT`.
     #[arg(long, value_name = "FILE", num_args = 0..=1)]
     pub trace: Option<Option<PathBuf>>,
+    /// Where `--trace` gets the trace: `stream` (the image writes it, to a
+    /// host file or over semihosting) or `memory` (QEMU only: `nros` reads the
+    /// trace ring out of guest memory through QEMU's monitor, so the image
+    /// runs no drain; needs the plan's `icount`).
+    // GitHub #7073.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "stream|memory",
+        default_value = "stream"
+    )]
+    pub trace_from: TraceFrom,
+    /// With `--trace-from memory`: how often the ring is read, milliseconds
+    /// (default 200). A ring the image fills faster than this loses events,
+    /// and the capture says how many.
+    #[arg(long, value_name = "MS")]
+    pub trace_poll_ms: Option<u64>,
     /// Execute this plan file as written: resolve nothing, build nothing.
     #[arg(long, value_name = "FILE")]
     pub plan: Option<PathBuf>,
@@ -1491,6 +1521,118 @@ pub fn with_trace_argument(plan: &RunPlan, path: &Path) -> Result<Option<RunPlan
     }
 }
 
+/// `--trace-from memory`'s plan and what its reader needs (GitHub #7073).
+pub struct MemoryTrace {
+    /// The plan with the monitor socket on QEMU's line.
+    pub plan: RunPlan,
+    socket: PathBuf,
+    symbols: crate::cmd::trace_memory::RingSymbols,
+    out: PathBuf,
+    scratch: PathBuf,
+}
+
+/// The plan for a capture read from guest memory: refused unless the runner
+/// is QEMU, the plan's icount stops the vCPU while the monitor runs a command
+/// (RFC-0142 D7: a `pmemsave` is a snapshot only then), and the ELF has the
+/// ring. QEMU's human monitor goes on a socket in the run directory.
+pub fn memory_trace_plan(
+    plan: &RunPlan,
+    out: &Path,
+    run_dir: &Path,
+) -> Result<MemoryTrace, String> {
+    use nros_orchestration_ir::target_exec::{IcountNeed, require_icount};
+    if plan.runner.name != "qemu" {
+        return Err(format!(
+            "`--trace-from memory` reads guest memory through QEMU's monitor; this plan's \
+             runner is `{}`. Use `--trace-from stream`",
+            plan.runner.name
+        ));
+    }
+    require_icount(&plan.args, IcountNeed::VcpuStoppedForMonitor)
+        .map_err(|e| format!("`--trace-from memory`: {e}"))?;
+    let elf = crate::cmd::run_plan::elf(plan).ok_or_else(|| {
+        "`--trace-from memory` needs the image's ELF to find the ring; the plan names none"
+            .to_string()
+    })?;
+    let symbols = crate::cmd::trace_memory::RingSymbols::from_elf(elf)
+        .map_err(|e| format!("`--trace-from memory`: {e}"))?;
+    // Not in the run directory: a Unix socket path is capped near 108 bytes
+    // (`sun_path`), and a run directory under a deep checkout passes that, so
+    // QEMU cannot bind it and exits. One per `nros run` process.
+    let socket = std::env::temp_dir().join(format!("nros-qemu-{}.mon", std::process::id()));
+    if socket.as_os_str().len() >= 100 {
+        return Err(format!(
+            "`--trace-from memory`: the QEMU monitor socket {} is too long a path for a \
+             Unix socket; set TMPDIR to a shorter directory",
+            socket.display()
+        ));
+    }
+    let _ = std::fs::remove_file(&socket);
+    let mut p = plan.clone();
+    p.args.insert(
+        "monitor".to_string(),
+        format!("unix:{},server,nowait", socket.display()),
+    );
+    Ok(MemoryTrace {
+        plan: p,
+        socket,
+        symbols,
+        out: out.to_path_buf(),
+        scratch: run_dir.join("trace-ring.bin"),
+    })
+}
+
+/// The ring's reader, on a thread of its own while the run goes on.
+pub struct MemoryPoller {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: std::thread::JoinHandle<eyre::Result<crate::cmd::trace_memory::ReadStats>>,
+}
+
+impl MemoryTrace {
+    /// Start reading every `period`.
+    #[must_use]
+    pub fn spawn(self, period: Duration) -> MemoryPoller {
+        use std::sync::atomic::Ordering;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let handle = std::thread::spawn(move || {
+            let socket = self.socket.clone();
+            let read = move || -> eyre::Result<crate::cmd::trace_memory::ReadStats> {
+                let mut c = crate::cmd::trace_memory::Capture::start(
+                    &self.socket,
+                    self.symbols,
+                    &self.out,
+                    self.scratch,
+                )?;
+                while !flag.load(Ordering::Acquire) {
+                    c.poll(false)?;
+                    let until = Instant::now() + period;
+                    while Instant::now() < until && !flag.load(Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(5).min(period));
+                    }
+                }
+                c.poll(true)?;
+                Ok(c.total)
+            };
+            let r = read();
+            // QEMU made the socket and leaves it behind when it exits.
+            let _ = std::fs::remove_file(&socket);
+            r
+        });
+        MemoryPoller { stop, handle }
+    }
+}
+
+impl MemoryPoller {
+    /// Read the ring a last time and stop.
+    pub fn finish(self) -> eyre::Result<crate::cmd::trace_memory::ReadStats> {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        self.handle
+            .join()
+            .map_err(|_| eyre::eyre!("the trace reader panicked"))?
+    }
+}
+
 /// Where a session writes its plan and logs: `<ws>/build/nros/run/<image>/`.
 #[must_use]
 pub fn run_dir(ws: &Path, image: &str) -> PathBuf {
@@ -1928,8 +2070,27 @@ pub fn execute_report_gated(
         &plan.image,
     );
     let traced;
-    let plan: &RunPlan = match &trace_out {
-        Some(t) => {
+    // GitHub #7073 -- `--trace-from memory`: the host reads the ring.
+    let memory_trace = match (&trace_out, x.exec.trace_from) {
+        (Some(t), TraceFrom::Memory) => match memory_trace_plan(plan, t, &dir) {
+            Ok(m) => Some(m),
+            Err(e) => return fail(exit::PLAN_UNRESOLVED, &e),
+        },
+        (None, TraceFrom::Memory) => {
+            return fail(
+                exit::PLAN_UNRESOLVED,
+                "`--trace-from memory` reads a capture for `--trace`; pass `--trace` too",
+            );
+        }
+        _ => None,
+    };
+    let plan: &RunPlan = match (&trace_out, &memory_trace) {
+        (Some(t), Some(m)) => {
+            let _ = std::fs::remove_file(t);
+            traced = m.plan.clone();
+            &traced
+        }
+        (Some(t), None) => {
             let _ = std::fs::remove_file(t);
             match with_trace_argument(plan, t) {
                 Ok(Some(p)) => {
@@ -1940,7 +2101,7 @@ pub fn execute_report_gated(
                 Err(e) => return fail(exit::PLAN_UNRESOLVED, &e),
             }
         }
-        None => plan,
+        (None, _) => plan,
     };
 
     let plan_path = dir.join(if gate.is_some() {
@@ -2052,7 +2213,7 @@ pub fn execute_report_gated(
         cmd.env("NROS_LOCATOR", l);
     }
     // GitHub #7073 -- a host image streams its trace ring to this file.
-    if let Some(t) = &trace_out {
+    if let (Some(t), None) = (&trace_out, &memory_trace) {
         cmd.env("NROS_TRACE_OUT", t);
     }
     if let Some(o) = own.as_ref().filter(|o| o.image_env) {
@@ -2154,6 +2315,13 @@ pub fn execute_report_gated(
         drop(tx);
     }
 
+    // GitHub #7073 -- the ring's reader, once QEMU is starting.
+    let poller = memory_trace.map(|m| {
+        m.spawn(Duration::from_millis(
+            x.exec.trace_poll_ms.unwrap_or(TRACE_POLL_DEFAULT_MS).max(1),
+        ))
+    });
+
     // Issue 3047 -- the console is running and captured; grade it from the
     // moment the flash ends well.
     let watch_from = match gate {
@@ -2236,6 +2404,8 @@ pub fn execute_report_gated(
         s.required.push(name.to_string());
         Ok(())
     });
+    // GitHub #7073 -- the last read of the ring, while QEMU still answers.
+    let memory_read = poller.map(MemoryPoller::finish);
     session.group.teardown(ts::TEARDOWN_GRACE);
     // The group is gone, so the console pipe is at its end: let the tee write
     // the last bytes (what a stopped target printed on its way out) before the
@@ -2282,6 +2452,20 @@ pub fn execute_report_gated(
                 eprintln!("  | {l}");
             }
         }
+    }
+    match &memory_read {
+        Some(Ok(s)) => eprintln!(
+            "nros {}: trace read from guest memory: {} event(s) written, {} recorded, {} lost",
+            verb_word(plan.verb),
+            s.written,
+            s.records,
+            s.lost
+        ),
+        Some(Err(e)) => eprintln!(
+            "nros {}: trace read from guest memory stopped: {e}",
+            verb_word(plan.verb)
+        ),
+        None => {}
     }
     if let Some(t) = &trace_out {
         if t.is_file() {
@@ -2488,6 +2672,31 @@ mod tests {
     /// GitHub #7073 -- a semihosting guest is told the trace file on its
     /// command line; a plan without semihosting is unchanged, and a path QEMU
     /// cannot carry is refused.
+    /// GitHub #7073 -- a capture read from guest memory is refused unless
+    /// the runner is QEMU, the plan's icount stops the vCPU for the monitor,
+    /// and the ELF holds the ring; each refusal names what is missing.
+    #[test]
+    fn a_memory_trace_is_refused_where_it_cannot_be_a_snapshot() {
+        let dir = Path::new("/r");
+        let mut p = plan(false, None);
+        let e = memory_trace_plan(&p, Path::new("/r/t"), dir).err().unwrap();
+        assert!(e.contains("runner is `fake`"), "{e}");
+        p.runner.name = "qemu".into();
+        let e = memory_trace_plan(&p, Path::new("/r/t"), dir).err().unwrap();
+        assert!(e.contains("icount"), "{e}");
+        p.args.insert("icount".into(), "off".into());
+        let e = memory_trace_plan(&p, Path::new("/r/t"), dir).err().unwrap();
+        assert!(e.contains("icount"), "{e}");
+        p.args.insert("icount".into(), "shift=auto".into());
+        let e = memory_trace_plan(&p, Path::new("/r/t"), dir).err().unwrap();
+        assert!(e.contains("ELF"), "{e}");
+        // An ELF built without the ring: this test binary itself.
+        let me = std::env::current_exe().unwrap();
+        p.artifacts.insert("elf".into(), me);
+        let e = memory_trace_plan(&p, Path::new("/r/t"), dir).err().unwrap();
+        assert!(e.contains("nros_trace_ring"), "{e}");
+    }
+
     #[test]
     fn a_semihosting_plan_carries_the_trace_file() {
         let mut p = plan(false, None);

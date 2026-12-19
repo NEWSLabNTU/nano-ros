@@ -15,11 +15,18 @@
 //! tick is start, marker 3, end, in that order, with the marker's argument
 //! counting 1, 2, 3, …; nothing is lost; every run has a duration. A capture
 //! that only exists, or only holds events, passes none of that.
+//!
+//! The third test reads the ring out of guest memory instead
+//! (`nros run --trace-from memory`), on an image whose ring holds 8 records:
+//! with a short poll period the reader keeps up and the sequence is whole;
+//! with a period the ring outruns, the capture states exactly what it lost,
+//! and `written = recorded + lost` holds.
 
 use nros_tests::{
     fixtures::{
         ManagedProcess, QemuProcess, RequireFixture, ZenohRouter, build_trace_capture_an536,
-        build_trace_capture_freertos_posix, freertos, is_qemu_available, or_unmet,
+        build_trace_capture_an536_small_ring, build_trace_capture_freertos_posix, freertos,
+        is_qemu_available, or_unmet,
     },
     matrix::PlatformId,
     wait_for_port,
@@ -231,4 +238,128 @@ fn an536_capture_decodes_to_the_timer_sequence() {
         file.display()
     );
     assert_sequence(&decode(&file), "an536");
+}
+
+/// The capture read from guest memory: `nros run --plan <plan> --trace
+/// --trace-from memory`, the plan being the one the CLI resolves for the
+/// small-ring image with the fixture's ELF as its kernel. Returns the decoded
+/// capture and `nros run`'s own count: (written, recorded, lost).
+fn memory_capture(label: &str, poll_ms: u64, seconds: u64) -> (Value, (u64, u64, u64)) {
+    let image =
+        build_trace_capture_an536_small_ring().require("trace-capture MPS3-AN536 small-ring image");
+    let nros = nros_tests::run::nros_cli_path().require("the in-tree `nros` CLI");
+    let root = nros_tests::project_root();
+    let file = capture_path(label);
+    let dir = file.parent().expect("capture dir").to_path_buf();
+    let out = Command::new(&nros)
+        .args([
+            "run",
+            "demo_bringup:an536_small_ring",
+            "--dry-run",
+            "--json",
+            "--workspace",
+        ])
+        .arg(root.join("packages/testing/fixtures/trace-capture"))
+        .arg("--nano-ros-path")
+        .arg(&root)
+        .output()
+        .expect("run nros run --dry-run");
+    assert!(
+        out.status.success(),
+        "`nros run --dry-run` failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut plan: Value = serde_json::from_slice(&out.stdout).expect("the plan is JSON");
+    // The fixture's build of the image, not the CLI's own: the QEMU line is
+    // the plan's, untouched.
+    plan["artifacts"]["elf"] = Value::String(image.display().to_string());
+    let plan_file = dir.join("plan.json");
+    std::fs::write(&plan_file, serde_json::to_vec_pretty(&plan).unwrap()).expect("write plan");
+    let run = Command::new(&nros)
+        .args(["run", "--plan"])
+        .arg(&plan_file)
+        .args(["--router", "none", "--trace"])
+        .arg(&file)
+        .args(["--trace-from", "memory", "--trace-poll-ms"])
+        .arg(poll_ms.to_string())
+        .args(["--timeout", &seconds.to_string()])
+        .output()
+        .expect("run nros run --trace-from memory");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    let line = err
+        .lines()
+        .find(|l| l.contains("trace read from guest memory:"))
+        .unwrap_or_else(|| panic!("{label}: `nros run` reported no memory read:\n{err}"));
+    let nums: Vec<u64> = line
+        .split_whitespace()
+        .filter_map(|w| w.trim_end_matches(',').parse().ok())
+        .collect();
+    assert_eq!(nums.len(), 3, "{label}: {line}");
+    assert!(
+        file.exists(),
+        "{label}: no capture at {}:\n{err}",
+        file.display()
+    );
+    (decode(&file), (nums[0], nums[1], nums[2]))
+}
+
+/// GitHub #7073 -- MPS3-AN536 under QEMU, the ring read out of guest memory
+/// by `nros run --trace-from memory`: nothing in the image drains it. An
+/// 8-record ring polled every 100 ms keeps up with three events a second, so
+/// the sequence is whole and nothing is lost. Polled every 10 s, the ring is
+/// lapped before the first read, and the capture says by exactly how much.
+#[test]
+fn an536_memory_capture_keeps_up_or_states_its_loss() {
+    nros_tests::fixtures::lane::require_platform_in_lane(
+        &[PlatformId::FreertosMps2],
+        "the trace-capture image on MPS3-AN536",
+    );
+    if !is_qemu_available() {
+        nros_tests::unmet!("qemu-system-arm not found");
+    }
+    let port = nros_tests::alloc::TRACE_CAPTURE_AN536_SMALL_RING_PORT;
+    let _zenohd = or_unmet(ZenohRouter::start_slirp(port));
+    assert!(
+        wait_for_port(port, Duration::from_secs(5)),
+        "zenohd not reachable on {port}"
+    );
+
+    let (d, (written, recorded, lost)) = memory_capture("an536-memory-short", 100, 8);
+    assert_sequence(&d, "an536 memory, 100 ms poll");
+    assert_eq!(
+        (written, recorded, lost),
+        (written, written, 0),
+        "an536 memory, 100 ms poll: written, recorded, lost"
+    );
+
+    let (d, (written, recorded, lost)) = memory_capture("an536-memory-long", 10_000, 13);
+    let dump = || serde_json::to_string_pretty(&d).unwrap_or_default();
+    assert!(
+        lost > 0,
+        "a 10 s poll of an 8-record ring lost nothing:\n{}",
+        dump()
+    );
+    assert_eq!(
+        written,
+        recorded + lost,
+        "every event written is recorded or stated lost:\n{}",
+        dump()
+    );
+    assert_eq!(
+        d["lost"],
+        lost,
+        "the decoder's loss is the reader's:\n{}",
+        dump()
+    );
+    let gaps = d["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter(|e| e["event"] == "gap")
+        .count();
+    assert!(
+        gaps > 0,
+        "the loss is in the timeline as a gap:\n{}",
+        dump()
+    );
 }
