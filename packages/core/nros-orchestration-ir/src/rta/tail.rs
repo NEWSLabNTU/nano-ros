@@ -358,6 +358,11 @@ pub(super) struct PieceLoad {
     pub gaps: Vec<Gap>,
     /// Why the load has no bound.
     pub missing: Vec<Gap>,
+    /// The work each of `me`'s own jobs releases at its completion (its
+    /// pass's own work, its component's tick), µs. It runs in the same hold
+    /// straight after the job, so it delays `me`'s later jobs as part of
+    /// their own demand and never the job that released it.
+    pub own: u64,
 }
 
 impl PieceLoad {
@@ -382,13 +387,13 @@ fn piece_level(core: &Core, lp: &LevelPiece) -> usize {
 /// every job costs, `preemption` what a more urgent one adds.
 ///
 /// A tick runs at the end of a pass in which one of its component's own
-/// callbacks ran, so it is charged once per release of each of them,
-/// released at that callback's completion: its period, and its release
-/// jitter J plus its response time R from the round before
-/// ([`Core::completions`]; several in one pass still give one tick, so this
-/// is an upper bound). A callback whose response has no bound leaves the
-/// tick's release a missing `release`. It rides its callback's job, which already pays
-/// the job's overheads. A callback with no release of its own (unstated, or
+/// callbacks ran, in the same hold straight after the callback, so it is
+/// part of that callback's job: charged once per release of each of them,
+/// at the callback's own release (several in one pass still give one tick,
+/// so this is an upper bound). The tick `me`'s own job releases cannot delay
+/// that job, so it is `me`'s own per-job demand ([`PieceLoad::own`]), never a
+/// load on it. It rides its callback's job, which already pays the job's
+/// overheads. A callback with no release of its own (unstated, or
 /// served by a budget) leaves the tick's release a missing `release`; a
 /// component whose callbacks all run once ticks in no steady state. A
 /// parameter or lifecycle piece is Sporadic in each of its node's built-in
@@ -430,23 +435,13 @@ pub(super) fn piece_loads(
                 );
                 match (t.service, t.arrival) {
                     (super::Service::Direct, Some(a)) if a.period_us > 0 => {
-                        let arrival = match released_at_completion(core, cb, a) {
-                            Ok(arrival) => arrival,
-                            Err(why) => {
-                                out.missing.push(gap(
-                                    "release",
-                                    &format!(
-                                        "{shown}, whose response time has no bound, so the \
-                                         tick's release has none: {why}"
-                                    ),
-                                ));
-                                continue;
-                            }
-                        };
-                        if let Some(c) = c {
+                        let Some(c) = c else { continue };
+                        if t.name == me.name {
+                            out.own = out.own.saturating_add(c);
+                        } else {
                             let load = Load {
                                 c,
-                                arrival,
+                                arrival: a,
                                 carry_in: 0,
                             };
                             out.push(load, more_urgent);
@@ -520,37 +515,16 @@ fn unspaced_requests(p: &TailPiece, unstated: &[&str]) -> Gap {
     )
 }
 
-// GitHub #6820 -- one rule for the tick and the pass's own work: each is
-// released at its callback's completion, joined to the fixed point's J + R
-// iteration as a topic's arrivals are.
-/// The release of work a callback's completion releases (its component's
-/// tick, its pass's own work), from the callback's own release `a`: the same
-/// period, and a jitter of J plus the callback's response time R from the
-/// round before ([`Core::completions`]; a callback not listed is taken at
-/// R = 0, where the iteration starts). `Err` with why when R has no bound.
-fn released_at_completion<'c>(core: &'c Core, cb: &str, a: Arrival) -> Result<Arrival, &'c str> {
-    let base = cb.split(super::STREAM).next().unwrap_or(cb);
-    let r = match core.completions.get(base) {
-        None => 0,
-        Some(super::Completion::Within(r)) => *r,
-        Some(super::Completion::Unbounded(why)) => return Err(why),
-    };
-    Ok(Arrival {
-        period_us: a.period_us,
-        jitter_us: a.jitter_us.saturating_add(r),
-    })
-}
-
 /// The load a pass's own work puts on `me`: on `me`'s level and every more
 /// urgent one, the hold's own work ([`hold_work`]: chores, idle polls, and on
 /// the boot level the monitor check and its reaction-hook calls), once per
 /// release of the level: a release of one of its callbacks or a request to a
 /// built-in service it serves, each at its own rate. The work a callback's
-/// release costs runs at the end of its pass, after the callback completes,
-/// so it is released at that completion: the callback's period, and its J
-/// plus its R from the round before ([`released_at_completion`]); a callback
-/// whose response has no bound leaves it a missing `release`. A request
-/// keeps its own release. Each rides a job already charged its overheads. A
+/// release costs runs at the end of its pass, in the same hold straight
+/// after the callback, so it is part of that callback's job: charged at the
+/// callback's own release. What `me`'s own job releases cannot delay that
+/// job, so it is `me`'s own per-job demand ([`PieceLoad::own`]), never a
+/// load on it. A request keeps its own release. Each rides a job already charged its overheads. A
 /// wake that releases none of the level's members is a named source the
 /// executor states, charged as a job of its own by [`super::wake`]. A core
 /// with no tail piece runs no executor pass and gets none.
@@ -594,23 +568,17 @@ pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, R
         for t in core.tasks.iter().filter(|t| t.level == l) {
             match (t.service, t.arrival) {
                 (super::Service::Direct, Some(a)) if a.period_us > 0 => {
-                    match released_at_completion(core, &t.name, a) {
-                        Ok(arrival) => out.push(
+                    if t.name == me.name {
+                        out.own = out.own.saturating_add(pass);
+                    } else {
+                        out.push(
                             Load {
                                 c: pass,
-                                arrival,
+                                arrival: a,
                                 carry_in: 0,
                             },
                             more_urgent,
-                        ),
-                        Err(why) => out.missing.push(gap(
-                            "release",
-                            &format!(
-                                "{} wakes level {l}, and its response time has no bound, so \
-                                 the pass work its completion releases has none: {why}",
-                                super::shown_callback(&t.name)
-                            ),
-                        )),
+                        );
                     }
                 }
                 // A zero period is refused by the callback's own load.
