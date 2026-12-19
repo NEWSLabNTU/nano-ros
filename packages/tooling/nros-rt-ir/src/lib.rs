@@ -115,6 +115,11 @@ pub struct Tir {
     /// Every event chain's input routes, in chain and route order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<merge::Route>,
+    // GitHub #6767 (142's review).
+    /// Every path's output on every topic the model wires it to, in path and
+    /// topic order: each is a write through the RMW's session.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub writes: Vec<merge::Write>,
     // GitHub #6820.
     /// Each node's pass-tail pieces with the cost the WCET profile states for
     /// each, in node and kind order.
@@ -137,6 +142,7 @@ impl Tir {
             managed: Vec::new(),
             merges: Vec::new(),
             routes: Vec::new(),
+            writes: Vec::new(),
             tail: Vec::new(),
             reaction_hook: Default::default(),
         }
@@ -173,6 +179,13 @@ impl Tir {
     ) -> Self {
         self.merges = merges;
         self.routes = routes;
+        self
+    }
+
+    /// This level with every path's writes.
+    #[must_use]
+    pub fn with_writes(mut self, writes: Vec<merge::Write>) -> Self {
+        self.writes = writes;
         self
     }
 

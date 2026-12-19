@@ -730,11 +730,16 @@ stated delay. nano-ros controls its RMW's threading, so both modes are kept and 
   retry_holder = "zpico_flush"  # deferred only: the backend task that sends them
   ```
 
-  Stated in full, the lock's section is `c_us` and its holders lose `rmw-lock-io` (RFC-0150 S7.R1-lock).
+  Stated in full, each holder's section on the lock is at least `c_us` (a section stated longer keeps its
+  length) and its holders lose `rmw-lock-io` (RFC-0150 S7.R1-lock). `retry_holder` names a task: a retry
+  no task sends has no bounded send time.
   Anything less keeps the refusal. A `dropped` write is a transport loss, so every route through a hop the
   image writes goes through S7.R9's clause; with no transport-loss bound stated yet, such a route is
   refused. A `deferred` write delays the message by `deferral_us` plus the retry holder's response, which
-  widens the next hop's jitter, adds a term to the route, and must fit the session's queue. The retry
+  widens the next hop's jitter (only where this image writes the hop), adds a term to the route, and must
+  fit the session's queue: every write the image makes counts, one per (path, topic), and the backend's
+  own periodic sends (a lease, a keep-alive) count as one each per period, since no fact says which of a
+  task's parts send. The retry
   holder's C grows by `queue` × `c_us`, not one `c_us`: one of its jobs can drain the whole queue, and each
   send it makes is its own cost. On the lock it is one more section of `c_us`, because blocking is charged
   by a section's length, not by how many sections there are. `deferral_us`

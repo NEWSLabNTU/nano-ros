@@ -45,6 +45,7 @@ use crate::fixed_point::{FixedPoint, MAX_ROUNDS, key, overheads_of, timer_model}
 
 /// The image's facts the composition reads, indexed once.
 struct Facts<'a> {
+    ir: &'a Ir,
     fp: &'a FixedPoint,
     /// Path key to the callbacks that carry it.
     carriers: BTreeMap<String, Vec<String>>,
@@ -68,6 +69,7 @@ impl<'a> Facts<'a> {
                 .push(callback.clone());
         }
         Self {
+            ir,
             fp,
             overheads: overheads_of(ir),
             carriers,
@@ -620,8 +622,9 @@ const DROPPED_RULE: &str = "a drop requirement holds only when the backend bound
 /// the link drains (`deferral_us`, a stated assumption) and the retry
 /// holder sends it: the hop's term is that residence,
 /// `deferral_us + R(retry holder)`. The queue must hold every write the
-/// session's publishers make within it, else a write finds it full and is
-/// dropped: refused too. `None` when the board states no write.
+/// session makes within it, else a write finds it full and is dropped:
+/// refused too. Every write the image makes counts, one per (path, topic),
+/// and so does each periodic part of the backend's tasks. `None` when the board states no write.
 fn write_term(f: &Facts<'_>, from: &CallbackRef, topic: &str) -> Option<Result<Term, Refusal>> {
     let w = f.write?;
     let dropped = |why: String| {
@@ -652,24 +655,49 @@ fn write_term(f: &Facts<'_>, from: &CallbackRef, topic: &str) -> Option<Result<T
     // One deferral queue serves one session. Every publisher in this image
     // writes through the backend's one session today; a second session
     // would need the fact that says which publisher uses which.
+    // GitHub #6767 (142's review): every write the image makes counts, one
+    // per (path, topic): a path that publishes on k topics writes k times
+    // a release.
     let mut writes: u64 = 0;
-    for m in f.merges.values() {
-        if f.runners(&m.callback).is_empty() {
-            continue;
-        }
-        let Some(arrivals) = publications(f, &m.callback, topic) else {
+    for w in
+        f.ir.tir
+            .writes
+            .iter()
+            .filter(|w| crate::fixed_point::writes_in_image(f.ir, &w.path))
+    {
+        let Some(arrivals) = publications(f, &w.path, &w.topic) else {
             return dropped(format!(
-                "shares the deferral queue with `{}`, whose writes have no bound",
-                key(&m.callback)
+                "shares the deferral queue with `{}` on `{}`, whose writes have no bound",
+                key(&w.path),
+                w.topic
             ));
         };
         match eta(&arrivals, residence) {
             Ok(n) => writes = writes.saturating_add(n),
             Err(_) => {
                 return dropped(format!(
-                    "shares the deferral queue with `{}`, whose writes have no least spacing",
-                    key(&m.callback)
+                    "shares the deferral queue with `{}` on `{}`, whose writes have no least \
+                     spacing",
+                    key(&w.path),
+                    w.topic
                 ));
+            }
+        }
+    }
+    // And the backend's own: a task's periodic work (zenoh's lease and
+    // keep-alive) writes through the same session. Not knowing which parts
+    // send, every periodic part counts as one write a release, an upper
+    // bound.
+    for t in
+        f.ir.rir
+            .as_ref()
+            .and_then(|r| r.rmw_tasks.as_ref())
+            .into_iter()
+            .flatten()
+    {
+        for part in &t.work {
+            if let nros_orchestration_ir::rta::WorkRelease::Periodic { period_us } = part.release {
+                writes = writes.saturating_add(residence.div_ceil(period_us.max(1)).max(1));
             }
         }
     }
@@ -731,7 +759,7 @@ fn compose_route(f: &Facts<'_>, route: &Route) -> RouteVerdict {
         // socket write.
         if i > 0 {
             let from = &route.steps[i - 1];
-            if !f.runners(from).is_empty() || f.merges.contains_key(&key(from)) {
+            if crate::fixed_point::writes_in_image(f.ir, from) {
                 match write_term(f, from, &hop.topic) {
                     Some(Ok(t)) => terms.push(t),
                     Some(Err(r)) => refuse(r),

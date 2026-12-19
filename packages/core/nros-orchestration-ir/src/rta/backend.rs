@@ -219,8 +219,9 @@ impl BackendTaskFact {
     /// The backend's locks and tasks with one board's write semantics
     /// (`[timing.profiles.<p>.rmw.<backend>.write]`) applied. Every lock a
     /// holder writes to a socket under (`io`) becomes a bounded one: each
-    /// holder's section is the write's `c_us`, at the weaker of the lock's
-    /// and the write's evidence. A `deferred` write is sent again by its
+    /// holder's section is at least the write's `c_us` (a section stated
+    /// longer, a serialisation and the write say, keeps its length), at the
+    /// weaker of the lock's and the write's evidence. A `deferred` write is sent again by its
     /// retry holder, which takes the lock once more: a second section of
     /// `c_us` on every such lock, and, per job, up to `queue` sends added to
     /// each part of its work, since one job can drain the whole queue.
@@ -266,8 +267,9 @@ impl BackendTaskFact {
         for lock in locks.iter_mut().filter(|l| l.io) {
             lock.io = false;
             lock.evidence = lock.evidence.min(write.evidence);
+            // GitHub #6767 (142's review): raised, never shortened.
             for u in &mut lock.users {
-                u.cs_us = write.c_us;
+                u.cs_us = u.cs_us.max(write.c_us);
             }
             if let Some(name) = &retry_name {
                 lock.users.push(super::HolderUse {
@@ -1383,6 +1385,20 @@ mod tests {
         };
         let err = BackendTaskFact::with_board_write(&tx, &[exec()], &blocking, None).unwrap_err();
         assert!(err.contains("`blocks = true`"), "{err}");
+    }
+
+    // GitHub #6767 (142's review): a write's `c_us` is a floor on each
+    // holder's section, never a ceiling: a holder stated longer (a
+    // serialisation and the write) keeps its length.
+    #[test]
+    fn a_write_raises_a_holders_section_and_never_shortens_it() {
+        use crate::timing_profile::FullBuffer;
+        let tx = [lock("tx", true, &[(callbacks(), 9), (exec_holder(), 1)])];
+        let (locks, _) =
+            BackendTaskFact::with_board_write(&tx, &[exec()], &write(FullBuffer::Dropped), None)
+                .unwrap();
+        let cs: Vec<u64> = locks[0].users.iter().map(|u| u.cs_us).collect();
+        assert_eq!(cs, [9, 4], "9 kept, 1 raised to the write's 4");
     }
 
     // 142's ruling (c): the retry takes the lock again, a second section of
