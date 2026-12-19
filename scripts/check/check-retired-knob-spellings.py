@@ -416,7 +416,7 @@ def rust_string_literals(text: str):
 # person: a constant or macro definition, a `-D` flag, an index.
 _CODE_BEFORE = re.compile(r"(?:\bconst\s+|#\s*(?:define|ifndef|ifdef|if)\s+|defined\(|-D|\[\s*)$")
 # ...or as a typed item (`ZPICO_X: usize`), the shape a test asserts on.
-_CODE_AFTER = re.compile(r"^\s*:\s*[a-z]")
+_CODE_AFTER = re.compile(r"\s*:\s*[a-z]")  # matched AT a position: no `^` (GitHub #7129)
 
 
 def scan_rust_prose(text: str, names, lang: str = "rust") -> list[tuple[int, str]]:
@@ -451,7 +451,7 @@ def scan_rust_prose(text: str, names, lang: str = "rust") -> list[tuple[int, str
         if not re.search(r"\s", body):
             continue
         for m in word.finditer(body):
-            if _CODE_BEFORE.search(body[: m.start()]) or _CODE_AFTER.match(body[m.end():]):
+            if _CODE_BEFORE.search(body[: m.start()]) or _CODE_AFTER.match(body, m.end()):
                 continue
             line_no = text.count("\n", 0, start + m.start()) + 1
             raw = lines[line_no - 1] if line_no - 1 < len(lines) else ""

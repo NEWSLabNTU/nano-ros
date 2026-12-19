@@ -318,6 +318,9 @@ def _strip(text):
     return text
 
 
+# GitHub #7129 -- matched AT `i`, never on a copy of the rest of the text.
+_TYPEDEF_ALIAS = re.compile(r"\s*(\w+)\s*;")
+
 def type_surface(include_dir):
     """`kind<TAB>name` lines for the rmw headers' TYPE surface.
 
@@ -356,7 +359,7 @@ def type_surface(include_dir):
                 i += 1
             body = text[m.end():i - 1]
             if m.group(1):
-                alias = re.match(r"\s*(\w+)\s*;", text[i:])
+                alias = _TYPEDEF_ALIAS.match(text, i)
                 if alias:
                     out.add(("type", alias.group(1)))
             body = re.sub(r"\{[^{}]*\}", " ", body)  # nested anonymous unions

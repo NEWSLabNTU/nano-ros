@@ -365,6 +365,10 @@ def _sh_guard(cond):
     return "neg" if neg else "pos"
 
 
+# GitHub #7129 -- compiled once and matched AT `i`: `re.match(p, text[i:])`
+# copied the rest of the file at every heredoc start.
+_HEREDOC_OPEN = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+
 def _sh_mask(text):
     """Blank what is not shell CODE, keeping every newline so line numbers hold.
 
@@ -404,7 +408,7 @@ def _sh_mask(text):
             i = end
             continue
         if c == "<" and text.startswith("<<", i) and not text.startswith("<<<", i):
-            m = re.match(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", text[i:])
+            m = _HEREDOC_OPEN.match(text, i)
             if m:
                 heredocs.append(m.group(2))
                 out.append(m.group(0))

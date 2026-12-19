@@ -1,0 +1,146 @@
+# check-script-antipatterns (GitHub #7129): the offenders that predate the gate.
+# One row per (rule, file, function), each with why it is still here. The list
+# only shrinks: the gate refuses a new offender, and refuses a row that allows
+# more than is left (lower its count, or delete it, in the change that fixes the
+# code). Never add a row to admit new code; fix the code instead.
+# `python3 scripts/check/check-script-antipatterns.py --list` prints every finding.
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-ci-cli-from-source.py"
+scope = "run_blocks"
+count = 2
+reason = "a per-line loop (`while i < len(lines)`): one pattern lookup per line, small next to the line itself; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-codegen-version-surface.py"
+scope = "strip_bodies"
+count = 1
+reason = "one call per item on short text, not a per-character scan; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-gate-selftests.py"
+scope = "_classify_sh"
+count = 1
+reason = "a per-line loop (`while i < len(lines)`): one pattern lookup per line, small next to the line itself; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-gate-selftests.py"
+scope = "_sh_mask"
+count = 1
+reason = "one call per item on short text, not a per-character scan; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-lane-contracts.py"
+scope = "_parse_one"
+count = 1
+reason = "one call per item on short text, not a per-character scan; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-no-vacuous-tests.py"
+scope = "test_bodies"
+count = 1
+reason = "a per-line loop (`while i < len(lines)`): one pattern lookup per line, small next to the line itself; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-repo-root-walk-scope.py"
+scope = "sh_finds"
+count = 1
+reason = "a per-line loop (`while i < len(lines)`): one pattern lookup per line, small next to the line itself; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-rmw-agnostic.py"
+scope = "strip_c"
+count = 2
+reason = "a hand-written per-character Rust lexer; moving it to scripts/lib/source_lex.py ends the per-position lookup"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-set-e-bare-assignment.py"
+scope = "pipeline_heads"
+count = 1
+reason = "a loop over one command's words: short input"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check-set-e-bare-assignment.py"
+scope = "scan_text"
+count = 1
+reason = "a per-line loop (`while i < len(lines)`): one pattern lookup per line, small next to the line itself; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check/check-retired-knob-spellings.py"
+scope = "rust_string_literals"
+count = 2
+reason = "a hand-written per-character Rust lexer; moving it to scripts/lib/source_lex.py ends the per-position lookup"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/check/check-user-surface-ids.py"
+scope = "rust_strings"
+count = 2
+reason = "a hand-written per-character Rust lexer; moving it to scripts/lib/source_lex.py ends the per-position lookup"
+
+[[allow]]
+rule = "regex-in-while"
+path = "scripts/lib/freertos_layout.py"
+scope = "static_types"
+count = 2
+reason = "one call per item on short text, not a per-character scan; kept until the scanner is rewritten"
+
+[[allow]]
+rule = "spawn-per-file"
+path = "scripts/book-move.py"
+scope = "regenerate"
+count = 1
+reason = "runs each affected page generator once; a tool run by hand on a book move, not a gate"
+
+[[allow]]
+rule = "spawn-per-file"
+path = "scripts/check-dist-runtime-deps.py"
+scope = "closure"
+count = 1
+reason = "one `ldd` per binary in a dist's closure; `ldd` accepts several files, so this can be batched"
+
+[[allow]]
+rule = "spawn-per-file"
+path = "scripts/check-sizes-header-mirrors.py"
+scope = "scan"
+count = 1
+reason = "the repair arm runs the mirror script once per stale leaf; reached only when mirrors are stale"
+
+[[allow]]
+rule = "spawn-per-file"
+path = "scripts/check-submodule-pinned-locks.py"
+scope = "main"
+count = 1
+reason = "one `cargo metadata --locked --offline` per pinned leaf; cargo resolves one workspace per call"
+
+[[allow]]
+rule = "spawn-per-file"
+path = "scripts/check-zephyr-pin-drift.py"
+scope = "check_workspace"
+count = 1
+reason = "one `git diff --quiet` per west project, each its own repository"
+
+[[allow]]
+rule = "spawn-per-file"
+path = "scripts/check/check-board-transport-variants.py"
+scope = "main"
+count = 2
+reason = "one `cargo clippy` per board manifest and feature set (the clippy run is the gate's subject), plus the target-dir lookup for it"
+
+[[allow]]
+rule = "spawn-per-file"
+path = "scripts/knob-delivery-fixture.py"
+scope = "digest"
+count = 1
+reason = "one `git hash-object` per path; `git hash-object` accepts several paths, so this can be batched"

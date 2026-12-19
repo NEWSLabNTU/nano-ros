@@ -282,6 +282,11 @@ def rust_commands(text: str):
 PY_WEST_BUILD = re.compile(r"""(['"])west\1\s*,\s*(['"])build\2""")
 
 
+# GitHub #7129 -- searched FROM `m.end()`, not over a copy of the rest of the
+# file per match. `^` with MULTILINE matches after a newline, as before; the
+# one position it no longer matches is `m.end()` itself, the middle of a line.
+_NEXT_DEF = re.compile(r"^\s*(?:async\s+)?def\s", re.M)
+
 def python_commands(text: str):
     """Yield (line_number, command_text) for every `["west", "build", …]` argv.
 
@@ -290,8 +295,8 @@ def python_commands(text: str):
     `cmd.extend(["--", *west_defs])`), so the argv is not one line's text.
     """
     for m in PY_WEST_BUILD.finditer(text):
-        nxt = re.search(r"^\s*(?:async\s+)?def\s", text[m.end():], re.M)
-        end = m.end() + nxt.start() if nxt else len(text)
+        nxt = _NEXT_DEF.search(text, m.end())
+        end = nxt.start() if nxt else len(text)
         yield text[: m.start()].count("\n") + 1, text[m.start(): end]
 
 

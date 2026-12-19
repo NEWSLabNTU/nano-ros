@@ -75,6 +75,20 @@ script-lexer-and-cli-cache:
     @python3 scripts/lib/source_lex.py --self-test
     @python3 scripts/lib/nros_cli_json.py --self-test
 
+# GitHub #7129: the slow shapes in the repository's own Python, as a rule
+# table (`scripts/lib/lint_rules.py`): `re.match(p, s[i:])` in a loop (a copy
+# of the rest of the buffer per position), a process spawned per file, and a
+# regex looked up per character in a `while i < n` scanner. Walks are owned by
+# `no-tracked-file-find` and `repo-root-walk-scope`, not here. Existing
+# offenders are rows in `.config/script-antipatterns-baseline.toml` with a
+# reason; a new one is refused, and so is a row that allows more than is left.
+# Each rule's controls run first. Buildless, about a second.
+# guideline: none -- a speed rule over the gates' own scripts
+[group("hygiene")]
+script-antipatterns:
+    @python3 scripts/lib/lint_rules.py --self-test
+    @python3 scripts/check/check-script-antipatterns.py
+
 # Issue 3062: a committed script mutates a Python source only through
 # `scripts/mutant.py`, which disables bytecode and drops the module's .pyc,
 # so a stale .pyc cannot run a mutant after the restore. Refuses `sed -i` on
