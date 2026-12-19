@@ -62,11 +62,14 @@ tiers = ["fast"]
 claims = ["cli", "cmake", "cc", "arm-gcc-any", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "zephyr-tree", "zsh", "fish", "sccache", "rsync"]
 
 [lane.build]
-# The hosted runner's other jobs: `check / build tier` shards (gate.yml), which
-# run the fast tier too through `just check build`'s lane. host-tests' tier-1
-# gates job ran this lane as well until issue 2141 removed it as a duplicate.
+# host-tests.yml's `check-build` shards, which run `just check build`: the build
+# tier and nothing else (its filter is `test(/^build::/)`). This lane declared
+# `fast` too, from when the shards lived in gate.yml and also ran the fast tier;
+# nothing ran it under this scope since, so a fast gate in scope only here (one
+# needing `arm-gcc`) ran nowhere. `check-gate-lane-jobs` now holds that every
+# tier a job-run lane declares is run by one of its jobs (GitHub #7180).
 # Same image as `fast`, without the sparse Zephyr header clone.
-tiers = ["fast", "build"]
+tiers = ["build"]
 # Issue 3063: `sccache` is baked into ci-base, so the hosted lanes claim it
 # (`ci = false`: a CI job's image provides it; nothing installs it there).
 # `dev` claims it too since #5202, and `just setup-worktree` installs it.

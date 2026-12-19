@@ -359,10 +359,13 @@ cpp-freestanding-mechanisms:
 # that calls it compiles Eigen's standard-library set and one that does not is
 # refused by libstdc++; `-nostdinc++` (ThreadX's shim) is refused; POSIX flags
 # are left alone. One configure and two object compiles, ~2 s. It needs the
-# PINNED arm g++ (the toolchain file finds it in the SDK store), which the
-# `fast` CI lane does not claim, so that lane lists it as not run and the
-# `build` lane runs it.
+# PINNED arm g++ (the toolchain file finds it in the SDK store), which only the
+# `build` lane claims, and that lane runs the build tier alone — so the gate is
+# build tier. As a fast gate it was in the `build` lane's scope and filtered out
+# of its run, which is how it ran nowhere (GitHub #7180).
 [private]
+[metadata("tier", "build")]
+[metadata("cpu-basis", "light", "one cmake configure and two object compiles, ~2 s; no parallel build")]
 [group('needs:arm-gcc')]
 [group('needs:cmake')]
 hosted-cxx-opt-in:

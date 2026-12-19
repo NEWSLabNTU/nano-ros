@@ -1025,9 +1025,11 @@ def main(argv: list[str]) -> int:
 
     # The deletion ratchet (issue 1071) reads the DERIVED set, not a registry
     # line — that is the whole of its 1072 rebase. A gate can now only leave by
-    # having its recipe deleted, and this is what notices.
+    # having its recipe deleted, and this is what notices. Every tier counts as
+    # present: a gate moved to `gate` or `exempt` still exists, and reading only
+    # fast + build made a tier change look like a deletion (GitHub #7180).
     if not problems:
-        problems = ratchet(set(b["fast"] + b["build"]), load_baseline())
+        problems = ratchet(set(b["fast"] + b["build"] + b["gate"] + b["exempt"]), load_baseline())
     problems += weight_basis_problems(b["build"], recipe_groups(), recipe_metadata("cpu-basis"))
 
     if problems:

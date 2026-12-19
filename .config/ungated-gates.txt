@@ -135,3 +135,11 @@ c-image-one-cargo-run
 # board is in nano-ros and in its tests, and the fixture board here stands in
 # for a user's out-of-tree one.
 tiarmclang-image
+
+# hosted-cxx-opt-in (GitHub #7180) configures under the FreeRTOS toolchain file,
+# which needs the PINNED arm g++ from the SDK store; only the `build` lane
+# claims it (`arm-gcc`), and no pull_request job provisions it. As a fast gate
+# it was in that lane's scope and filtered out of its run, so it ran nowhere;
+# as a build gate it runs in host-tests' nightly `check build`. Putting it on
+# the PR would cost every pull request a toolchain fetch for a ~2 s gate.
+hosted-cxx-opt-in

@@ -1029,8 +1029,14 @@ posix-port-private-symbols:
 # script REFUSES without `NV_SPE_FSP_DIR`, so on an unprovisioned host this is a
 # LEDGERED skip rather than a silent pass (issue 1184's rule). The default stub
 # and `unix-mock` are covered elsewhere -- see the script's header.
+#
+# Exempt, not fast (GitHub #7180): no lane claims `fsp` and none can — the FSP
+# tree is NVIDIA's and no runner carries it — so as a fast gate it was listed in
+# every lane and run by none. Say so on the recipe; run it by hand where
+# NV_SPE_FSP_DIR names a tree.
 [group("checks")]
 [group('needs:fsp')]
+[metadata("tier", "exempt", "needs the NVIDIA Orin SPE FSP tree (NV_SPE_FSP_DIR), which no runner carries; run by hand on a host that has it")]
 ivc-fsp:
     @bash scripts/check-ivc-fsp-compile.sh
 

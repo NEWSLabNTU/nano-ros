@@ -176,6 +176,11 @@ declared-qos-header:
 # third cold build of every dependency, and on a loaded fast lane most of this
 # gate's wall time was spent waiting for those builds. The descriptor's
 # directory builds in the background while the shared one runs.
+#
+# Tier `gate`, not fast (GitHub #7180): it runs `cargo test -p nros-node`, and
+# the fast tier is the source-only lane. gate.yml's `check-fast-compile` runs it
+# by name on every event, beside `api-parity`; `just ci gate` runs it locally.
+[metadata("tier", "gate")]
 declared-qos-registration:
     #!/usr/bin/env bash
     set -euo pipefail

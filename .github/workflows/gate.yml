@@ -848,7 +848,12 @@ jobs:
   # `just ci gate` (its `steps=(…)`) name them, so every tier that claimed them
   # still runs them. `warm-cache` warms their compiles too
   # (`check-gate-cache-keys-agree`). Setup below is the subset of `check-fast`'s
-  # steps these two gates read, whose comments explain each.
+  # steps these gates read, whose comments explain each.
+  #
+  # GitHub #7180 — `cbindgen-headers` (`cargo run` of the header generator) and
+  # `declared-qos-registration` (`cargo test -p nros-node`) joined them: two
+  # more compiling gates the source-only fast tier carried. Same placement,
+  # same tier (`gate`), same local reach through `default:` and `just ci gate`.
   check-fast-compile:
     name: check / fast compile gates (every event)
     needs: [changes, cli-share]
@@ -931,7 +936,7 @@ jobs:
             packages/rmw/xrce/xrce-sys/micro-xrce-dds-client
 
       # The skip ledger is shared with `check-fast`'s reader; this job starts
-      # it empty so the closing step below reads only these two gates.
+      # it empty so the closing step below reads only this job's gates.
       - name: Reset the skip ledger
         run: |
           source ./activate.sh
@@ -951,7 +956,21 @@ jobs:
           source ./activate.sh
           just check api-parity
 
-      # Neither gate may skip here: a recorded skip (no CLI, no cmake, no store Corrosion) is a
+      # GitHub #7180 -- both compile (`cargo run` / `cargo test`), so they left
+      # the source-only fast tier for this job.
+      - name: just check cbindgen-headers
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check cbindgen-headers
+
+      - name: just check declared-qos-registration
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check declared-qos-registration
+
+      # None of these gates may skip here: a recorded skip (no CLI, no cmake, no store Corrosion) is a
       # missing input this job must provide, never a pass.
       - name: These gates may not skip
         if: ${{ !cancelled() }}
@@ -3285,6 +3304,20 @@ jobs:
         run: |
           source ./activate.sh
           just check api-parity
+
+      # GitHub #7180 -- the two compiling gates that left the fast tier for
+      # `check-fast-compile` are warmed the same way, one per block.
+      - name: just check cbindgen-headers (warms `check-fast-compile`)
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check cbindgen-headers
+
+      - name: just check declared-qos-registration (warms `check-fast-compile`)
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check declared-qos-registration
 
       # GitHub #7131 -- the two compile tiers no warm step covered. On the
       # merge group that prompted this, workspace-all hit 31.75 % and
