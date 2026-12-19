@@ -343,10 +343,19 @@ fn parse_work(v: &toml::Value, at: &str) -> Result<BackendWork, String> {
                 .ok_or_else(|| format!("`{at}.run` is not a string"))
         })
         .transpose()?;
+    // GitHub #7192: every window count assumes a job takes at least 1 µs, as
+    // the timing level holds a callback's C to (an unknown one is absent).
+    let c_us = uint("c_us")?;
+    if c_us == Some(0) {
+        return Err(format!(
+            "`{at}.c_us` is zero: an execution time is at least 1 µs, and an unknown one is \
+             left out"
+        ));
+    }
     Ok(BackendWork {
         name,
         release,
-        c_us: uint("c_us")?,
+        c_us,
         suspension,
         evidence,
         run,
@@ -936,6 +945,11 @@ mod tests {
             (
                 r#"{ name = "x", evidence = "declared", work = [{ name = "k", release = "periodic", period_us = 0 }] }"#,
                 "is zero",
+            ),
+            // GitHub #7192: a job takes at least 1 µs.
+            (
+                r#"{ name = "x", evidence = "declared", work = [{ name = "m", release = "per-message", c_us = 0 }] }"#,
+                "`t[0].work[0].c_us` is zero",
             ),
             (
                 r#"{ name = "x", evidence = "declared", work = [{ name = "m", release = "per-message", period_us = 5 }] }"#,

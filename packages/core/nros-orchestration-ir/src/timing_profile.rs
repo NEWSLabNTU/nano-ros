@@ -373,6 +373,13 @@ pub enum TimingError {
     MeasuredTaskCostWithoutRunRecord { backend: String, task: String },
     /// One task, or one part of a task, stated twice for one backend.
     DuplicateTaskCost { backend: String, what: String },
+    /// A backend task's part is stated to cost nothing.
+    // GitHub #7192: every window count assumes a job takes at least 1 µs.
+    ZeroTaskCost {
+        backend: String,
+        task: String,
+        part: String,
+    },
 }
 
 impl std::fmt::Display for TimingError {
@@ -437,6 +444,15 @@ impl std::fmt::Display for TimingError {
                 f,
                 "`rmw.{backend}` states {what} twice; give each task, and each of its parts, \
                  one row"
+            ),
+            Self::ZeroTaskCost {
+                backend,
+                task,
+                part,
+            } => write!(
+                f,
+                "`rmw.{backend}` states that the `{part}` work of task `{task}` costs 0 µs; an \
+                 execution time is at least 1 µs, and an unknown one is left out"
             ),
         }
     }
@@ -507,6 +523,13 @@ impl TimingProfile {
                         errors.push(TimingError::DuplicateTaskCost {
                             backend: backend.clone(),
                             what: format!("part `{}` of task `{}`", w.name, t.name),
+                        });
+                    }
+                    if w.c_us == 0 {
+                        errors.push(TimingError::ZeroTaskCost {
+                            backend: backend.clone(),
+                            task: t.name.clone(),
+                            part: w.name.clone(),
                         });
                     }
                 }
@@ -921,6 +944,27 @@ mod tests {
             on_emulator.validate()
         );
         assert_eq!(measured.measured_run(), Some("r1"));
+    }
+
+    // GitHub #7192: a job takes at least 1 µs. Every window count in the
+    // analysis rests on that (a sample leaves at its job's start, at least
+    // C before the window ends), so a stated cost of 0 is refused, as a
+    // callback's is.
+    #[test]
+    fn a_boards_task_cost_of_zero_is_refused() {
+        let zero = profile(&format!(
+            "{BOARD}[[rmw.zenoh.tasks]]\nname = \"zpico_exec\"\nevidence = \"declared\"\n\
+             work = [{{ name = \"message\", c_us = 0 }}]\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            zero.validate(),
+            [TimingError::ZeroTaskCost {
+                backend: "zenoh".into(),
+                task: "zpico_exec".into(),
+                part: "message".into(),
+            }]
+        );
     }
 
     // A release or a period is the backend's structure, never the board's;
