@@ -35,6 +35,9 @@ nros-board-facts = { path = "../../tooling/nros-board-facts", features = ["alloc
 # RFC-0145 -- the compact log decoder, the one `nros run` uses, so a test of
 # a compact image asserts the lines a user sees.
 nros-log-wire = { path = "../../core/nros-log-wire", features = ["decode"] }
+# GitHub #7143 -- the config every router nano-ros starts runs with
+# (`router_overrides`), the one list `nros run` and `scripts/dev/zenohd.sh` read.
+nros-zenoh-session-config = { path = "../../rmw/zenoh/nros-zenoh-session-config" }
 # Test framework
 rstest = "0.24"
 duct = "0.13"

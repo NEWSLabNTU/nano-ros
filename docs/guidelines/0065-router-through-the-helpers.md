@@ -7,6 +7,7 @@ source:
 - rfc-0075
 gate:
 - zenohd-flag-invocations
+- zenohd-router-overrides
 nets: []
 incidents:
 - 609
@@ -21,7 +22,9 @@ since: 2026-12
 
 nano-ros ships no zenoh router; the router is ROS's `rmw_zenohd`. Resolve
 it with `nros_zenohd_bin`, start it with `nros_router_exec` or `just zenohd`,
-and tell a user with `nros_router_hint`. Never spell its install path.
+and tell a user with `nros_router_hint`. Never spell its install path. A
+router that is not started through `nros_router_exec` takes the shared router
+config (`nros_router_overrides`, `router_overrides()` in Rust).
 
 ## Why
 

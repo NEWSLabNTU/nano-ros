@@ -2005,6 +2005,7 @@ dependencies = [
  "nros-serdes-packed",
  "nros-sizing-descriptor",
  "nros-std-msgs",
+ "nros-zenoh-session-config",
  "nvidia-ivc",
  "once_cell",
  "parking_lot",

@@ -700,6 +700,10 @@ fn zenoh_router(listen: &[String], connect: &[String]) -> Result<Command, String
     if !connect.is_empty() {
         config.push_str(&format!(";connect/endpoints=[{}]", quoted(connect)));
     }
+    // GitHub #7143 -- the config every router nano-ros starts runs with (the
+    // drop deadline that keeps a zenoh-pico session delivering under load).
+    config.push(';');
+    config.push_str(&nros_zenoh_session_config::router_overrides_joined());
     cmd.env("ZENOH_CONFIG_OVERRIDE", config);
     Ok(cmd)
 }

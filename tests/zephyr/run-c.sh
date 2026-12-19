@@ -244,7 +244,7 @@ test_zephyr_to_native() {
     # verified against the installed binary there:
     #   --listen tcp/127.0.0.1:7556  ->  listen/endpoints=["tcp/127.0.0.1:7556"]
     #   --no-multicast-scouting      ->  scouting/multicast/enabled=false
-    ZENOH_CONFIG_OVERRIDE='scouting/multicast/enabled=false;listen/endpoints=["tcp/127.0.0.1:7556"]' \
+    ZENOH_CONFIG_OVERRIDE='scouting/multicast/enabled=false;listen/endpoints=["tcp/127.0.0.1:7556"]'";$(nros_router_overrides)" \
         "$ZENOHD" > "$(tmpfile zephyr_zenohd.txt)" 2>&1 &
     local zenohd_pid=$!
     register_pid $zenohd_pid
@@ -344,7 +344,7 @@ else
     log_info ""
     log_info "Troubleshooting:"
     log_info "  1. Check TAP interface: ip addr show $TAP_INTERFACE"
-    log_info "  2. Check zenohd is accessible: ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/0.0.0.0:7447"];scouting/multicast/enabled=false' ros2 run rmw_zenoh_cpp rmw_zenohd"
+    log_info "  2. Check zenohd is accessible: $(nros_router_hint tcp/0.0.0.0:7447)"
     log_info "  3. Check Zephyr can reach host: ping $HOST_IP (from Zephyr)"
     log_info "  4. Run with --verbose for detailed output"
 fi
