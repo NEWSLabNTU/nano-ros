@@ -262,8 +262,6 @@ gate-host-lock
 gate-lane-jobs
 gate-lane-preflight
 gate-lane-provisioned
-gate-lists
-gate-needs
 gate-order
 gate-units
 gate-visibility

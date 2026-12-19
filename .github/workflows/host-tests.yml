@@ -457,7 +457,7 @@ jobs:
 
   # phase-573 W2 (RFC-0108 D9, issue 2675) — a callback that calls back into
   # the executor dispatching it, under Miri with Tree Borrows: the only check
-  # that can tell an aliased `&mut` from a sound one. The gate is `tier exempt`
+  # that can tell an aliased `&mut` from a sound one. The gate is tier `live`
   # because the merge-gating images carry no `miri` component; this job adds
   # it to the pinned nightly first. Measured locally: 11 s cold.
   miri:
@@ -496,7 +496,7 @@ jobs:
   # phase-573 W5e (issue 2728) — a use-after-free that only AddressSanitizer
   # sees: a read of freed memory with no assertion on its result passes every
   # other lane. `-Zsanitizer` needs the pinned nightly, which no merge-gating
-  # lane builds with, so the gate is `tier exempt` and runs here, daily.
+  # lane builds with, so the gate is tier `live` and runs here, daily.
   asan:
     name: executor wake path under AddressSanitizer
     runs-on: ubuntu-22.04

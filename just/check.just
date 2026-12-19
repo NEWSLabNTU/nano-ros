@@ -1,4 +1,5 @@
-# The gate tiers and the 198 gates they run — `just check <name>`.
+# The gate tiers and the gates they run — `just check <name>`. How many, by tier
+# and topic: `just check list --counts` (GitHub #7182), never a number here.
 #
 # `mod`, not `import`. Phase-399 moved these 200 recipes out of the root
 # justfile and deliberately kept them FLAT, on the argument that nobody types a
@@ -7,7 +8,8 @@
 # public, so `just --list` still opened with a wall of `check-*`.
 #
 #   just check                the full tier (default recipe below)
-#   just check fast           138 source gates, parallel            ~9 s
+#   just check fast           the source gates, parallel            ~9 s
+#   just check list           every gate, its tier, topic and issue
 #   just check fast-serial    the same set, one at a time
 #   just check build          the compile tier
 #   just check <gate>         one gate, by the name it prints when it fails
@@ -57,6 +59,16 @@ HOST_UNCHECKABLE := `bash scripts/build/embedded-only-members.sh`
 C_API_SHIPPED_FEATURES := "alloc,env,log,panic-platform,rmw-cffi,platform-posix,ros-humble"
 
 
+# Every gate with its tier, topic, family and motivating issue, as the recipes
+# state them (GitHub #7182): `just check list [--topic X] [--tier X] [--counts]
+# [--json]`. The counts in this file's header and the help come from here, not
+# from a hand-written number.
+[group("check")]
+[metadata("guideline", "none", "a reader, not a gate")]
+list *args:
+    @python3 scripts/check/gate-catalog.py {{args}}
+
+
 # The gates themselves, by topic. `import` and not `mod`: it MERGES
 # definitions, so every gate keeps the flat name it is invoked and
 # documented by. A name defined twice across these files is a hard parse
@@ -80,7 +92,6 @@ import 'check/rmw.just'
 import 'check/tools.just'
 import 'check/workflows.just'
 
-# guideline: none -- lane verb, runs the fast and build tiers
 # Check everything: Rust (native + embedded + features + examples), C, C++, Python
 # `decoupling` is IN this gate now (phase-444 W4.b, issue 1219). It guarded the
 # Phase-104.A "no concrete backend/platform refs in nros/nros-node" goal; its
@@ -124,7 +135,10 @@ import 'check/workflows.just'
 # runs on. Named here so `just check` (and `just ci tier1 gates`) still runs
 # them exactly once.
 [group("main")]
-[metadata("tier", "exempt", "lane verb: `cli-fresh` + `fast` + `build` + the `gate`-tier compile gates")]
+[metadata("tier", "verb", "lane verb: `cli-fresh` + `fast` + `build` + the `gate`-tier compile gates")]
+[metadata("topic", "lane-verbs")]
+[metadata("issue", "docs-1219")]
+[metadata("guideline", "none", "lane verb, runs the fast and build tiers")]
 default: cli-fresh fast api-parity probe-workspace-caps cbindgen-headers declared-qos-registration build
     #!/usr/bin/env bash
     set -e
@@ -135,7 +149,6 @@ default: cli-fresh fast api-parity probe-workspace-caps cbindgen-headers declare
     source scripts/build/check-skip.sh
     nros_check_skip_report "All checks passed!"
 
-# guideline: none -- lane verb, runs the fast tier
 # Fast tier — BUILDLESS, SOURCE-FREE gates only (fmt/clang-format AST checks,
 # ABI/board mirrors, manifest + convention scripts). No cargo build/clippy/test
 # AND no `cargo tree`/metadata (which would need the workspace — i.e. every `-sys`
@@ -172,14 +185,16 @@ default: cli-fresh fast api-parity probe-workspace-caps cbindgen-headers declare
 # (`.config/gate-lanes.toml`); unset is `dev`, a set-up worktree. CI's fast job
 # sets `fast`, the pristine-checkout gate `pristine`.
 [group("main")]
-[metadata("tier", "exempt", "lane verb: the fast tier through the gate harness (`scripts/build/gate-lane.sh`)")]
+[metadata("tier", "verb", "lane verb: the fast tier through the gate harness (`scripts/build/gate-lane.sh`)")]
+[metadata("topic", "lane-verbs")]
+[metadata("issue", "docs-0466")]
+[metadata("guideline", "none", "lane verb, runs the fast tier")]
 fast:
     #!/usr/bin/env bash
     set -euo pipefail
     scope="$(bash scripts/build/gate-scope.sh)"
     exec bash scripts/build/gate-lane.sh "$scope" -E 'test(/^fast::/)'
 
-# guideline: none -- lane verb, runs the fast tier one gate at a time
 # The serial runner — phase-395 W11, emptied by this commit.
 #
 # The 230-name dependency list that used to live here is GONE, for the third
@@ -205,14 +220,16 @@ fast:
 # Runs the same derived set one gate at a time, fail-fast, through the same
 # harness as `fast` (phase-543 W6).
 [group("main")]
-[metadata("tier", "exempt", "lane verb: the same lane, one gate at a time, fail-fast")]
+[metadata("tier", "verb", "lane verb: the same lane, one gate at a time, fail-fast")]
+[metadata("topic", "lane-verbs")]
+[metadata("issue", "docs-1072")]
+[metadata("guideline", "none", "lane verb, runs the fast tier one gate at a time")]
 fast-serial:
     #!/usr/bin/env bash
     set -euo pipefail
     scope="$(bash scripts/build/gate-scope.sh)"
     NROS_GATE_JOBS=1 exec bash scripts/build/gate-lane.sh "$scope" -E 'test(/^fast::/)' --fail-fast
 
-# guideline: none -- lane verb, runs the build tier
 # Build tier — gates that COMPILE or need the workspace to RESOLVE (workspace +
 # embedded clippy, feature combos, riscv32 no_std, nros-tests source gates,
 # staticlib link-proof, dep-chain codegen, the example-matrix clippy, and the
@@ -254,7 +271,10 @@ fast-serial:
 # also runs the fast tier, was cut off at its 120-minute cap. The weights decide
 # balance only: every test lands in exactly one shard whatever they say.
 [group("main")]
-[metadata("tier", "exempt", "lane verb: the build tier through the gate harness (`scripts/build/gate-lane.sh`)")]
+[metadata("tier", "verb", "lane verb: the build tier through the gate harness (`scripts/build/gate-lane.sh`)")]
+[metadata("topic", "lane-verbs")]
+[metadata("issue", "docs-0981")]
+[metadata("guideline", "none", "lane verb, runs the build tier")]
 build:
     #!/usr/bin/env bash
     set -euo pipefail

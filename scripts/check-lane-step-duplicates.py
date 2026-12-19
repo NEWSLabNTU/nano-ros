@@ -32,7 +32,7 @@ checks:
   * DUPLICATES: no `just` target is run by two of the lane's tests. The harness
     lists a precondition's tier entry as ignored; this holds it to that.
   * REACH: every step the bash list ran before phase-584 (FORMER_CI_GATE_STEPS)
-    is still run by the lane. A gate whose tier moves back to `exempt`, a
+    is still run by the lane. A gate whose tier moves to a laneless one, a
     precondition dropped from `[lane.ci]`, or a deleted recipe leaves the lane
     silently otherwise: each lane's listing is DERIVED, so nothing else knows
     what it used to hold.
@@ -78,7 +78,7 @@ FORMER_CI_GATE_STEPS = (
     "test-unit",
     "test-lane-contracts",
 )
-CI_LANE_TIERS = ("fast", "build", "gate")
+CI_LANE_TIERS = ("fast", "build", "compile")
 
 
 def _gate_lists():
@@ -110,7 +110,7 @@ def lane_problems(listing, tiers):
         if step not in runners:
             problems.append(
                 f"the `ci` lane no longer runs `{step}`, a step `just ci gate` ran before "
-                f"phase-584 (its tier left `gate`, it left `[lane.ci]`'s preconditions, or "
+                f"phase-584 (its tier left `compile`, it left `[lane.ci]`'s preconditions, or "
                 f"its recipe is gone)")
     for tier in CI_LANE_TIERS:
         if tier not in tiers:
@@ -164,23 +164,23 @@ def self_test() -> None:
         [("check::fmt", "check::default")]
     # phase-584 W6: the lane listing.
     whole = [(f"precondition::{s}", None) if s.startswith("check::cli") else
-             (f"gate::{s}", None) for s in FORMER_CI_GATE_STEPS]
+             (f"compile::{s}", None) for s in FORMER_CI_GATE_STEPS]
     whole.append(("fast::check::cli-fresh", "a precondition of this lane"))
     assert lane_problems(whole, CI_LANE_TIERS) == [], lane_problems(whole, CI_LANE_TIERS)
     # Units of one gate are one target, not a duplicate.
     units = whole + [("build::check::c#a", None), ("build::check::c#b", None)]
     assert lane_problems(units, CI_LANE_TIERS) == []
-    # Negative controls: a gate moved back to `exempt` (deselected, with a
+    # Negative controls: a gate moved to a laneless tier (deselected, with a
     # reason), a precondition dropped (not listed), a target run twice, a tier
     # dropped.
-    exempt = [(n, "tier `exempt` is not in this lane") if n == "gate::check::api-parity"
+    exempt = [(n, "tier `manual` is not in this lane") if n == "compile::check::api-parity"
               else (n, w) for n, w in whole]
     assert any("`check::api-parity`" in p for p in lane_problems(exempt, CI_LANE_TIERS))
-    dropped = [(n, w) for n, w in whole if n != "gate::check::launch-resolve-fresh"]
+    dropped = [(n, w) for n, w in whole if n != "compile::check::launch-resolve-fresh"]
     assert any("`check::launch-resolve-fresh`" in p for p in lane_problems(dropped, CI_LANE_TIERS))
     twice = whole + [("fast::check::cli-fresh", None)]
     assert any("twice" in p for p in lane_problems(twice, CI_LANE_TIERS))
-    assert any("tier `gate`" in p for p in lane_problems(whole, ("fast", "build")))
+    assert any("tier `compile`" in p for p in lane_problems(whole, ("fast", "build")))
 
 
 def main() -> int:
