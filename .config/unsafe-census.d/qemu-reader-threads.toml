@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-tests"
+kind = "block"
+from = 47
+delta = -1
+reason = "the QEMU harness reads a guest's pipes with blocking reader threads; the fcntl O_NONBLOCK site is gone"
