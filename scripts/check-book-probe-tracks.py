@@ -42,6 +42,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -363,32 +364,36 @@ def main(argv: list[str]) -> int:
     # Python's default for SIGTERM is to die with no cleanup at all.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     selftest()
-    rehearsal = non_tip_rehearsal()
+    if argv and argv != ["--self-test"]:
+        print(f"check-book-probe-tracks: unknown arguments {argv}; the only one is "
+              "--self-test", file=sys.stderr)
+        return 2
+    extract_all = not argv
+    # Each chapter's extraction is its own harness run (~0.25 s, mostly shell
+    # and git), and none depends on another or on the rehearsal, so all of them
+    # run side by side; one after another they were ~30 s of this gate's wall.
+    # Results keep the track list's order.
+    with tempfile.TemporaryDirectory() as d, \
+            ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as ex:
+        names = platforms() if extract_all else []
+        chapters = ex.map(lambda p: (p, extract(p, Path(d) / f"{p}.sh")), names)
+        rehearsal = non_tip_rehearsal()
+        runs = list(chapters)
     if rehearsal:
         print("check-book-probe-tracks: the probe does not test the commit under test "
               "on a detached non-tip SHA (phase-567 W3c):", file=sys.stderr)
         for b in rehearsal:
             print(f"  {b}", file=sys.stderr)
         return 1
-    if argv == ["--self-test"]:
+    if not extract_all:
         # Every repository this script builds (the selftest's and the
-        # rehearsal's clones), and none of the 78 chapter extractions, which
+        # rehearsal's clones), and none of the chapter extractions, which
         # build none. `check-hook-repo-side-effects` probes this arm in three
         # repo shapes; the extractions were most of its per-shape cost.
         print("check-book-probe-tracks: self-test OK (the selftest and the non-tip "
               "rehearsal; chapters not extracted)")
         return 0
-    if argv:
-        print(f"check-book-probe-tracks: unknown arguments {argv}; the only one is "
-              "--self-test", file=sys.stderr)
-        return 2
-    failed = []
-    names = platforms()
-    with tempfile.TemporaryDirectory() as d:
-        for p in names:
-            r = extract(p, Path(d) / f"{p}.sh")
-            if r.returncode != 0:
-                failed.append((p, (r.stderr or r.stdout).strip()))
+    failed = [(p, (r.stderr or r.stdout).strip()) for p, r in runs if r.returncode != 0]
     if failed:
         print(f"check-book-probe-tracks: {len(failed)} track(s) no longer extract:",
               file=sys.stderr)
