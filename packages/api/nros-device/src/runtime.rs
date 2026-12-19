@@ -138,10 +138,19 @@ impl Item {
 
 /// A worker device, opened for an executor's stages. A device has one owner:
 /// opening it a second time is refused.
-#[derive(Clone, Copy)]
 pub struct Worker<C: JobClass> {
     handle: &'static WorkerHandle<C>,
 }
+
+// Copy whatever the class is: `C` is a marker, and the derive would ask it
+// to be `Copy` too.
+impl<C: JobClass> Clone for Worker<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: JobClass> Copy for Worker<C> {}
 
 impl<C: JobClass> Worker<C> {
     /// Open `device` for stages on `executor`.
@@ -163,12 +172,21 @@ impl<C: JobClass> Worker<C> {
 ///
 /// One job runs at a time on a worker; a submit while it is busy returns
 /// [`DeviceError::Busy`].
-#[derive(Clone, Copy)]
 pub struct Stage<C: JobClass> {
     worker: &'static WorkerHandle<C>,
     done: Completion,
     handle: HandleId,
 }
+
+// Copy whatever the class is: `C` is a marker, and the derive would ask it
+// to be `Copy` too.
+impl<C: JobClass> Clone for Stage<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: JobClass> Copy for Stage<C> {}
 
 impl<C: JobClass> Stage<C> {
     /// Register a stage on `executor`, before its first spin. `on_result` runs
@@ -250,11 +268,20 @@ impl<C: JobClass> Stage<C> {
 }
 
 /// A source: each item the device produces runs a callback on the executor.
-#[derive(Clone, Copy)]
 pub struct Source<C: SourceClass> {
     device: &'static SourceHandle<C>,
     handle: HandleId,
 }
+
+// Copy whatever the class is: `C` is a marker, and the derive would ask it
+// to be `Copy` too.
+impl<C: SourceClass> Clone for Source<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: SourceClass> Copy for Source<C> {}
 
 /// The most items one completion delivers, so a port that never reports
 /// `PENDING` cannot hold the executor.

@@ -1337,6 +1337,7 @@ dependencies = [
  "nros-build-helpers",
  "nros-c",
  "nros-core",
+ "nros-device",
  "nros-env",
  "nros-log",
  "nros-node",

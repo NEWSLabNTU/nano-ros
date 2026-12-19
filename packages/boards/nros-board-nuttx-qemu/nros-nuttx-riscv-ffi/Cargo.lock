@@ -352,6 +352,7 @@ dependencies = [
  "nros",
  "nros-build-helpers",
  "nros-core",
+ "nros-device",
  "nros-env",
  "nros-log",
  "nros-node",
@@ -395,6 +396,16 @@ dependencies = [
  "nros-node",
  "nros-platform",
  "nros-rmw",
+ "portable-atomic",
+]
+
+[[package]]
+name = "nros-device"
+version = "0.6.0"
+dependencies = [
+ "nros",
+ "nros-node",
+ "nros-rmw-cffi",
  "portable-atomic",
 ]
 

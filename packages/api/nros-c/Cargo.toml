@@ -76,7 +76,7 @@ alloc = ["nros/alloc", "nros-node/alloc", "nros-rmw/alloc"]
 # carries a `.init_array` ctor (phase 104.A) that runs its register fn
 # before `main()` on POSIX / macOS / Windows. `nros-c` does NOT pin a
 # specific RMW.
-rmw-cffi = ["nros/rmw-cffi"]
+rmw-cffi = ["nros/rmw-cffi", "dep:nros-device"]
 
 # Phase 252 / issue 0073 — E2E message-integrity (CRC + sequence gap/dup) for the
 # C/C++ API. Forwards to the `nros` umbrella (the CFFI integrity machinery +
@@ -377,6 +377,10 @@ nros-env = { version = "0.6.0", path = "../../core/nros-env" }
 nros-node.workspace = true
 nros-rmw.workspace = true
 nros-core.workspace = true
+# The device companion package (`<nros/device.h>`): its worker, stage and
+# source registration, exported to C rather than written a second time. An
+# executor exists only over the RMW seam, so it comes with `rmw-cffi`.
+nros-device = { path = "../nros-device", optional = true }
 # Issue 1556 — the recording backend, behind `metadata-mode` (host census only).
 nros-rmw-metadata = { path = "../../rmw/metadata", optional = true }
 # Phase 248 C5c — platform impl + the `nros_platform_*` cffi symbols come from

@@ -119,7 +119,9 @@ NROS_DECLARED_QOS_COMPILE_TIME	NROS_DECLARED_QOS_COMPILE_TIME	build	build or con
 NROS_DECLARED_QOS_ROWS_Q	NROS_DECLARED_QOS_ROWS_Q	build	build or configuration fact
 NROS_DECLARED_RELIABILITY	NROS_DECLARED_RELIABILITY	build	build or configuration fact
 NROS_DEPRECATED	NROS_DEPRECATED	build	build or configuration fact
+NROS_DEVICE_H	NROS_DEVICE_H	build	build or configuration fact
 NROS_DEVICE_HOOK_H	NROS_DEVICE_HOOK_H	build	build or configuration fact
+NROS_DEVICE_OPAQUE_U64S	NROS_DEVICE_OPAQUE_U64S	build	build or configuration fact
 NROS_DIAGNOSTICS_H	NROS_DIAGNOSTICS_H	build	build or configuration fact
 NROS_DIAG_AMENT_PREFIX_UNSET	NROS_DIAG_AMENT_PREFIX_UNSET	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_BOARD_NO_BUILD_ROAD	NROS_DIAG_BOARD_NO_BUILD_ROAD	build	a diagnostic code, generated from the code list (RFC-0129 D4)
@@ -375,6 +377,8 @@ NROS_SERVICE_TYPED_OK	RCLC_SERVICE_TYPED_OK	ours	API constant with no upstream s
 NROS_SESSION_SIZE	NROS_SESSION_SIZE	build	build or configuration fact
 NROS_SHUTDOWN_CALLBACK_HANDLE_INVALID	RCLC_SHUTDOWN_CALLBACK_HANDLE_INVALID	ours	API constant with no upstream spelling
 NROS_SOFTCHECK	RCLC_SOFTCHECK	ours	API constant with no upstream spelling
+NROS_SOURCE_OPAQUE_U64S	NROS_SOURCE_OPAQUE_U64S	build	build or configuration fact
+NROS_STAGE_OPAQUE_U64S	NROS_STAGE_OPAQUE_U64S	build	build or configuration fact
 NROS_STATIC_ASSERT	NROS_STATIC_ASSERT	build	build or configuration fact
 NROS_STATIC_ASSERT_CAT	NROS_STATIC_ASSERT_CAT	build	build or configuration fact
 NROS_STATIC_ASSERT_CAT_	NROS_STATIC_ASSERT_CAT_	build	build or configuration fact
@@ -690,6 +694,11 @@ nros_declared_reliability_vs_passed__1_best_effort_2_reliable__at_line_	rclc_dec
 nros_depth	rclc_depth	ours	ours-only
 nros_depth_expr	rclc_depth_expr	ours	ours-only
 nros_device_callback_t	nros_device_callback_t	seam	the device extension hook board code and the device companion package build on: written against nano-ros, not ported
+nros_device_job_t	nros_device_job_t	seam	declared by a port seam or the C++ FFI
+nros_device_register_worker	nros_device_register_worker	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_device_result_t	nros_device_result_t	seam	declared by a port seam or the C++ FFI
+nros_device_s	nros_device_s	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_device_t	nros_device_t	seam	the device companion package: nano-ros-only, with no rclc counterpart
 nros_difference_times	rcl_difference_times	adopt	conforms to upstream `rcl_difference_times` (same)
 nros_dur_expr	rclc_dur_expr	ours	ours-only
 nros_duration_from_nanoseconds	rclc_duration_from_nanoseconds	ours	ours-only
@@ -996,6 +1005,19 @@ nros_set_custom_transport	rclc_set_custom_transport	ours	ours-only
 nros_set_trace_sink	rclc_set_trace_sink	ours	ours-only
 nros_shutdown_callback_handle_t	rclc_shutdown_callback_handle_t	ours	ours-only
 nros_shutdown_callback_t	rclc_shutdown_callback_t	ours	ours-only
+nros_source_callback_t	nros_source_callback_t	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_source_handle	nros_source_handle	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_source_init	nros_source_init	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_source_port_ops_t	nros_source_port_ops_t	seam	declared by a port seam or the C++ FFI
+nros_source_s	nros_source_s	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_source_stop	nros_source_stop	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_source_t	nros_source_t	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_stage_callback_t	nros_stage_callback_t	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_stage_handle	nros_stage_handle	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_stage_init	nros_stage_init	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_stage_s	nros_stage_s	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_stage_submit	nros_stage_submit	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_stage_t	nros_stage_t	seam	the device companion package: nano-ros-only, with no rclc counterpart
 nros_static_assert_	rclc_static_assert_	ours	ours-only
 nros_subscription_callback_t	rclc_subscription_raw_callback_t	ours	differs from `rclc_subscription_callback_t`: CDR bytes + context (phase-492 W1.b)
 nros_subscription_fini	rcl_subscription_fini	adopt	given upstream `rcl_subscription_fini`'s signature and adopted (measured, phase-492 W1.b)
@@ -1049,3 +1071,4 @@ nros_view_str_t	rclc_view_str_t	ours	ours-only
 nros_wake_state_get_zero_initialized	rclc_wake_state_get_zero_initialized	ours	ours-only
 nros_wake_state_t	rclc_wake_state_t	ours	ours-only
 nros_wall_clock_state_t	nros_wall_clock_state_t	seam	declared by a port seam or the C++ FFI
+nros_worker_port_ops_t	nros_worker_port_ops_t	seam	declared by a port seam or the C++ FFI

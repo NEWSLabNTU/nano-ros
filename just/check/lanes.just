@@ -492,6 +492,26 @@ c: c-fmt c-link-smoke
         "$nros_c_lib" -lpthread -ldl -lm \
         -o tmp/executor_device_hook
     ./tmp/executor_device_hook
+    echo "  - phase-579 W4: the C device API drives a C worker and a C source through the Rust device logic"
+    # <nros/device.h>: a worker opened once (a second open, another ABI version
+    # and a table without take refused), a stage's result carrying the output
+    # and both capture times, busy and port refusals, and a source draining
+    # every ready item on one completion. `test -f` first -- a missing TU must
+    # not read as a pass.
+    test -f packages/api/nros-c/tests/run/device_stage_source.c || { \
+        echo "ERROR: device_stage_source.c is MISSING -- this check passes on absence." >&2; \
+        exit 1; }
+    cc -std=c11 -Wall -Wextra -Wmissing-prototypes -D_GNU_SOURCE \
+        -I"$cgen" \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        packages/api/nros-c/tests/run/device_stage_source.c \
+        packages/api/nros-c/tests/run/stub_rmw_backend.c \
+        "$nros_c_lib" -lpthread -ldl -lm \
+        -o tmp/device_stage_source
+    ./tmp/device_stage_source
     echo "  - issue 1385: a C executor INSTALLS the backend wake callback and HANDS IT BACK"
     # The FIFTH compile+link+run TU, and the first whose subject is a POINTER
     # the backend holds rather than a value a header states. Both halves of
@@ -2866,6 +2886,28 @@ cpp-runtime:
             "$nros_cpp_lib" -lpthread -ldl -lm
         "$gen/nros-cpp-tests-runtime/$_tu"
     done
+    # phase-579 W4 -- <nros/device.hpp>: a C++ node drives a worker and a
+    # source with C tables through the C API executor its executor carries
+    # (one owner per table, results with both capture times, busy refused,
+    # items in order). Same stub backend and archive as the action probes.
+    test -f packages/api/nros-cpp/tests/compile/device_stage_source_runtime.cpp || { \
+        echo "ERROR: device_stage_source_runtime.cpp is MISSING -- this check would pass on absence." >&2; \
+        exit 1; \
+    }
+    echo "  - the C++ device API drives a worker and a source through the Rust device logic (runtime, phase-579 W4)"
+    "$_cxx" -std=c++14 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti \
+        -I"$cppgen" \
+        -I"$cgen" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        -o "$gen/nros-cpp-tests-runtime/device_stage_source_runtime" \
+        packages/api/nros-cpp/tests/compile/device_stage_source_runtime.cpp \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
+        "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime/device_stage_source_runtime"
     # issue 2014 -- the POLLING action client decodes a get_result reply's
     # fields from byte 8 (`[encap][status][pad -> 8][fields]`), the offset every
     # dispatch path shares (`nros_node::action_frame`); it skipped 5. A RUN: the
@@ -3688,12 +3730,16 @@ cpp-headers:
         # issue 0052 — `nros-platform-api/include` carries `<nros/platform.h>`, pulled
         # by `heap_sequence.hpp` (Phase 229.5); without it the probe fails
         # `fatal error: nros/platform.h: No such file or directory`.
+        # phase-579 W4 -- `nros-rmw-abi/include` carries `<nros/device_port.h>`,
+        # which `<nros/device.hpp>` reaches; every consumer target puts it on
+        # the path (the root and nros-c CMakeLists), so the probe does too.
         "$_cxx" -fsyntax-only -std=c++14 $free -fno-exceptions -fno-rtti \
             -I"$cppgen" \
             -I"$cgen" \
             -Ipackages/api/nros-cpp/include \
             -Ipackages/api/nros-c/include \
             -Ipackages/platform/nros-platform-api/include \
+            -Ipackages/core/nros-rmw-abi/include \
             -include "$hdr" -x c++ /dev/null
     done
     # Issue 0089 gap-4 — typed-API INSTANTIATION probe (the header loop only
@@ -4072,6 +4118,7 @@ cpp-headers:
             -Ipackages/api/nros-cpp/include \
             -Ipackages/api/nros-c/include \
             -Ipackages/platform/nros-platform-api/include \
+            -Ipackages/core/nros-rmw-abi/include \
             "$_nostd_tu" || { echo "check-cpp: $(basename "$hdr") does not parse -nostdinc++ against the ThreadX shim" >&2; exit 1; }
     done
     # phase-438 W4 — `rclcpp::Node`'s UNCONDITIONAL surface, INSTANTIATED.
@@ -4123,6 +4170,7 @@ cpp-headers:
                 -Ipackages/api/nros-cpp/include \
                 -Ipackages/api/nros-c/include \
                 -Ipackages/platform/nros-platform-api/include \
+                -Ipackages/core/nros-rmw-abi/include \
                 "$_nostd_tu" || { echo "check-cpp: $(basename "$hdr") does not parse -nostdinc++ against Zephyr's minimal libcpp" >&2; exit 1; }
         done
     else

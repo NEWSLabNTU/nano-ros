@@ -251,6 +251,20 @@ One package in three languages: the crate `nros-device`, the CMake target
 `NanoRos::Device`, the headers `<nros/device.h>` and `<nros/device.hpp>`. It
 is not under `rclc/` or `rclcpp/`.
 
+Its names (amended 2026-12-20, the user's ruling, phase-579 W4):
+
+- **C** keeps the `nros_` prefix: `nros_device_register_worker`,
+  `nros_stage_*`, `nros_source_*`. These are nano-ros-only names with no
+  rclc counterpart, classified in the C rename map as the W3a hook
+  (`nros_executor_register_device`) is, so they never become `rclc_` names.
+- **C++** uses the namespace `nros_device::` (`nros_device::Worker`,
+  `Stage`, `Source`), which mirrors the Rust crate's path. RFC-0089 and
+  phase-483 retired the `nros::` namespace, and this package does not reopen
+  it.
+- **Built** as one implementation: the C calls are the Rust crate's logic
+  exported through nros-c, and the C++ classes are thin wrappers over the C
+  calls, reaching the C API executor a C++ executor carries.
+
 It provides worker and source registration, stages, queue policies, data-age
 handling, slot views and the blocking wrapper (D8). It also holds the
 **per-class job and result types** — inference, 2D operation, camera frame,
@@ -399,20 +413,20 @@ void app_setup(rclc_executor_t *exec) {
 #include <rclcpp/rclcpp.hpp>
 #include <nros/device.hpp>
 
-nros::device::Worker npu{executor, acme::npu0};
-nros::device::Stage<InferenceJob, InferenceOutput> det{npu, nros::device::critical(9ms, 50ms),
-    [&](nros::device::Result<InferenceOutput>&& out) {
+nros_device::Worker npu{executor, acme::npu0};
+nros_device::Stage<InferenceJob, InferenceOutput> det{npu, nros_device::critical(9ms, 50ms),
+    [&](nros_device::Result<InferenceOutput>&& out) {
         auto msg = decode_nms(out.value());
         msg.header.stamp = out.captured_stamp();
         pub->publish(msg);
     }};
-nros::device::Source<Frame> cam{executor, zephyr::camera0, nros::device::keep_latest(40ms),
-    [&](nros::device::Slot<Frame>&& frame, nros::Time t) {
+nros_device::Source<Frame> cam{executor, zephyr::camera0, nros_device::keep_latest(40ms),
+    [&](nros_device::Slot<Frame>&& frame, rclcpp::Time t) {
         det.submit({&detector, std::move(frame)}, t);
     }};
 ```
 
-**A C++ implementor** derives from `nros::device::WorkerPort<Self, Job,
+**A C++ implementor** derives from `nros_device::WorkerPort<Self, Job,
 Output>`, which builds the vtable; the header uses no STL, so it is
 freestanding-safe. **A Rust implementor** implements the matching trait, whose
 vtable is the same ABI.

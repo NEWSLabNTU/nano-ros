@@ -3,7 +3,7 @@
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 
-use portable_atomic::{AtomicBool, Ordering};
+use portable_atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use crate::{
     DeviceError,
@@ -12,6 +12,57 @@ use crate::{
 };
 
 const ABI_V1: u32 = sys::NROS_DEVICE_PORT_ABI_V1 as u32;
+
+/// The most devices with a port written in C that one image can open.
+pub(crate) const MAX_EXTERNAL_DEVICES: usize = 16;
+
+/// The operation tables of the C-ported devices that have an owner.
+///
+/// A port written in Rust has exactly one handle, its board's `static`, so
+/// the handle's own flag is its claim. A port written in C is named by its
+/// table, and nothing stops two handles being built over one table -- two Rust
+/// `from_c` statics, or two C storages for one exported table. So the table
+/// itself is claimed too, here.
+static EXTERNAL_CLAIMS: [AtomicPtr<core::ffi::c_void>; MAX_EXTERNAL_DEVICES] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_EXTERNAL_DEVICES];
+
+/// Claim the C table at `table` for one owner. A table already claimed is
+/// [`DeviceError::AlreadyClaimed`]; a full registry is
+/// [`DeviceError::Registration`].
+fn claim_external(table: *const core::ffi::c_void) -> Result<(), DeviceError> {
+    let table = table as *mut core::ffi::c_void;
+    if EXTERNAL_CLAIMS
+        .iter()
+        .any(|c| c.load(Ordering::Acquire) == table)
+    {
+        return Err(DeviceError::AlreadyClaimed);
+    }
+    for c in &EXTERNAL_CLAIMS {
+        match c.compare_exchange(
+            core::ptr::null_mut(),
+            table,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => {
+                // A racing claim of the same table may have taken an earlier
+                // slot between the scan and this write: the earlier slot wins.
+                let first = EXTERNAL_CLAIMS
+                    .iter()
+                    .position(|e| e.load(Ordering::Acquire) == table);
+                let mine = EXTERNAL_CLAIMS.iter().position(|e| core::ptr::eq(e, c));
+                if first != mine {
+                    c.store(core::ptr::null_mut(), Ordering::Release);
+                    return Err(DeviceError::AlreadyClaimed);
+                }
+                return Ok(());
+            }
+            Err(held) if held == table => return Err(DeviceError::AlreadyClaimed),
+            Err(_) => {}
+        }
+    }
+    Err(DeviceError::Registration)
+}
 
 /// A worker device, as a board exports it: one `static` per device.
 ///
@@ -95,6 +146,12 @@ impl<C: JobClass> WorkerHandle<C> {
         if self.claimed.swap(true, Ordering::AcqRel) {
             return Err(DeviceError::AlreadyClaimed);
         }
+        if !self.external.is_null() {
+            if let Err(e) = claim_external(self.external.cast()) {
+                self.claimed.store(false, Ordering::Release);
+                return Err(e);
+            }
+        }
         Ok(())
     }
 }
@@ -161,6 +218,12 @@ impl<C: SourceClass> SourceHandle<C> {
     pub(crate) fn claim(&self) -> Result<(), DeviceError> {
         if self.claimed.swap(true, Ordering::AcqRel) {
             return Err(DeviceError::AlreadyClaimed);
+        }
+        if !self.external.is_null() {
+            if let Err(e) = claim_external(self.external.cast()) {
+                self.claimed.store(false, Ordering::Release);
+                return Err(e);
+            }
         }
         Ok(())
     }
