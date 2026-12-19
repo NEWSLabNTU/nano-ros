@@ -104,7 +104,6 @@ cmake-log-level-export:
 # this tree paired it with a quiet fallback (FetchContent clone, "no SDK
 # libstdc++", host-idlc), so none failed loudly.
 cmake-find-program-shadowed:
-    @python3 scripts/check-cmake-find-program-shadowed.py --self-test
     @python3 scripts/check-cmake-find-program-shadowed.py
 
 # issue 1033 — a RETIRED cmake API keyword must survive in no caller.

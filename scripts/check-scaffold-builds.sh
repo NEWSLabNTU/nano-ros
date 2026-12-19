@@ -736,6 +736,13 @@ if [ -n "${NROS_GATE_UNIT:-}" ]; then
     set -- "$NROS_GATE_UNIT"
 fi
 
+# GitHub #7181 — a whole run takes its self-test here, on the normal path, so
+# the recipe no longer runs `--self-test` as a second invocation first. Under
+# the harness `@self-test` is its own unit (above), so a variant unit skips it.
+if [ -z "${NROS_GATE_UNIT:-}" ]; then
+    self_test || exit $?
+fi
+
 wanted=("$@")
 selected=()
 if [ "${#wanted[@]}" -eq 0 ]; then

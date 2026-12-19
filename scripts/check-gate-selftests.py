@@ -119,6 +119,63 @@ def _justfile_sources():
     return files
 
 
+SCRIPT_REF = re.compile(r"scripts/[A-Za-z0-9._/-]+\.(?:sh|py)")
+SELFTEST_FLAG = re.compile(r"(?<![\w-])--self-?test\b")
+
+
+def _gate_text():
+    """`just/check.just` and the topic files it imports, as one text."""
+    gate_file = os.path.join(ROOT, "just", "check.just")
+    with open(gate_file, encoding="utf8") as fh:
+        text = fh.read()
+    for rel in re.findall(r"^import\s+'([^']+)'", text, re.MULTILINE):
+        imported = os.path.join(os.path.dirname(gate_file), rel)
+        if os.path.isfile(imported):
+            with open(imported, encoding="utf8") as fh:
+                text += "\n" + fh.read()
+    return text
+
+
+def duplicate_selftest_calls(text, auto):
+    """[(recipe, script)] for every recipe that, at its body's TOP level, runs
+    a script once with `--self-test` and once without, when the script already
+    runs that self-test on its normal path (`auto`) -- the second invocation
+    this file's docstring calls twice the cost (GitHub #7181). Only the top
+    level is compared: a `--self-test` inside a branch (an `if` that skips the
+    real run, an `else` with no dump to read) is the only self-test that path
+    gets, and is not a duplicate."""
+    out, recipe, body = [], None, []
+
+    def flush():
+        code = [ln for ln in body if ln.strip() and not ln.strip().startswith("#")]
+        if not recipe or not code:
+            return
+        base = min(len(ln) - len(ln.lstrip()) for ln in code)
+        flagged, plain = set(), set()
+        for ln in code:
+            if len(ln) - len(ln.lstrip()) != base:
+                continue
+            for m in SCRIPT_REF.finditer(ln):
+                (flagged if SELFTEST_FLAG.search(ln) else plain).add(m.group(0))
+        for script in sorted(flagged & plain & auto):
+            out.append((recipe, script))
+
+    for line in text.split("\n"):
+        m = re.match(r"^([a-z][a-z0-9-]*)[ :]", line)
+        if m:
+            flush()
+            recipe, body = m.group(1), []
+            continue
+        if line and not line[0].isspace():
+            flush()
+            recipe, body = None, []
+            continue
+        if recipe:
+            body.append(line)
+    flush()
+    return out
+
+
 def gate_scripts():
     """Scripts invoked by a gate — i.e. by a recipe in the `check` module.
 
@@ -565,6 +622,13 @@ def main():
     baseline = load_baseline()
     errs = []
 
+    auto_scripts = {r for r, (s, _) in states.items() if s == "auto"}
+    for recipe, script in duplicate_selftest_calls(_gate_text(), auto_scripts):
+        errs.append(
+            f"`{recipe}` runs {script} twice: once with `--self-test`, once without.\n"
+            f"      The script runs its self-test on the normal path already, so the\n"
+            f"      flagged line only repeats it. Delete that line (GitHub #7181).")
+
     for rel, (state, _ev) in sorted(states.items()):
         if state != "auto" and rel not in baseline:
             errs.append(
@@ -695,6 +759,29 @@ def self_test(quiet=True):
             g["ROOT"] = real
             if got != want:
                 fails.append(f"case {i}: expected {want}, got {got}")
+    # The duplicate-invocation rule (GitHub #7181).
+    s = "scripts/x.py"
+    dup_cases = [
+        (True, "two top-level lines, one flagged",
+         f"g:\n    @python3 {s} --self-test\n    @python3 {s}\n"),
+        (True, "a shebang body, flagged line first",
+         f"g:\n    #!/usr/bin/env bash\n    set -e\n    python3 {s} --self-test\n"
+         f"    x=1\n    python3 {s} --nros x\n"),
+        (False, "the flagged call only on the skip branch",
+         f"g:\n    #!/usr/bin/env bash\n    if [ -z \"$x\" ]; then\n"
+         f"        python3 {s} --self-test\n        exit 0\n    fi\n    python3 {s}\n"),
+        (False, "an if/else, one call each",
+         f"g:\n    #!/usr/bin/env bash\n    if [ -n \"$d\" ]; then\n        python3 {s} d\n"
+         f"    else\n        python3 {s} --self-test\n    fi\n"),
+        (False, "a script that self-tests only behind its flag",
+         "g:\n    @python3 scripts/y.py --self-test\n    @python3 scripts/y.py\n"),
+        (False, "two recipes, one call each",
+         f"g:\n    @python3 {s} --self-test\nh:\n    @python3 {s}\n"),
+    ]
+    for want, desc, text in dup_cases:
+        got = bool(duplicate_selftest_calls(text, {s}))
+        if got != want:
+            fails.append(f"duplicate rule, {desc}: expected {'refused' if want else 'accepted'}")
     if fails:
         for f in fails:
             print(f"check-gate-selftests self-test: FAIL {f}", file=sys.stderr)

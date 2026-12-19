@@ -700,6 +700,7 @@ scope-namespace:
 sdk-guard-can-fire:
     @python3 scripts/check-sdk-guard-can-fire.py
 
+# guideline: GL-0050
 # Verify nros-sdk-index.toml + the QEMU configure flags
 # (the `sdk-index` job in .github/workflows/gate.yml). Buildless + fast: assets
 # are checked against the releases API's digests (~9 s), which needs a token for
@@ -711,27 +712,24 @@ sdk-guard-can-fire:
 # set a property of that user's machine. `check-dist-runtime-deps` can only see
 # that after a provision (and CI never provisions esp32-qemu), so the static
 # half lives here.
+#
+# The fourth is issue 3153: `ci/nano-ros-sdk/` is the reviewed copy of the
+# nano-ros-sdk repo and the source of truth for it, since nano-ros's own gates
+# read the seed. Nothing compared it with the live repo, and both drifted -- a
+# host selector and a shared bundler only live, two `set -e` fixes only in the
+# seed. `check-sdk-seed-mirrors-live.py` asks GitHub for the live tree (one
+# request) and compares blob ids both ways; a seed change not yet published is
+# accepted only as the exact (seed, live) pair named in
+# `.config/sdk-seed-pending.toml`. Offline or rate-limited is NOT VERIFIED. It
+# was also its own recipe, `sdk-seed-mirrors-live`, a strict subset of this one
+# (GitHub #7181); gate.yml's `sdk-index` job now runs this recipe, so it runs
+# there too.
 [group("ci")]
 [metadata("tier", "exempt", "NETWORK — downloads and sha256-checks SDK release assets")]
 sdk-index:
     GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" python3 scripts/sdk/verify-index.py nros-sdk-index.toml
     ./scripts/sdk/check-qemu-configure.sh
     python3 scripts/sdk/check-qemu-source-features.py nros-sdk-index.toml
-    GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" python3 scripts/check-sdk-seed-mirrors-live.py
-
-# guideline: GL-0050
-# issue 3153 -- `ci/nano-ros-sdk/` is the reviewed copy of the nano-ros-sdk repo
-# and the source of truth for it: nano-ros's own gates read the seed, so it is
-# what is verified. Nothing compared it with the live repo, and both drifted --
-# a host selector and a shared bundler only live, two `set -e` fixes only in the
-# seed, and a user-mode QEMU build the index claimed and neither had. This asks
-# GitHub for the live tree (one request) and compares blob ids both ways; a seed
-# change not yet published is accepted only as the exact (seed, live) pair named
-# in `.config/sdk-seed-pending.toml`. Offline or rate-limited is NOT VERIFIED.
-# Also run by `sdk-index` above, which CI runs on every push to main.
-[group("ci")]
-[metadata("tier", "exempt", "NETWORK — reads the nano-ros-sdk tree from the GitHub API")]
-sdk-seed-mirrors-live:
     GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" python3 scripts/check-sdk-seed-mirrors-live.py
 
 # The dist-or-reason ratchet (issue 1273 / RFC-0099 D4 / phase-447 C2):

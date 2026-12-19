@@ -404,10 +404,10 @@ doc-refs:
     @bash scripts/check-doc-refs.sh
 
 # guideline: GL-0084
-# Issue-id integrity: ids unique across docs/issues/ + archived/, and each
-# file's `id:` frontmatter matching its filename. Parallel sessions kept
-# picking the same "next free" id — six were duplicated across thirteen files
-# before this gate existed, which made every `See 0051-*` pointer ambiguous.
+# RFC ids unique in docs/design/, and docs/issues/ frozen. It also held issue
+# ids unique and each file's `id:` to its name -- parallel sessions kept picking
+# the same "next free" id -- until GitHub #7181: issues are GitHub issues now,
+# every file is archived, and a new file there is what can still go wrong.
 [private]
 issue-ids:
     @scripts/ci/issue-ids-check.sh
@@ -433,24 +433,6 @@ diag-codes:
 [private]
 issue-resolver:
     @python3 scripts/lib/issue_status.py --self-test
-
-# guideline: GL-0085
-# The "Open issues" list in docs/issues/README.md must name EXACTLY the files in
-# docs/issues/. The rule is already written in that file's Conventions #3 —
-# nothing enforced it, and it drifted twice in two consecutive pulls (#0465,
-# #0474): each was archived with a `git mv` while its README row stayed in the
-# OPEN spelling, so the index advertised an open issue whose file was gone.
-[private]
-issue-index:
-    # `docs/issues/open.md` is a gitignored ARTIFACT since 2026-09-03, so there
-    # is no committed copy to compare against and `--check` has nothing to be
-    # stale against. REGENERATE, then verify — which is the stronger order
-    # anyway: `check-issue-index.sh` derives the file list INDEPENDENTLY and
-    # compares it to the rows, so the two computations still have to agree. What
-    # is gone is only the drift class that existed because the list was
-    # committed and hand-editable.
-    @python3 scripts/gen-issue-index.py
-    @bash scripts/check-issue-index.sh
 
 # The api-parity ledger's schema has ONE home (issue 1095). It used to be copied
 # into all 17 shards, so a schema change touched 17 files and concurrent PRs
@@ -536,15 +518,6 @@ guideline-restated:
 [private]
 roadmap-claims:
     @python3 scripts/check-roadmap-claims.py
-
-# 2026-10-12 -- an open issue and an active phase that name each other do so
-# BOTH ways. Measured that day on 167 open issues: 23 links ran issue -> phase
-# only and 47 phase -> issue only. An issue may name no active phase at all
-# (#1957 archived 36 phases and left their issues standing alone); this checks
-# the links that exist, never demands one. No allowlist.
-[private]
-issue-phase-links:
-    @python3 scripts/check-issue-phase-links.py
 
 # 2026-11-13 -- every example platform a list names exists: an `examples/`
 # directory, a fixture platform, or a board key in the index. The retired
@@ -743,23 +716,6 @@ rustdoc-links:
 [metadata("tier", "exempt", "`cargo doc` over every workspace crate; runs the cyclonedds/xrce/zenoh-pico build scripts too. Its own pull-request step in gate.yml runs it AFTER provisioning (issue 1116)")]
 rustdoc-workspace:
     @bash scripts/check-rustdoc-workspace.sh
-
-# Issue 0937's shape — an issue in `archived/` must SAY it is resolved.
-#
-# `4f1305788` archived 0937 with an `R100` rename: a 100% similarity move, zero
-# content change. The correction its own commit message described had been
-# clobbered by a `git checkout origin/main -- <file>`, so the file sat in
-# `archived/` for a day reading `status: open` and blaming a cause that had
-# been disproved. `c7f2b09a0` restored it, +81/-72.
-#
-# The rule was CHOSEN by measurement, not taste: "an archive move must not
-# delete text" fires on 127 of 668 archive renames (19%), most of them
-# legitimate; "the archived content equals an older committed version" fires on
-# zero, including 0937, and costs 27 s. A frontmatter that still reads `open`
-# is what an R100 rename necessarily leaves behind, and it is one cheap read.
-[private]
-archived-issue-status:
-    @python3 scripts/check-archived-issue-status.py
 
 # User ruling 2026-11-12: the implementation work for each design is tracked by
 # phase docs. Every RFC that is not Superseded names, in `implements-tracked-by:`,

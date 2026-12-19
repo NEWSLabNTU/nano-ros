@@ -11,7 +11,6 @@ api-parity
 api-parity-ledger
 arch-profile-resolution
 archive-lang-items
-archived-issue-status
 artifact-identity-budget
 artifact-path-literals
 atomic-sync-writes
@@ -301,7 +300,6 @@ island-shaped-workspace
 island-shaped-zephyr
 island-shaped-zephyr-regen
 island-snapshot-inputs
-issue-phase-links
 ivc-fsp
 jobserver-makes-watched
 just-recipe-paths
@@ -526,7 +524,6 @@ schema-reader-provenance
 scope-namespace
 scoped-target-dirs-ignored
 sdk-guard-can-fire
-sdk-index
 sdk-lock-ignored
 self-pkg-package-xml
 serdes-descriptors

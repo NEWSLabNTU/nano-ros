@@ -151,7 +151,6 @@ EXEMPT_NO_PLACEMENT: "dict[str, tuple]" = {
     "build": ("lane", "lane verb: the build tier through the gate harness"),
     "default": ("lane", "lane verb: what a bare `just check` runs"),
     "fast": ("lane", "lane verb: the fast tier through the gate harness"),
-    "fast-parallel": ("lane", "lane verb: the fast tier, parallel spelling"),
     "fast-serial": ("lane", "lane verb: the fast tier, serial spelling"),
     "workspace": ("lane", "aggregate: depends on `workspace-fmt` and names where its jobs went"),
     "cpp": ("lane", "aggregate (issue 2683): `cpp-fmt` and the four C++ build gates, each its own gate test"),
@@ -159,8 +158,6 @@ EXEMPT_NO_PLACEMENT: "dict[str, tuple]" = {
                                    "justfile", "just check action-client-arena-budget"),
     "archive-lang-items": ("caller", "needs a built CMake link line; `build-test-fixtures` runs it",
                            "justfile", "bash scripts/check-archive-lang-items.sh"),
-    "sdk-seed-mirrors-live": ("caller", "NETWORK (the GitHub API); `sdk-index`, which gate.yml runs, runs it",
-                              "just/check/workflows.just", "python3 scripts/check-sdk-seed-mirrors-live.py"),
     "zephyr-pin-drift": ("caller", "reads the HOST's provisioned Zephyr workspaces; the Zephyr fixture lane's precondition runs it",
                          "justfile", "python3 scripts/check-zephyr-pin-drift.py"),
     "nextest-test-filters": ("caller", "needs the test binaries; `test-all` runs it first",
@@ -184,9 +181,6 @@ EXEMPT_NO_PLACEMENT: "dict[str, tuple]" = {
                            "just/check/lanes.just", "just check workspace-embedded &"),
     "submodule-drift": ("caller", "the first probe of `check-tier-preconditions`",
                         "scripts/check-tier-preconditions.sh", "bash scripts/check-submodule-drift.sh"),
-    "sdk-index": ("caller", "network; gate.yml's SDK-index job runs its three commands as steps",
-                  ".github/workflows/gate.yml",
-                  "run: python3 scripts/sdk/verify-index.py nros-sdk-index.toml"),
     "island-shaped-workspace": ("caller", "phase-567 W4: the tail of `workspace-all`'s body",
                                 "just/check/lanes.just", "just check island-shaped-workspace"),
     "census-launch-change": ("caller", "#6805: the tail of `workspace-all`'s body, after the island workspace",
@@ -392,7 +386,7 @@ def run_blocks():
 
 def lane_gates(lane, fast, build, default):
     """`just check <lane>` -> the gate names it runs."""
-    if lane in ("fast", "fast-serial", "fast-parallel"):
+    if lane in ("fast", "fast-serial"):
         return set(fast)
     if lane in ("build", "build-serial"):
         return set(build)

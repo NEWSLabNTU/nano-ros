@@ -7,12 +7,8 @@
 # duplicated across thirteen files, so `0051-*` matched three unrelated
 # documents and every `See 0051-*` pointer was ambiguous.
 #
-# Two invariants, both cheap:
-#   1. no id is used by more than one file (in `docs/issues/` or `archived/`);
-#   2. a file's `id:` frontmatter matches its filename prefix.
-#
-# (2) matters because a renumber that renames the file but forgets the
-# frontmatter leaves the document lying about which issue it is.
+# What is left of it (GitHub #7181): RFC ids unique in `docs/design/`, and
+# `docs/issues/` frozen -- see the last section.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -51,54 +47,29 @@ if [ -n "$design_dups" ]; then
     echo "  pointing at it. Reserve RFC ids with \`just rfc-new\`." >&2
 fi
 
-# --- 1. duplicate ids ------------------------------------------------------
+# --- docs/issues/ is frozen (GitHub #7181) ---------------------------------
+# Issues are GitHub issues since phase-596 W11e (RFC-0149 D3). The id checks
+# that stood here (no id used twice, a file's `id:` matching its name) guarded
+# a namespace nobody writes to any more: every file is in `archived/` and
+# `MIGRATED.jsonl` maps each id to its GitHub number. What can still go wrong
+# is a NEW file beside them, filed the old way, which those checks would have
+# accepted. So the tracked top level is exactly the README, the map and the
+# archive.
 # `|| true`, same reason as above (issue 1249).
-dups="$(
-    find "$issues_dir" -maxdepth 2 -name '[0-9][0-9][0-9][0-9]-*.md' -printf '%f\n' |
-        grep -oE '^[0-9]{4}' |
-        sort | uniq -d || true
+extra="$(
+    git ls-files -- "$issues_dir" |
+        awk -F/ '{ print $3 }' | sort -u |
+        grep -vxE 'README\.md|MIGRATED\.jsonl|archived' || true
 )"
-if [ -n "$dups" ]; then
+if [ -n "$extra" ]; then
     status=1
-    echo "[FAIL] duplicate issue ids:" >&2
-    while read -r id; do
-        [ -z "$id" ] && continue
-        echo "  id $id:" >&2
-        find "$issues_dir" -maxdepth 2 -name "$id-*.md" -printf '    %p\n' >&2
-    done <<<"$dups"
-    echo >&2
-    echo "  Pick the next free id (highest existing + 1) for the LATER filing," >&2
-    echo "  rename the file, update its \`id:\` frontmatter, and fix references." >&2
+    echo "[FAIL] docs/issues/ is frozen: issues are GitHub issues now." >&2
+    printf '  new: %s\n' $extra >&2
+    echo "  File it with \`gh issue create\` (AGENTS.md \"Issues and work items live" >&2
+    echo "  on GitHub\"), not as a file here." >&2
 fi
 
-# --- 2. frontmatter id matches the filename --------------------------------
-# ONE awk over every file prints `<path><TAB><first ^id: line's 2nd field>`,
-# the same answer `grep -m1 '^id:' | awk '{print $2}'` gave per file. That
-# per-file pipeline (plus `basename` and an `echo | grep` for the filename id)
-# was ~5 processes per issue, ~10 000 forks over 1 900 issues: 10-17 s solo,
-# most of it system time, paid in `check-issue-ids` AND again inside the
-# `pre-push` run `check-hook-repo-side-effects` makes. Now 0.1 s (phase-489
-# W5). A file with no `id:` line prints nothing, which the old
-# empty-`front_id` `continue` skipped too.
-# Read whole before the loop, so a loop that dies (a non-numeric `id:` is an
-# arithmetic error, as before) does not leave awk writing into a closed pipe.
-mapfile -t id_rows < <(find "$issues_dir" -maxdepth 2 -name '[0-9][0-9][0-9][0-9]-*.md' \
-    -exec awk 'FNR == 1 { seen = 0 } !seen && /^id:/ { print FILENAME "\t" $2; seen = 1 }' {} +)
-for row in ${id_rows[@]+"${id_rows[@]}"}; do
-    f="${row%%$'\t'*}"
-    front_id="${row#*$'\t'}"
-    base="${f##*/}"
-    fname_id="${base:0:4}"  # the find glob makes these four characters digits
-    [ -z "$front_id" ] && continue
-    # Compare numerically so `id: 48` and `0048-` agree.
-    if [ "$((10#$fname_id))" -ne "$((10#$front_id))" ] 2>/dev/null; then
-        status=1
-        echo "[FAIL] $base: filename id $fname_id != frontmatter id $front_id" >&2
-    fi
-done
-
 if [ "$status" -eq 0 ]; then
-    count="$(find "$issues_dir" -maxdepth 2 -name '[0-9][0-9][0-9][0-9]-*.md' | wc -l)"
-    echo "[OK] issue ids unique and self-consistent ($count issues)"
+    echo "[OK] RFC ids unique; docs/issues/ frozen (README, MIGRATED.jsonl, archived/)"
 fi
 exit "$status"

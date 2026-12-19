@@ -136,6 +136,20 @@ default: cli-fresh fast api-parity probe-workspace-caps build
     nros_check_skip_report "All checks passed!"
 
 # guideline: none -- lane verb, runs the fast tier
+# Fast tier — BUILDLESS, SOURCE-FREE gates only (fmt/clang-format AST checks,
+# ABI/board mirrors, manifest + convention scripts). No cargo build/clippy/test
+# AND no `cargo tree`/metadata (which would need the workspace — i.e. every `-sys`
+# source submodule — to resolve). So it needs neither the nros CLI nor any
+# provisioned source, finishes in ~1 min, and survives the per-push cadence. This
+# is the per-push CI gate (`gate.yml`).
+#
+# That description is now TRUE, and was not (issue 0466): `check-cli-fresh` and
+# `check-test-targets` both lived here and both needed what the paragraph says
+# this tier does without. Verified rather than asserted — a pristine detached
+# worktree with no CLI, no sources and no `nros configure` runs this lane green in
+# 23s. If you add a gate here, check it against that, not against your own
+# provisioned tree, where everything passes for the wrong reason.
+#
 # The source-gate tier — FANNED OUT since phase-395 W11 (issue 0726 closed).
 #
 # 90 s serial -> ~8.3 s at -P24, and it runs on every pull request, every merge
@@ -275,34 +289,3 @@ build:
         filter="${filter//|/ | }"
     fi
     bash scripts/build/gate-lane.sh "$scope" -E "$filter"
-
-# guideline: none -- retired alias for `fast`
-# Fast tier — BUILDLESS, SOURCE-FREE gates only (fmt/clang-format AST checks,
-# ABI/board mirrors, manifest + convention scripts). No cargo build/clippy/test
-# AND no `cargo tree`/metadata (which would need the workspace — i.e. every `-sys`
-# source submodule — to resolve). So it needs neither the nros CLI nor any
-# provisioned source, finishes in ~1 min, and survives the per-push cadence. This
-# is the per-push CI gate (`gate.yml`).
-#
-# That description is now TRUE, and was not (issue 0466): `check-cli-fresh` and
-# `check-test-targets` both lived here and both needed what the paragraph says
-# this tier does without. Verified rather than asserted — a pristine detached
-# worktree with no CLI, no sources and no `nros configure` runs this lane green in
-# 23s. If you add a gate here, check it against that, not against your own
-# provisioned tree, where everything passes for the wrong reason.
-# `check-fast`'s gates, fanned out across the machine (issue 0726).
-#
-# Same gate set, derived from check-fast's own dependency line so it cannot
-# drift. 111 gates, 90s serial -> 8s at -P32 on a 32-core host; the floor is the
-# slowest single gate (~7.7s), so there is little left to win by optimising
-# individual gates — the distribution has no outlier (mean 501ms).
-#
-# Reports EVERY failing gate rather than stopping at the first, which serial
-# just-dependency ordering cannot do. That is the same trade `check-tier-
-# preconditions` makes: one failure per attempt is what makes a check something
-# people stop running.
-# Kept as an alias for anyone with it in muscle memory; `check-fast` IS this now.
-[private]
-[metadata("tier", "exempt", "retired alias for `fast`, kept for muscle memory")]
-fast-parallel:
-    @just check fast

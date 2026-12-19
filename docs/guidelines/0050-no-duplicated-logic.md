@@ -12,7 +12,7 @@ gate:
 - codegen-range-readers
 - platformio-codegen-anchor
 - rt-driver-roads
-- sdk-seed-mirrors-live
+- sdk-index
 - workspace-source-root-lookups
 nets: []
 incidents: []

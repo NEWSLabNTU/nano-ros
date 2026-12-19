@@ -232,7 +232,11 @@ jobs:
               - '.gitmodules'
               - 'scripts/sdk/verify-index.py'
               - 'scripts/sdk/check-qemu-configure.sh'
-              - 'ci/nano-ros-sdk/scripts/build-qemu.sh'
+              - 'scripts/sdk/check-qemu-source-features.py'
+              # GitHub #7181 -- the seed check the recipe now runs here.
+              - 'ci/nano-ros-sdk/**'
+              - 'scripts/check-sdk-seed-mirrors-live.py'
+              - '.config/sdk-seed-pending.toml'
             # Issue 2811 -- what the job-module west rows build from: the
             # S32Z270 RTU0 board, its image, the module fetch, the west
             # fixture builder, the nros Zephyr module and this lane itself.
@@ -3619,6 +3623,21 @@ jobs:
     # Longest successful run measured 2026-11-12: 0 min (n=1). Twice that, so a
     # stalled runner fails fast instead of holding the merge queue for 6 h.
     timeout-minutes: 10
+    # GitHub #7181 -- the ci-base image, for `just`: this job runs the recipe
+    # rather than re-spelling its commands as steps. It spelled three of the
+    # four, so `sdk-seed-mirrors-live` (the recipe's fourth) ran in no workflow
+    # while a caller row said it did.
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         id: checkout
@@ -3631,25 +3650,20 @@ jobs:
       - name: Checkout (second attempt)
         if: ${{ steps.checkout.outcome == 'failure' }}
         uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      # The token authenticates the releases API calls that check each asset's
-      # digest without downloading it. Unauthenticated, a shared runner IP
-      # exhausts the 60/h limit and the script falls back to downloading
-      # every asset (6.6 GiB).
-      - name: Verify prebuilt assets resolve + hash
+      # The recipe: verify-index.py (assets resolve and hash), the qemu
+      # configure-flag drift check (phase 191.3), the source-only qemu backend
+      # pins (issue 1006) and the nano-ros-sdk seed against the live repo
+      # (issue 3153). The token authenticates the releases API calls that check
+      # each asset's digest without downloading it -- unauthenticated, a shared
+      # runner IP exhausts the 60/h limit and verify-index falls back to
+      # downloading every asset (6.6 GiB) -- and the seed check's one tree read.
+      - name: just check sdk-index
         env:
+          GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/sdk/verify-index.py nros-sdk-index.toml
-      # Phase 191.3 — the index source-build flags and the prebuilt build script
-      # must not drift (else prebuilt != source-built).
-      - name: Check qemu configure flags match (index vs build script)
-        run: ./scripts/sdk/check-qemu-configure.sh
-      # issue 1006 — a qemu recipe with no `dist` is source-built by every user,
-      # so an auto-detected backend makes its runtime deps the build host's.
-      - name: Check source-only qemu recipes pin their backends
-        run: python3 scripts/sdk/check-qemu-source-features.py nros-sdk-index.toml
+        run: |
+          source ./activate.sh
+          just check sdk-index
 
   # ---------------------------------------------------------------------------
   # THE REQUIRED CHECK — phase-395 W20.
@@ -3865,13 +3879,16 @@ jobs:
           sibling check-template-copy-out "${{ needs.check-template-copy-out.result }}" "merge_group workflow_dispatch"
           sibling check-lane-contracts "${{ needs.check-lane-contracts.result }}" "pull_request merge_group workflow_dispatch"
           sibling warm-cache           "${{ needs.warm-cache.result }}"           "push workflow_dispatch"
+          # GitHub #7181 -- runs `just check sdk-index` now, so it is heard as a
+          # gate. Path-gated on every other event: it owes a run on dispatch
+          # alone, and a skip anywhere else is its paths not moving.
+          sibling sdk-index            "${{ needs.sdk-index.result }}"            "workflow_dispatch"
 
           # The narrow lanes are path-gated BY DESIGN, so `skipped` is a real
           # answer for them: their paths did not move. Only a failure counts.
           for pair in \
             "scaffold-journey:${{ needs.scaffold-journey.result }}" \
             "colcon-parity:${{ needs.colcon-parity.result }}" \
-            "sdk-index:${{ needs.sdk-index.result }}" \
             "zephyr-module-fixtures:${{ needs.zephyr-module-fixtures.result }}"; do
             name="${pair%%:*}"; res="${pair#*:}"
             case "$res" in
