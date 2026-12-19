@@ -1142,11 +1142,8 @@ def self_test():
     sys.stdout.write("gen-pool-inventory self-test: OK\n")
 
 
-def main():
-    if "--self-test" in sys.argv:
-        self_test()
-        return
-    self_test()
+def build_page():
+    """(page text, knob count, pool count); exits naming every cost problem."""
     knobs, pools = scan()
     costs, problems = load_knob_costs()
     problems += cost_problems(knobs, pools, costs)
@@ -1164,6 +1161,92 @@ def main():
         )
         sys.exit(1)
     text = book_pages.scrub_ids(book_pages.relink(render(knobs, pools, costs, scan_derived()), "reference/static-pool-inventory.md"))
+    return text, len(knobs), len(pools)
+
+
+# Three fast-lane gates need the page (`pool-inventory`, `book-links`, and
+# `book-audience` through `--stdout`). Inside a gate lane, which exports a
+# per-run NROS_GATE_CACHE_DIR (`scripts/build/gate-lane.sh`, deleted when the
+# run ends), the first of them builds it and the others read it: one run reads
+# one tree, so the page is the same. A lock makes siblings that start together
+# wait for the first rather than each building it. Only a built page is kept;
+# a run that finds cost problems keeps nothing, so each gate reports them.
+CACHE_ENV = "NROS_GATE_CACHE_DIR"
+
+
+def cached_page(build=build_page):
+    disk = os.environ.get(CACHE_ENV)
+    if not disk:
+        return build()
+    import fcntl
+    import json
+
+    d = os.path.join(disk, "pool-inventory")
+    os.makedirs(d, exist_ok=True)
+    page = os.path.join(d, "page.json")
+    with open(os.path.join(d, "lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(page, encoding="utf8") as fh:
+                doc = json.load(fh)
+            return doc["text"], doc["knobs"], doc["pools"]
+        except (OSError, ValueError, KeyError):
+            pass  # absent, torn or foreign: build it
+        text, nk, npl = build()
+        fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf8") as fh:
+            json.dump({"text": text, "knobs": nk, "pools": npl}, fh)
+        os.replace(tmp, page)
+        return text, nk, npl
+
+
+def cache_self_test():
+    """Negative controls for `cached_page`: one build a run dir, none kept on
+    failure, and no disk use outside a lane."""
+    calls = []
+
+    def build():
+        calls.append(1)
+        return "page", 1, 2
+
+    def broken():
+        calls.append(1)
+        sys.exit(1)
+
+    saved = os.environ.get(CACHE_ENV)
+    try:
+        os.environ.pop(CACHE_ENV, None)
+        cached_page(build), cached_page(build)
+        assert len(calls) == 2, "outside a lane every call builds"
+        with tempfile.TemporaryDirectory() as d:
+            os.environ[CACHE_ENV] = d
+            calls.clear()
+            assert cached_page(build) == cached_page(build) == ("page", 1, 2)
+            assert len(calls) == 1, "inside a lane the page is built once a run"
+        with tempfile.TemporaryDirectory() as d:
+            os.environ[CACHE_ENV] = d
+            calls.clear()
+            for _ in range(2):
+                try:
+                    cached_page(broken)
+                except SystemExit:
+                    pass
+            assert len(calls) == 2, "a failed build is never kept"
+    finally:
+        if saved is None:
+            os.environ.pop(CACHE_ENV, None)
+        else:
+            os.environ[CACHE_ENV] = saved
+
+
+def main():
+    if "--self-test" in sys.argv:
+        self_test()
+        cache_self_test()
+        return
+    self_test()
+    cache_self_test()
+    text, n_knobs, n_pools = cached_page()
     if "--stdout" in sys.argv:
         # phase-532 W8: check-book-audience reads the page without writing it,
         # so parallel gates never race on the gitignored file.
@@ -1185,12 +1268,12 @@ def main():
             )
             sys.exit(1)
         sys.stdout.write(
-            "pool-inventory OK — %d knob(s), %d annotated pool(s).\n" % (len(knobs), len(pools))
+            "pool-inventory OK — %d knob(s), %d annotated pool(s).\n" % (n_knobs, n_pools)
         )
         return
     with open(OUT, "w", encoding="utf8") as fh:
         fh.write(text)
-    sys.stdout.write("wrote %s — %d knob(s), %d pool(s)\n" % (OUT, len(knobs), len(pools)))
+    sys.stdout.write("wrote %s — %d knob(s), %d pool(s)\n" % (OUT, n_knobs, n_pools))
 
 
 if __name__ == "__main__":
