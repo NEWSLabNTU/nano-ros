@@ -1353,6 +1353,23 @@ fn written(
         retry_holder: deferred.then(|| "flush".to_string()),
     };
     let mut ir = ir;
+    // The writes the image makes: each merge input's in-image publisher on
+    // its topic, as `merges::writes` reads the model.
+    let mut writes: Vec<nros_rt_ir::merge::Write> = ir
+        .tir
+        .merges
+        .iter()
+        .flat_map(|m| &m.inputs)
+        .flat_map(|i| {
+            i.publishers.iter().map(|p| nros_rt_ir::merge::Write {
+                path: p.clone(),
+                topic: i.topic.clone(),
+            })
+        })
+        .collect();
+    writes.sort();
+    writes.dedup();
+    ir.tir.writes = writes;
     let rir = ir.rir.take().expect("a realized level");
     ir.rir = Some(rir.with_rmw_write(Some(write)).with_rmw_tasks(retry));
     ir
@@ -1444,6 +1461,54 @@ fn a_deferral_queue_its_session_can_fill_refuses_the_route() {
         "{construct}"
     );
     assert_eq!(rule, DROPPED_RULE);
+}
+
+// GitHub #6767 (142's review): the queue holds every write the session
+// makes: one per (path, topic), so a path on two topics writes twice, and the
+// backend's own periodic sends too. Within the ~0.7 ms residence each 10 ms
+// write lands once: `/a/tick` on `/x`, `/b/p` on `/y`, and `flush`'s send.
+#[test]
+fn the_deferral_queue_counts_each_write_of_each_path_and_the_backends_own() {
+    use nros_orchestration_ir::timing_profile::FullBuffer;
+    let refused = |ir: &Ir| {
+        let (_, routes) = composed(ir);
+        matches!(&routes[0].verdict, Verdict::Unanalysable(r)
+            if r.construct.contains("deferral queue full"))
+    };
+    let fits = written(chain(None), FullBuffer::Deferred, 3, Some(flush_task()));
+    assert!(!refused(&fits), "3 writes in a queue of 3");
+    // The backend's send counts: two from the paths alone would fit 2.
+    let backend = written(chain(None), FullBuffer::Deferred, 2, Some(flush_task()));
+    assert!(refused(&backend), "the backend's send is the third");
+    // `/b/p` also on `/z`: a fourth write.
+    let mut two_topics = written(chain(None), FullBuffer::Deferred, 3, Some(flush_task()));
+    two_topics.tir.writes.push(nros_rt_ir::merge::Write {
+        path: path("/b", "p"),
+        topic: "/z".into(),
+    });
+    assert!(refused(&two_topics), "a path on two topics writes twice");
+    // A write the model wires for a path this image does not run is not
+    // this session's.
+    let mut elsewhere = written(chain(None), FullBuffer::Deferred, 3, Some(flush_task()));
+    elsewhere.tir.writes.push(nros_rt_ir::merge::Write {
+        path: path("/other", "p"),
+        topic: "/w".into(),
+    });
+    assert!(!refused(&elsewhere), "another image's write");
+}
+
+// GitHub #6767 (142's review): the residence is added only where this
+// image writes, by the one predicate the routes and the fixed point read.
+#[test]
+fn only_a_path_this_image_runs_writes_through_its_session() {
+    let ir = chain(None);
+    for p in [path("/a", "tick"), path("/b", "p"), path("/c", "q")] {
+        assert!(crate::fixed_point::writes_in_image(&ir, &p), "{p:?}");
+    }
+    assert!(!crate::fixed_point::writes_in_image(
+        &ir,
+        &path("/other", "p")
+    ));
 }
 
 // A retry holder with no bound leaves the residence with none.

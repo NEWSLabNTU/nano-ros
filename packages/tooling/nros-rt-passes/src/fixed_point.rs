@@ -473,6 +473,18 @@ fn path_response(f: &Facts<'_>, cores: &[CoreVerdicts], path: &CallbackRef) -> O
 /// backend task that sends it. `None` when the board states no deferred
 /// write; `Err` with the holder's name when its response has no bound. One
 /// helper for the fixed point's arrivals and the routes' terms.
+// GitHub #6767 (142's review): the one reading of "this image writes it",
+// for the deferral queue's residence and for its count alike.
+/// Whether `path` runs in this image, so its writes go through this image's
+/// RMW session: a callback carries it, it is a callback of its own (a timer
+/// path), or the image merges it.
+pub(crate) fn writes_in_image(ir: &Ir, path: &CallbackRef) -> bool {
+    let k = key(path);
+    ir.tir.m1.carries.iter().any(|(_, p)| *p == k)
+        || ir.tir.callback_records.iter().any(|r| r.callback == k)
+        || ir.tir.merges.iter().any(|m| key(&m.callback) == k)
+}
+
 pub(crate) fn deferral(
     write: Option<&nros_orchestration_ir::timing_profile::WriteSemantics>,
     cores: &[CoreVerdicts],
@@ -742,9 +754,14 @@ fn inputs_of(
                 };
                 // GitHub #6767 -- a deferred write waits in the session's
                 // queue for the link to drain and its retry holder to send
-                // it: the next hop's jitter grows by that residence too.
-                let r = match deferral(f.ir.rir.as_ref().and_then(|r| r.rmw_write.as_ref()), cores)
-                {
+                // it: the next hop's jitter grows by that residence too. Only
+                // a write this image makes waits in its queue.
+                let write =
+                    f.ir.rir
+                        .as_ref()
+                        .and_then(|r| r.rmw_write.as_ref())
+                        .filter(|_| writes_in_image(f.ir, p));
+                let r = match deferral(write, cores) {
                     None => r,
                     Some(Ok(d)) => Premised::new(
                         r.us.saturating_add(d.us),

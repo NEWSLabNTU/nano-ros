@@ -802,6 +802,7 @@ pub fn lower(
         .with_hazards(hazards)
         .with_modes(modes, managed)
         .with_merges(merges, routes)
+        .with_writes(merges::writes(model))
         .with_tail(schedule.tail.clone())
         .with_reaction_hook(schedule.reaction_hook.clone());
     let dir = Dir::new(

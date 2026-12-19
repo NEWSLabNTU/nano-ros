@@ -709,6 +709,14 @@ impl CallbackMerge {
     }
 }
 
+// GitHub #6767 (142's review).
+/// A path's output on a topic: one write per release of the path.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Write {
+    pub path: CallbackRef,
+    pub topic: String,
+}
+
 /// One hop of a route: the topic into a step, and how the step reads it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Hop {

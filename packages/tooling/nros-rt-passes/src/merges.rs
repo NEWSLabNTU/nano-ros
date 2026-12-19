@@ -33,7 +33,7 @@ use nros_rt_ir::{
     Diag, Finding, Tir,
     merge::{
         Absent, Buffer, CallbackMerge, CallbackRef, Clock, EventModel, Fact, Hop, InputKind,
-        MergeInput, MergeRule, Premised, Released, Route, SyncPolicy, release_model,
+        MergeInput, MergeRule, Premised, Released, Route, SyncPolicy, Write, release_model,
     },
 };
 
@@ -72,6 +72,29 @@ pub fn lower(
         .filter_map(|r| Some((r.callback.clone(), timer_model(&r.callback, r, overheads)?)))
         .collect();
     lower_timed(model, &timers, routes)
+}
+
+// GitHub #6767 (142's review): the deferral queue holds every write the
+// image makes, not only those a merge reads.
+/// Every path's output on every topic the model wires, in path and topic
+/// order: S1's own reading of which paths publish a topic
+/// ([`producing_paths`]).
+#[must_use]
+pub fn writes(model: &SystemModel) -> Vec<Write> {
+    let mut out: Vec<Write> = model
+        .structure
+        .topics
+        .keys()
+        .flat_map(|topic| {
+            producing_paths(model, topic).into_iter().map(|k| Write {
+                path: path_ref(k),
+                topic: topic.clone(),
+            })
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The timer paths' releases by path key, from S1.R1's records: period and

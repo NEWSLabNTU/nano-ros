@@ -253,8 +253,8 @@ pub struct WriteSemantics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<u32>,
     /// With `deferred`: the backend task that sends a deferred write, which
-    /// takes the lock again for another section of `c_us`, or `"none"`
-    /// when the retry never takes the lock.
+    /// takes the lock again for another section of `c_us`. Always a named
+    /// task: a retry sent by no task's job has no bounded send time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_holder: Option<String>,
 }
