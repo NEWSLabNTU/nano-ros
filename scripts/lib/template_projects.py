@@ -20,8 +20,11 @@ The unit is the PROJECT. A `system.toml` belongs to:
 
 Usage:
     template_projects.py <template-dir> <tracked-file>...
-        prints one `<project-rel>\\t<image>\\t<board>` line per declared image,
-        `<project-rel>` relative to the template dir (`.` for the root)
+        prints one `<project-rel>\\t<image>\\t<board>\\t<default|named>` line
+        per declared image, `<project-rel>` relative to the template dir (`.`
+        for the root). `default` marks an image a bare `nros build` builds:
+        the ones a bringup lists in `[system] default_images`, or, when no
+        bringup of the project lists any, every image (#7208)
     template_projects.py descriptor <nros-board.toml> <board> <key>
         prints `[board.<section>] <key>` for the `[[board]]` answering to
         <board> (`cmake.toolchain_file`, `zephyr.west_board`), or nothing
@@ -63,7 +66,30 @@ def images_of(doc: dict) -> list[tuple[str, str]]:
     return out
 
 
-def projects(template_dir: str, tracked: list[str]) -> list[tuple[str, str, str]]:
+def default_images_of(doc: dict) -> list[str]:
+    """The `[system] default_images` a parsed system.toml lists."""
+    return [str(i) for i in ((doc.get("system") or {}).get("default_images") or [])]
+
+
+def mark_defaults(rows: list[tuple[str, str, str, list[str]]]) -> list[tuple[str, str, str, str]]:
+    """Mark each `(project, image, board, own-file-defaults)` row `default` or
+    `named` by the rule `nros build` resolves a bare build with
+    (`builder::plan`): every bringup's `default_images` when any bringup of
+    the project lists one, otherwise every image. #7208 -- a gate that builds
+    "what `nros build` builds" must ask the same question, or a cross image a
+    template builds only by name reads as one its host lane must verify."""
+    with_defaults = {p for p, _, _, d in rows if d}
+    out = []
+    for project, image_id, board, defaults in rows:
+        if project in with_defaults:
+            mark = "default" if image_id in defaults else "named"
+        else:
+            mark = "default"
+        out.append((project, image_id, board, mark))
+    return out
+
+
+def projects(template_dir: str, tracked: list[str]) -> list[tuple[str, str, str, str]]:
     rows = []
     prefix = template_dir.rstrip("/") + "/"
     for f in sorted(tracked):
@@ -73,9 +99,11 @@ def projects(template_dir: str, tracked: list[str]) -> list[tuple[str, str, str]
         # Issue 2587 -- expanded, through the one system.toml reader (a sibling).
         import system_toml
 
-        for image_id, board in images_of(system_toml.load(Path(f))):
-            rows.append((project_of(rel), image_id, board))
-    return rows
+        doc = system_toml.load(Path(f))
+        defaults = default_images_of(doc)
+        for image_id, board in images_of(doc):
+            rows.append((project_of(rel), image_id, board, defaults))
+    return mark_defaults(rows)
 
 
 def descriptor_value(path: str, board: str, key: str) -> str:
@@ -115,7 +143,28 @@ def self_test() -> int:
     if got != [("a", "linux"), ("b", "zephyr")]:
         print(f"template_projects SELF-TEST FAILED: images() -> {got!r}", file=sys.stderr)
         return 1
-    print("self-test OK: a sub-project leaf is its own project; a src/ bringup belongs to the root.")
+    rows = [
+        (".", "linux", "linux", ["linux"]),
+        (".", "freertos", "freertos-posix", ["linux"]),
+        (".", "other", "linux", []),
+        ("leaf", "a", "linux", []),
+        ("leaf", "b", "zephyr", []),
+    ]
+    want = [
+        (".", "linux", "linux", "default"),
+        (".", "freertos", "freertos-posix", "named"),
+        (".", "other", "linux", "named"),
+        ("leaf", "a", "linux", "default"),
+        ("leaf", "b", "zephyr", "default"),
+    ]
+    got_marks = mark_defaults(rows)
+    if got_marks != want:
+        print(f"template_projects SELF-TEST FAILED: mark_defaults() -> {got_marks!r}", file=sys.stderr)
+        return 1
+    print(
+        "self-test OK: a sub-project leaf is its own project; a src/ bringup belongs to the root;"
+        " default_images decides what a bare build builds."
+    )
     return 0
 
 
@@ -128,8 +177,8 @@ def main(argv: list[str]) -> int:
     if len(argv) < 1:
         print(__doc__, file=sys.stderr)
         return 2
-    for project, image_id, board in projects(argv[0], argv[1:]):
-        print(f"{project}\t{image_id}\t{board}")
+    for project, image_id, board, mark in projects(argv[0], argv[1:]):
+        print(f"{project}\t{image_id}\t{board}\t{mark}")
     return 0
 
 
