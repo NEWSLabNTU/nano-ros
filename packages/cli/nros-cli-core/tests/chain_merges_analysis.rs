@@ -661,7 +661,7 @@ fn a_request_counts_ahead_of_the_job_when_it_is_released_by_its_start() {
     assert_eq!(at("1650us"), Some(3_188 + 11 * (80 + 9 + 31) + 3));
 }
 
-// GitHub #7214 -- the wake-source effect, by hand. The executor's caller
+// GitHub #7161 -- the wake-source effect, by hand. The executor's caller
 // budget (`nros-node` `wake_sources::CALLER_BUDGET`: every level, a turn,
 // every 10 ms) runs a pass that releases nothing, so on the image's one
 // non-preemptive level it is one more job ahead of `on_sample` for each of its
@@ -674,7 +674,7 @@ fn a_request_counts_ahead_of_the_job_when_it_is_released_by_its_start() {
 // the next 1 ms tick at 2 000 and the next release at 10 000, so no further
 // term moves: the response is 3 188 + 40 = 3 228 and the route
 // 75 188 + 40 = 75 228. The executor's other sources charge nothing here, or
-// name a gap (GitHub #7214), so this states the caller budget alone.
+// name a gap (GitHub #7161), so this states the caller budget alone.
 #[test]
 fn the_callers_budget_adds_one_pass_of_its_level_ahead_of_the_job() {
     use nros_orchestration_ir::rta::{PassWake, WakeEffect, WakeLevel, WakeSource};
@@ -686,6 +686,7 @@ fn the_callers_budget_adds_one_pass_of_its_level_ahead_of_the_job() {
         );
         let r = route_verdict(&c, "tick.out");
         assert_eq!(r["verdict"]["kind"], "bounded", "{r:#}");
+        assert_eq!(r["segments"][0]["terms"][2]["name"], "response", "{r:#}");
         (
             r["verdict"]["bound"]["us"].as_u64(),
             r["segments"][0]["terms"][2]["value"]["known"]["us"].as_u64(),
