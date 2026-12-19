@@ -156,7 +156,7 @@ cpu_s = 11
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
-name = "fast::check::test-precondition-guards"
+name = "fast::check::rust-test-lint#test-precondition-guards"
 cpu_s = 13
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
