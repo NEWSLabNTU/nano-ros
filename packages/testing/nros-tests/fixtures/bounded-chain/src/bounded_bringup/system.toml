@@ -11,6 +11,9 @@ domain_id = 0
 # `stub` runs on `noio` (src/noio_rmw), which states no tasks and no locks.
 # `zenoh` is the same image on zenoh, whose stated facts leave the chain with
 # no bound; the test pins exactly which.
+#
+# `bounded_pkg` is not in this workspace: the test states the node's records
+# itself, so no package is probed for it. GitHub #7155 adds the real crate.
 [[component]]
 pkg = "bounded_pkg"
 class = "bounded_pkg::Bounded"
