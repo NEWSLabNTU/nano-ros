@@ -90,6 +90,7 @@ import datetime
 import importlib.util
 import io
 import json
+import functools
 import re
 import subprocess
 import sys
@@ -532,6 +533,7 @@ NROS_TESTS_SRC = ROOT / "packages" / "testing" / "nros-tests" / "src"
 _FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
 
 
+_BRACE = re.compile(r"[{}]")
 _CFG_TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 
 
@@ -550,10 +552,15 @@ def _strip_cfg_test_mods(text: str) -> str:
     for m in _CFG_TEST_MOD.finditer(text):
         if m.start() < pos:
             continue
-        depth, i = 1, m.end()
-        while i < len(text) and depth:
-            depth += {"{": 1, "}": -1}.get(text[i], 0)
-            i += 1
+        # Count braces brace to brace, not character by character (~12 s of
+        # this gate's CPU): the same count, ending just past the one that
+        # closes the module.
+        depth, i = 1, len(text)
+        for b in _BRACE.finditer(text, m.end()):
+            depth += 1 if b.group() == "{" else -1
+            if not depth:
+                i = b.end()
+                break
         if depth:  # unbalanced: keep the rest rather than guess
             break
         out.append(text[pos:m.start()])
@@ -562,6 +569,7 @@ def _strip_cfg_test_mods(text: str) -> str:
     return "".join(out)
 
 
+@functools.lru_cache(maxsize=None)
 def _helper_bodies(src_dir: Path = NROS_TESTS_SRC) -> dict[str, str]:
     """{fn name: its text} for every function in the nros-tests library.
 
@@ -571,6 +579,8 @@ def _helper_bodies(src_dir: Path = NROS_TESTS_SRC) -> dict[str, str]:
     derivation has to follow that one hop. A body is the text from one `fn`
     to the next — coarse, and it errs toward naming MORE rows, which costs a
     build; naming fewer costs the red this exists to prevent.
+
+    Read once per run: ~70 derivations ask, and every caller only reads it.
     """
     # The sources are TRACKED, so ask the index, never walk the tree
     # (`check-no-tracked-file-find`).
