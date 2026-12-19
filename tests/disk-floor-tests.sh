@@ -30,24 +30,29 @@ ev="$(mktemp -d)/incidents.jsonl"; trap 'rm -rf "$(dirname "$ev")"' EXIT
 export NROS_DISK_RECLAIM=0
 # Every refusal below records an incident: none may land in the caller's real file.
 export NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/others.jsonl"
-run 1 "an impossible floor refuses" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$here" 999999 NROS_T_FLOOR
+# Every case runs on a scratch repository, never on "$here": a refusal reports
+# what is using the disk, `du` over the checkout's build output and
+# disk-reclaim's scan of every worktree of the repository, which is all I/O
+# wait and grows with what the caller has built (8 s a refusal on a
+# developer host). The text a case checks is the same on any checkout.
+scratch="$(dirname "$ev")/repo"
+git init -q "$scratch" && git -C "$scratch" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$scratch" update-ref refs/remotes/origin/main HEAD
+run 1 "an impossible floor refuses" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$scratch" 999999 NROS_T_FLOOR
 case "$LAST" in *"REFUSED"*"999999 GiB floor"*"trim-caches --apply"*"worktree-prune"*"disk-sweep"*"Only if that is not enough: NROS_T_FLOOR="*) echo "  ok   the refusal names the floor and the remedies, cleanup first and the override last";;
     *) echo "  FAIL the refusal text"; fail=1;; esac
 if [ "$(grep -c '"kind": "refused"' "$ev" 2>/dev/null)" = 1 ] && nros_grep_q '"floor_gib": 999999' "$ev"; then
     echo "  ok   the refusal is recorded once as a 'refused' disk incident"
 else echo "  FAIL the refusal's incident record"; cat "$ev" 2>/dev/null | sed 's/^/       /'; fail=1; fi
-run 0 "a floor of 1 GiB passes" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$here" 1 NROS_T_FLOOR
+run 0 "a floor of 1 GiB passes" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$scratch" 1 NROS_T_FLOOR
 [ "$(wc -l <"$ev")" -eq 1 ] && echo "  ok   a passing floor records nothing" || { echo "  FAIL a passing floor recorded an incident"; fail=1; }
 blocked="$(dirname "$ev")/file"; : >"$blocked"
-run 1 "an unwritable incident file still refuses" NROS_DISK_INCIDENTS_FILE="$blocked/x.jsonl" -- t "$here" 999999 NROS_T_FLOOR
-run 0 "the knob set to 0 turns it off" NROS_T_FLOOR=0 -- t "$here" 999999 NROS_T_FLOOR
-run 1 "the knob overrides the default" NROS_T_FLOOR=999999 -- t "$here" 1 NROS_T_FLOOR
+run 1 "an unwritable incident file still refuses" NROS_DISK_INCIDENTS_FILE="$blocked/x.jsonl" -- t "$scratch" 999999 NROS_T_FLOOR
+run 0 "the knob set to 0 turns it off" NROS_T_FLOOR=0 -- t "$scratch" 999999 NROS_T_FLOOR
+run 1 "the knob overrides the default" NROS_T_FLOOR=999999 -- t "$scratch" 1 NROS_T_FLOOR
 # The reclaim path, on a scratch repository and nothing else: near the floor it
 # runs disk-reclaim (which finds no worktree of this owner there), and below
 # it the refusal prints what is using the disk.
-scratch="$(dirname "$ev")/repo"
-git init -q "$scratch" && git -C "$scratch" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-git -C "$scratch" update-ref refs/remotes/origin/main HEAD
 out="$(cd "$scratch" && env NROS_DISK_RECLAIM=1 NROS_WORKTREE_OWNER=disk-floor-test \
     NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/scratch.jsonl" \
     bash -c 'source "$0/scripts/build/disk-floor.sh"; nros_disk_floor t "$1" 999999 NROS_T_FLOOR' \
@@ -82,8 +87,8 @@ start() {  # <expect-rc> <name> <env...> -- <run> <knob> [<fallback>]
     while [ "$1" != "--" ]; do envs+=("$1"); shift; done
     shift
     local out rc=0
-    out="$(cd "$here" && env NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/start.jsonl" "${envs[@]}" \
-        bash -c 'source scripts/build/start-floor.sh; nros_start_floor t "$@"; echo PASSED' _ "$@" 2>&1)" || rc=$?
+    out="$(cd "$scratch" && env NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/start.jsonl" "${envs[@]}" \
+        bash -c 'source "$0/scripts/build/start-floor.sh"; nros_start_floor t "$@"; echo PASSED' "$here" "$@" 2>&1)" || rc=$?
     if [ "$rc" -eq "$want" ]; then echo "  ok   $name"
     else echo "  FAIL $name (rc $rc, wanted $want)"; echo "$out" | sed 's/^/       /'; fail=1; fi
     LAST="$out"
