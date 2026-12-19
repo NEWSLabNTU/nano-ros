@@ -19,8 +19,9 @@ Invocation (the family's recipe is `[group('units')]`):
   NROS_GATE_LIST_UNITS=1   print the rule ids, one per line (the harness's
                            unit listing; `--list` does the same)
   NROS_GATE_FAMILY_OUT=D   run every rule and write one verdict file per rule
-                           into D: `ok|fail<TAB>wall_ms<TAB>cpu_ms` on line 1,
-                           the rule's output after it. Exit 0 once every file
+                           into D: `ok|fail|skip<TAB>wall_ms<TAB>cpu_ms` on
+                           line 1, the rule's output after it (a skip's ledger
+                           lines first). Exit 0 once every file
                            is written, whatever the rules said; the harness
                            (packages/testing/nros-gates/tests/gates.rs) turns
                            each file into that rule's test verdict, and a rule
@@ -154,18 +155,41 @@ def run_rule(rule: Rule) -> tuple[bool, str, int, int]:
 
 
 def write_verdicts(rules: list[Rule], out: Path) -> None:
+    """One verdict file per rule. A rule that recorded a skip
+    (`nros_check_skip` / `check_skip.unverified`, which write to
+    NROS_GATE_SKIP_LEDGER) gets `skip` with the ledger's lines, so the skip
+    is that rule's and reaches the harness's skip path, never a pass: each
+    rule runs with a ledger of its own."""
     out.mkdir(parents=True, exist_ok=True)
-    for r in rules:
-        ok, text, wall, cpu = run_rule(r)
-        tmp = out / f".{r.id}.tmp"
-        tmp.write_text(f"{'ok' if ok else 'fail'}\t{wall}\t{cpu}\n{text}")
-        os.replace(tmp, out / r.id)
+    saved = os.environ.get("NROS_GATE_SKIP_LEDGER")
+    try:
+        for r in rules:
+            ledger = out / f".{r.id}.skips"
+            ledger.unlink(missing_ok=True)
+            os.environ["NROS_GATE_SKIP_LEDGER"] = str(ledger)
+            ok, text, wall, cpu = run_rule(r)
+            skips = ledger.read_text() if ledger.is_file() else ""
+            ledger.unlink(missing_ok=True)
+            verdict = "skip" if skips.strip() else ("ok" if ok else "fail")
+            tmp = out / f".{r.id}.tmp"
+            tmp.write_text(f"{verdict}\t{wall}\t{cpu}\n{skips}{text}")
+            os.replace(tmp, out / r.id)
+    finally:
+        if saved is None:
+            os.environ.pop("NROS_GATE_SKIP_LEDGER", None)
+        else:
+            os.environ["NROS_GATE_SKIP_LEDGER"] = saved
 
 
 def self_test() -> None:
     import tempfile
 
-    rules = [Rule("a", lambda: (True, "fine\n")), Rule("b", lambda: (False, "broken\n"))]
+    def skipping() -> tuple[bool, str]:
+        Path(os.environ["NROS_GATE_SKIP_LEDGER"]).write_text("c: NOT VERIFIED -- shallow clone\n")
+        return True, ""
+
+    rules = [Rule("a", lambda: (True, "fine\n")), Rule("b", lambda: (False, "broken\n")),
+             Rule("c", skipping)]
     with tempfile.TemporaryDirectory() as d:
         write_verdicts(rules, Path(d))
         a = (Path(d) / "a").read_text().splitlines()
@@ -173,7 +197,9 @@ def self_test() -> None:
         assert a[0].startswith("ok\t") and a[1] == "fine", a
         assert b[0].startswith("fail\t") and b[1] == "broken", b
         assert len(a[0].split("\t")) == 3, a
-        assert sorted(p.name for p in Path(d).iterdir()) == ["a", "b"], "a temp file was left"
+        c = (Path(d) / "c").read_text().splitlines()
+        assert c[0].startswith("skip\t") and "shallow clone" in c[1], c
+        assert sorted(p.name for p in Path(d).iterdir()) == ["a", "b", "c"], "a temp file was left"
     dup = shape_problems("x", [rules[0], rules[0]])
     assert any("twice" in p for p in dup), dup
     # A script rule reads its exit status, a `sys.exit("…")` message included.
