@@ -86,7 +86,7 @@ reason = "a hand-written per-character Rust lexer; moving it to scripts/lib/sour
 rule = "regex-in-while"
 path = "scripts/check/check-user-surface-ids.py"
 scope = "rust_strings"
-count = 2
+count = 1
 reason = "a hand-written per-character Rust lexer; moving it to scripts/lib/source_lex.py ends the per-position lookup"
 
 [[allow]]
