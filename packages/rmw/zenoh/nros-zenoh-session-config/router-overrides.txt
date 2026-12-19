@@ -12,5 +12,12 @@
 # rmw_zenohd 0.1.9 and 0.1.11. A 200 ms deadline (in microseconds) kept every
 # such session delivering in every loaded run. It bounds how long a burst can
 # hold a sample, not a steady-state latency.
+#
+# A MITIGATION, not a fix. The cause is upstream eclipse-zenoh/zenoh#2842 (in
+# zenoh 1.0.4 through 1.10.2 and main): on a link without QoS, which every
+# zenoh-pico session is, the TX pipeline sets the congested bit by priority
+# (Data) and clears it by stage index (0), so after one drop it rejects every
+# later droppable message until the link reopens. The longer deadline only
+# makes the first drop rarer; a stall longer than 200 ms still latches.
 transport/link/tx/queue/congestion_control/drop/wait_before_drop=200000
 transport/link/tx/queue/congestion_control/drop/max_wait_before_drop_fragments=200000
