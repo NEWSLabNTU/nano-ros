@@ -214,11 +214,14 @@ def _item_end(clean: str, i: int) -> int:
     return n
 
 
-def rust_cfg_test_ranges(text: str) -> list[tuple[int, int]]:
+def rust_cfg_test_ranges(text: str, *, clean: str | None = None) -> list[tuple[int, int]]:
     """`(start, end)` of every `#[cfg(test)]` / `#[cfg(all(test, …))]` item,
     attribute included, outermost only and in order. Read on the blanked text,
-    so a brace or an attribute inside a comment or string moves nothing."""
-    clean = rust_blank(text)
+    so a brace or an attribute inside a comment or string moves nothing.
+    A caller that already holds `rust_blank(text)` passes it as `clean`, so
+    the file is lexed once."""
+    if clean is None:
+        clean = rust_blank(text)
     out: list[tuple[int, int]] = []
     for m in CFG_TEST.finditer(clean):
         if out and m.start() < out[-1][1]:
