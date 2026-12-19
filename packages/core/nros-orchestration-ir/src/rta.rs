@@ -4195,6 +4195,7 @@ mod tests {
             gaps: Vec::new(),
             findings: Vec::new(),
             runs: Vec::new(),
+            weakest: None,
         };
         super::queue_holds_its_backlog(&t, &mut v);
         assert!(v.findings.is_empty() && v.gaps.is_empty(), "{v:?}");
