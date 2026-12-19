@@ -789,6 +789,10 @@ fn require_cell_env(boot: Boot) {
 /// `NROS_ENTRY_SPIN_MS` (GitHub #7106).
 const FREERTOS_LAZY_RUNS: u64 = 20;
 
+/// The urgent level's declared period, in microseconds (levels-cpp's
+/// `urgent` timer, 20 ms).
+const URGENT_PERIOD_US: u64 = 20_000;
+
 /// GitHub #7064 -- `levels-cpp` on FreeRTOS: the POSIX simulator, or QEMU
 /// mps3-an536. The proof is
 /// the zephyr cell's preemption ORDER plus the urgent level's activations:
@@ -854,11 +858,29 @@ fn freertos_level_order(entry: &std::path::Path, platform: &str, lang: &str, cel
             }
         }
         level_order_verdict(&console)?;
-        if !urgent.missing.is_empty() {
+        // GitHub #7236 -- a missed release, read off what is reliable. The
+        // `tick=` number counts EXECUTIONS, printed on each, so a gap in the
+        // numbers is a console line lost to three levels printing through one
+        // stdout under preemption (QEMU's UART dropped one on mps3-an536); a
+        // release the level missed never skips a number. What a miss does
+        // move is the time between two consecutive executions: a skipped
+        // release makes it at least two periods. So the longest such gap must
+        // stay under two periods, and lost lines are only reported.
+        if let Some((_, _, max)) = urgent.period_us
+            && max >= 2 * URGENT_PERIOD_US
+        {
             return Err(format!(
-                "the urgent level skipped activation(s) {:?}",
-                urgent.missing
+                "the urgent level went {max} us between two consecutive activations, \
+                 two periods ({URGENT_PERIOD_US} us each) or more: a release was missed"
             ));
+        }
+        if !urgent.missing.is_empty() {
+            eprintln!(
+                "[{platform} {lang}] {} urgent console line(s) lost: tick(s) {:?} (not a \
+                 missed release: the count is of executions)",
+                urgent.missing.len(),
+                urgent.missing
+            );
         }
         // 20 ms against 200 ms: ten urgent releases per lazy one. Half of
         // that, so only a level that stopped running fails this.

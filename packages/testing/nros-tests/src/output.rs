@@ -580,6 +580,8 @@ pub const ENTRY_COMPLETE_MARKER: &str = "nros: application complete";
 /// registration check can have. A SUBSTRING of both spellings: the single
 /// entry's `Application setup complete — entering spin loop.` and the sched task
 /// runner's `Multi-sched_task setup complete — entering boot-sched_task spin loop.`.
+/// The FreeRTOS C/C++ level and sched-task funnels print the latter at the end
+/// of their spawn chain (GitHub #7236).
 pub const ENTRY_SETUP_COMPLETE_MARKER: &str = "setup complete — entering";
 
 /// What a hosted entry prints when `main` returned `Err`.
