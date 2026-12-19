@@ -771,22 +771,36 @@ build_cmake_fixture() {
     # so there is nothing to `cmake -S`. It builds the way its README says and a
     # user does: `nros configure` + `nros build`, in a STAGED copy so neither the
     # generated roots under `build/` nor sync's output touch the source tree.
-    # `nros build` with no image picks the bringup's one image, or builds every
-    # package when there is no bringup (package mode); its outputs land under
+    # `nros build --all` builds every image the template declares, so a fixture
+    # is evidence of each one, a cross image its user builds by name included
+    # (GitHub #7208: a FreeRTOS image beside the host default). With no bringup
+    # it builds every package (package mode). Its outputs land under
     # `<id>/build/<coord-or-pkg>/cmake/`, which is what the rows' `output` name.
     # The RMW is the image's (`zenoh` in every template), so the old
     # `-DNROS_RMW=zenoh` pin below has nothing to override here.
     if [ ! -f "$repo_root/$src/CMakeLists.txt" ] && [ -f "$repo_root/$src/.colcon_workspace" ]; then
         cp -r "$repo_root/$src/." "$bld/"
         rm -rf "$bld/build" "$bld/generated"
+        # Package mode declares no image, and `--all` there is refused.
+        local _ws_images=() _ws_rc=0
+        ( cd "$repo_root" && nros_git_grep_q '^\[image\.' -- "$src/system.toml" "$src/**/system.toml" ) \
+            || _ws_rc=$?
+        case "$_ws_rc" in
+            0) _ws_images=(--all) ;;
+            1) ;;
+            *) echo "cmake-fixture: cannot read the images $src declares" >&2
+               return 1 ;;
+        esac
         bash "$repo_root/scripts/build/warm-offline-cargo.sh"  # root + std deps for an offline build (issue 2560)
         ( cd "$bld" \
             && NROS_REPO_DIR="$repo_root" "$NROS_CLI_BIN" configure >/dev/null \
             && { source "$repo_root/scripts/build/leaf-cache.sh"
                  # The default images' own graphs, every road (west Rust apps
                  # included), through the ONE warm entry; it warms the root too.
-                 NROS_REPO_DIR="$repo_root" nros_warm_leaf_cache "$bld"; } \
-            && NROS_REPO_DIR="$repo_root" "$NROS_CLI_BIN" build --workspace . --offline )
+                 # With `--all`, every declared image's: the plan a dry run of
+                 # the same selection prints.
+                 NROS_REPO_DIR="$repo_root" nros_warm_leaf_cache "$bld" "${_ws_images[@]}"; } \
+            && NROS_REPO_DIR="$repo_root" "$NROS_CLI_BIN" build --workspace . "${_ws_images[@]}" --offline )
         # issue 1454 — this branch ran `nros configure`, so this fixture is baked
         # from a resolved SystemModel and is a function of the parser that
         # resolved it, exactly like the cargo rows. `require_cmake_fixture`

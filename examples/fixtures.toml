@@ -6412,8 +6412,9 @@ output = "build/posix-zenoh-linux-demo_bringup-linux/cmake/linux_entry"
 id = "ament_components_workspace"
 builder = "cmake-configure"
 dir = "examples/templates/ament-components-workspace"
-# The template builds two default images (GitHub #7208); `output` is the
-# host one's, and the test reads the FreeRTOS one beside it.
+# The template declares two images (GitHub #7208) and the builder builds every
+# declared image; `output` is the host one's, and the test reads the FreeRTOS
+# one beside it.
 image = "linux"
 output = "build/posix-zenoh-linux-demo_bringup-linux/cmake/linux_entry"
 

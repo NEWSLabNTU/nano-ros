@@ -6,9 +6,9 @@ name = "demo"
 rmw = "zenoh"
 domain_id = 0
 default_launch = "system.launch.xml"
-# Both images build by default: the host one, and a FreeRTOS one where a
-# package's own program is not an image of the workspace (GitHub #7208).
-default_images = ["linux", "freertos"]
+# `nros build` builds the host image; `nros build freertos` builds the FreeRTOS
+# one, where a package's own program is not an image of the workspace.
+default_images = ["linux"]
 
 [[component]]
 pkg = "stock_talker"
