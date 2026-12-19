@@ -3949,8 +3949,19 @@ mod tests {
     use super::*;
     use crate::orchestration::sdk_index::SdkIndex;
 
+    /// A prefix whose PARENT belongs to this test alone.
+    ///
+    /// `plan_install` reads a prefix's siblings (a store is
+    /// `<tool>/<version>`, and an asset installed under another version is
+    /// refused), so a prefix directly in the shared scratch root saw every
+    /// other test's prefix as a sibling version. `post-install-fails` writes
+    /// version 9 with the same fake sha256 that
+    /// `a_prefix_missing_its_post_install_is_not_present` pins for 1.0.1, and
+    /// when the two ran at once the latter's plan came back `Refused` (seen
+    /// once in a batch on 2026-12-19, never alone). The extra level gives each
+    /// test its own "tool" directory.
     fn tmp(tag: &str) -> PathBuf {
-        crate::test_support::scratch_path(&format!("store_{tag}"))
+        crate::test_support::scratch_path(&format!("store_{tag}")).join("prefix")
     }
 
     /// A version prefix the store would accept: populated, with the marker

@@ -1,0 +1,1 @@
+A CLI unit test that plans a toolchain install no longer fails at random when other tests run beside it: each test's install directory now has a parent of its own, so another test's install can no longer pass for an older version of the same tool.
