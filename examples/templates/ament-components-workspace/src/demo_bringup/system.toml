@@ -6,6 +6,9 @@ name = "demo"
 rmw = "zenoh"
 domain_id = 0
 default_launch = "system.launch.xml"
+# Both images build by default: the host one, and a FreeRTOS one where a
+# package's own program is not an image of the workspace (GitHub #7208).
+default_images = ["linux", "freertos"]
 
 [[component]]
 pkg = "stock_talker"
@@ -26,3 +29,7 @@ name = "listener"
 
 [image.linux]
 board = "linux"
+
+# The same three nodes as one FreeRTOS image, run on the host.
+[image.freertos]
+board = "freertos-posix"
