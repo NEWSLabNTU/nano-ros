@@ -19,16 +19,30 @@ The same work costs a GitHub-hosted runner more CPU than the machine the
 budgets were measured on (#7162's first hosted run: 3134 s over 762 gates
 against 2041 s over 756 here, 1.54x; and the slowest of six other hosted
 runs took 1.29x that run's summed gate time). So on a hosted runner every CPU budget
-below, the total included, is multiplied by `hosted_cpu_scale`; elsewhere it
-is used as written.
+below, the total included, is multiplied by `hosted_cpu_scale`.
+
+Any other host is not one machine either (GitHub #7215: an aarch64 host spent
+3100-3600 s on an unchanged tree, 1.5-1.8x, and every local gate read red).
+So elsewhere the run MEASURES the host: its factor is the run's mean CPU per
+gate over the budgets file's (`total_cpu_s / total_gates`), clamped to
+[1, hosted_cpu_scale], and every per-gate budget is multiplied by it. One
+runaway gate barely moves the mean (40 s in a 2041 s tier is 2 %), so it is
+still refused by name; what the factor absorbs is a slower machine, which
+slows every gate alike. The total is then the measuring stick, so off a
+hosted runner it is refused only above the hosted ceiling (`hosted_cpu_scale`
+x the margin below): a host slower than that, or a tree that regressed
+everywhere, still reads red. A partial run (under the coverage below) has no
+mean to trust and uses 1.
 
 Rules, for the fast tier (`fast::...` test names):
 
   cpu    a gate's CPU over max(2 x budget, budget + 10 s). The budget is
          the default, or the gate's own `[[gate]]` entry in
          .config/gate-time-budgets.toml, which carries a reason.
-  total  the tier's summed CPU over `total_cpu_s` x 1.25, when the run
-         covered at least 90 % of the gates the total was measured over.
+  total  the tier's summed CPU over `total_cpu_s` x 1.25 (x the scale), when
+         the run covered at least 90 % of the gates the total was measured
+         over. Off a hosted runner the scale is `hosted_cpu_scale`: the run's
+         own factor is measured from that total, so it cannot judge it.
   cap    any gate's wall time over `wall_cap_s`, on any host.
   wall   on a GitHub-hosted runner only: a gate's wall time over
          max(3 x its median, median + 30 s), the median taken over recent
@@ -152,11 +166,21 @@ def wall_limit(median: float) -> float:
     return max(WALL_FACTOR * median, median + WALL_SLACK_S)
 
 
+def host_factor(fast: dict, b: Budgets) -> float:
+    """Off a hosted runner: this host's CPU per gate over the budgets' basis,
+    clamped to [1, hosted_cpu_scale]. 1 for a partial run (no mean to trust)."""
+    if not fast or len(fast) < TOTAL_COVERAGE * b.total_gates:
+        return 1.0
+    mean = sum(cpu for _, cpu in fast.values()) / len(fast)
+    basis = b.total_cpu_s / b.total_gates
+    return min(max(mean / basis, 1.0), b.hosted_cpu_scale)
+
+
 def judge_run(records, b: Budgets, medians, on_hosted: bool) -> tuple[list[str], list[str]]:
     """(refusals, report lines) for one run's fast-tier records."""
     fast = {n: v for n, v in records.items() if n.startswith(TIER)}
     bad, report = [], []
-    scale = b.hosted_cpu_scale if on_hosted else 1.0
+    scale = b.hosted_cpu_scale if on_hosted else host_factor(fast, b)
     for name, (wall, cpu) in sorted(fast.items()):
         budget = b.gates.get(name, b.default_cpu_s) * scale
         if cpu > cpu_limit(budget):
@@ -171,7 +195,7 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool) -> tuple[list[str],
                        "(refused above %.1f s); cpu %.1f s" % (name, wall, med, wall_limit(med), cpu))
     total = sum(cpu for _, cpu in fast.values())
     covered = len(fast) >= TOTAL_COVERAGE * b.total_gates
-    base = b.total_cpu_s * scale
+    base = b.total_cpu_s * (scale if on_hosted else b.hosted_cpu_scale)
     if covered and total > TOTAL_FACTOR * base:
         bad.append("  total the fast tier used %.0f s of CPU over %d gates, against a baseline "
                    "of %.0f s (refused above %.0f s)"
@@ -185,6 +209,15 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool) -> tuple[list[str],
     if on_hosted:
         report.append("  a GitHub-hosted runner: CPU budgets x %g (hosted_cpu_scale)." % scale)
     else:
+        mean = total / len(fast) if fast else 0.0
+        report.append("  this host: CPU budgets x %.2f = this run's %.2f s CPU per gate over the "
+                      "budgets' %.2f s (%g s / %d gates), clamped to [1, %g]%s. The total is "
+                      "not judged against that factor (it is measured from the total); it is "
+                      "refused only above the hosted ceiling, %.0f s, so a tier-wide regression "
+                      "under that shows on a hosted runner, not here."
+                      % (scale, mean, b.total_cpu_s / b.total_gates, b.total_cpu_s, b.total_gates,
+                         b.hosted_cpu_scale, "" if covered else "; a partial run uses 1",
+                         TOTAL_FACTOR * base))
         report.append("  wall times are judged against the hosted medians only on a "
                       "GitHub-hosted runner; here they are reported.")
     return bad, report
@@ -426,7 +459,8 @@ def self_test(quiet: bool = False) -> int:
     expect("the wall cap holds on every host",
            any(x.startswith("  cap") for x in one(r, hosted_=False)))
     r = {k: (v[0], v[1] + 20) for k, v in ok.items()}
-    expect("a total over 1.25x the baseline is refused", any("total" in x for x in one(r, False)))
+    expect("a total over 1.25x the baseline is refused on a hosted runner",
+           any("total" in x for x in one({k: (w, c * 1.6) for k, (w, c) in r.items()}, True)))
     # #7162: the first hosted run of an unchanged tree spent 1.54x the CPU of
     # the run the budgets were measured from, gate for gate. It must pass on
     # a hosted runner, and the same records must still be refused elsewhere,
@@ -438,8 +472,26 @@ def self_test(quiet: bool = False) -> int:
     hosted_run = {k: (w * 1.54, c * 1.54) for k, (w, c) in measured.items()}
     expect("the first hosted run of an unchanged tree passes on a hosted runner",
            not one(hosted_run, True, tight))
-    expect("and the same CPU on the measured host is refused (the total)",
-           any("total" in x for x in one(hosted_run, False, tight)))
+    # #7215: the same 1.54x on a slower non-hosted host (an aarch64 box spent
+    # 1.5-1.8x) passes too: the run measures the host. Over the hosted
+    # ceiling it is still refused, and one runaway gate still is by name.
+    expect("a slower host running an unchanged tree passes (its factor is measured)",
+           not one(hosted_run, False, tight))
+    # What #7215 actually measured: on a host ~1.8x slower overall, single
+    # gates ran 2-3x their budget (declared-qos-registration 110 s vs 37,
+    # codegen-size-bound-golden 29 vs 10), over the unscaled 2x limit.
+    arm = {k: (w * 1.6, c * 1.6) for k, (w, c) in measured.items()}
+    arm["fast::check::b"] = (25, 25)
+    expect("on a slower host a gate at 2.5x its budget passes inside the measured factor",
+           not one(arm, False, tight))
+    slow = {k: (w * 2.6, c * 2.6) for k, (w, c) in measured.items()}
+    expect("a host (or tree) over the hosted ceiling is refused on the total",
+           any("total" in x for x in one(slow, False, tight)))
+    burn = dict(hosted_run, **{"fast::check::a": (45, 45)})
+    expect("on a slower host one gate burning 40 s more is still refused by name",
+           any("cpu   fast::check::a:" in x for x in one(burn, False, tight)))
+    expect("a measured factor never drops below 1",
+           host_factor({k: (w, c / 4) for k, (w, c) in measured.items()}, tight) == 1.0)
     expect("a file naming no scale judges a hosted run as written",
            parse_budgets(SAMPLE.replace("hosted_cpu_scale = 1.6\n", "")).hosted_cpu_scale == 1.0)
     try:
