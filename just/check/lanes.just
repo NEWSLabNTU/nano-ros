@@ -1602,8 +1602,13 @@ cli-tests:
     fi
     if [ -n "$ros_share" ]; then
         echo "cli-tests: ROS 2 at $ros_share — running the ROS-dependent parity tests (--ignored)"
-        bash scripts/test/gate-nextest.sh cli-tests-parity --manifest-path packages/cli/Cargo.toml -p rosidl-codegen \
-            --test parity_test --test comparison_test --run-ignored only --test-threads "$threads"
+        # `--workspace` plus a filter, never `-p`: selecting one package
+        # re-unifies features, so `-p` rebuilds the whole CLI dependency graph
+        # in a second profile (6 min on a hosted runner for the colcon run
+        # below). The same selection as the main run reuses its build.
+        bash scripts/test/gate-nextest.sh cli-tests-parity --manifest-path packages/cli/Cargo.toml --workspace \
+            -E 'binary_id(rosidl-codegen::parity_test) | binary_id(rosidl-codegen::comparison_test)' \
+            --run-ignored only --test-threads "$threads"
     else
         source scripts/build/check-skip.sh
         nros_check_unverified cli-tests "no ROS 2 install: the rosidl-codegen parity tests stayed IGNORED (issue 1552)" || exit 1
@@ -1615,8 +1620,8 @@ cli-tests:
     rre=packages/cli/testing_workspaces/ros2_rust_examples/rclrs/message_demo/package.xml
     if command -v colcon >/dev/null 2>&1 && [ -f "$rre" ]; then
         echo "cli-tests: colcon found -- running the colcon flag parity tests (--ignored)"
-        bash scripts/test/gate-nextest.sh cli-tests-colcon --manifest-path packages/cli/Cargo.toml -p nros-cli \
-            --test colcon_flag_parity --run-ignored only --test-threads "$threads"
+        bash scripts/test/gate-nextest.sh cli-tests-colcon --manifest-path packages/cli/Cargo.toml --workspace \
+            -E 'binary_id(nros-cli::colcon_flag_parity)' --run-ignored only --test-threads "$threads"
     else
         source scripts/build/check-skip.sh
         nros_check_unverified cli-tests "no colcon on PATH, or ros2_rust_examples not checked out: the colcon flag parity tests stayed IGNORED (phase-526 W3)" || exit 1
