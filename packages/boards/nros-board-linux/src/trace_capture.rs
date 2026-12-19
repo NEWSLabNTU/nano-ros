@@ -50,7 +50,7 @@ pub fn start() {
     if OUT.get().is_some() {
         return;
     }
-    let file = match File::create(&path) {
+    let file = match File::create(path) {
         Ok(f) => f,
         Err(e) => {
             std::eprintln!(
