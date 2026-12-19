@@ -61,6 +61,40 @@ set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)/git-history.sh"
 nros_clear_inherited_git_env
 
+# One probe fetch, classified (GitHub #7131). Run through `net-retry.sh` by the
+# loop below, so a network failure is tried again and a missing commit is not:
+#   --fetch-one <probe-repo> <url> <sha> <err-file>
+# exits 0 when the remote serves the sha, 75 (EX_TEMPFAIL) when git could not
+# ask it, and 1 when it answered and the commit is not there. git's own
+# message goes to <err-file>, for the report.
+#
+# The network list grew from the 2026-12-18/19 outages: a merge group was
+# ejected over "SSL connection timeout" cloning two submodules, which this
+# gate then reported as a skip it could not recover from.
+if [ "${1:-}" = "--fetch-one" ]; then
+    probe="$2" url="$3" sha="$4" errfile="$5"
+    # `--depth=1`: the question is existence, not history. Nothing is kept.
+    if git -C "$probe" fetch --quiet --depth=1 --no-tags "$url" "$sha" >"$errfile" 2>&1; then
+        exit 0
+    fi
+    case "$(cat "$errfile")" in
+        *"Could not resolve host"*|*"unable to access"*|*"Connection timed out"* \
+        |*"Operation timed out"*|*"network is unreachable"*|*"Temporary failure"* \
+        |*"SSL connection timeout"*|*"Connection refused"*|*"early EOF"* \
+        |*"bad pack header"*|*"GnuTLS recv error"*|*"non-properly terminated"* \
+        |*"unexpected disconnect"*|*"The requested URL returned error: 5"* \
+        |*"shallow file has changed"*)
+            # `shallow file has changed since we read it` belongs here and not
+            # with a missing commit: it is the PROBE repo failing locally, not
+            # the remote answering. Reported as unreachable it becomes the
+            # exact false, specific accusation the loop below exists to
+            # prevent — "push the submodule commit first" for a commit that is
+            # already published — and it blocks the push with no honest remedy.
+            exit 75 ;;
+    esac
+    exit 1
+fi
+
 
 # Prove the two verdicts on every run, against a LOCAL remote.
 #
@@ -126,7 +160,9 @@ selftest() {
     return 0
 }
 
-self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+self="$here/$(basename "${BASH_SOURCE[0]}")"
+if [ -n "${CI:-}" ]; then attempts=4; else attempts=2; fi
 # The env var stops the selftest's own child invocations from recursing.
 if [ -z "${NROS_SUBMODULE_REACH_SELFTEST:-}" ]; then
     selftest || exit 1
@@ -183,29 +219,24 @@ for path in "${paths[@]}"; do
     fi
 
     checked=$((checked + 1))
-    # `--depth=1`: the question is existence, not history. Nothing is kept.
-    if err="$(git -C "$scratch/probe" fetch --quiet --depth=1 --no-tags "$url" "$pin" 2>&1)"; then
-        continue
-    fi
+    # Retried only when git could not ask (exit 75, or an attempt that hit its
+    # deadline): a missing commit is an answer and returns at once. Four
+    # attempts in CI, where an outage ejects a merge group; two at a desk,
+    # where the pre-push hook would otherwise hold an offline laptop 210 s.
+    rc=0
+    bash "$here/net-retry.sh" --attempts "$attempts" --timeout 300 --retry-on 75 -- \
+        bash "$self" --fetch-one "$scratch/probe" "$url" "$pin" "$scratch/err" || rc=$?
+    err="$(cat "$scratch/err" 2>/dev/null)"
+    [ "$rc" -eq 0 ] && continue
     # Tell a network failure apart from a missing commit. Reporting "not
     # pushed" for an offline laptop would be a false and very specific
     # accusation, and the remedy it implies (push the submodule) is wrong.
-    case "$err" in
-        *"Could not resolve host"*|*"unable to access"*|*"Connection timed out"* \
-        |*"Operation timed out"*|*"network is unreachable"*|*"Temporary failure"* \
-        |*"shallow file has changed"*)
-            # `shallow file has changed since we read it` belongs here and not
-            # below: it is the PROBE repo failing locally, not the remote
-            # answering. Reported as unreachable it becomes the exact false,
-            # specific accusation the comment above exists to prevent — "push
-            # the submodule commit first" for a commit that is already
-            # published — and it blocks the push with no honest remedy.
-            echo "submodule-commits-reachable: COULD NOT ASK while checking $path" >&2
-            echo "  $err" >&2
-            network_failed=1
-            break
-            ;;
-    esac
+    if [ "$rc" -eq 75 ] || [ "$rc" -eq 124 ]; then
+        echo "submodule-commits-reachable: COULD NOT ASK while checking $path" >&2
+        echo "  $err" >&2
+        network_failed=1
+        break
+    fi
     bad=$((bad + 1))
     echo "[FAIL] $path pins $pin, which $url cannot serve." >&2
     echo "       A clone cannot obtain it, so this commit builds only where it was made." >&2
