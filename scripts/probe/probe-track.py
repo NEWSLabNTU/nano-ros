@@ -33,10 +33,19 @@ cannot list different tracks.
                               print the CLI work the track's chapter is written
                               ahead of (phase-532), "; "-joined; nothing when
                               the chapter runs on today's CLI
+  probe-track.py --shell <track>
+                              print all five answers above for one track as
+                              shell assignments (`track_row`, `PROBE_LANG`,
+                              `PROBE_AFTER`, `track_awaits`, `twin_env`), each
+                              exactly what `$(probe-track.py <flag> <track>)`
+                              would hold. The probe harness reads a track with
+                              this one call instead of five interpreter starts
 
 An unknown track exits 2 naming every known one.
 """
 
+import contextlib
+import io
 import json
 import shlex
 import sys
@@ -49,7 +58,28 @@ def tracks() -> list[dict]:
     return json.loads(TRACKS.read_text())["tracks"]
 
 
+# The harness variable each answer lands in, and the arguments that answer it.
+SHELL_ANSWERS = (("track_row", []), ("PROBE_LANG", ["--lang"]), ("PROBE_AFTER", ["--after"]),
+                 ("track_awaits", ["--awaits"]), ("twin_env", ["--twin"]))
+
+
+def shell(track: str) -> int:
+    lines = []
+    for var, flag in SHELL_ANSWERS:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = main([*flag, track])
+        if rc != 0:
+            return rc
+        # `$(...)` drops trailing newlines; the assignment holds what it would.
+        lines.append(f"{var}={shlex.quote(out.getvalue().rstrip(chr(10)))}")
+    print("\n".join(lines))
+    return 0
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == "--shell":
+        return shell(argv[1])
     if len(argv) == 2 and argv[0] == "--twin":
         for t in tracks():
             if t["track"] == argv[1]:
