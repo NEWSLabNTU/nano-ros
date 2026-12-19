@@ -5979,7 +5979,20 @@ impl EntityInventory {
         // for `lifecycle`. Not a guess: the bringup states the feature, and
         // the multipliers are held to the creation calls by
         // check-infra-queryable-counts.
-        let components = self.components.len();
+        //
+        // #7235 -- counted over the components this image STARTS, when its
+        // launch tree names them. A `NotLaunched` row is then registered (it
+        // links in) but nothing creates its node, so it takes no node slot and
+        // no per-node server; counting it stated a node table twice the census
+        // for an image registering four components and launching two. A model
+        // whose launch tree names no node says nothing about which registered
+        // component runs, so every one still counts (the safe direction).
+        let launch_named = self.launched.as_ref().is_some_and(|l| !l.is_empty());
+        let components = self
+            .components
+            .iter()
+            .filter(|c| !(launch_named && matches!(c.declaration, Declaration::NotLaunched)))
+            .count();
         let infra_queryables = self.infra.queryables(components);
         // phase-554 W4 -- the servers the runtime creates, of which the
         // lifecycle ones beyond the first per machine share their node's
@@ -6050,7 +6063,7 @@ impl EntityInventory {
         // one slot for the configured name its reporter or lifecycle family
         // is announced under, so the floor is one, not a sum.
         let own_name = usize::from(contract_reporters > 0 || self.infra.lifecycle);
-        let max_nodes = self.components().len().max(own_name);
+        let max_nodes = components.max(own_name);
         // Issue 1198 -- slot 0 is RESERVED for the default Fifo context
         // (`create_sched_context` searches `1..MAX_SC`), so the demand is one
         // plus whatever the schedule creates. See `DerivedEntityKnobs::max_sc`
@@ -15321,6 +15334,31 @@ contracts:
             "{:?}",
             merged.derive()
         );
+    }
+
+    #[test]
+    fn a_registered_component_the_launch_tree_does_not_start_takes_no_node_slot() {
+        // `examples/workspaces/cpp`'s demo_bringup: the image registers four
+        // components and its launch file starts two. The node table holds the
+        // nodes the image CREATES, and the two it never starts create none, so
+        // the stated node count is the launched two -- what its census reads.
+        let m = renamed_model(&[("talker", "talker_pkg", "talker")]);
+        let contract = EntityInventory::from_model(
+            "contract",
+            &nros_orchestration_ir::overlay::LoadedModel::bare(m),
+        )
+        .expect("a contract");
+        let mut metadata = registered("talker_pkg", "talker");
+        metadata.insert(ComponentEntities {
+            pkg: "clock_board_pkg".into(),
+            component: "clock_board".into(),
+            class: "clock_board".into(),
+            declaration: Declaration::Absent,
+        });
+        let merged = metadata.merged_per_kind_max(&contract);
+        let d = merged.derive();
+        let k = d.knobs().unwrap_or_else(|| panic!("derives: {d:?}"));
+        assert_eq!(k.max_nodes, 1, "only the launched talker: {k:?}");
     }
 
     #[test]
