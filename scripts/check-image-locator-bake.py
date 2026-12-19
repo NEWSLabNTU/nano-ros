@@ -252,7 +252,9 @@ def in_scope(row):
     # user's to choose, and its template states none on purpose.
     if row.get("build_only"):
         return False
-    if row.get("builder") in ("west", "cmake"):
+    # A compile-check row's `image` picks one of a template's cmake images
+    # (`cmake-configure`), never a cargo image.
+    if row.get("builder") in ("west", "cmake", "cmake-configure"):
         return False
     # A C/C++ image builds on cmake unless its row authors the cargo road. Not
     # "carries a `build_subdir`": a generated cmake image's build dir is the

@@ -58,7 +58,20 @@ fn upstream_registered_components_build_beside_a_typed_component() -> nros_tests
 fn a_freertos_image_of_the_workspace_builds_only_its_own_entry() -> nros_tests::TestResult<()> {
     let exe = nros_tests::fixtures::require_cmake_fixture_output("ament_components_workspace")?;
     let ws = workspace_of(&exe);
-    let dir = ws.join("build/freertos-zenoh-freertos-posix-demo_bringup-freertos/cmake");
+    // The FreeRTOS image's build dir is `cmake_coordinate`'s to name, so find
+    // it by the entry it holds rather than spelling the coordinate here.
+    let dirs: Vec<_> = std::fs::read_dir(ws.join("build"))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path().join("cmake"))
+        .filter(|d| d.join("freertos_entry_nros_main_generated.cpp").is_file())
+        .collect();
+    assert_eq!(
+        dirs.len(),
+        1,
+        "expected one FreeRTOS image build dir under {}, found {dirs:?}",
+        ws.join("build").display()
+    );
+    let dir = &dirs[0];
     let entry = dir.join("freertos_entry");
     assert!(
         entry.is_file(),
