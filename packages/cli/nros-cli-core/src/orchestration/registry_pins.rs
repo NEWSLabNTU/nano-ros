@@ -246,6 +246,20 @@ pub struct Disagreement {
 /// resolved, because which one is right is a decision); otherwise the previous
 /// pin. Nothing is dropped: a range no root names stays pinned, because a leaf
 /// not built here may still resolve it.
+///
+/// Two roots that agree on a version can still disagree on its dependency
+/// EDGES: each root resolves a requirement such as `windows-sys >=0.59, <0.62`
+/// on its own, so one entry may name `windows-sys 0.59.0` in one root and
+/// `windows-sys 0.61.2` in another. Both are valid, so the pick is a rule, not
+/// an accident of which root was read first:
+/// - the previous pin's edges, while some root still holds exactly them;
+/// - otherwise the edges of the first root (in `locked_roots` order) that
+///   holds this version.
+///
+/// So a regeneration with unchanged roots leaves the file byte-identical, and
+/// the checker's rule (`scripts/lib/cargo_pins.py`, `edge_violations`) is the
+/// same: a pin's edges must be some root's edges for that version.
+// GitHub #7199.
 pub fn regenerate(
     roots: &[(String, Vec<RegistryPkg>)],
     previous: &[RegistryPkg],
@@ -276,6 +290,36 @@ pub fn regenerate(
     }
     if !bad.is_empty() {
         return Err(bad.into_values().collect());
+    }
+    // Every edge list a root holds for one `(name, version)`, roots in order.
+    let mut edges: BTreeMap<(String, String), Vec<&Vec<String>>> = BTreeMap::new();
+    for (_, pkgs) in roots {
+        for p in pkgs {
+            let e = edges
+                .entry((p.name.clone(), p.version.clone()))
+                .or_default();
+            if !e.contains(&&p.dependencies) {
+                e.push(&p.dependencies);
+            }
+        }
+    }
+    let before: BTreeMap<(&str, &str), &RegistryPkg> = previous
+        .iter()
+        .map(|p| ((p.name.as_str(), p.version.as_str()), p))
+        .collect();
+    for (_, p) in chosen.values_mut() {
+        let held = edges
+            .get(&(p.name.clone(), p.version.clone()))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let kept = before
+            .get(&(p.name.as_str(), p.version.as_str()))
+            .filter(|q| held.contains(&&q.dependencies));
+        if let Some(q) = kept {
+            p.dependencies = q.dependencies.clone();
+        } else if let Some(first) = held.first() {
+            p.dependencies = (*first).clone();
+        }
     }
     for p in previous {
         chosen
@@ -496,6 +540,34 @@ mod tests {
         let e = regenerate(&split, &[]).unwrap_err();
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].versions.len(), 2);
+    }
+
+    /// GitHub #7199 -- two roots that hold one version with different edges
+    /// (each resolved `windows-sys` on its own): the previous pin's edges are
+    /// kept while a root still holds them, an edge list no root holds is
+    /// replaced by the first root's, and a second regeneration changes nothing.
+    #[test]
+    fn edges_are_kept_while_a_root_holds_them_and_regeneration_is_idempotent() {
+        let a = dep_pkg("errno", "0.3.14", &["libc", "windows-sys 0.61.2"]);
+        let b = dep_pkg("errno", "0.3.14", &["libc", "windows-sys 0.59.0"]);
+        let roots = vec![
+            ("a/Cargo.lock".to_string(), vec![a.clone()]),
+            ("b/Cargo.lock".to_string(), vec![b.clone()]),
+        ];
+        // The previous pin holds root b's edges: kept, though root a is first.
+        let got = regenerate(&roots, std::slice::from_ref(&b)).unwrap();
+        assert_eq!(got, vec![b.clone()]);
+        // No previous pin: the first root's.
+        assert_eq!(regenerate(&roots, &[]).unwrap(), vec![a.clone()]);
+        // A previous edge list no root holds any more: the first root's.
+        let stale = dep_pkg("errno", "0.3.14", &["libc", "windows-sys 0.52.0"]);
+        assert_eq!(regenerate(&roots, &[stale]).unwrap(), vec![a.clone()]);
+        // Idempotent, byte for byte.
+        for previous in [vec![], vec![a], vec![b]] {
+            let once = render(&regenerate(&roots, &previous).unwrap());
+            let twice = render(&regenerate(&roots, &parse_registry(&once).unwrap()).unwrap());
+            assert_eq!(once, twice);
+        }
     }
 
     #[test]
