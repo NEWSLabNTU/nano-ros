@@ -780,6 +780,20 @@ jobs:
         with:
           lane: fast
 
+      # GitHub #7180 -- `required-features-reachable` (scripts/feature-lanes.py)
+      # resolves the root workspace with `cargo metadata --offline`, and nothing
+      # in this job fetched its crates. Two fast gates did, as a side effect:
+      # `cbindgen-headers` (`cargo run`) and `declared-qos-registration`
+      # (`cargo test`). When they moved to `check-fast-compile` the gate went
+      # NOT VERIFIED, which the fast lane fails. The fetch is stated here
+      # instead of left to another gate's side effect, and the fast tier stays
+      # network-free.
+      - name: Fetch the root workspace's crates (read offline by the fast tier)
+        timeout-minutes: 8
+        run: |
+          source ./activate.sh
+          scripts/ci/net-retry.sh --timeout 300 -- cargo fetch
+
       # phase-543 W6 — the `fast` lane of .config/gate-lanes.toml, through the
       # nextest harness. Its claims are what this image provides; a gate needing
       # anything else (an FSP tree, a west workspace, a fixture build) is out of
