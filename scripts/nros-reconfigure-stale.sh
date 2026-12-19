@@ -91,10 +91,20 @@ stale_refs_for() {
 
 # Enumerate build dirs. Pruned aggressively: these trees are large, and none of
 # the pruned ones hold a cmake build dir we own.
+# GitHub #6782 -- a Makefiles-generator dir has no build.ninja, and its cached
+# make is exactly what goes stale under a FIFO jobserver, so a Makefile beside
+# a CMakeCache.txt counts too (its load question is skipped: ninja cannot ask).
 mapfile -t MANIFESTS < <(
     find "${ROOTS[@]}" \
         \( -name .git -o -name target -o -name 'target-*' -o -name node_modules \) -prune -o \
-        -name build.ninja -print 2>/dev/null | sort
+        \( -name build.ninja -o -name Makefile \) -print 2>/dev/null |
+        while IFS= read -r m; do
+            case "$m" in
+                */build.ninja) printf '%s\n' "$m" ;;
+                *) [ -f "$(dirname "$m")/CMakeCache.txt" ] &&
+                    [ ! -f "$(dirname "$m")/build.ninja" ] && printf '%s\n' "$m" ;;
+            esac
+        done | sort
 )
 
 if [ ${#MANIFESTS[@]} -eq 0 ]; then
@@ -120,7 +130,7 @@ for d in "${DIRS[@]}"; do
     why=""
     # Question 1 — does it LOAD? `-t targets` parses the manifest and runs no
     # edge, so any failure here is a LOAD failure (issue 0882's class).
-    if ! ninja -C "$d" -t targets >/dev/null 2>&1; then
+    if [ -f "$d/build.ninja" ] && ! ninja -C "$d" -t targets >/dev/null 2>&1; then
         why="does not load"
     fi
     # Question 2 — do its REFERENCES exist? A manifest can load and still name a
@@ -149,12 +159,23 @@ for d in "${DIRS[@]}"; do
     fi
 
     echo "nros-reconfigure-stale: re-configuring $rel ($why)"
-    if ! cmake "$d" >/dev/null 2>&1; then
+    # GitHub #6782 -- re-running cmake keeps a cached make that still exists,
+    # so a make too old for the FIFO jobserver is replaced explicitly by the
+    # make on PATH (which the probe checked reads one).
+    redefine=()
+    while IFS=$'\t' read -r k _; do
+        case "$k" in
+            cache-old-make:*) redefine+=("-D${k#cache-old-make:}:FILEPATH=$(command -v make)") ;;
+        esac
+    done <<< "$refs"
+    if ! cmake "${redefine[@]}" "$d" >/dev/null 2>&1; then
         unrepairable+=("$rel (cmake re-configure failed — run \`cmake $rel\` to see why)")
         continue
     fi
     still=""
-    ninja -C "$d" -t targets >/dev/null 2>&1 || still="still does not load"
+    if [ -f "$d/build.ninja" ]; then
+        ninja -C "$d" -t targets >/dev/null 2>&1 || still="still does not load"
+    fi
     stale_refs_for "$d"
     if [ -n "$REFS_OUT" ]; then
         m="$(printf '%s' "$REFS_OUT" | grep -c . || true)"
