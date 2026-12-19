@@ -825,6 +825,18 @@ Options:
       --trace [<FILE>]
           Capture the image's callback trace into FILE (default: `<image>.trace` beside the run's logs). The image must be built with `trace.callbacks`; the file is the `NRTR` capture the trace decoder reads
 
+      --trace-from <stream|memory>
+          Where `--trace` gets the trace: `stream` (the image writes it, to a host file or over semihosting) or `memory` (QEMU only: `nros` reads the trace ring out of guest memory through QEMU's monitor, so the image runs no drain; needs the plan's `icount`)
+
+          Possible values:
+          - stream: The image writes it
+          - memory: `nros` reads the ring out of a QEMU guest's memory
+          
+          [default: stream]
+
+      --trace-poll-ms <MS>
+          With `--trace-from memory`: how often the ring is read, milliseconds (default 200). A ring the image fills faster than this loses events, and the capture says how many
+
       --plan <FILE>
           Execute this plan file as written: resolve nothing, build nothing
 

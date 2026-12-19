@@ -106,6 +106,7 @@ pub mod test;
 pub mod toolchain;
 pub mod trace;
 pub mod trace_decode;
+pub mod trace_memory;
 pub mod update;
 pub mod user;
 pub mod version;

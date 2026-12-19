@@ -387,6 +387,28 @@ impl Board {
 ///
 /// An unknown `board` word, or a table line missing `system` or `machine`.
 pub fn plan_line(args: &std::collections::BTreeMap<String, String>) -> Result<PlanLine, String> {
+    let mut line = plan_line_unmonitored(args)?;
+    // GitHub #7073 -- `args.monitor` moves QEMU's human monitor off the
+    // multiplexed stdio onto what it names (`unix:<path>,server,nowait`), where
+    // `nros run --trace-from memory` reads the trace ring with `pmemsave`.
+    // Every line takes it, so it is applied here, once.
+    // `before_kernel` ends with `-kernel`, whose value the caller appends, so
+    // the flag goes in front of it, or after the kernel when a line has none.
+    if let Some(m) = args.get("monitor") {
+        let flag = ["-monitor".to_string(), m.clone()];
+        if line.before_kernel.last().map(String::as_str) == Some("-kernel") {
+            let at = line.before_kernel.len() - 1;
+            line.before_kernel.splice(at..at, flag);
+        } else {
+            line.after_kernel.extend(flag);
+        }
+    }
+    Ok(line)
+}
+
+fn plan_line_unmonitored(
+    args: &std::collections::BTreeMap<String, String>,
+) -> Result<PlanLine, String> {
     if let Some(w) = args.get("board") {
         let board = Board::from_word(w).ok_or_else(|| {
             format!(
@@ -585,6 +607,39 @@ pub fn board_line(board: Board, net: Net<'_>) -> Line {
 
 #[cfg(test)]
 mod tests {
+
+    /// GitHub #7073 -- `args.monitor` puts the human monitor on a socket, on
+    /// a generic line and a fixed board line alike, never between `-kernel`
+    /// and its image.
+    #[test]
+    fn a_monitor_arg_moves_the_monitor_and_keeps_the_kernel_flag_whole() {
+        let mut args = std::collections::BTreeMap::new();
+        for (k, v) in [
+            ("system", "arm"),
+            ("machine", "mps3-an536"),
+            ("monitor", "unix:/r/m.sock,server,nowait"),
+        ] {
+            args.insert(k.to_string(), v.to_string());
+        }
+        let argv = plan_line(&args).unwrap().argv("K").join(" ");
+        assert!(
+            argv.ends_with("-monitor unix:/r/m.sock,server,nowait -kernel K"),
+            "{argv}"
+        );
+        let mut board = std::collections::BTreeMap::new();
+        board.insert("board".to_string(), Board::ALL[0].word().to_string());
+        let plain = plan_line(&board).unwrap().argv("K");
+        board.insert("monitor".to_string(), "unix:/m,server,nowait".to_string());
+        let with = plan_line(&board).unwrap().argv("K");
+        assert_eq!(with.len(), plain.len() + 2);
+        let k = with.iter().position(|a| a == "-kernel").unwrap();
+        assert_eq!(with[k + 1], "K");
+        assert!(
+            with.windows(2)
+                .any(|w| w[0] == "-monitor" && w[1] == "unix:/m,server,nowait")
+        );
+    }
+
     /// GitHub #7144 -- `icount = "off"` renders as no `-icount`, and a shift
     /// as itself.
     #[test]

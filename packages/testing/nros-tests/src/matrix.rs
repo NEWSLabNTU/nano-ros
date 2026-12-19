@@ -1686,7 +1686,7 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     (
         "trace_capture_e2e",
         NonCell::Probe(
-            "the callback trace a `trace.callbacks` image streams out (a host file on FreeRTOS on POSIX, semihosting on MPS3-AN536), decoded to its record sequence",
+            "the callback trace a `trace.callbacks` image streams out (a host file on FreeRTOS on POSIX, semihosting on MPS3-AN536) or the host reads out of QEMU guest memory, decoded to its record sequence and its stated loss",
         ),
     ),
     (

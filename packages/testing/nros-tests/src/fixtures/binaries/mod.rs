@@ -4500,6 +4500,25 @@ pub fn build_trace_capture_an536() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
+/// GitHub #7073 -- the same image with an 8-record ring, row
+/// `trace-capture-an536-small-ring`, for the capture read from guest memory.
+pub fn build_trace_capture_an536_small_ring() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            crate::fixtures::baked_locator::assert_row_dials_port(
+                "trace-capture-an536-small-ring",
+                crate::alloc::TRACE_CAPTURE_AN536_SMALL_RING_PORT,
+            );
+            build_workspace_rust_cross_entry(
+                "trace-capture-an536-small-ring",
+                "armv8r-none-eabihf",
+                "an536_small_ring_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
 /// Issue #6315 — the Rust listener twin of
 /// [`build_freertos_rust_an536_talker`], row
 /// `freertos-rust-zenoh-an536-listener`.

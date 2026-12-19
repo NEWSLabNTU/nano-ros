@@ -34,6 +34,20 @@ stack_floor_image = "talker/rust/zenoh@mps3-an536-freertos"
 [image.an536.knobs]
 trace = { callbacks = true }
 
+# GitHub #7073 -- the same image with an 8-record ring, for the capture read
+# from guest memory (`nros run --trace-from memory`): a poll period the ring
+# outruns loses events, and the capture must say exactly how many. Its router
+# is on `alloc::TRACE_CAPTURE_AN536_SMALL_RING_PORT` (= 8160), so it runs
+# beside the image above.
+[image.an536_small_ring]
+board = "mps3-an536-freertos"
+rmw = "zenoh"
+locator = "tcp/10.0.2.2:8160"
+stack_floor_image = "talker/rust/zenoh@mps3-an536-freertos"
+
+[image.an536_small_ring.knobs]
+trace = { callbacks = true, ring_bytes = 128 }
+
 # A QEMU user network can drop a handshake frame under host load; the budget
 # retries until the router answers (as the an536 pub/sub cell does).
 [board_config."mps3-an536-freertos"]

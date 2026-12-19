@@ -405,8 +405,8 @@ On MPS3-AN536 a flush can cost up to about 1 ms of every 100 ms, and while
 it runs the guest is stopped in a semihosting call. That is the same order as
 the timing an island measures: a 4 ms release-to-egress path, for example.
 So a streamed capture there perturbs what it measures, and the drain entries
-show by how much. For timing work under QEMU, use the zero-perturbation path
-below, which reads the ring after the run and adds nothing to it.
+show by how much. For timing work under QEMU, read the ring from guest memory
+instead (`--trace-from memory`, below), which runs nothing in the image.
 
 **The reader.** `nros trace show <capture>` decodes a capture through the
 marker table that ships with the CLI (`data/trace-markers.json`). It prints
@@ -422,13 +422,78 @@ as one object. It follows D3's rules:
 It is the D3 reader for this recorder; D3's Perfetto writer can take its
 decoded events as input.
 
+**Read from guest memory, for QEMU (2026-12-19).** `nros run --trace
+--trace-from memory` captures with nothing running in the image: no drain
+task and no semihosting call. The image records into the ring as always. The
+host asks QEMU's human monitor for the ring's bytes (`pmemsave`) every poll
+period (`--trace-poll-ms`, default 200) and once more before the run is torn
+down. It appends what is new to a streamed `NRTR` capture, so the reader is
+the same one. The monitor goes on a socket in the run directory
+(`args.monitor`, which the QEMU line renders as `-monitor`).
+
+The host finds the ring through two symbols in the image's ELF:
+`nros_trace_ring` (the ring, `#[repr(C)]`) and `nros_trace_ring_layout` (its
+descriptor). The descriptor is eleven little-endian `u32` words, so the host
+compiles none of the ring's layout into itself:
+
+| word | field |
+| --- | --- |
+| 0 | magic `NRTL` |
+| 1 | descriptor version, 1 |
+| 2 | ring capacity, in records (a power of two) |
+| 3 | bytes per record, 16 |
+| 4 | offset of `next` in the ring |
+| 5 | offset of `epoch` |
+| 6 | offset of `full` |
+| 7 | offset of the first slot |
+| 8 | clock id, as in the capture header |
+| 9, 10 | clock resolution in nanoseconds, low then high; 0 = not stated |
+
+The resolution is the platform's run-time answer, so the executor writes it
+when it installs the ring. Until a port states one (the R52 generic timer is
+GitHub #7126), it reads 0, which the reader prints as "not stated".
+
+*Loss is always stated: the write count is 64 bits.* The reader must say
+exactly how many events it did not recover, and a 32-bit count wraps on a
+long run. A Cortex-M3 has no 64-bit atomic, so the count is two words:
+- `next`: the 32-bit counter every writer reserves its slot with;
+- `epoch`: the half-laps of `next` that writers have acknowledged. The writer
+  that reserves `2^31` adds one, and so does the one that reserves `0` once
+  the ring is full.
+
+The count is `(e / 2) << 32 | next`, where `e` is `epoch` corrected by parity:
+an `epoch` whose low bit differs from `next`'s top bit is one half-lap behind,
+and one is added. Half-laps, not laps, are what make a read that catches the
+acknowledging writer late come out exact. The rule holds while that writer is
+under 2^31 events late. The image's `trace_ring::written_total` and the host's
+reader are its two spellings, each with the same test cases.
+
+Each poll writes:
+- every record written since the last poll, oldest first;
+- a gap entry carrying exactly what was not recovered: the ring lapped the
+  reader between polls, or a slot was overwritten.
+
+So a burst that outruns the poll period shows up in the decoded timeline as
+"N event(s) lost", never as silence.
+
+*Torn reads: refused without icount.* One `pmemsave` is a snapshot only if
+the vCPU does not run while QEMU copies the bytes, and QEMU guarantees that
+for a monitor command only under `-icount`. So `--trace-from memory` is
+refused unless the plan's icount stops the vCPU for the monitor
+(`require_icount(IcountNeed::VcpuStoppedForMonitor)`). Reading the count
+before and after the copy, and discarding the slots that changed in between,
+was the alternative. It was not taken: it would trade a refusal for a capture
+whose torn slots can only be guessed at, and every QEMU board here runs with
+icount already. Inside a snapshot, a slot a writer was in when the vCPU
+stopped still carries its busy marker. The reader leaves it for the next
+poll, and counts it lost only on the last read.
+
+`--trace-from memory` is refused, and the refusal names the cause, when:
+- the runner is not QEMU;
+- the plan has no icount;
+- the ELF has no ring, because the image was built without `trace.callbacks`.
+
 **Still to come, in later steps of GitHub #7073:**
-- the writers: a file on Linux and FreeRTOS on POSIX, semihosting on
-  MPS3-AN536, and `nros run --trace`, which puts the file next to the run's
-  logs;
-- for QEMU, a zero-perturbation path: `nros run` reads `RING` straight out
-  of guest memory at the end of the run, through its ELF symbol and the QEMU
-  monitor, with no drain task in the image;
 - a reader for the ring in D3's converter.
 
 ## Rulings (2026-11-26)
@@ -460,6 +525,10 @@ work item writes their emitters.
 
 ## Changelog
 
+- 2026-12-19 — D7: a capture read from guest memory under QEMU (`--trace-from
+  memory`). The ring's write count is two words wide (`next` and a half-lap
+  `epoch`), the ring and a layout descriptor are exported for the host, and
+  the read is refused without icount (GitHub #7073).
 - 2026-12-18 — Added D7: a portable RAM-ring recorder for the boards that
   have no platform recorder. The recorder stamps each event on entry with the
   platform monotonic clock, and the sink ABI is unchanged (GitHub #7073).

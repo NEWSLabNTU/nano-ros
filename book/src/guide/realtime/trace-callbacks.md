@@ -83,6 +83,24 @@ logs an error and emits nothing. The id is never moved onto another one.
 | POSIX (Linux) | none. Install a sink of your own. |
 | NuttX, ThreadX | none. Install a sink of your own. |
 
+### Read the ring out of a QEMU guest
+
+Under QEMU, `nros run <image> --trace --trace-from memory` reads the trace
+ring straight out of the guest's memory, so the image runs no drain task and
+makes no semihosting call. Decode the capture with `nros trace show` and the
+path `nros run` printed.
+
+`nros run` reads the ring through QEMU's monitor every 200 ms
+(`--trace-poll-ms` changes that) and once more before it stops the guest.
+When the image writes faster than that and the ring wraps between two reads,
+the capture says how many events were lost, at the point they were lost, and
+`nros run` prints the totals: events written, recorded and lost. Make the ring
+bigger (`trace.ring_bytes`) or poll more often until nothing is lost.
+
+The plan must run QEMU with `icount`, because only then is the guest stopped
+while QEMU copies the ring. `nros run` refuses `--trace-from memory` without
+it, and on a runner other than QEMU.
+
 ### A Zephyr tracing backend of your own
 
 Zephyr writes the CTF stream through one backend. To keep it in a recorder of
