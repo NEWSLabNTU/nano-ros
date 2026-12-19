@@ -85,7 +85,7 @@ def offenders_in(text):
         if end < 0:
             pos = m.end()
             continue
-        b = BANNED.match(text[end:])
+        b = BANNED.match(text, end)
         if b:
             found.append((text.count("\n", 0, m.start()) + 1, b.group(1)))
         pos = end

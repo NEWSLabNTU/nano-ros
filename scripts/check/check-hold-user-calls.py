@@ -289,6 +289,9 @@ FN_DECL = re.compile(
 # `(expr)(` where expr is a field path, not a cast or a tuple.
 PAREN_CALL = re.compile(r"\(\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\s*\)\s*\(")
 BARE_CALL = re.compile(r"(?<![\w.:'!#&])([a-z_][a-z0-9_]*)\s*\(")
+# GitHub #7129 -- matched AT `i`, never on a copy of the rest of the text.
+_RAW_OPEN = re.compile(r'r(#*)"')
+
 def blank(text: str) -> str:
     """`text` with every comment, string and char literal blanked to spaces,
     newlines kept, so a line number still names the source line and nothing
@@ -322,7 +325,7 @@ def blank(text: str) -> str:
                     j += 1
             wipe(i, j)
             i = j
-        elif c == "r" and not ident(i - 1) and (m := re.match(r'r(#*)"', text[i:])):
+        elif c == "r" and not ident(i - 1) and (m := _RAW_OPEN.match(text, i)):
             close = '"' + m.group(1)
             j = text.find(close, i + len(m.group(0)))
             j = n if j < 0 else j + len(close)
