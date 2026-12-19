@@ -104,12 +104,15 @@ local = "`just ci gate`"
 
 [lane.runner]
 # The self-hosted runner image (nros-qemu, nros-sdk-zephyr, nros-big), at the
-# point `just build <lane>` / `just ci matrix` run the gate tiers: BEFORE any
-# fixture build, in a shallow checkout, with no bindgen or colcon and only the
-# submodules its own lanes provision. Measured from the preflight's refusal on
-# run 42346220231. The gates that need more run in gate.yml's hosted jobs; the
-# Zephyr and fixture gates run as named steps after the build there.
-tiers = ["fast", "build"]
+# point `just build <lane>` runs the fast tier: BEFORE any fixture build, in a
+# shallow checkout, with no bindgen or colcon and only the submodules its own
+# lanes provision. Measured from the preflight's refusal on run 42346220231.
+# The gates that need more run in gate.yml's hosted jobs; the Zephyr and
+# fixture gates run as named steps after the build there. Fast tier only since
+# GitHub #7179: `just ci matrix` no longer re-runs `check::default`, and every
+# build gate in this lane's scope was in `[lane.build]`'s too, so host-tests'
+# nightly `check build` runs them.
+tiers = ["fast"]
 claims = ["cli", "cmake", "cc", "ros2", "sources", "west"]
 
 [lane.merge]

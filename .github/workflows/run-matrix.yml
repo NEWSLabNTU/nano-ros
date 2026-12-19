@@ -65,8 +65,8 @@ jobs:
     timeout-minutes: 460
     env:
       # phase-543 — the self-hosted runner's gate lane (.config/gate-lanes.toml
-      # [lane.runner]): `just build <lane>` and `just ci matrix` reach `check
-      # fast`/`check build`, and an unset scope is refused in CI.
+      # [lane.runner]): `just build <lane>` reaches `check fast`, and an unset
+      # scope is refused in CI.
       NROS_GATE_SCOPE: runner
       # phase-565 W4: this lane is not provisioned by the provision-gate-lane
       # action; this says what provides its claims instead.
@@ -436,8 +436,8 @@ jobs:
     timeout-minutes: 405
     env:
       # phase-543 — the self-hosted runner's gate lane (.config/gate-lanes.toml
-      # [lane.runner]): `just build <lane>` and `just ci matrix` reach `check
-      # fast`/`check build`, and an unset scope is refused in CI.
+      # [lane.runner]): `just build <lane>` reaches `check fast`, and an unset
+      # scope is refused in CI.
       NROS_GATE_SCOPE: runner
       # phase-565 W4: this lane is not provisioned by the provision-gate-lane
       # action; this says what provides its claims instead.
@@ -771,8 +771,8 @@ jobs:
     timeout-minutes: 490
     env:
       # phase-543 — the self-hosted runner's gate lane (.config/gate-lanes.toml
-      # [lane.runner]): `just build <lane>` and `just ci matrix` reach `check
-      # fast`/`check build`, and an unset scope is refused in CI.
+      # [lane.runner]): `just build <lane>` reaches `check fast`, and an unset
+      # scope is refused in CI.
       NROS_GATE_SCOPE: runner
       # phase-565 W4: this lane is not provisioned by the provision-gate-lane
       # action; this says what provides its claims instead.
