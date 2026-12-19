@@ -371,6 +371,27 @@ nros_rmw_cyclonedds_add_test(
     COMMAND nros_rmw_cyclonedds_data_roundtrip
 )
 
+# RFC-0125 D2 (phase-563 W2) — matched-only on the wire by construction: no
+# DATA for a writer with no remote reader, counted in Cyclone's own trace, with
+# a reader in a second process as the control.
+add_executable(nros_rmw_cyclonedds_matched_only_wire
+    matched_only_wire.cpp
+    ${_test_string_sources}
+)
+target_link_libraries(nros_rmw_cyclonedds_matched_only_wire
+    PRIVATE
+        nros_rmw_cyclonedds
+)
+target_include_directories(nros_rmw_cyclonedds_matched_only_wire
+    PRIVATE
+        ${NROS_RMW_CFFI_DIR}
+        "${CMAKE_CURRENT_BINARY_DIR}/types"
+)
+nros_rmw_cyclonedds_add_test(
+    NAME nros_rmw_cyclonedds_matched_only_wire
+    COMMAND nros_rmw_cyclonedds_matched_only_wire
+)
+
 # Issue 0971 — the batch drain reports the count it earned, and the NEXT take
 # reports why it stopped. First coverage `take_sequence` has in this backend.
 add_executable(nros_rmw_cyclonedds_take_sequence_pending_status
