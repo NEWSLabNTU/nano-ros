@@ -35,7 +35,12 @@ board-abi-mirror:
 # The Rust->C mirror of `check-abi-bindings`, which has guarded the C->Rust
 # direction since RFC-0054. Builds no longer regenerate these in place, so
 # without this gate a stale header could sit in the tree indefinitely.
+#
+# Tier `gate`, not fast (GitHub #7180): `cargo run` compiles the generator, and
+# the fast tier is the source-only lane. gate.yml's `check-fast-compile` runs it
+# by name on every event, beside `api-parity`; `just ci gate` runs it locally.
 [private]
+[metadata("tier", "gate")]
 cbindgen-headers:
     @cargo run -q -p nros-cbindgen-headers -- --check
 

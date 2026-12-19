@@ -124,8 +124,8 @@ import 'check/workflows.just'
 # runs on. Named here so `just check` (and `just ci tier1 gates`) still runs
 # them exactly once.
 [group("main")]
-[metadata("tier", "exempt", "lane verb: `cli-fresh` + `fast` + `build` + `api-parity` + `probe-workspace-caps`")]
-default: cli-fresh fast api-parity probe-workspace-caps build
+[metadata("tier", "exempt", "lane verb: `cli-fresh` + `fast` + `build` + the `gate`-tier compile gates")]
+default: cli-fresh fast api-parity probe-workspace-caps cbindgen-headers declared-qos-registration build
     #!/usr/bin/env bash
     set -e
     # issue 0650 — same reason as `fast`'s closing line: "All checks
