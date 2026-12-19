@@ -11,6 +11,14 @@ total_cpu_s = 2041
 total_gates = 756
 # Any one fast gate's wall time, on any host.
 wall_cap_s = 900
+# Every CPU budget, the total included, is this many times larger on a
+# GitHub-hosted runner, which spends more CPU on the same work than the
+# host these were measured on. #7162's first hosted run: 3134 s over 762
+# gates against 2041 s over 756 here, 1.54x. Hosted runners also differ
+# from each other: over that run and six merge-group runs, the slowest
+# took 1.29x that run's summed gate time, so a slow runner may spend about
+# 1.98x. 2.0 keeps such a runner inside the total's 1.25 margin.
+hosted_cpu_scale = 2.0
 
 [[gate]]
 name = "fast::check::board-examples"
