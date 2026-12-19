@@ -947,7 +947,7 @@ pub fn component_resolution_error(o: &MetadataBuildOptions) -> Option<String> {
 /// and workspace config (so cargo reads only that checkout's own config chain,
 /// as any build of an in-tree crate does). Falls back to the harness dir's
 /// filesystem root when that checkout cannot be named.
-fn probe_cwd(o: &MetadataBuildOptions) -> PathBuf {
+pub(crate) fn probe_cwd(o: &MetadataBuildOptions) -> PathBuf {
     if o.nano_ros_workspace.is_dir() {
         return o.nano_ros_workspace.clone();
     }
