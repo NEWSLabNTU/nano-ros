@@ -37,6 +37,8 @@ set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/build/cargo.sh
 source "$repo/scripts/build/cargo.sh"   # nros_cli_bin
+# shellcheck source=scripts/lib/grep-q.sh
+source "$repo/scripts/lib/grep-q.sh"
 
 fail() { echo "check-shared-build-dir: FAIL -- $*" >&2; exit 1; }
 
@@ -204,11 +206,30 @@ nested_build() {   # nested_build <secs> <log> [VAR=value...]
 }
 nested_build 900 "$work/nested.out" \
     || { cat "$work/nested.out" >&2; fail "nested: a build script's cargo through nested_cargo() did not finish under the shared build-dir"; }
+# The deadlock is SEEN, not waited out: the nested cargo's blocking flock on
+# the build-dir lock is a `->` row in /proc/locks naming its pid. Once it is
+# there the control has produced what it exists for, and its process group is
+# killed then, instead of at the 20 s timeout, which stays as the fallback (a
+# host with no /proc/locks, or a deadlock that never shows there).
 rc=0
-nested_build 20 "$work/nested-raw.out" NROS_NESTED_RAW=1 || rc=$?
-# `timeout -k 5` exits 124 when cargo honours the TERM and 137 when it has to be
-# KILLed 5 s later: both are the deadlock this control exists to produce.
-[ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] || { cat "$work/nested-raw.out" >&2; \
+nested_build 20 "$work/nested-raw.out" NROS_NESTED_RAW=1 &
+ctl=$!
+seen=""
+while kill -0 "$ctl" 2>/dev/null; do
+    for p in $(pgrep -f -- "--manifest-path $s/root/../inner/Cargo.toml" 2>/dev/null); do
+        # A read error (no /proc/locks) is not a sighting: the timeout decides.
+        if nros_grep_q -E -- "-> FLOCK +ADVISORY +WRITE +$p " /proc/locks 2>/dev/null; then
+            seen="$p"
+            kill -KILL -- "-$(ps -o pgid= -p "$p" | tr -d ' ')" 2>/dev/null || true
+            break 2
+        fi
+    done
+    sleep 0.2
+done
+wait "$ctl" || rc=$?
+# Seen blocked, or `timeout -k 5`'s 124 (cargo honoured the TERM) or 137
+# (KILLed 5 s later): each is the deadlock this control exists to produce.
+[ -n "$seen" ] || [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ] || { cat "$work/nested-raw.out" >&2; \
     fail "nested: the negative control (a raw \$CARGO under the shared build-dir) exited $rc instead of deadlocking into the 20 s timeout -- this scenario can no longer tell the fix from its absence"; }
 # The rebuild gets the first build's budget, not a shorter one: the control
 # killed cargo mid-build, so this run recompiles what was interrupted, and on a
