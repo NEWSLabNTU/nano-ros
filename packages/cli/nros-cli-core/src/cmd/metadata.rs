@@ -212,6 +212,7 @@ mod tests {
             crate_name: None,
             deploy_bound: false,
             header: None,
+            factory: false,
             shape: None,
             library_target: None,
             config: ComponentConfig {
@@ -268,6 +269,7 @@ mod tests {
             crate_name: None,
             deploy_bound: false,
             header: None,
+            factory: false,
             shape: None,
             library_target: None,
             config: ComponentConfig {

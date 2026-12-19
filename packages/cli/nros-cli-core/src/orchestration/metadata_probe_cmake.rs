@@ -51,8 +51,13 @@ pub struct CmakeProbeOptions {
     pub executable: String,
     /// Fully-qualified class, e.g. `talker_pkg::Talker`.
     pub class: String,
-    /// Header to `#include`, e.g. `talker_pkg/Talker.hpp`.
+    /// Header to `#include`, e.g. `talker_pkg/Talker.hpp`. Empty when
+    /// [`Self::factory`] is set: such a class is never included.
     pub header: String,
+    /// GitHub #7189 -- construct the class through the factory its own
+    /// translation unit defines (`RCLCPP_COMPONENTS_REGISTER_NODE`), as the
+    /// image's entry does for a registration that names no header.
+    pub factory: bool,
     /// The component's language. Only C and C++ are probed here — a Rust
     /// component has the cargo harness — and [`probe_language`] is the one
     /// statement of that, asked by the producer and again by the emitter.
@@ -383,8 +388,8 @@ fn probe_plan(o: &CmakeProbeOptions, language: nros_lang::Language) -> Plan {
             name: Some(o.component.clone()),
             namespace: None,
             class_name: Some(o.class.clone()),
-            class_header: Some(o.header.clone()),
-            class_factory: false,
+            class_header: (!o.factory).then(|| o.header.clone()),
+            class_factory: o.factory,
             lang: Some(language),
             shape: Some(o.shape.clone()),
             qos_overrides: Vec::new(),
@@ -1605,6 +1610,7 @@ mod w4_configure_attribution_tests {
             executable: "e".into(),
             class: "k".into(),
             header: "h".into(),
+            factory: false,
             language: nros_lang::Language::Cpp,
             shape: "configure".into(),
             library_target: "t".into(),
@@ -1756,6 +1762,7 @@ mod tests {
             executable: "talker".into(),
             class: "talker_pkg::Talker".into(),
             header: "talker_pkg/Talker.hpp".into(),
+            factory: false,
             language: nros_lang::Language::Cpp,
             shape: "configure".into(),
             library_target: "talker_lib".into(),
@@ -2076,6 +2083,30 @@ mod tests {
         assert!(!rclcpp.contains(".configure("), "{rclcpp}");
     }
 
+    /// GitHub #7189 -- a class registered by name alone (upstream's
+    /// `rclcpp_components_register_node`) has no header to include, so the
+    /// probe constructs it through the factory its translation unit defines,
+    /// as the image's entry does, and includes nothing for it.
+    #[test]
+    fn a_factory_component_is_probed_through_its_factory() {
+        let mut o = opts();
+        o.class = "repro::Node".into();
+        o.header = String::new();
+        o.factory = true;
+        o.shape = "rclcpp".into();
+        let src = render_probe_main(&o).expect("emit");
+        assert!(
+            src.contains("namespace repro { class Node; }"),
+            "the class is forward-declared:\n{src}"
+        );
+        assert!(
+            src.contains("construct_static< ::repro::Node>("),
+            "constructed through its factory:\n{src}"
+        );
+        assert!(!src.contains("#include \"\""), "{src}");
+        assert!(!src.contains("sizeof(::repro::Node)"), "{src}");
+    }
+
     /// The probe TU comes from the entry emitter, so the construction and
     /// `configure` call are the ones a real entry would make.
     #[test]
@@ -2229,6 +2260,7 @@ mod workspace_dep_render_tests {
             executable: "e".into(),
             class: format!("{pkg}::K"),
             header: "h.hpp".into(),
+            factory: false,
             language: nros_lang::Language::Cpp,
             shape: "configure".into(),
             library_target: format!("{pkg}_lib"),
@@ -2353,6 +2385,7 @@ mod incremental_membership_tests {
             executable: "e".into(),
             class: class.into(),
             header: "h.hpp".into(),
+            factory: false,
             language: nros_lang::Language::Cpp,
             shape: "configure".into(),
             library_target: format!("{pkg}_lib"),

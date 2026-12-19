@@ -86,7 +86,9 @@ pub fn is_cmake_leaf(dir: &Path) -> bool {
 /// Does `dir`'s `CMakeLists.txt` build a program a census could run? Any of:
 ///
 /// - `nano_ros_add_executable(` or a plain `add_executable(`;
-/// - `nros_components_register_node(... EXECUTABLE ...)` -- a component with
+/// - `nros_components_register_node(... EXECUTABLE ...)`, or upstream's
+///   `rclcpp_components_register_node` / Autoware's
+///   `autoware_agnocast_wrapper_register_node` with `EXECUTABLE` -- a component with
 ///   its own `main` (without `EXECUTABLE` it is a plugin, and runs nowhere);
 /// - an `add_subdirectory(` of the leaf's own sources (a ported ament
 ///   workspace, whose packages add their executables and which the host
@@ -104,7 +106,11 @@ pub fn has_program(dir: &Path) -> bool {
         .iter()
         .any(|(name, args)| match name.as_str() {
             "nano_ros_add_executable" | "add_executable" => true,
-            "nros_components_register_node" => args.iter().any(|a| a == "EXECUTABLE"),
+            // GitHub #7189 -- upstream's spelling and Autoware's wrapper over it
+            // emit an executable the same way.
+            "nros_components_register_node"
+            | "rclcpp_components_register_node"
+            | "autoware_agnocast_wrapper_register_node" => args.iter().any(|a| a == "EXECUTABLE"),
             "add_subdirectory" => !adds_the_nano_ros_tree(args),
             _ => false,
         })
@@ -112,7 +118,8 @@ pub fn has_program(dir: &Path) -> bool {
 
 /// What [`has_program`] looks for, for the refusal that found none.
 pub const PROGRAM_SHAPES: &str = "`nano_ros_add_executable(`, `add_executable(`, \
-     `nros_components_register_node(... EXECUTABLE ...)`, or an `add_subdirectory(` of the \
+     `nros_components_register_node(... EXECUTABLE ...)` (or upstream's \
+     `rclcpp_components_register_node`), or an `add_subdirectory(` of the \
      leaf's own sources (not `add_subdirectory(\"${NROS_REPO_DIR}\" nano_ros)`, which adds the \
      nano-ros runtime and no program)";
 
