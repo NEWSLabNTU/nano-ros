@@ -218,6 +218,16 @@ def ids(text: str, tiers: bool = False) -> list[str]:
 # --- Rust string literals -------------------------------------------------
 
 
+# A raw string's opening, `r"`, `r#"`, `br##"`, ... (compiled once: the lexer
+# below asks at every `b` and `r`).
+RAW_STRING_OPEN = re.compile(r"b?r(#*)\"")
+# Every position the lexer acts on: a newline, a comment or attribute start, a
+# quote, a brace, a `;`, and a `b`/`r` that opens a raw or byte string. Every
+# other character only advances it by one, so it jumps straight to the next of
+# these instead of looping over each byte in Python.
+LEXER_STOP = re.compile(r'[\n/#"\'{};]|b?r#*"|b"')
+
+
 def rust_strings(src: str, spans: bool = False) -> list:
     """Every string literal in `src` with its 1-based line, skipping comments,
     char literals and `#[cfg(test)]` modules. Not a parser: enough of the
@@ -229,25 +239,32 @@ def rust_strings(src: str, spans: bool = False) -> list:
     pending_test = False
     while i < n:
         c = src[i]
+        if c not in "\n/#\"'{};br":
+            m = LEXER_STOP.search(src, i)
+            i = m.start() if m else n
+            continue
         if c == "\n":
             line += 1
             i += 1
             continue
-        if src.startswith("//", i):
+        # Each test below needs its first character, so it is asked only at
+        # that character: one comparison instead of a `startswith` and a regex
+        # match at every position of every file (~20 s of this gate's CPU).
+        if c == "/" and src.startswith("//", i):
             j = src.find("\n", i)
             i = n if j < 0 else j
             continue
-        if src.startswith("/*", i):
+        if c == "/" and src.startswith("/*", i):
             j = src.find("*/", i + 2)
             j = n if j < 0 else j + 2
             line += src.count("\n", i, j)
             i = j
             continue
-        if src.startswith("#[cfg(test)]", i):
+        if c == "#" and src.startswith("#[cfg(test)]", i):
             pending_test = True
             i += len("#[cfg(test)]")
             continue
-        m = re.compile(r"b?r(#*)\"").match(src, i)
+        m = RAW_STRING_OPEN.match(src, i) if c in "br" else None
         if m and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
             close = '"' + m.group(1)
             j = src.find(close, m.end())
@@ -330,13 +347,13 @@ def test_module_files(files: list[str]) -> set[str]:
         base = p.parent if p.name in ("mod.rs", "lib.rs", "main.rs") else p.parent / p.stem
         for m in TEST_MOD_DECL.finditer(src):
             roots.append(base / m.group(1))
-    out = set()
-    for rel in files:
-        p = Path(rel)
-        for r in roots:
-            if p == r.with_suffix(".rs") or p == r / "mod.rs" or r in p.parents:
-                out.add(rel)
-    return out
+    # The same three tests on the posix strings `git ls-files` gives: a module
+    # name holds no dot, so `r.with_suffix(".rs")` is `r` + ".rs", and `r` is
+    # among `p.parents` exactly when `rel` starts with `r` + "/". Asked as
+    # `Path` objects they were ~90,000 `parents` scans, ~5.6 s of this gate.
+    names = {r.as_posix() + ".rs" for r in roots} | {r.as_posix() + "/mod.rs" for r in roots}
+    prefixes = tuple(r.as_posix() + "/" for r in roots)
+    return {rel for rel in files if rel in names or (prefixes and rel.startswith(prefixes))}
 
 
 def cli_library_sites() -> dict[str, list[str]]:
@@ -1039,7 +1056,7 @@ def runtime_literals(
     prints, with its line; with `want`, only the literals it matches (the
     gate asks for id-bearing ones, which skips the walk back for the rest).
     Rust literals in test-only items are not read."""
-    code, spans = code_and_literals(src, rust)
+    code, spans = df_lex(src, rust)
     return [
         (ln, src[a:b]) for ln, a, b in spans
         if (want is None or want.search(src, a, b))
@@ -1150,7 +1167,7 @@ def ct_first_comma(code: str, a: int, b: int) -> int:
 def compile_time_literals(src: str, rust: bool, proc_macro: bool = False) -> list[tuple[int, str]]:
     """Every piece of compile-time text in `src` with its line: a string a
     compiler diagnostic prints, or (C/C++) a diagnostic directive's text."""
-    code, spans = code_and_literals(src, rust)
+    code, spans = df_lex(src, rust)
     regions: list[tuple[int, int]] = []
 
     def call(m: re.Match) -> tuple[int, int]:
@@ -1299,7 +1316,7 @@ def asm_carried(calls: list[tuple[str, int]]) -> bool:
 def assembled_literals(src: str) -> list[tuple[int, str]]:
     """Every Rust string literal of `src` that is text assembled away from its
     print, with its line. Comments and `#[cfg(test)]` items are not read."""
-    code, spans = code_and_literals(src, True)
+    code, spans = df_lex(src, True)
     regions: list[tuple[int, int]] = []
     for m in ASM_IMPL.finditer(code):
         b = code.find("{", m.end())
@@ -1654,7 +1671,7 @@ def df_c_macros(src: str) -> dict[str, set[int]]:
     """Reading (d): `#define NAME(params)` whose body hands a parameter to a
     call another subject reads, as {NAME: the argument indexes printed}; an
     index of -1 stands for every argument from the `...` on."""
-    code, _ = code_and_literals(src, False)
+    code, _ = df_lex(src, False)
     out: dict[str, set[int]] = {}
     for m in DF_DEFINE_FN.finditer(code):
         name, params, body = m.group(1), [p.strip() for p in m.group(2).split(",")], m.group(3)
@@ -1776,8 +1793,9 @@ _DF_LEX: dict[tuple[bool, str], tuple[str, list[tuple[int, int, int]]]] = {}
 
 
 def df_lex(src: str, rust: bool) -> tuple[str, list[tuple[int, int, int]]]:
-    """`code_and_literals`, memoised: the interprocedural reading lexes a
-    caller file once for all the calls in it."""
+    """`code_and_literals`, memoised: every reading here lexes a file once,
+    whichever subjects reach it. Its callers only read the result. (Four
+    readings called the lexer directly and lexed ~1,500 files 4,100 times.)"""
     key = (rust, src)
     if key not in _DF_LEX:
         _DF_LEX[key] = code_and_literals(src, rust)
