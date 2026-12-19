@@ -242,6 +242,9 @@ pub mod task_census;
 #[cfg(unix)]
 pub mod transport_band;
 
+/// Owned slots from the core slot pool, released on drop.
+pub mod slot;
+
 /// The retired env aliases the hosted reader refuses.
 pub mod retired_env;
 /// What a sched task's thread is called (`nros-<label>`).

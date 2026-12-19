@@ -180,6 +180,10 @@ pub static FORCE_LINK_ANCHOR: &[&[unsafe extern "C" fn()]] = &[
     _BACKEND_ANCHOR,
 ];
 
+// GitHub #5980 -- the FFI under `<nros/slot.hpp>`'s owned `nros::Slot`.
+mod slot;
+pub use slot::*;
+
 // ── Core entity modules (alloc-free — caller provides inline storage) ──
 // phase-308 — the three executor-side recording hooks the metadata RMW backend
 // cannot observe (node identity, timers, guard conditions). No-ops unless
@@ -308,6 +312,13 @@ const _: () = assert!(NROS_CPP_SEQUENCE_ID_UNKNOWN == nros_rmw::SEQUENCE_ID_UNKN
 pub const NROS_CPP_RET_REENTRANT: nros_cpp_ret_t = -15;
 /// Operation not implemented by the active backend.
 pub const NROS_CPP_RET_UNSUPPORTED: nros_cpp_ret_t = -16;
+/// `nros::Slot::claim`: the class has no free slot, the sizing signal. The
+/// same value as C's `RCLC_RET_SLOT_EXHAUSTED`.
+pub const NROS_CPP_RET_SLOT_EXHAUSTED: nros_cpp_ret_t = -21;
+/// `nros::Slot::claim`: a slot was free, and every attempt to take it lost a
+/// race; the caller may retry. The same value as C's
+/// `RCLC_RET_SLOT_CONTENDED`.
+pub const NROS_CPP_RET_SLOT_CONTENDED: nros_cpp_ret_t = -22;
 /// Transport / connection error (C++-space extension; rcl_ret_t stops at -16).
 pub const NROS_CPP_RET_TRANSPORT_ERROR: nros_cpp_ret_t = -100;
 /// A subscription's QoS depth disagrees with the depth its

@@ -1,0 +1,5 @@
+{
+  "key": "rust:SlotId",
+  "verdict": "extension",
+  "why": "A claimed slot's class and index, what an owned `Slot` hands to C through `into_raw`/`from_raw`. A nano-ros device-port facility (RFC-0139 D6): no rclrs or rclcpp counterpart."
+}

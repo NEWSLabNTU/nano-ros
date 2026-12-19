@@ -504,12 +504,18 @@ pub use allocator::*;
 pub use clock::*;
 pub use constants::*;
 pub use error::*;
+// GitHub #5980 -- owned slots, declared in `<nros/slot.h>` and left out of
+// the generated `rclc` header, as the device hook is.
+#[cfg(not(cbindgen))]
+mod slot;
 pub use error_handling::*;
 #[doc(hidden)]
 pub use log::ensure_default_sinks as __ensure_default_log_sinks;
 #[cfg(all(feature = "param-services", feature = "rmw-cffi"))]
 pub use parameter::*;
 pub use qos::*;
+#[cfg(not(cbindgen))]
+pub use slot::*;
 pub use transport::*;
 
 // Backend-dependent modules (require an RMW backend)

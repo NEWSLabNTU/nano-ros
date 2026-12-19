@@ -308,6 +308,65 @@ impl<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: usize>
     }
 }
 
+/// A slot pool seen through no const parameter: what an owned handle holds,
+/// so one handle type serves every class (and a test's own pool).
+pub trait SlotStore: Sync {
+    /// [`SlotPool::release`].
+    fn release_slot(&self, index: usize) -> bool;
+    /// [`SlotPool::slot_ptr`].
+    fn slot_ptr_at(&self, index: usize) -> *mut u8;
+    /// [`SlotPool::slot_bytes`].
+    fn bytes_per_slot(&self) -> usize;
+    /// [`SlotPool::misused`].
+    fn count_misuse(&self);
+}
+
+impl<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: usize> SlotStore
+    for SlotPool<SLOT_BYTES, COUNT, WORDS>
+{
+    fn release_slot(&self, index: usize) -> bool {
+        self.release(index)
+    }
+    fn slot_ptr_at(&self, index: usize) -> *mut u8 {
+        self.slot_ptr(index)
+    }
+    fn bytes_per_slot(&self) -> usize {
+        self.slot_bytes()
+    }
+    fn count_misuse(&self) {
+        self.misused();
+    }
+}
+
+/// Releases through an owned handle that held nothing (moved from or already
+/// released). Such a handle names no class, so this counts them for both.
+static EMPTY_RELEASES: AtomicU32 = AtomicU32::new(0);
+
+/// Count one release through an empty handle: a use after move. Relaxed and
+/// lock-free, so safe from an interrupt handler.
+pub fn released_empty() {
+    EMPTY_RELEASES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Every release of something not held, over both classes and through empty
+/// handles. Each is a bug; a nonzero count says one ran.
+#[must_use]
+pub fn misuses() -> u32 {
+    SMALL
+        .misuses()
+        .wrapping_add(LARGE.misuses())
+        .wrapping_add(EMPTY_RELEASES.load(Ordering::Relaxed))
+}
+
+/// The pool a class's slots come from.
+#[must_use]
+pub fn store(class: SlotClass) -> &'static dyn SlotStore {
+    match class {
+        SlotClass::Small => &SMALL,
+        SlotClass::Large => &LARGE,
+    }
+}
+
 // nros-pool: SMALL = NROS_SLOT_SMALL_COUNT * NROS_SLOT_SMALL_SLOT_BYTES
 /// The `small` class, `NROS_SLOT_SMALL_COUNT` slots of
 /// `NROS_SLOT_SMALL_SLOT_BYTES`.

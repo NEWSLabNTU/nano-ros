@@ -3658,6 +3658,18 @@ typedef struct rclc_integrity_status_t {
 #define RCLC_RET_ACTION_WAIT_RESULT_REQUEST -20
 
 /**
+ * `nros_slot_claim`: the class has no free slot. Counted as a refusal, the
+ * sizing signal: the image reserves too few slots of that class.
+ */
+#define RCLC_RET_SLOT_EXHAUSTED -21
+
+/**
+ * `nros_slot_claim`: a slot was free, and every attempt to take it lost a
+ * race to another claim or release. The caller may retry.
+ */
+#define RCLC_RET_SLOT_CONTENDED -22
+
+/**
  * Service call failed
  */
 #define RCLC_RET_SERVICE_FAILED -9

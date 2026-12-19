@@ -1,0 +1,5 @@
+{
+  "key": "rust:misuses",
+  "verdict": "extension",
+  "why": "`nros::slot::misuses(class)`: releases of something not held (a double release, a release through an empty handle). A nano-ros device-port diagnostic (RFC-0038 D5): no counterpart."
+}
