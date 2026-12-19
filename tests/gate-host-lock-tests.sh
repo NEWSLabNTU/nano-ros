@@ -27,6 +27,7 @@ pids=()
 cleanup() {
     for p in "${pids[@]}"; do kill -9 "$p" 2>/dev/null; done
     pkill -9 -f "nros-gate-lock-test-$$" 2>/dev/null
+    pkill -9 -f "nros-gate-lock-alive-$$" 2>/dev/null
     rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -74,6 +75,52 @@ wait_waiting() { # <out> <seconds>: the gate found the lock held and waits
 # carry the same text, and a waiting gate must survive its holder's release.
 sleeper_re="^nros-gate-lock-test-$$(-orphan)? "
 release() { pkill -9 -f "$sleeper_re" 2>/dev/null; }
+
+# A stand-in gate running an arbitrary command (no lock contention needed).
+cmd_gate() { # <xdg> <tag> <command> [extra env...]
+    local xdg="$1" tag="$2" cmd="$3"
+    shift 3
+    local t0; t0="$(date +%s)"
+    env XDG_RUNTIME_DIR="$xdg" _NROS_GATE_LOCK_TEST_TICK_S=1 "$@" bash "$lock_sh" \
+        bash -c "exec -a ${gate_argv0:-nros-gate-lock-test-$$} bash -c '$cmd'" >"$tmp/$tag.out" 2>&1
+    echo $? >"$tmp/$tag.rc"
+    echo $(( $(date +%s) - t0 )) >"$tmp/$tag.secs"
+}
+
+# Issue 3018 -- the cases that must OUTLIVE the hang limit (a live gate is
+# not killed) run on these, never on the 2 s limit the kill cases use. The
+# detector counts a tick as idle when it saw no new output and no CPU growth,
+# so a live gate's stand-in must show progress within every window of
+# alive_hang_s; under a loaded `ci gate` a 0.5 s tick against a 2 s limit was
+# descheduled past it and read as hung. alive_run_s keeps the run at three
+# times the limit, so the control still spans several windows and passing it
+# is not vacuous. The kill cases keep 2 s: load only delays a kill.
+alive_hang_s=5
+alive_run_s=$((alive_hang_s * 3))
+
+# The two "alive" cases (7, and 8's negative control) each run
+# alive_run_s, three windows of the hang limit, and that length is what makes
+# them robust under load (issue 3018). They share no lock directory and no
+# stand-in name with any other case, so they run beside the rest: in a
+# grandchild (`( ( ... ) & )`), which the cases' bare `wait`s do not wait for,
+# under their own argv0, which `release` does not kill. Each writes its rc,
+# output and trace as before; the checks below wait for `alive.done`.
+# Waits with builtins only (`read -t` on a FIFO it holds open), so its
+# output grows while its CPU ticks mostly do not: an external `sleep` per line
+# is a fork and exec whose ticks would blur "output alone" with CPU.
+printf '%s\n' 'f="$(mktemp -u)"; mkfifo "$f"; exec 9<>"$f"; rm -f "$f"' \
+    "end=\$((SECONDS + $alive_run_s))" \
+    'while [ "$SECONDS" -lt "$end" ]; do echo tick; read -r -t 0.5 -u 9; done; exit 0' >"$tmp/printer.sh"
+run_dir "$tmp/x7"; run_dir "$tmp/x8c"
+( (
+    gate_argv0="nros-gate-lock-alive-$$"
+    cmd_gate "$tmp/x7" a7 "end=\$((SECONDS + $alive_run_s)); while [ \$SECONDS -lt \$end ]; do :; done" \
+        _NROS_GATE_LOCK_TEST_HANG_S=$alive_hang_s _NROS_GATE_LOCK_TEST_TRACE="$tmp/a7.trace" &
+    cmd_gate "$tmp/x8c" c8 "bash $tmp/printer.sh" \
+        _NROS_GATE_LOCK_TEST_HANG_S=$alive_hang_s _NROS_GATE_LOCK_TEST_TRACE="$tmp/c8.trace" &
+    wait
+    echo done >"$tmp/alive.done"
+) & )
 
 # 1. A second gate waits, then runs. Negative control: two lock dirs (two
 #    "hosts") overlap, so the measurement can see an overlap.
@@ -205,27 +252,7 @@ gate "$x" b6 0.1 _NROS_GATE_LOCK_TEST_WAIT_S=0
 release
 wait
 
-# A stand-in gate running an arbitrary command (no lock contention needed).
-cmd_gate() { # <xdg> <tag> <command> [extra env...]
-    local xdg="$1" tag="$2" cmd="$3"
-    shift 3
-    local t0; t0="$(date +%s)"
-    env XDG_RUNTIME_DIR="$xdg" _NROS_GATE_LOCK_TEST_TICK_S=1 "$@" bash "$lock_sh" \
-        bash -c "exec -a nros-gate-lock-test-$$ bash -c '$cmd'" >"$tmp/$tag.out" 2>&1
-    echo $? >"$tmp/$tag.rc"
-    echo $(( $(date +%s) - t0 )) >"$tmp/$tag.secs"
-}
 
-# Issue 3018 -- the cases that must OUTLIVE the hang limit (a live gate is
-# not killed) run on these, never on the 2 s limit the kill cases use. The
-# detector counts a tick as idle when it saw no new output and no CPU growth,
-# so a live gate's stand-in must show progress within every window of
-# alive_hang_s; under a loaded `ci gate` a 0.5 s tick against a 2 s limit was
-# descheduled past it and read as hung. alive_run_s keeps the run at three
-# times the limit, so the control still spans several windows and passing it
-# is not vacuous. The kill cases keep 2 s: load only delays a kill.
-alive_hang_s=5
-alive_run_s=$((alive_hang_s * 3))
 
 # #6467 -- the two "alive" cases are checked against the detector's own trace
 # (`_NROS_GATE_LOCK_TEST_TRACE`, one `size ticks idle` line per sample), not
@@ -263,11 +290,11 @@ if killed != (peak >= hang):
 PY
 }
 
+
 # 7. The hang detector spares a gate that is silent but burning CPU.
 #    Negative control (case 8): the same silence with no CPU is killed.
-x="$tmp/x7"; run_dir "$x"
-cmd_gate "$x" a7 "end=\$((SECONDS + $alive_run_s)); while [ \$SECONDS -lt \$end ]; do :; done" \
-    _NROS_GATE_LOCK_TEST_HANG_S=$alive_hang_s _NROS_GATE_LOCK_TEST_TRACE="$tmp/a7.trace"
+#    (Run above, beside the other cases.)
+wait_for "$tmp/alive.done" $((alive_run_s * 8))
 if why="$(check_alive_trace a7 "$tmp/a7.trace" ticks $alive_hang_s 2>&1)"; then
     ok "a silent gate that burns CPU counts as progress (checked on the detector's trace)"
 else bad "a silent gate that burns CPU counts as progress: $why"; fi
@@ -285,14 +312,7 @@ gate "$x" b8 0.1 _NROS_GATE_LOCK_TEST_WAIT_S=60
 [ "$(cat "$tmp/b8.rc")" = 0 ] && ok "a hung gate's kill frees the lock" || bad "a hung gate's kill frees the lock"
 pgrep -f "nros-gate-lock-test-$$" >/dev/null \
     && bad "the hung gate's process tree is gone" || ok "the hung gate's process tree is gone"
-# Waits with builtins only (`read -t` on a FIFO it holds open), so its
-# output grows while its CPU ticks mostly do not: an external `sleep` per line
-# is a fork and exec whose ticks would blur "output alone" with CPU.
-printf '%s\n' 'f="$(mktemp -u)"; mkfifo "$f"; exec 9<>"$f"; rm -f "$f"' \
-    "end=\$((SECONDS + $alive_run_s))" \
-    'while [ "$SECONDS" -lt "$end" ]; do echo tick; read -r -t 0.5 -u 9; done; exit 0' >"$tmp/printer.sh"
-cmd_gate "$x" c8 "bash $tmp/printer.sh" \
-    _NROS_GATE_LOCK_TEST_HANG_S=$alive_hang_s _NROS_GATE_LOCK_TEST_TRACE="$tmp/c8.trace"
+# Its negative control, c8, ran above beside the other cases.
 if why="$(check_alive_trace c8 "$tmp/c8.trace" size $alive_hang_s 2>&1)"; then
     ok "negative control: a gate that prints while idle counts as progress (checked on the detector's trace)"
 else bad "negative control: a gate that prints while idle counts as progress: $why"; fi
