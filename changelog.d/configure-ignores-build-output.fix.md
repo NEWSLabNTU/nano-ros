@@ -1,0 +1,1 @@
+`nros configure` no longer runs again because a build wrote files inside the nano-ros crates it checks. Files git ignores there are build output and no longer count as a change; an edited source, or a new file git does not ignore, still does.
