@@ -211,7 +211,8 @@ default:
         "" \
         "  WHEN SOMETHING IS WRONG" \
         "    just doctor                is this checkout/env set up correctly?" \
-        "    just check fast            138 source gates, parallel          ~9 s" \
+        "    just check fast            the source gates, parallel          ~9 s" \
+        "    just check list --counts   how many gates, by tier and topic" \
         "    just check tier-preconditions    what is stale, and why" \
         "    just post-rebase           after a rebase/pull: CLI, resolver, index" \
         "" \
@@ -1341,7 +1342,7 @@ test-ignored package="": _lane-cells-started
 # phase-584 W1: a gate of the `gate` tier, run by `just ci gate`.
 [group("main")]
 [group('gate')]
-[metadata("tier", "gate")]
+[metadata("tier", "compile")]
 [group('uses:root-target')]
 test-unit verbose="":
     #!/usr/bin/env bash
@@ -3970,7 +3971,7 @@ mod ci 'just/ci.just'
 # phase-584 W1: a gate of the `gate` tier, run by `just ci gate`.
 [group("main")]
 [group('gate')]
-[metadata("tier", "gate")]
+[metadata("tier", "compile")]
 [group('uses:root-target')]
 test-lane-contracts:
     #!/usr/bin/env bash

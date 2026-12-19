@@ -13,7 +13,6 @@
 # `just/check.just` became the worst conflict surface in the tree at 48 of
 # 300 commits.
 
-# guideline: GL-0144
 # issue 2186 — `--check` generates into a TEMP DIR and compares; it never
 # writes the tree. It used to run the write mode and then `git diff`, so the
 # gate rewrote the committed bindings exactly when it found them stale (every
@@ -21,13 +20,19 @@
 # stale (FAIL), or NOT VERIFIED (no runnable bindgen, or a libclang whose doc
 # comments differ from the committed libclang-14 bytes while the code matches).
 [group('needs:bindgen')]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-2186")]
+[metadata("guideline", "GL-0144")]
 abi-bindings:
     @bash scripts/gen-abi-bindings.sh --check
 
-# guideline: GL-0008
 # Phase 176.4 — verify <nros/board.h> matches the Rust extern block
 # and the `nros_board_export!` macro emission in nros-board-cffi.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("guideline", "GL-0008")]
 board-abi-mirror:
     @bash scripts/check-board-abi-mirror.sh
 
@@ -40,7 +45,9 @@ board-abi-mirror:
 # the fast tier is the source-only lane. gate.yml's `check-fast-compile` runs it
 # by name on every event, beside `api-parity`; `just ci gate` runs it locally.
 [private]
-[metadata("tier", "gate")]
+[metadata("tier", "compile")]
+[metadata("topic", "abi-mirrors")]
+[metadata("issue", "docs-0452")]
 cbindgen-headers:
     @cargo run -q -p nros-cbindgen-headers -- --check
 
@@ -50,6 +57,9 @@ cbindgen-headers:
 # lock is never committed), so a caret req is how 0.29.4 output lands in a tree
 # whose lock says 0.29.3. Buildless.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0452")]
 cbindgen-pin:
     @bash scripts/check-cbindgen-pin.sh
 
@@ -62,6 +72,9 @@ cbindgen-pin:
 # row, every row names a real function and the type it really drops, and a NO_OP
 # is documented as one.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-1496")]
 cpp-destroy-shape:
     @python3 scripts/check-cpp-destroy-shape.py
 
@@ -72,6 +85,9 @@ cpp-destroy-shape:
 # table. Kinds still without one are debt rows naming their open issue (1631);
 # a row whose remover has landed fails as stale, so the table only shrinks.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-1609")]
 c-executor-remove-coverage:
     @python3 scripts/check-c-executor-remove-coverage.py
 
@@ -81,6 +97,9 @@ c-executor-remove-coverage:
 # never a port's libc malloc. Only the cmake road did; a Zephyr Cyclone image
 # allocated from picolibc's arena.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-1633")]
 ddsrt-funnel-producers:
     @python3 scripts/check-ddsrt-funnel-producers.py
 
@@ -89,6 +108,9 @@ ddsrt-funnel-producers:
 # UNMAPPED variants. Also holds the two mappers exhaustive, so a NEW variant
 # fails to compile until someone maps it (issue 0557 is what the collapse cost).
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0586")]
 cpp-ffi-error-mapping:
     @python3 scripts/check-cpp-ffi-error-mapping.py
 
@@ -98,32 +120,46 @@ cpp-ffi-error-mapping:
 # (`c_uint`); unpinned, the C enum is 1 byte on arm-none-eabi. Buildless;
 # self-tests on every run.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-2758")]
 abi-enum-width:
     @python3 scripts/check/check-abi-enum-width.py
 
-# guideline: GL-0008
 # Issue 0160 — hand-mirrored FFI structs (component.h vs cbindgen's
 # nros_cpp_ffi.h) must not drift on append (the #131 stale-mirror ABI class).
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0160")]
+[metadata("guideline", "GL-0008")]
 ffi-struct-mirrors:
     @bash scripts/check-ffi-struct-mirrors.sh
 
 # Issue 0454 / phase-354 W3 — an FFI taking `goal_cdr` must strip the
 # encapsulation header before handing bytes to `send_goal_raw`, which takes
 # FIELDS and appends them after a header the writer already wrote.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0454")]
 goal-cdr-stripped:
     @python3 scripts/check-goal-cdr-stripped.py
 
 # Issue 0472 — every `*_OPAQUE_U64S` macro must have a compile-time size guard,
 # so a probe that under-states a size is a build error and not a short buffer
 # written past in C.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0472")]
 opaque-storage-guards:
     @python3 scripts/check-opaque-storage-guards.py
 
-# guideline: GL-0008
 # Phase 121.4.b — verify <nros/platform.h> matches the Rust extern block
 # and the `nros_platform_export_*!` macro emissions in nros-platform-cffi.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("guideline", "GL-0008")]
 platform-abi-mirror:
     @bash scripts/check-platform-abi-mirror.sh
 
@@ -137,10 +173,12 @@ platform-abi-mirror:
 # reported one site and argued against a gate from a ONE-SPELLING grep; the
 # general question found five, including one in `rmw_vtable.h`, the header a
 # third-party backend author writes against. Buildless, ~0.2 s, fast line.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-1126")]
 ret-code-citations:
     @python3 scripts/check-ret-code-citations.py
 
-# guideline: GL-0021
 # Phase 376 W5 — the campaign's claim, re-proven per commit.
 #
 # `check-rmw-api-parity` asks "is every contract symbol CLASSIFIED?"; this asks
@@ -149,6 +187,9 @@ ret-code-citations:
 # (`docs/reference/rmw-implementation-{contract,signatures}.txt` for Humble,
 # `docs/reference/editions/jazzy/` for Jazzy — both editions by default), so
 # neither needs a ROS install and both run on the fast line.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("guideline", "GL-0021")]
 rmw-abi-shape:
     @python3 scripts/rmw-abi-shape.py --check
 
@@ -162,6 +203,7 @@ rmw-abi-shape:
 # in these headers means THIS IDENTIFIER EXISTS; this holds every one of them
 # to that, resolving against the headers' own code, tracked non-markdown
 # sources, and the recorded upstream snapshot. Source-only, offline, fast line.
+[metadata("topic", "spellings")]
 rmw-doc-slot-names:
     @python3 scripts/check-rmw-doc-slot-names.py --check
 
@@ -171,10 +213,11 @@ rmw-doc-slot-names:
 # hand-maintained comparison describes the tree on the day it was written;
 # phase-379's own doc claimed a missing shutdown hook months after it shipped.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
 rmw-api-comparison:
     @python3 scripts/gen-rmw-api-comparison.py --check
 
-# guideline: GL-0021
 # Phase 376 — every symbol in the rmw implementation contract is classified:
 # a vtable slot, another layer, or a declined RTOS reason. Reads the RECORDED
 # contracts — Humble's measured one and every later edition's (Jazzy:
@@ -182,6 +225,9 @@ rmw-api-comparison:
 # so it needs no ROS install; regenerate Humble's with `--contract` in the
 # distrobox, a later edition's with `scripts/gen-upstream-edition.py`.
 [group("check")]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("guideline", "GL-0021")]
 rmw-api-parity:
     @python3 scripts/rmw-api-parity.py --check
 
@@ -190,6 +236,8 @@ rmw-api-parity:
 # the recorded contract is covered by the recorded signatures. The offline
 # staleness half of `scripts/gen-upstream-edition.py`, as `check-abi-bindings`
 # is for committed bindgen output; ~0.2 s, fast line.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
 upstream-edition:
     @python3 scripts/check-upstream-edition.py --check
 
@@ -223,6 +271,8 @@ upstream-edition:
 # `NanoRosRmwDispatch.cmake`, which is itself gated for staleness against the
 # resolver, so agreeing with it IS agreeing with the resolver.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
 rmw-descriptors:
     @python3 scripts/check-rmw-descriptors.py
 
@@ -234,6 +284,9 @@ rmw-descriptors:
 # multiplexing a byte count with an `NROS_RMW_RET_*` code — and nobody was
 # running it anyway. It has a structural check now and a non-zero exit, so it
 # belongs on the line.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0773")]
 rmw-ret-sign:
     @python3 scripts/check-rmw-ret-sign.py
 
@@ -243,6 +296,9 @@ rmw-ret-sign:
 # and nothing reads is legitimate — an ABI mirroring upstream reserves the shape
 # first — but it must be a DECISION, so it belongs to a declared family. Source
 # -only, no ROS install, fast line.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0800")]
 rmw-slot-producers:
     @python3 scripts/check-rmw-slot-producers.py --check
 
@@ -257,6 +313,9 @@ rmw-slot-producers:
 # It had drifted to describing a 33-slot ABI that was really 74: 17 dead names,
 # 61 slots unmentioned. Buildless.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0833")]
 rmw-slot-table:
     @python3 scripts/gen-rmw-slot-table.py --check
 
@@ -267,6 +326,9 @@ rmw-slot-table:
 # every line below initialises its neighbour while still carrying the old name.
 # The compiler catches that only when the shifted types disagree — which is
 # luck: adjacent slots sharing a signature swap silently.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0780")]
 rmw-vtable-order:
     @python3 scripts/check-vtable-positional-order.py
 
@@ -282,6 +344,8 @@ rmw-vtable-order:
 # symptom is otherwise a defaulted `impl` nobody chose. Runs its own selftest on
 # the normal path. Buildless: TOML plus a regex over one Rust file.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
 serdes-descriptors:
     @python3 scripts/check-serdes-descriptors.py
 
@@ -290,6 +354,9 @@ serdes-descriptors:
 # because they are separate cargo builds with different `-C metadata`, the
 # duplicated statics do not collide and BOTH get allocated. Sibling if/else arms
 # are fine and expected; the gate only flags two umbrellas on ONE branch.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0734")]
 single-rust-staticlib:
     @python3 scripts/check-single-rust-staticlib.py
 
@@ -299,6 +366,9 @@ single-rust-staticlib:
 # introduces a weak symbol, or a listed file's count drifts. Buildless + fast.
 # The deeper image gate is `just check weak-symbols-image` (needs fixtures).
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-0050")]
 weak-symbols:
     @bash scripts/check-weak-symbols.sh
 
@@ -309,6 +379,9 @@ weak-symbols:
 # goes through `nros_board_optional_hook.h`. Buildless, ~0.1 s; self-tests its
 # patterns on each run.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-2761")]
 board-hook-weak-ref:
     @python3 scripts/check/check-board-hook-weak-ref.py
 
@@ -318,7 +391,9 @@ board-hook-weak-ref:
 # fixtures (skips covered classes whose artifacts are absent) — NOT in the fast
 # `check` aggregate; run after the fixture build / in the per-platform CI lanes.
 # The fast source-level half is `weak_symbol_audit.rs` (in `just test`).
-[metadata("tier", "exempt", "needs built fixtures, so it cannot be buildless; a step of `just ci matrix` (run-matrix.yml) after that lane's fixture build (issue 1739)")]
+[metadata("tier", "post-build", "needs built fixtures, so it cannot be buildless; a step of `just ci matrix` (run-matrix.yml) after that lane's fixture build (issue 1739)")]
+[metadata("topic", "abi-mirrors")]
+[metadata("issue", "docs-0050")]
 weak-symbols-image:
     @bash scripts/check-weak-symbols-image.sh
 
@@ -331,6 +406,9 @@ weak-symbols-image:
 # compiles `nros` through cargo with features named in a tracked file: every
 # marker item is `cfg`'d on its probe-only feature, nothing but the probe
 # enables that feature, and `nros/build.rs` refuses it outside the probe.
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-1765")]
 size-markers-unlinked:
     @python3 scripts/check-size-markers-unlinked.py
 
@@ -339,11 +417,12 @@ size-markers-unlinked:
 # NuttX kernel) defines a size-probe marker. Prints images examined per road;
 # no image at all is NOT VERIFIED, never OK. Needs built fixtures, so it is a
 # step after the fixture build of `just ci` tier 1/2/nightly/full.
-[metadata("tier", "exempt", "needs built fixtures; a step of `just ci` tier1/matrix/matrix-nightly/full after the fixture build (issue 1765)")]
+[metadata("tier", "post-build", "needs built fixtures; a step of `just ci` tier1/matrix/matrix-nightly/full after the fixture build (issue 1765)")]
+[metadata("topic", "abi-mirrors")]
+[metadata("issue", "docs-1765")]
 size-markers-image:
     @python3 scripts/check-size-markers-unlinked.py --built
 
-# guideline: GL-0141
 # The BUILD-tier half of `check-c-array-pool-floors` — issue 1015.
 #
 # That gate is on the fast line and reasons about the SOURCE: a guard must sit
@@ -370,6 +449,10 @@ size-markers-image:
 # for the fast tier, the answer is a dedicated pull-request step like
 # `rustdoc-links` has, not a build tier nobody runs.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-1015")]
+[metadata("guideline", "GL-0141")]
 c-array-guard-probe:
     @python3 scripts/check-c-array-guard-probe.py
 
@@ -386,6 +469,9 @@ c-array-guard-probe:
 # memory allocator found`, because on a real board the platform crate supplies
 # both. The RELATION needs no build.
 [private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("issue", "docs-1449")]
 cffi-cfg-implication:
     @python3 scripts/check-cffi-cfg-implication.py
 
@@ -395,5 +481,7 @@ cffi-cfg-implication:
 # census observe code the RTOS image does not compile. Refuses any such
 # preprocessor conditional in the tracked headers, and requires the census pair
 # to stay declared; a planted `#ifdef NROS_METADATA_MODE` is its negative control.
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1419")]
 census-no-conditional-api:
     @python3 scripts/check-census-no-conditional-api.py

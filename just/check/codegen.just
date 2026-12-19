@@ -27,6 +27,8 @@
 # nothing ran.
 [private]
 [group('needs:build-tree')]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0661")]
 artifact-identity-budget:
     @bash scripts/check-artifact-identity-budget.sh --self-test >/dev/null
     @bash scripts/check-artifact-identity-budget.sh
@@ -35,11 +37,13 @@ artifact-identity-budget:
 # dump, so a field reordered on one side and not the other does not fail: it
 # decodes, and prints an arena size that is really a callback count.
 [private]
+[metadata("topic", "codegen")]
 boot-report-layout:
     @python3 scripts/check-boot-report-layout.py
 
 # Canonical `nros dev codegen` invocation-shape guard. The `check.yml` step (SSoT).
 [private]
+[metadata("topic", "codegen")]
 codegen-invocation:
     @scripts/ci/codegen-invocation-check.sh
 
@@ -67,6 +71,8 @@ codegen-invocation:
 # stays put; promoting `cli-tests` wholesale would put a runtime-compiling e2e
 # on the merge-gating lane, which `check-lane-contracts` exists to forbid.
 [private]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-0202")]
 codegen-size-bound-golden:
     @bash scripts/test/gate-nextest.sh codegen-size-bound-golden --manifest-path packages/cli/Cargo.toml -p rosidl-codegen \
         --test codegen_golden --test message_size_bound_parity
@@ -87,10 +93,11 @@ codegen-size-bound-golden:
 # has a trivial wrong implementation, and the pre-fix rule runs on the same
 # trees as the negative control.
 [private]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1018")]
 codegen-stamp-inputs:
     @./tests/codegen-stamp-tests.sh
 
-# guideline: GL-0146
 # A codegen emitter must state every edge that can leave it museum code — two
 # rules, one class.
 #
@@ -108,6 +115,9 @@ codegen-stamp-inputs:
 #    tier 2 reached no cell: every mtime edge read current while the trees sat
 #    below `NROS_CODEGEN_VERSION_MIN`.
 [group("checks")]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1018")]
+[metadata("guideline", "GL-0146")]
 codegen-tool-reconfigure:
     @python3 scripts/check-codegen-tool-reconfigure.py
 
@@ -117,12 +127,13 @@ codegen-tool-reconfigure:
 # (`nros_pkg_index::package_dirs`). Fails on a CMake file that reads
 # AMENT_PREFIX_PATH or globs for package.xml itself, and on a Rust function
 # that lists a directory looking for package.xml with no stated reason.
-# guideline: none -- RFC-0152's one-search-list rule (#6333); no guideline states it yet
 [group("checks")]
+[metadata("topic", "codegen")]
+[metadata("issue", "#6333")]
+[metadata("guideline", "none", "RFC-0152's one-search-list rule (#6333); no guideline states it yet")]
 package-lookup-sites:
     @python3 scripts/check-package-lookup-sites.py
 
-# guideline: GL-0050
 # issue 2530 -- the PlatformIO hook gets the codegen version anchor, with the
 # cmake bootstrap's contract (`_nros_bootstrap_codegen_assert_accepted`): ask
 # the CLI `--codegen-version`, read the accepted range from the library's own
@@ -132,10 +143,12 @@ package-lookup-sites:
 # fake trees, checks its parse is cmake's regex for regex, and that it asks
 # before it bakes.
 [group("checks")]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-2530")]
+[metadata("guideline", "GL-0050")]
 platformio-codegen-anchor:
     @python3 scripts/check-platformio-codegen-anchor.py
 
-# guideline: GL-0050
 # issue 3148 -- the codegen accepted range is ONE file,
 # `packages/core/nros-core/src/codegen_version.range` (`<min> <max>`), and every
 # reader follows ONE contract: absent means "not checked", said in a printed
@@ -149,12 +162,17 @@ platformio-codegen-anchor:
 # used to, and disagreed), and the `.rs` assigns no literal. Self-test plants
 # each reader shape first.
 [group("checks")]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-3148")]
+[metadata("guideline", "GL-0050")]
 codegen-range-readers:
     @python3 scripts/check-codegen-range-readers.py
 
 # Issue 1857 -- a generator's outputs are its PREDICTED list, never a glob of
 # its output dir: codegen never deletes an output it stopped writing, so a glob
 # compiles every orphan beside its replacement (phase-306, phase-492).
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1857")]
 generator-output-glob:
     @python3 scripts/check-generator-output-glob.py
 
@@ -167,6 +185,7 @@ generator-output-glob:
 # `message(STATUS ...)` and build on with EMPTY board/entity facts. The exempt
 # set is READ from `ws_cmd_name`, never restated here. Buildless.
 [group("checks")]
+[metadata("topic", "codegen")]
 build-tool-verbs-exempt:
     @python3 scripts/check-build-tool-verbs-exempt.py
 
@@ -189,6 +208,7 @@ build-tool-verbs-exempt:
 # the by-hand verification that stands in for it.
 [private]
 [group('needs:cli')]
+[metadata("topic", "codegen")]
 codegen-version-refusal:
     @./tests/codegen-version-refusal-tests.sh
 
@@ -199,6 +219,8 @@ codegen-version-refusal:
 # accept is refused at the bootstrap instead of failing later as "in-tree nros
 # CLI is STALE". The CLI is STUBBED, so this needs cmake and nothing else.
 [group('needs:cmake')]
+[metadata("topic", "codegen")]
+[metadata("issue", "#4067")]
 codegen-tool-cache:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -228,10 +250,11 @@ codegen-tool-cache:
 # staticlib, which a codegen-version bump leaves byte-identical; and every
 # consumer names BOTH crates' mirrors through one helper.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0985")]
 config-header-single-writer:
     @python3 scripts/check-config-header-single-writer.py
 
-# guideline: GL-0116
 # Issue 1115 — a COMMITTED fallback config header must be a superset of what
 # generated code reads.
 #
@@ -249,6 +272,9 @@ config-header-single-writer:
 # Rust constants EXACTLY (a version range has no safe upper bound, unlike every
 # size in those files). Self-testing, buildless, ~0.1 s.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1115")]
+[metadata("guideline", "GL-0116")]
 config-fallback-macros:
     @python3 scripts/check-config-fallback-macros.py
 
@@ -272,6 +298,8 @@ config-fallback-macros:
 # next configure of the same build dir, cache entry and all). Buildless,
 # self-testing, whole-tree reach.
 [group("checks")]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1389")]
 schema-reader-provenance:
     @python3 scripts/check-schema-reader-provenance.py
 
@@ -284,6 +312,7 @@ schema-reader-provenance:
 # measurement that showed D4's own table was wrong about `crate` being
 # derivable. Buildless, ~0.2 s.
 [private]
+[metadata("topic", "codegen")]
 derived-descriptor-fields:
     @python3 scripts/check-derived-descriptor-fields.py
 
@@ -300,6 +329,8 @@ derived-descriptor-fields:
 # harvested from the enum's own variants and doc comments, never authored here.
 # Buildless, milliseconds, self-testing.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1522")]
 declared-subscription-shape:
     @python3 scripts/check-declared-subscription-shape.py
 
@@ -315,6 +346,8 @@ declared-subscription-shape:
 # (keys written directly, not through a shared helper) is stated in the
 # script. Buildless, milliseconds, self-testing.
 [private]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1522")]
 sidecar-endpoint-keys:
     @python3 scripts/check-sidecar-endpoint-keys.py
 
@@ -324,6 +357,7 @@ sidecar-endpoint-keys:
 # threadx board error named `just setup-threadx`, a recipe that does not
 # exist. Same class as check-book-no-just, one layer down.
 [private]
+[metadata("topic", "spellings")]
 emitter-just-spelling:
     @bash scripts/check-emitter-just-spelling.sh
 
@@ -353,6 +387,8 @@ emitter-just-spelling:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1419")]
 census-hooks-complete:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -430,6 +466,8 @@ census-hooks-complete:
 # the gate SKIPS through the shared ledger, which is how the fast tier keeps
 # its pristine-worktree property.
 [group('needs:cli')]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1419")]
 entity-census:
     @bash scripts/check-entity-census.sh
 
@@ -441,6 +479,8 @@ entity-census:
 # emits must pass with each archive holding its own code. FAST: a few
 # dependency-free rustc runs, ~4 s idle (11 s measured under two gates' load).
 [group('needs:cli')]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-0616")]
 shared-build-dir:
     @bash scripts/check-shared-build-dir.sh
 
@@ -453,6 +493,8 @@ shared-build-dir:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-2043")]
 ament-census-sizing:
     @bash scripts/check-ament-census-sizing.sh
 
@@ -465,6 +507,8 @@ ament-census-sizing:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-2805")]
 owned-census-local-msgs:
     @bash scripts/check-owned-census-local-msgs.sh
 
@@ -480,6 +524,8 @@ owned-census-local-msgs:
 # nothing else -- no cargo build, which is what keeps it affordable on the fast
 # line beside its sibling above.
 [group('needs:cmake')]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0965")]
 entity-inventory-knobs:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -502,6 +548,8 @@ entity-inventory-knobs:
 # input that configures cleanly. The CLI is STUBBED, so this needs cmake and
 # nothing else.
 [group('needs:cmake')]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1018")]
 sizing-descriptor-reader:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -520,6 +568,8 @@ sizing-descriptor-reader:
 # case configures AND builds a one-TU stand-in that `static_assert`s the value
 # it was compiled with, so this asks the compiler, not the cache. cmake only.
 [group('needs:cmake')]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1663")]
 cyclonedds-descriptor-cap:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -541,6 +591,8 @@ cyclonedds-descriptor-cap:
 # every parameter fact and failed the resolve naming wiring. The cmake road
 # attaches unconditionally and was always correct. Buildless; the self-test is
 # a negative control on both halves, on the normal path.
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1436")]
 param-inventory-road-parity:
     @python3 scripts/check/check-param-inventory-road-parity.py
 
@@ -556,6 +608,8 @@ param-inventory-road-parity:
 # CLI is STUBBED (the ladder from `system.toml` to the define is unit-tested in
 # `codegen_system.rs`), so this needs cmake and nothing else.
 [group('needs:cmake')]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1423")]
 system-domain-agreement:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -576,6 +630,8 @@ system-domain-agreement:
 # refusal, its three-value message, the snippet/command-line provenance the
 # boot record carries, and the agreeing controls. cmake only.
 [group('needs:cmake')]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1550")]
 entry-domain-agreement:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -596,6 +652,8 @@ entry-domain-agreement:
 # 1312 fixed two and left NuttX and PlatformIO with no tracked id in their
 # comments, which is why it could add no gate. Buildless; `--self-test` drives
 # both verdicts over synthetic files including the two real pre-fix shim bodies.
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1396")]
 shim-codegen-target:
     @python3 scripts/check-shim-codegen-target.py
 
@@ -610,6 +668,8 @@ shim-codegen-target:
 # silent (a wrong locator builds and links; the image just connects nowhere), so
 # this needs a check and not a convention. Buildless — pure source analysis.
 [private]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-0946")]
 entry-locator-ssot:
     @python3 scripts/check-entry-locator-ssot.py
 
@@ -625,6 +685,8 @@ entry-locator-ssot:
 # The check covers BOTH producers, and deliberately does NOT know the per-board
 # overload sets — encoding those here would make this a third authored copy,
 # which is the defect it guards. See the script's header.
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1003")]
 entry-session-name:
     @python3 scripts/check-entry-session-name.py
 
@@ -643,6 +705,8 @@ entry-session-name:
 # because it is one the growth-only gate-registry baseline carries and
 # regenerating that is reserved for a RETIREMENT (issue 1071) — read it as
 # "pack conformance".
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1071")]
 entry-pack-conformance:
     @python3 scripts/check-entry-pack-conformance.py
 
@@ -654,12 +718,14 @@ entry-pack-conformance:
 # was declined as an allowlist. This one flags zero lines with no exemption
 # list, and run over the pre-S2 tree it finds the ~25 sites S2/S3/W2/W3 typed.
 # Spellings are harvested from `nros-lang`, never authored here.
+[metadata("topic", "spellings")]
 cli-language-literals:
     @python3 scripts/check-cli-language-literals.py
 
 # A leaf that consumes its own `generated/` must be visible to
 # `scripts/regenerate-bindings.sh` (which globs tracked package.xml), or its
 # bindings freeze silently — eight test bins had frozen several phases back.
+[metadata("topic", "codegen")]
 generated-leaf-regenerable:
     @bash scripts/check-generated-leaf-regenerable.sh
 
@@ -690,6 +756,8 @@ generated-leaf-regenerable:
 # instead. Measured before W0: 27 of 64 structs had none, purely because three
 # crates predated the schema emitter and nobody said so.
 [private]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-0571")]
 generated-schema-coverage:
     @python3 scripts/check-generated-schema-coverage.py
 
@@ -698,6 +766,7 @@ generated-schema-coverage:
 # an unrelated reconfigure and the build ships the OLD generated sources. W2
 # fixed the file it was looking at; the Zephyr COPY kept the bug until the
 # phase's standing re-sweep found it. Gated so there is no third occurrence.
+[metadata("topic", "codegen")]
 interface-glob-configure-depends:
     @python3 scripts/check-interface-glob-configure-depends.py
 
@@ -710,6 +779,8 @@ interface-glob-configure-depends:
 # fragments -- no build, no codegen, no toolchain, seconds -- so it belongs on the
 # fast line beside its cmake sibling above.
 [group('needs:cli')]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0940")]
 message-bound-knobs:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -734,6 +805,8 @@ message-bound-knobs:
 # worktree SKIPS through the ledger rather than reporting a green it never earned.
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1647")]
 bounds-fragment-configure:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -765,6 +838,9 @@ bounds-fragment-configure:
 # stages temp dirs only (no cargo, no cmake, milliseconds), so it belongs on the
 # fast line.
 [private]
+[metadata("topic", "codegen")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-1824")]
 mirror-header-precedence:
     @bash scripts/build/mirror-generated-header.sh --self-test
 
@@ -776,12 +852,16 @@ mirror-header-precedence:
 # unclosable. A path dep has no registry in its resolution at all, from any cwd.
 # Also fails on leftover retired message patch entries. Buildless.
 [private]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-0378")]
 msg-dep-is-path:
     @bash scripts/check-msg-dep-is-path.sh
 
 # Issue 0320 — committed SystemModels must be portable: no absolute host paths in
 # `meta.inputs[].path`. Buildless; regenerate with `nros configure`.
 [private]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-0320")]
 no-absolute-model-paths:
     @bash scripts/check-no-absolute-model-paths.sh
 
@@ -792,6 +872,8 @@ no-absolute-model-paths:
 # with a knob, silently. Generated, not transcribed — a hand-written list is the
 # thing that goes stale the first time a feature lands.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0739")]
 pool-inventory:
     # WRITES the inventory rather than diffing a committed copy: the file is
     # generated and no longer tracked, so `--check` would report "stale" on
@@ -820,6 +902,8 @@ pool-inventory:
 # it; a full run gets it from the script's normal path, once (GitHub #7181).
 [private]
 [group('needs:cli')]
+[metadata("topic", "codegen")]
+[metadata("issue", "#7181")]
 repr-memory-agreement:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -863,6 +947,8 @@ repr-memory-agreement:
 # `packages/core/`, matched nothing after the crates moved, and compared 0.
 [private]
 [group('needs:build-tree')]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-0268")]
 sizes-header-mirrors:
     @python3 scripts/check-sizes-header-mirrors.py
 
@@ -872,6 +958,7 @@ sizes-header-mirrors:
 # alone configure silently (tests/cmake-retired-names-tests.sh).
 [private]
 [group('needs:cmake')]
+[metadata("topic", "spellings")]
 cmake-retired-names:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -888,6 +975,8 @@ cmake-retired-names:
 # project's own `set()` still wins (tests/cmake-leaf-cache-tests.sh).
 [private]
 [group('needs:cmake')]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-0934")]
 cmake-leaf-cache:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -906,6 +995,7 @@ cmake-leaf-cache:
 # silence, and the `--frozen` build failed on an unfetched crate
 # (tests/leaf-cache-plan-parse-tests.sh). Buildless, well under a second.
 [private]
+[metadata("topic", "codegen")]
 leaf-cache-plan-parse:
     @bash tests/leaf-cache-plan-parse-tests.sh
 
@@ -914,6 +1004,7 @@ leaf-cache-plan-parse:
 # flushes clean; with neither selected it is still SKIPPED (78), the negative
 # control (tests/lane-sibling-scope-tests.sh). Buildless.
 [private]
+[metadata("topic", "gate-meta")]
 lane-sibling-scope:
     @bash tests/lane-sibling-scope-tests.sh
 
@@ -923,6 +1014,8 @@ lane-sibling-scope:
 # its normaliser removed refuses `lane=linux` (tests/lane-arg-spelling-tests.sh).
 # Buildless: the `linux` lane resolves its modules without cargo.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-2893")]
 lane-arg-spelling:
     @bash tests/lane-arg-spelling-tests.sh
 
@@ -935,6 +1028,7 @@ lane-arg-spelling:
 [private]
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "codegen")]
 cmake-ament-surface:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -963,6 +1057,8 @@ cmake-ament-surface:
 # (tests/cmake-shared-cargo-link-tests.sh).
 [private]
 [group('needs:cmake')]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1990")]
 cmake-shared-cargo-link:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -980,6 +1076,8 @@ cmake-shared-cargo-link:
 # (tests/cmake-entry-agreement-tests.sh).
 [private]
 [group('needs:cmake')]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-1894")]
 cmake-entry-agreement:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -997,6 +1095,7 @@ cmake-entry-agreement:
 # stops writing them at v0.1.55, so a reader that slips back works today and
 # reads nothing after the pin bump (W7). Buildless; self-test first.
 [group("check")]
+[metadata("topic", "codegen")]
 launch-model-boundary:
     @python3 scripts/check-launch-model-boundary.py
 
@@ -1007,6 +1106,8 @@ launch-model-boundary:
 # monitor rows) are exercised in `cmake -P`, including the image that declares
 # no feature at all. Buildless; self-test first.
 [group("check")]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-2704")]
 runtime-interface-types-roads:
     @python3 scripts/check-runtime-interface-types-roads.py
     @./tests/cmake-runtime-interface-derived-axes-tests.sh
@@ -1016,6 +1117,7 @@ runtime-interface-types-roads:
 # node interfaces (parameter services, `/rosout`) an image gets, so the
 # `node_interfaces` switch reaches every road. Buildless; self-test first.
 [group("check")]
+[metadata("topic", "codegen")]
 node-interface-readers:
     @python3 scripts/check-node-interface-readers.py
 
@@ -1025,6 +1127,8 @@ node-interface-readers:
 # because `codegen-version-surface` refuses a template change that does not bump
 # the version. Buildless, ~0.1 s.
 [private]
+[metadata("topic", "codegen")]
+[metadata("issue", "docs-2554")]
 tracked-generated-codegen-version:
     @python3 scripts/check/check-tracked-generated-codegen-version.py
 
@@ -1033,6 +1137,8 @@ tracked-generated-codegen-version:
 # `nros_rt_driver::compile` and only render its `Compilation`, so they cannot
 # derive one image two ways. Buildless (`git ls-files` + a read), self-test on
 # the normal path.
-# guideline: GL-0050
+[metadata("topic", "codegen")]
+[metadata("issue", "#6326")]
+[metadata("guideline", "GL-0050")]
 rt-driver-roads:
     @python3 scripts/check-rt-driver-roads.py

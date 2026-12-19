@@ -35,7 +35,8 @@ Two rules:
 type, grouped by when you need them, instead of the 215-line `--list` wall it
 used to be.
 
-The 207 gates live in `just/check.just`, brought in with **`mod check`**, so the
+The gates (`just check list --counts` says how many) live in `just/check.just`,
+brought in with **`mod check`**, so the
 verb is `just check <name>` and the recipes are named for what they check —
 `just check fast`, `just check leaf-lockfiles` — with no `check-` prefix on the
 recipe itself. The old flat `check-<name>` spelling is GONE; there are no
@@ -57,8 +58,9 @@ line was deleted rather than reformatted.
 
 Membership is DERIVED from the recipe's own attributes: a recipe in
 `just/check.just` is a fast gate unless it carries `[metadata("tier",
-"build")]`, `[metadata("tier", "exempt", "<why>")]` (the reason is required),
-or declares parameters (a gate runs as `just check <name>`, with nothing after
+"build")]`, `[metadata("tier", "compile")]`, one of the four laneless tiers
+with its reason (`post-build`, `live`, `manual`, `verb`), or declares
+parameters (a gate runs as `just check <name>`, with nothing after
 the name). There is no gate list anywhere, so two pull requests adding gates
 never touch the same line. `scripts/check/check-gate-lists.py --list <lane>` is
 the one place that derivation lives; the gate harness and

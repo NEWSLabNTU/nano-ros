@@ -19,6 +19,8 @@
 # directory over had three plain `fs::write` writers and died mid-sweep on an
 # empty read. Buildless — greps the guarded function bodies.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-0498")]
 atomic-sync-writes:
     @bash scripts/check-atomic-sync-writes.sh
 
@@ -32,6 +34,8 @@ atomic-sync-writes:
 # family as the `entity-slot-costs` / `infra-queryable-counts` budget gates one
 # file over, but the subject is the `nros` component runtime, not an RMW pool.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0857")]
 component-entity-bounds:
     @python3 scripts/check-component-entity-bounds.py
 
@@ -43,12 +47,16 @@ component-entity-bounds:
 # that build_root_derivation.sh covered the other — true, but that scenario
 # EXECUTES one call path, so a helper on a branch not taken is invisible to it.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-0400")]
 export-f-closure:
     @bash scripts/check-export-f-closure.sh
 
 # eyre's `Context` alias is behind `#[cfg(feature = "anyhow")]` from 0.6.13, so
 # code using it compiles only against a graph that resolves 0.6.12.
 [private]
+[metadata("topic", "spellings")]
 eyre-context-alias:
     @bash scripts/check-eyre-context-alias.sh
 
@@ -58,8 +66,10 @@ eyre-context-alias:
 # non-test sources of nros-orchestration-ir and nros-rt-*, allowlisted by
 # function; an unknown jitter read as 0, and a timer release without the
 # kernel tick rta charges, were the class. Buildless.
-# guideline: GL-0055
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "#6786")]
+[metadata("guideline", "GL-0055")]
 record-jitter-through-helper:
     @python3 scripts/check/check-record-jitter-through-helper.py
 
@@ -67,8 +77,10 @@ record-jitter-through-helper:
 # host (silicon, or the Thumb trap on an Arm-state core) it faults, and zpico.c
 # stopped every FreeRTOS Cortex-R image that way. Diagnostics go through
 # `nros_platform_log_write`; the trap belongs to a board package. Buildless.
-# guideline: GL-0055
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "#6854")]
+[metadata("guideline", "GL-0055")]
 semihosting-traps:
     @python3 scripts/check/check-semihosting-traps.py
 
@@ -79,21 +91,27 @@ semihosting-traps:
 # the reaction hook, a chore, outside the hold, or uncharged with its issue.
 # A new site fails until it is classified, so the response-time analysis
 # never misses one. Buildless: reads that one directory and that file.
-# guideline: none -- RFC-0150 S7.R1's charge of the hold; no guideline states it yet
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "#6820")]
+[metadata("guideline", "none", "RFC-0150 S7.R1's charge of the hold; no guideline states it yet")]
 hold-user-calls:
     @python3 scripts/check/check-hold-user-calls.py
 
-# guideline: GL-0031
 # Issue 0481 — a readiness grep naming an AMBIGUOUS literal waits out its whole
 # timeout in silence and still passes. Buildless: reads sources only.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-0481")]
+[metadata("guideline", "GL-0031")]
 readiness-marker-literals:
     @bash scripts/check-readiness-marker-literals.sh
 
 # String-convention guards (forbidden org / retired-tool refs in user surfaces).
 # The `check.yml` step (SSoT).
 [private]
+[metadata("topic", "spellings")]
 string-conventions:
     @scripts/ci/string-conventions-check.sh
 
@@ -108,6 +126,9 @@ string-conventions:
 # Sibling of `grep-q-error-conflation`, which is about the status and skips any
 # line naming `nros_grep_q`; piping INTO the helper has the identical race.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-1077")]
 pipefail-sigpipe-assertions:
     @python3 scripts/check-pipefail-sigpipe-assertions.py
 
@@ -128,10 +149,11 @@ pipefail-sigpipe-assertions:
 #
 # A recipe's literal paths exist and carry their tool's manifest. Buildless, ~0.2 s.
 [group("ci")]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-1097")]
 just-recipe-paths:
     @python3 scripts/check-just-recipe-paths.py
 
-# guideline: GL-0124
 # Issue 1249 — a command substitution whose non-zero exit is meant to be
 # INSPECTED, written as a bare `var="$(cmd)"` under `set -e`, so the inspection
 # never runs and the script dies with no message of its own. Two independent
@@ -143,6 +165,10 @@ just-recipe-paths:
 # because one whose failure SHOULD abort is correct as written. Buildless,
 # source-only, ~0.3 s; self-tests both real cases in both shapes on every run.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-1249")]
+[metadata("guideline", "GL-0124")]
 set-e-bare-assignment:
     @python3 scripts/check-set-e-bare-assignment.py
 
@@ -155,10 +181,12 @@ set-e-bare-assignment:
 # per-file counts that may only fall), not a rewrite: 174 sites when it landed,
 # the 9 `python3` producers fixed with it. Buildless, ~0.3 s, self-tests first.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-2424")]
 process-substitution-status:
     @python3 scripts/check-process-substitution-status.py
 
-# guideline: none -- a command substitution into `read -a` keeps one line; no guideline states it yet
 # Issue 3092 -- the third sibling: `read -a X <<<"$(producer)"` keeps only the
 # producer's FIRST line, so a producer printing one flag per line hands the
 # array its first flag. `just ci quick` ran `nextest --cargo-profile` with no
@@ -166,10 +194,13 @@ process-substitution-status:
 # `read -a` here-string unless a `read-a-one-line:` comment states the
 # producer's one-line contract. Buildless, ~0.3 s, self-tests first.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-3092")]
+[metadata("guideline", "none", "a command substitution into `read -a` keeps one line; no guideline states it yet")]
 read-array-substitution:
     @python3 scripts/check-read-array-substitution.py
 
-# guideline: GL-0083
 # Issue 1476 — `git merge-base --is-ancestor` answers NO both when it walked
 # the history and found nothing, and when there is no history here to walk. A
 # shallow checkout produces the second, and a SELF-HOSTED runner's persistent
@@ -187,10 +218,12 @@ read-array-substitution:
 # case is the verdict shape's job, not a regex's. Buildless, ~0.2 s,
 # self-tests seven cases on every run.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-1476")]
+[metadata("guideline", "GL-0083")]
 ancestry-truncation:
     @python3 scripts/check/check-ancestry-truncation.py
 
-# guideline: GL-0083
 # Issue 2442 — CI's history is `--filter=tree:0 --unshallow`: not shallow (so
 # the rule above lets it through), but every old tree and blob is on the
 # promisor remote, and any git command that reads one fetches it lazily, one
@@ -203,6 +236,10 @@ ancestry-truncation:
 # Buildless, ~2 s; self-tests 26 cases plus both helpers' full / shallow /
 # partial-clone negative controls on every run.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-2442")]
+[metadata("guideline", "GL-0083")]
 history-object-reads:
     @python3 scripts/check/check-history-object-reads.py
 
@@ -220,6 +257,9 @@ history-object-reads:
 # patterns AND the helper's two failure modes (outside a repository; a regex
 # git rejects).
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-1816")]
 git-grep-status:
     @python3 scripts/check/check-git-grep-status.py
 
@@ -229,6 +269,7 @@ git-grep-status:
 # or kept as seam / hook / build), and the number still spelled the old way is a
 # ratchet that only falls. Buildless, comment-blind, ~0.1 s.
 [private]
+[metadata("topic", "spellings")]
 c-api-nros-names:
     @python3 scripts/check-c-api-nros-names.py
 
@@ -238,6 +279,8 @@ c-api-nros-names:
 # headers the generator reads. The generator keeps every reviewed row, so a
 # reviewer's class and the rename history never read as stale. ~0.2 s.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-2713")]
 c-rename-map:
     @python3 scripts/gen-c-rename-map.py --check
 
@@ -248,6 +291,7 @@ c-rename-map:
 # (`docs/reference/upstream-c-signatures.tsv`) with a reviewed list of ruled
 # deviations. Buildless, ~0.2 s.
 [private]
+[metadata("topic", "spellings")]
 c-api-upstream-signatures:
     @python3 scripts/check-c-api-upstream-signatures.py
 
@@ -257,6 +301,7 @@ c-api-upstream-signatures:
 # upstream-path headers needed <stdio.h> or <string.h> before this. Buildless,
 # with a negative control; ~1 s.
 [private]
+[metadata("topic", "spellings")]
 c-api-freestanding-headers:
     @bash scripts/check-c-api-freestanding-headers.sh
 
@@ -268,6 +313,7 @@ c-api-freestanding-headers:
 # in code -- the program writes `main` (RFC-0089 amendment 2026-10-13).
 # Self-tested on every run; ~0.3 s.
 [private]
+[metadata("topic", "spellings")]
 user-surface:
     @python3 scripts/check-user-surface.py
 
@@ -285,6 +331,8 @@ user-surface:
 # self-tests its pattern on every run, three positive and six negative cases,
 # including the comments that record the retired shape.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-1386")]
 node-ref-fresh-mint:
     @python3 scripts/check-node-ref-fresh-mint.py
 
@@ -295,6 +343,9 @@ node-ref-fresh-mint:
 # This keeps a READ of either from coming back outside the refusal sites.
 # Buildless, ~0.3 s; self-tests every read shape on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-1767")]
 retired-store-vars:
     @python3 scripts/check/check-retired-store-vars.py
 
@@ -305,6 +356,8 @@ retired-store-vars:
 # from coming back anywhere outside that table and the one verdict fixture
 # that proves the refusal. Buildless, ~0.3 s; self-tests every shape each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 retired-runtime-aliases:
     @python3 scripts/check/check-retired-runtime-aliases.py
 
@@ -316,16 +369,18 @@ retired-runtime-aliases:
 # submodule bump runs `python3 scripts/check/check-source-refs.py --write`.
 # Buildless, ~0.1 s; self-tests its row rewriter on each run.
 [private]
+[metadata("topic", "spellings")]
 source-refs:
     @python3 scripts/check/check-source-refs.py
 
-# guideline: GL-0108, GL-0153
 # phase-485 W1/W2 (RFC-0104 D2/D3) — ONE Rust registry pin set: `[rust]
 # registry_pins` holds one version per semver-compatible range, each
 # `[rust] locked_roots` lock is a subset of it, and a `Cargo.lock` is tracked
 # iff its directory is a locked root. `nros update` writes the pin set; this
 # reads it. Buildless, ~0.2 s; self-tests both set checks on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("guideline", "GL-0108, GL-0153")]
 cargo-registry-pins:
     @python3 scripts/check/check-cargo-registry-pins.py
 
@@ -336,6 +391,7 @@ cargo-registry-pins:
 # This refuses the spelling outside a reasoned allowlist (no-CLI fallbacks,
 # messages, dev audits) and reports a stale allowlist entry. Buildless, ~0.2 s.
 [private]
+[metadata("topic", "spellings")]
 store-source-readers:
     @python3 scripts/check/check-store-source-readers.py
 
@@ -347,6 +403,8 @@ store-source-readers:
 # new one in code (comments are prose) and reports a stale allowlist entry.
 # Buildless, ~0.2 s; self-tests its matcher on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 artifact-path-literals:
     @python3 scripts/check/check-artifact-path-literals.py
 
@@ -357,16 +415,21 @@ artifact-path-literals:
 # `build/<platform>-…/cmake` in code outside the function, the rows and the
 # tests that assert the layout itself. Buildless; self-tests its matcher.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-2702")]
 cmake-build-dir-literals:
     @python3 scripts/check/check-cmake-build-dir-literals.py
 
-# guideline: GL-0033
 # Issue 1851 — which QEMU binary runs is ONE ladder (QEMU_SYSTEM_<ARCH>,
 # build/qemu, the pinned store copy, PATH): `nros_qemu_bin` in
 # scripts/lib/qemu-bin.sh, `nros_tests::qemu::qemu_system_cmd` in Rust. This
 # refuses a `qemu-system-*` launched or probed by bare name in code.
 # Buildless, ~0.2 s; self-tests its matcher on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-1851")]
+[metadata("guideline", "GL-0033")]
 qemu-one-ladder:
     @python3 scripts/check/check-qemu-one-ladder.py
 
@@ -381,6 +444,7 @@ qemu-one-ladder:
 # configure; this says so before anything configures. Buildless, ~0.2 s;
 # self-tests its matcher.
 [private]
+[metadata("topic", "spellings")]
 project-name-matches-package:
     @python3 scripts/check/check-project-name-matches-package.py
 
@@ -399,10 +463,14 @@ project-name-matches-package:
 # lane without it (`pristine`) does not run it.
 [private]
 [group('needs:cli')]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-2463")]
 workspace-fixture-road:
     @python3 scripts/check/check-workspace-fixture-road.py
 
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 harness-qemu-literals:
     @python3 scripts/check/check-harness-qemu-literals.py
 
@@ -415,6 +483,9 @@ harness-qemu-literals:
 # `host-tool-path-ok:` marker) and reports a stale allowlist entry. Buildless,
 # ~0.2 s; self-tests its matcher (a re-added literal must fail) on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-1850")]
 host-tool-path-literals:
     @python3 scripts/check/check-host-tool-path-literals.py
 
@@ -427,6 +498,8 @@ host-tool-path-literals:
 # kind="runner"|"command">`, outside test fixtures) whose workspace is not
 # listed. Buildless, ~0.2 s; self-tests both directions on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-2468")]
 cli-companion-packages:
     @python3 scripts/check/check-cli-companion-packages.py
 
@@ -436,6 +509,7 @@ cli-companion-packages:
 # than the alias an image authored, so the map must be total and exact.
 # Buildless, ~0.1 s; self-tests its parser on each run.
 [private]
+[metadata("topic", "spellings")]
 board-cmake-module:
     @python3 scripts/check/check-board-cmake-module.py
 
@@ -444,6 +518,7 @@ board-cmake-module:
 # a build script's OUT_DIR. Three existed; one matched the package with a bare
 # `<name>#` substring. Buildless, ~0.1 s; self-tests its pattern on each run.
 [private]
+[metadata("topic", "spellings")]
 cargo-json-reader:
     @python3 scripts/check/check-cargo-json-reader.py
 
@@ -454,6 +529,7 @@ cargo-json-reader:
 # a literal identity array in their files is a second home returning.
 # Buildless, ~0.1 s; self-tests its pattern on each run.
 [private]
+[metadata("topic", "spellings")]
 board-net-one-home:
     @python3 scripts/check/check-board-net-one-home.py
 
@@ -463,6 +539,8 @@ board-net-one-home:
 # `link_script!` moved them out of their role silently. Buildless, ~1 s;
 # self-tests the linker-script predicate on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-1768")]
 build-wiring-classified:
     @python3 scripts/nros-build-wiring.py --check-classified
 
@@ -472,6 +550,8 @@ build-wiring-classified:
 # exemptions names one — or one of the retired internal prefixes.
 # Buildless, ~0.3 s; self-tests its pattern and its exemptions on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 retired-cmake-names:
     @python3 scripts/check/check-retired-cmake-names.py
 
@@ -482,6 +562,8 @@ retired-cmake-names:
 # `dev-verb-advice-ok: issue NNNN`, which needs a tracked OPEN issue.
 # Buildless; self-tests on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 user-text-dev-verbs:
     @python3 scripts/check-user-text-dev-verbs.py
 
@@ -492,6 +574,8 @@ user-text-dev-verbs:
 # rather than passing. `--fix` rewrites in place. Self-tests its matcher.
 [private]
 [group('needs:cli')]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 cli-old-spellings:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -506,7 +590,6 @@ cli-old-spellings:
     printf '%s\n' "$out"
     exit "$rc"
 
-# guideline: GL-0165
 # Issue 2270 — an internal tracker id never reaches a user. A newcomer's first
 # build printed `(issue 1572)` and `(issue 1352)`, which read as "known bug"
 # and lead nowhere from a terminal. Reads Rust string literals in the CLI and
@@ -514,6 +597,10 @@ cli-old-spellings:
 # comment written into a generated file keeps its id too. Buildless, ~1 s;
 # self-tests its scanner on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "docs-refs")]
+[metadata("issue", "docs-2270")]
+[metadata("guideline", "GL-0165")]
 user-text-issue-ids:
     @python3 scripts/check/user-text-issue-ids.py
 
@@ -522,6 +609,7 @@ user-text-issue-ids:
 # Zephyr CycloneDDS `NanoRosCli.cmake` include did). Write
 # `CMAKE_CURRENT_FUNCTION_LIST_DIR`. Buildless; self-tests its scanner.
 [private]
+[metadata("topic", "spellings")]
 cmake-function-list-dir:
     @python3 scripts/check/check-cmake-function-list-dir.py
 
@@ -532,6 +620,8 @@ cmake-function-list-dir:
 # `main=nros_ported_main`: every NuttX C/C++ image failed to link, in a family no
 # merge lane builds. Buildless; self-tests its scanner.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-1908")]
 cmake-ferried-compile-definitions:
     @python3 scripts/check/check-cmake-ferried-compile-definitions.py
 
@@ -540,6 +630,8 @@ cmake-ferried-compile-definitions:
 # descriptor while a sibling test forks is ETXTBSY on exec. Buildless; scans
 # tracked `.rs` test code and self-tests its own rule first.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-0476")]
 executable-stub-writes:
     @python3 scripts/check/check-executable-stub-writes.py
 
@@ -547,6 +639,8 @@ executable-stub-writes:
 # lives BESIDE the vendored tree, and every reader reaches it through one
 # locator per language. FAST lane: a git grep and a `cmake -P`.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-2622")]
 nuttx-state-outside-tree:
     @bash scripts/check-nuttx-state-outside-tree.sh
 
@@ -555,6 +649,8 @@ nuttx-state-outside-tree:
 # and `.config/feature-lanes.toml`) resolves without running anything, so the
 # derived lint lane below can spell it. A site it cannot resolve fails here,
 # naming the site, rather than going unlinted without anyone knowing.
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-2722")]
 built-feature-sets-linted:
     @python3 scripts/check-built-feature-sets-linted.py --check
 
@@ -565,6 +661,7 @@ built-feature-sets-linted:
 # Every spelling (`as`, `.cast::<T>()`, `ptr::from_mut::<T>`), and a stale
 # list entry fails too. Self-tests five plants on the normal path. Buildless.
 [private]
+[metadata("topic", "spellings")]
 ffi-executor-derive:
     @python3 scripts/check-ffi-executor-derive.py
 

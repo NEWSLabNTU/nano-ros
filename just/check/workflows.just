@@ -12,7 +12,6 @@
 # `just/check.just` became the worst conflict surface in the tree at 48 of
 # 300 commits.
 
-# guideline: GL-0064
 # issue 0372 — `activate.sh` / `activate.fish` are SOURCED, so anything that
 # aborts them mid-file silently drops every export below the failure. Two
 # unmatched SDK-store globs did exactly that under zsh (fatal `nomatch`), on
@@ -21,6 +20,9 @@
 # available shell against both store shapes and asserts they reach their last
 # line. zsh/fish absent = loud skip, never a silent pass.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0372")]
+[metadata("guideline", "GL-0064")]
 activate-shells:
     @bash scripts/check-activate-shells.sh
 
@@ -33,6 +35,7 @@ activate-shells:
 [group('needs:cli')]
 [group('needs:zsh')]
 [group('needs:fish')]
+[metadata("topic", "ci-tooling")]
 completion-glue:
     @bash scripts/check/check-completion-glue.sh
 
@@ -87,6 +90,7 @@ completion-glue:
 # found `gate.yml`'s CLI warm-up asserting nothing, four sites into a five-site
 # rule.
 [group("checks")]
+[metadata("topic", "ci-tooling")]
 ci-cli-from-source:
     @python3 scripts/check-ci-cli-from-source.py
 
@@ -94,10 +98,11 @@ ci-cli-from-source:
 # `check-just-recipe-refs`: a reference that silently stops resolving, in a
 # place that still reads as current.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "docs-refs")]
 ci-doc-workflow-refs:
     @python3 scripts/check-ci-doc-workflow-refs.py
 
-# guideline: GL-0159
 # `just ci gate` picks its tier from the diff (user ruling 2026-11-14): a
 # docs-only diff runs `check fast` alone. The classifier's cases include the
 # negative control (docs plus one `.rs` takes the full gate) and the Markdown a
@@ -106,15 +111,20 @@ ci-doc-workflow-refs:
 # (phase-489 W12); `tests/gate-tier-diff-tests.sh` drives those two front ends,
 # a throwaway repository and a stub `gh`, and every doubt must come out `full`.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("guideline", "GL-0159")]
 gate-tier:
     @python3 scripts/ci/gate-tier.py --self-test
     @bash tests/gate-tier-diff-tests.sh
 
-# guideline: GL-0159
 # #5199 — `just ci quick`'s scope: which packages a diff touches, and
 # every case that must take the full gate instead (a script, a workspace-wide
 # input, a submodule pin, a path outside every package). Buildless.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "#5199")]
+[metadata("guideline", "GL-0159")]
 quick-scope:
     @python3 scripts/ci/quick-scope.py --self-test
 
@@ -125,6 +135,8 @@ quick-scope:
 # YAML sibling of `manifests-parse` (issue 0722). Buildless; self-tests a
 # refusal and three legal shapes on the normal path.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0722")]
 yaml-duplicate-keys:
     @python3 scripts/check/check-yaml-duplicate-keys.py
 
@@ -134,6 +146,7 @@ yaml-duplicate-keys:
 # run, another commit, a failure, an API error, no token) answering "run the
 # full gate"; the unverified commit is the negative control. Buildless.
 [private]
+[metadata("topic", "gate-meta")]
 green-gate-run:
     @bash tests/green-gate-run-tests.sh
 
@@ -146,6 +159,9 @@ green-gate-run:
 # label is how a contributor decides whether a red is theirs. Events are MEASURED
 # from the step's own `if:` and the claim is read from the file, so there is no
 # table to drift. Buildless; self-tests both verdicts on the normal path.
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "docs-1514")]
 lane-coverage-labels:
     @python3 scripts/check-lane-coverage-labels.py
 
@@ -154,6 +170,8 @@ lane-coverage-labels:
 # `just zephyr setup` before any build — and a uniformly red lane cannot report
 # a regression, which is how issue 0876 rode in.
 [group("checks")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0878")]
 ci-image-python-deps:
     @python3 scripts/check-ci-image-python-deps.py
 
@@ -168,6 +186,8 @@ ci-image-python-deps:
 # tomli` chain demand, and keeps the published image TAG and its `container:`
 # consumers in step.
 [group("checks")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1359")]
 ci-image-apt-packages:
     @python3 scripts/check-ci-image-apt-packages.py
 
@@ -177,6 +197,8 @@ ci-image-apt-packages:
 # image's `changes` filter (or an edit never rebuilds it), and the content-tag
 # hash (or new content publishes under the old tag). Buildless.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1201")]
 ci-image-inputs:
     @python3 scripts/check-ci-image-inputs.py
 
@@ -185,6 +207,7 @@ ci-image-inputs:
 # correctness depend on remembering to unset a variable (phase-411 W4). The
 # reader survives as a local opt-in — the rule is about WHERE it is set.
 [private]
+[metadata("topic", "ci-tooling")]
 ci-no-fixture-tolerance:
     @python3 scripts/check-ci-no-fixture-tolerance.py
 
@@ -195,10 +218,10 @@ ci-no-fixture-tolerance:
 # plus a regex, and it skips comments and heredocs for the reason
 # `check-workflow-repo-env` documents.
 [private]
+[metadata("topic", "gate-meta")]
 ci-no-verb-fallback:
     @python3 scripts/check-ci-no-verb-fallback.py
 
-# guideline: GL-0040
 # Issue 0926 / phase-327 W4 — a dist's `system = [..]` must cover the libraries
 # it ACTUALLY needs, re-measured from the provisioned dists themselves.
 #
@@ -220,10 +243,12 @@ ci-no-verb-fallback:
 [private]
 [metadata("tier", "build")]
 [metadata("cpu-basis", "light", "reads built dists; peak 1 in every one of 9 build-tier runs on host 139")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0926")]
+[metadata("guideline", "GL-0040")]
 dist-runtime-deps:
     @python3 scripts/check-dist-runtime-deps.py
 
-# guideline: GL-0119
 # RFC-0099 D5 / phase-447 D1 — every `[tool.*].dist.<host>` row declares a
 # MEASURED floor (`scripts/sdk/measure-dist-floor.py`), or is recorded debt in
 # `.config/dist-floor-baseline.txt`, which may only SHRINK.
@@ -233,10 +258,11 @@ dist-runtime-deps:
 # every host of its `<os>-<arch>`, including ones it cannot run on — the gap
 # `nros setup` now closes by comparing the host BEFORE downloading.
 [group("checks")]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "GL-0119")]
 dist-floors:
     @python3 scripts/check-dist-floors.py
 
-# guideline: none -- an SDK store directory's name and its asset agree; no guideline states it yet
 # A tool's version in nros-sdk-index.toml moves only together with its prebuilt
 # assets: no `dist.*` sha256 of a tool whose version changed may equal one of
 # the baseline's for that tool. Otherwise `nros setup` would install the old
@@ -247,6 +273,8 @@ dist-floors:
 # Buildless, ~0.1 s, self-tests first.
 [group("checks")]
 [group('needs:git-history')]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "none", "an SDK store directory's name and its asset agree; no guideline states it yet")]
 sdk-asset-moves-with-version:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -261,15 +289,18 @@ sdk-asset-moves-with-version:
     printf '%s\n' "$out"
     exit "$rc"
 
-# guideline: none -- Zephyr patch sets stay additive in one store; no guideline states it yet
 # Issue 3090 -- Zephyr patch sets stay additive across the releases that share
 # one store workspace: every marker a release checks for stays written, and
 # the ledger of markers only grows.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-3090")]
+[metadata("guideline", "none", "Zephyr patch sets stay additive in one store; no guideline states it yet")]
 zephyr-patch-markers:
     @python3 scripts/check/check-zephyr-patch-markers.py
 
 [private]
+[metadata("topic", "ci-tooling")]
 package-xml-comments:
     @bash packages/testing/nros-tests/tests/package_xml_comment_stripping.sh
 
@@ -279,6 +310,7 @@ package-xml-comments:
 # (phase-445 W3b / RFC-0098 D3) rather than silently configuring a host build.
 # Buildless.
 [private]
+[metadata("topic", "ci-tooling")]
 package-xml-uses:
     @bash packages/testing/nros-tests/tests/package_xml_uses_general_form.sh
 
@@ -287,6 +319,8 @@ package-xml-uses:
 # see whether a LANE calls it — `just test` ran the same suites without one and
 # left 67 orphans holding DDS ports.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0659")]
 peer-sweep-lanes:
     @bash scripts/check-peer-sweep-lanes.sh
 
@@ -294,10 +328,11 @@ peer-sweep-lanes:
 # no_std final artifact needs exactly one `#[global_allocator]` and one
 # `#[panic_handler]`; a HOST build cannot catch a missing provider because
 # `std` supplies both, which is how NuttX shipped with neither.
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0617")]
 platform-provider-features:
     @python3 scripts/check-platform-provider-features.py
 
-# guideline: GL-0036
 # Every tier precondition must have a provisioner, and it must be reachable
 # from `just setup <scope>`. `check-tier-preconditions` asserts host facts;
 # `_setup-common` provisions them; nothing kept the two lists in agreement, so
@@ -307,6 +342,9 @@ platform-provider-features:
 # Classifies each precondition as setup / build / manual and checks the map in
 # BOTH directions, because a map checked one way drifts silently.
 [group("checks")]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("guideline", "GL-0036")]
 preconditions-provisioned:
     @python3 scripts/check-preconditions-provisioned.py
 
@@ -325,6 +363,8 @@ preconditions-provisioned:
 # `cargo install espflash` beside `[tool.espflash]`, into a different prefix
 # with no pin.
 [group("checks")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0500")]
 one-producer-per-tool:
     @python3 scripts/check-one-producer-per-tool.py
 
@@ -342,6 +382,7 @@ one-producer-per-tool:
 # package.xml tuples they used to be read from), so the exemption cannot go
 # stale the way a list would.
 [group("checks")]
+[metadata("topic", "platforms")]
 board-alias-unique:
     @python3 scripts/check-board-alias-unique.py
 
@@ -356,15 +397,17 @@ board-alias-unique:
 # node package's `node`/`component` table is REGISTRATION (the Rust
 # `nros_components_register_node`) and is counted, never refused.
 [group("checks")]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-1289")]
 leaf-deployment-spelling:
     @python3 scripts/check-leaf-deployment-spelling.py
 
-# guideline: GL-0040
 [group("checks")]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "GL-0040")]
 prereq-roles:
     @python3 scripts/check-prereq-roles.py
 
-# guideline: GL-0040
 # RFC-0099 D8 / phase-447 D3 — the vendored rosdep snapshot is pinned,
 # normalized, unprobed and MARKED.
 #
@@ -380,6 +423,8 @@ prereq-roles:
 # commit projects to. That needs the network, and this tier runs offline —
 # `python3 scripts/gen-rosdep-snapshot.py --verify` is the maintainer check.
 [group("checks")]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "GL-0040")]
 rosdep-snapshot:
     @python3 scripts/check-rosdep-snapshot.py
 
@@ -398,6 +443,8 @@ rosdep-snapshot:
 # `python3-lark` is a rename we WERE hand-copying one edge of).
 [group("checks")]
 [group('needs:sources')]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1483")]
 python-entry-provenance:
     @python3 scripts/check-python-entry-provenance.py
 
@@ -411,6 +458,7 @@ python-entry-provenance:
 #
 # Fast line: two tracked files and no host state.
 [group("checks")]
+[metadata("topic", "ci-tooling")]
 smoke-or-reason:
     @python3 scripts/check-smoke-or-reason.py
 
@@ -432,11 +480,14 @@ smoke-or-reason:
 # providers announcing one name. phase-421 W4 added that fourth family as one
 # FAMILIES row, not a second script.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0516")]
 provider-announcements:
     @python3 scripts/check-provider-announcements.py
 
 [private]
 [group('needs:cli')]
+[metadata("topic", "ci-tooling")]
 provider-index:
     @bash packages/testing/nros-tests/tests/provider_index_gate.sh
 
@@ -445,6 +496,9 @@ provider-index:
 # container job: `tail -f /dev/null`), never leaves `ps`. Issue 0853: three
 # sites had the idiom and all three were wrong.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-0853")]
 ps-zombie-blind:
     @bash scripts/check-ps-zombie-blind.sh
 
@@ -459,10 +513,12 @@ ps-zombie-blind:
 # SKIPPED forever on a jazzy host. The gate does not forbid the exception — it
 # makes adding one a reviewable line in a diff. Buildless: greps tracked source.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-0763")]
 ros-env-spelling:
     @python3 scripts/check-ros-env-spelling.py
 
-# guideline: GL-0143
 # Issue 1333 — the sibling of the gate above, one layer in. That one asks WHICH
 # environment a `ros2` peer gets; this one asks whether a graph QUERY is allowed
 # to answer from a daemon that does not share it.
@@ -481,6 +537,10 @@ ros-env-spelling:
 # the one spelling and this gate keeps the next site from going around it.
 # Buildless: greps tracked source, self-testing.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-1333")]
+[metadata("guideline", "GL-0143")]
 ros2-daemon-queries:
     @python3 scripts/check-ros2-daemon-queries.py
 
@@ -499,6 +559,8 @@ ros2-daemon-queries:
 # the two graces equal, and holds the threadx-linux image's own termination
 # grace below them. Buildless: greps tracked source, self-testing.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-1723")]
 process-deadline:
     @python3 scripts/check-process-deadline.py
 
@@ -521,6 +583,8 @@ process-deadline:
 # every change after it, leaves the runner what it was unless the golden is
 # regenerated in the same change. No engine, no network; ~2 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0980")]
 runner-context-golden:
     @bash scripts/check/check-runner-context-golden.sh
 
@@ -532,6 +596,7 @@ runner-context-golden:
 # files, workflows and Markdown samples; the value goes through `--env-file`
 # or `ACTIONS_RUNNER_INPUT_TOKEN`. Source-only, self-tests every run, ~1 s.
 [private]
+[metadata("topic", "ci-tooling")]
 runner-token-argv:
     @python3 scripts/check/check-runner-token-argv.py
 
@@ -544,10 +609,14 @@ runner-token-argv:
 # Dockerfile names both targets, after the step reader's own negative controls
 # (`order_body`'s refusals, `extract-book-steps.py`'s self-test).
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2635")]
 starter-image-context:
     @python3 scripts/check/check-starter-image-context.py
 
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
 runner-doctor-sdk-resolution:
     @bash scripts/ci/runner-doctor.sh --self-test
 
@@ -561,6 +630,8 @@ runner-doctor-sdk-resolution:
 # area coverage: `sizes-probe/<rustc>` and the west build root are eviction
 # units, and what sits in no area is reported. ~1 s, tmpdir.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1094")]
 runner-sweep-eviction-order:
     @bash tests/runner-sweep-eviction-order-tests.sh
 
@@ -568,6 +639,8 @@ runner-sweep-eviction-order:
 # `NROS_RUNNER_HOST`, and runner-doctor refuses a label that disagrees with it,
 # is missing its setting, or sits beside a second host label. Pure shell, ~0.1 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2663")]
 runner-host-label:
     @bash tests/runner-host-label-tests.sh
 
@@ -577,6 +650,8 @@ runner-host-label:
 # hard-linked, so a summed "freed" passed the total early and the sweep quit
 # over budget without a warning. A real (deleting) sweep in a tmpdir sandbox.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2661")]
 runner-sweep-hardlink:
     @bash tests/runner-sweep-hardlink-tests.sh
 
@@ -586,6 +661,8 @@ runner-sweep-hardlink:
 # The refresh discards such files, names each one, and lands on the new pins —
 # superproject and submodule. ~1 s, tmpdir, a local file:// origin.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2210")]
 runner-bootstrap-src-sync:
     @bash tests/runner-bootstrap-src-sync-tests.sh
 
@@ -594,6 +671,9 @@ runner-bootstrap-src-sync:
 # half needs repository admin and the network, so only the classifier's
 # self-test runs here. Pure, <1 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-1365")]
 runner-wait-triage:
     @python3 scripts/ci/runner-wait-triage.py --selftest
 
@@ -603,6 +683,9 @@ runner-wait-triage:
 # green and says so. Drives the reporter through `lane-stage.py --job-label`
 # with `gh` stubbed. Buildless, tmpdir, <1 s.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "docs-1365")]
 report-interlock-coverage:
     @bash tests/report-interlock-coverage-tests.sh
 
@@ -612,6 +695,8 @@ report-interlock-coverage:
 # `west` stubbed, tmpdir, <1 s.
 [private]
 [group('units')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2249")]
 zephyr-sync-workspace-manifest:
     @bash tests/zephyr-sync-workspace-manifest-tests.sh
 
@@ -622,6 +707,8 @@ zephyr-sync-workspace-manifest:
 # <1 s.
 [private]
 [group('units')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2821")]
 zephyr-python-floor:
     @bash tests/zephyr-python-floor-tests.sh
 
@@ -631,6 +718,8 @@ zephyr-python-floor:
 # through the tee, both streams, timings routing, unwritable dir, retention) and
 # that the hook calls it. Buildless, tmpdir, <1 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1964")]
 pre-push-log:
     @bash tests/pre-push-log-tests.sh
 
@@ -639,6 +728,8 @@ pre-push-log:
 # no check, and an update whose pin moves backward is still refused. Runs the
 # real hook in a scratch repo with its four checks stubbed. Buildless, <1 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2583")]
 pre-push-refs:
     @bash tests/pre-push-ref-tests.sh
 
@@ -650,6 +741,8 @@ pre-push-refs:
 # it. The table runs every state against a synthetic superproject, including
 # the two that used to read as provisioned. Buildless, tmpdir, <2 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2306")]
 submodule-provision:
     @bash tests/submodule-provision-tests.sh
 
@@ -662,6 +755,7 @@ submodule-provision:
 # the STREAMS, since an exit-status-only test passes against the redirect it
 # replaces. ~1 s, tmpdir, no cmake.
 [private]
+[metadata("topic", "shell-hygiene")]
 quiet-run-diagnostics:
     @bash tests/quiet-run-tests.sh
 
@@ -678,6 +772,8 @@ quiet-run-diagnostics:
 # freertos build-fixtures` failed at cmake configure with an error four layers
 # from its cause.
 [group("ci")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0833")]
 rust-targets-covered:
     @python3 scripts/check-rust-targets-covered.py --self-test
     @python3 scripts/check-rust-targets-covered.py
@@ -690,6 +786,7 @@ rust-targets-covered:
 # (NROS_SCOPE_NO_BUILD=1) — a collision whose expansion needs a compiled
 # selector is itself the failure. Self-tests its own rule on every run.
 [private]
+[metadata("topic", "gate-meta")]
 scope-namespace:
     @python3 scripts/check-scope-namespace.py
 
@@ -697,10 +794,11 @@ scope-namespace:
 # fire. Six did, and they broke the UNUSUAL way: an intended skip became a cmake
 # failure on an unprovisioned host (issue 0955).
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0955")]
 sdk-guard-can-fire:
     @python3 scripts/check-sdk-guard-can-fire.py
 
-# guideline: GL-0050
 # Verify nros-sdk-index.toml + the QEMU configure flags
 # (the `sdk-index` job in .github/workflows/gate.yml). Buildless + fast: assets
 # are checked against the releases API's digests (~9 s), which needs a token for
@@ -725,7 +823,10 @@ sdk-guard-can-fire:
 # (GitHub #7181); gate.yml's `sdk-index` job now runs this recipe, so it runs
 # there too.
 [group("ci")]
-[metadata("tier", "exempt", "NETWORK — downloads and sha256-checks SDK release assets")]
+[metadata("tier", "live", "NETWORK — downloads and sha256-checks SDK release assets")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1006")]
+[metadata("guideline", "GL-0050")]
 sdk-index:
     GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" python3 scripts/sdk/verify-index.py nros-sdk-index.toml
     ./scripts/sdk/check-qemu-configure.sh
@@ -739,14 +840,18 @@ sdk-index:
 # its reason, in `.config/dist-or-reason-baseline.txt` — a list that may only
 # shrink. Buildless + fast, like `sdk-index` above; a separate recipe because
 # it is a ratchet over the index's SHAPE, not a structural/network check of it.
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1273")]
 dist-or-reason:
     @python3 scripts/sdk/check-dist-or-reason.py
 
-# guideline: GL-0138
 # phase-365 W4 / issue 0625 — the SDK store is CONSTRUCTED from the project's
 # pin, never enumerated. A wildcard where the version belongs means a consumer
 # is picking a version by searching a store SHARED between projects, to answer a
 # pin that is PER-PROJECT.
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0625")]
+[metadata("guideline", "GL-0138")]
 sdk-store-not-enumerated:
     @python3 scripts/check-sdk-store-not-enumerated.py
 
@@ -760,6 +865,8 @@ sdk-store-not-enumerated:
 # is what stops them drifting (the phase-347 pattern). `--write` renders missing
 # blocks; generator and gate are one file so they cannot disagree.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0196")]
 site-config:
     @python3 scripts/check-site-config.py
 
@@ -768,6 +875,8 @@ site-config:
 # construction (the terminal comes back while the build keeps running), so
 # nothing short of watching the processes can catch a regression.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0762")]
 subtree-guard:
     @bash packages/testing/nros-tests/tests/subtree_guard.sh
 
@@ -777,6 +886,8 @@ subtree-guard:
 # owner TERM, owner KILL, and a TERM to the shell ABOVE the owner (all `just`
 # delivers) leave no survivor; an unknown step is NO VERDICT (rc 2). Its
 # negative control — the guard disabled — must leave orphans. ~15 s.
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1350")]
 lane-stop-kills-fanout:
     @python3 scripts/check-lane-stop-kills-fanout.py
 
@@ -784,12 +895,15 @@ lane-stop-kills-fanout:
 # strings parsed from nros-sdk-index.toml + rust-toolchain.toml so a pin bump
 # moves the page in the same commit.
 [private]
+[metadata("topic", "ci-tooling")]
 support-status:
     @python3 scripts/gen-support-status.py --check
 
-# guideline: GL-0040
 # phase-327 W3 (issue 0368) — no hand-written sudo-apt remedy text in just
 # recipes; the [system.*] index class + `nros setup --system` own that text.
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0368")]
+[metadata("guideline", "GL-0040")]
 sysdep-remedies:
     @bash scripts/check-sysdep-remedies.sh
 
@@ -810,15 +924,19 @@ sysdep-remedies:
 # run-matrix 47049902579 lost pairwise to a depth-1 `origin/main` grafted as a
 # root). ~1 s, tmpdir repos, with a negative control.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1959")]
 workflow-pin-baseline:
     @python3 scripts/check-workflow-pin-baseline.py
     @bash tests/pin-baseline-connect-tests.sh
 
-# guideline: GL-0035
 # Every tier RFC-0061 declares must be RUN by some workflow. Two of four were
 # invoked by nothing at all, and a tier nobody runs cannot go red to say so
 # (phase-411).
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("guideline", "GL-0035")]
 tier-has-ci-owner:
     @python3 scripts/check-tier-has-ci-owner.py
 
@@ -828,6 +946,9 @@ tier-has-ci-owner:
 # `build`. `api-parity` ran twice per `just check` / `ci gate` / tier for a
 # phase that way, 163 s a run on the 4-vCPU `host-tests` runner.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "docs-1500")]
 lane-step-duplicates:
     @python3 scripts/check-lane-step-duplicates.py
 
@@ -847,10 +968,12 @@ lane-step-duplicates:
 # subject, because "the rule holds" and "the rule has no subject" are different
 # facts. Buildless, ~0.15 s.
 [private]
+[metadata("topic", "ci-tooling")]
 vendor-fetch-pinned:
     @python3 scripts/check-vendor-fetch-pinned.py
 
 [private]
+[metadata("topic", "ci-tooling")]
 version-lockstep:
     @./scripts/check-version-lockstep.sh
 
@@ -866,10 +989,10 @@ version-lockstep:
 # wordings — a reintroduction would be written in new words (the 2026-07-28
 # audit's shape). Pure text over one YAML + one Rust file, ~0.05 s.
 [group("main")]
+[metadata("topic", "ci-tooling")]
 release-manifest:
     @python3 scripts/check-release-manifest.py
 
-# guideline: GL-0036
 # phase-413 W2 — a job asserts its runner's labels AFTER `just setup`, never
 # before. `runner-doctor.sh` looks for `build/qemu/bin/qemu-system-arm` FIRST
 # and `just setup tier2` is what creates it, so doctoring first asks the host
@@ -877,11 +1000,15 @@ release-manifest:
 # and the other two were still live months later because nothing was watching —
 # which is the whole argument for the gate rather than a third fix.
 [group("main")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0279")]
+[metadata("guideline", "GL-0036")]
 workflow-doctor-after-setup:
     @python3 scripts/check-workflow-doctor-after-setup.py
 
-# guideline: GL-0040, GL-0124
 [group("main")]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "GL-0040, GL-0124")]
 workflow-indexed-apt:
     @python3 scripts/check-workflow-indexed-apt.py
 
@@ -903,6 +1030,8 @@ workflow-indexed-apt:
 # Reach includes `.github/actions/*` — `setup-nros-cli` runs `just` and installs
 # nothing. Pure YAML + Dockerfile text, no network, no build.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
 workflow-just-provisioning:
     @python3 scripts/check-workflow-just-provisioning.py
 
@@ -917,6 +1046,9 @@ workflow-just-provisioning:
 # lane's gate list is still run by gate.yml, and the diagnostic parser against
 # the three tools #1536 measured. Pure text, no build, no network.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-1642")]
 next-stable-advisory:
     @python3 scripts/ci/next-stable-delta.py --selftest
 
@@ -927,6 +1059,7 @@ next-stable-advisory:
 # NEVER FINISHES / RARELY FINISHES are told apart from a lane that is merely red.
 # A broken classifier would print a false all-clear every night.
 [private]
+[metadata("topic", "gate-meta")]
 lane-health-selftest:
     @python3 scripts/ci/lane-health.py --selftest >/dev/null
 
@@ -936,10 +1069,11 @@ lane-health-selftest:
 # of `check_response_timeout_minutes` in `enable-merge-queue.sh` agree and that
 # a lane outgrowing the window (2026-10-02's 73-minute run against 60) FAILS.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1629")]
 queue-timeout-selftest:
     @python3 scripts/ci/queue-timeout-agreement.py --selftest >/dev/null
 
-# guideline: GL-0128
 # issue 1158 — `run-matrix.yml`'s stage report must still describe the steps that
 # exist. The step->stage map is AUTHORED (the workflow hands `lane-stage.py` a
 # copy of its own `- name:` lines), and an authored map drifts the moment a step
@@ -961,6 +1095,9 @@ queue-timeout-selftest:
 # that classifier: a set-up failure must stay a no-verdict per board too, and a
 # coordinate no registry row carries must be refused.
 [group("main")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-1158")]
+[metadata("guideline", "GL-0128")]
 lane-stage-reporting:
     @python3 scripts/ci/lane-stage.py --selftest
     @python3 scripts/ci/nightly-triage.py --selftest
@@ -978,6 +1115,8 @@ lane-stage-reporting:
 # live in the tree (a comment mentioning `nros configure`; a pull-request comment
 # whose TEXT tells the author to run `just queue-triage`).
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0933")]
 workflow-repo-env:
     @python3 scripts/check-workflow-repo-env.py
 
@@ -988,6 +1127,8 @@ workflow-repo-env:
 # UNKNOWN on every run and nothing ever failed. Same command/prose split as
 # `workflow-repo-env` (`scripts/lib/workflow_commands.py`).
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1843")]
 workflow-checkout-before-repo-path:
     @python3 scripts/check-workflow-checkout-before-repo-path.py
 
@@ -998,6 +1139,9 @@ workflow-checkout-before-repo-path:
 # phase-567 W5b adds the third: which pull requests a red advisory L3 build
 # contained (the merge-group ref chain), and the advisory comment each gets.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-1843")]
 queue-notify-decision:
     @bash scripts/ci/queue-ejected.sh --selftest
     @bash scripts/ci/queue-triage.sh --selftest
@@ -1008,6 +1152,8 @@ queue-notify-decision:
 # reported (a mawk exponent once stopped it after the first), build-script
 # executables released, what the cells and probes read kept.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2469")]
 release-fixture-intermediates:
     @bash scripts/ci/release-fixture-intermediates.sh
 
@@ -1017,15 +1163,19 @@ release-fixture-intermediates:
 # workspace's residue, which refused every L3 job after #2038's pin bump).
 # The selftest builds both states in throwaway repositories.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-1081")]
 cli-submodule-sync:
     @bash scripts/lib/sync-cli-submodule.sh --selftest
 
-# guideline: none -- a self-hosted job uses `!cancelled()`; no guideline states it yet
 # A job that can run on a self-hosted runner uses `!cancelled()`, never
 # `always()`: `always()` starts the job on a CANCELLED run too, and holds a
 # machine someone cancelled the run to free (run-matrix's pairwise job did, twice,
 # on 2026-12-02). Hosted aggregators keep `always()`. Static; self-test first.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "none", "a self-hosted job uses `!cancelled()`; no guideline states it yet")]
 workflow-self-hosted-cancel:
     @python3 scripts/check-workflow-self-hosted-cancel.py
 
@@ -1034,6 +1184,7 @@ workflow-self-hosted-cancel:
 # contributor code on that hardware. The property held by care alone until
 # phase-407 — this makes a `runs-on` typo fail loudly instead of silently.
 [private]
+[metadata("topic", "ci-tooling")]
 workflow-runner-isolation:
     @python3 scripts/check-workflow-runner-isolation.py
 
@@ -1042,6 +1193,7 @@ workflow-runner-isolation:
 # 2026-11-12. Every job in every workflow states a bound, sized from its
 # measured longest green run.
 [private]
+[metadata("topic", "ci-tooling")]
 workflow-job-timeouts:
     @python3 scripts/check-workflow-job-timeouts.py
 
@@ -1050,8 +1202,11 @@ workflow-job-timeouts:
 # test steps conditioned to the merge group, so a PR got a green check that
 # had run nothing (issue 1226's shape). Reads each `if:` for the event alone;
 # a step that MIGHT run is never a finding.
-# guideline: GL-0057
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "#6775")]
+[metadata("guideline", "GL-0057")]
 workflow-steps-run-on-job-events:
     @python3 scripts/check-workflow-steps-run-on-job-events.py
 
@@ -1060,6 +1215,8 @@ workflow-steps-run-on-job-events:
 # scheduled self-hosted job requests `nros-qemu`, so a scheduled run can never
 # hold the runner L3 needs (647 min on 2026-11-12, issue 2497).
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2497")]
 queue-runner-label:
     @python3 scripts/check-queue-runner-label.py
 
@@ -1067,8 +1224,9 @@ queue-runner-label:
 # run or import. issues-mirror.yml and automation.yml's board-status went red
 # when their scripts began importing scripts/lib/board_gql.py, which neither
 # sparse list held; a whole local checkout never shows it.
-# guideline: none -- a CI job carries what its scripts need; no guideline states it yet
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "none", "a CI job carries what its scripts need; no guideline states it yet")]
 workflow-sparse-imports:
     @python3 scripts/check-workflow-sparse-imports.py
 
@@ -1079,6 +1237,9 @@ workflow-sparse-imports:
 # the job back to `schedule` would undo the decision with every gate green —
 # issue 1226's shape. The selftest mutates a synthetic workflow each way.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "docs-1453")]
 merge-group-gates:
     @python3 scripts/check-merge-group-gates.py
 
@@ -1090,6 +1251,8 @@ merge-group-gates:
 # `vars`/`fromJSON`/`needs` is named NOT VERIFIED. The selftest runs first;
 # #3865's include-only/exclude shape is its negative control.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-3865")]
 workflow-matrix-expansion:
     @python3 scripts/check-workflow-matrix-expansion.py
 
@@ -1102,10 +1265,11 @@ workflow-matrix-expansion:
 # `.config/cadence-job-baseline.toml` lists it with an issue. Static, no
 # fixtures; the selftest runs first on every call as a negative control.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
 cadence-jobs:
     @python3 scripts/check-cadence-jobs.py
 
-# guideline: none -- RFC-0149 D3's issues mirror; no guideline states it yet
 # #5208 W11c — the issues mirror's writer and reader agree on one schema:
 # the exporter's and the reader's self-tests (header, order, exact keys, empty
 # connections, age, a truncated or unknown-schema file refused). Buildless.
@@ -1113,6 +1277,9 @@ cadence-jobs:
 # `just issues --status/--phase/--remaining` over a fixture mirror; W11j's
 # board plan (what the API does, the UI checklist, what it refuses to rewrite).
 [group("checks")]
+[metadata("topic", "docs")]
+[metadata("issue", "#5208")]
+[metadata("guideline", "none", "RFC-0149 D3's issues mirror; no guideline states it yet")]
 issues-mirror:
     @python3 scripts/issues/mirror-export.py --self-test
     @python3 scripts/lib/issues_mirror.py
@@ -1130,10 +1297,11 @@ issues-mirror:
 # untracked files included (#5203); tracked edits undone; an unchanged source
 # keeps its mtime across a pull).
 [group("checks")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "#5203")]
 fixture-tree-persistence:
     @python3 scripts/check-fixture-tree-persistence.py
 
-# guideline: none -- RFC-0149 D7's ephemeral runners; no guideline states it yet
 # #5203 — every job that may run self-hosted asserts, as its FIRST step, that
 # its workspace is empty (`_work` is the runner container's own volume). The
 # step's one spelling is scripts/lib/fresh_workspace_step.py. Self-test on the
@@ -1145,6 +1313,9 @@ fixture-tree-persistence:
 # Plus the race-free stop (runner-drain.sh): the loop exits at its drain
 # check before registering, and only an IDLE runner's registration is deleted.
 [group("checks")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "#5203")]
+[metadata("guideline", "none", "RFC-0149 D7's ephemeral runners; no guideline states it yet")]
 runner-fresh-workspace:
     @python3 scripts/check-runner-fresh-workspace.py
     @python3 scripts/ci/runner-isolation-probe.py --self-test 2>/dev/null
@@ -1152,10 +1323,11 @@ runner-fresh-workspace:
     @bash tests/runner-drain-tests.sh
 
 [group("checks")]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 workflow-setup-spelling:
     @python3 scripts/check-workflow-setup-spelling.py
 
-# guideline: GL-0125
 # A hook must leave the repository it guards byte-identical — issues 0986/0988.
 #
 # The three scripts above build throwaway repos in their selftests, and an
@@ -1181,10 +1353,12 @@ workflow-setup-spelling:
 # the passes concurrent, 132 s serialized; concurrent is kept and declared.
 [private]
 [group('cpu:3')]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-0986")]
+[metadata("guideline", "GL-0125")]
 hook-repo-side-effects:
     @bash scripts/check-hook-repo-side-effects.sh
 
-# guideline: none -- the hook naming its own copy is a hook property, stated in issue 2929
 # Issue 2929 -- an ABSOLUTE `core.hooksPath` (it lives in the config every
 # linked worktree shares) made every worktree run the main checkout's
 # pre-push hook, two months old, and its refusals read as this checkout's.
@@ -1193,6 +1367,9 @@ hook-repo-side-effects:
 # the relative value). This builds a checkout, an older copy and a bare
 # remote, and pushes through each shape. No network; ~1 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2929")]
+[metadata("guideline", "none", "the hook naming its own copy is a hook property, stated in issue 2929")]
 prepush-hook-copy:
     @bash scripts/check/check-prepush-hook-copy.sh
 
@@ -1204,6 +1381,8 @@ prepush-hook-copy:
 # incident) are refused; a clean tree, an ignored file, a push of a commit
 # other than HEAD, a tag push and an empty push are not.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2958")]
 prepush-tree:
     @bash scripts/check/check-prepush-tree.sh
 
@@ -1213,6 +1392,8 @@ prepush-tree:
 # union only for a regex: for `NROS_FIXTURE_ID` it named a row nobody has, and
 # the board-ci job stopped in its build every night. The selftest plans the
 # ledger's real board-ci narrowing too.
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1758")]
 live-peer-board-build:
     @bash scripts/ci/live-peer-board-build.sh selftest
 
@@ -1221,6 +1402,8 @@ live-peer-board-build:
 # Zephyr listener leaves the nightly matrix still named; four nightly jobs
 # went red reporting `no example at …` before anything else noticed.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-3233")]
 workflow-build-one-paths:
     @python3 scripts/check-workflow-build-one-paths.py
 
@@ -1228,6 +1411,8 @@ workflow-build-one-paths:
 # ROS install carries (`[prereq.ros-interface-packages]`), so no fixture
 # refuses at configure for a package the bundled copy used to stand in for.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2278")]
 bundled-interfaces-provisioned:
     @python3 scripts/check/check-bundled-interfaces-provisioned.py
 
@@ -1239,10 +1424,10 @@ bundled-interfaces-provisioned:
 # elsewhere, or a `run:` branching on it is refused; five negative controls
 # run first. ~0.1 s.
 [private]
+[metadata("topic", "ci-tooling")]
 release-rehearsal:
     @python3 scripts/check/check-release-rehearsal.py
 
-# guideline: none -- RFC-0148 D1's nightly selector; no guideline states it yet
 # RFC-0148 D1 / phase-595 W1 -- the nightly publishes a commit only when the
 # merge queue's ci gate and the installed probe passed it: the selector's
 # self-test (both checks, read by job name and event), then that the job name,
@@ -1251,11 +1436,12 @@ release-rehearsal:
 # phase-595 W3's pruning rule (the window, never the newest dated nightly,
 # never the rolling or a stable tag). ~0.3 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "none", "RFC-0148 D1's nightly selector; no guideline states it yet")]
 release-nightly:
     @python3 scripts/release/nightly-select.py --gate
     @python3 scripts/release/prune-nightlies.py --self-test
 
-# guideline: none -- RFC-0148 D8's lane triage; no guideline states it yet
 # RFC-0148 D8 / phase-595 W9 -- a red scheduled release lane gets one infra
 # re-run or an issue the same day. The decision's self-test (infra re-run once,
 # a verdict never re-run, one issue per lane job, the shared classifier), then
@@ -1263,6 +1449,9 @@ release-nightly:
 # workflow with a `schedule:` trigger except the plumbing in TRIAGE_EXEMPT
 # (#5205), so a new scheduled lane cannot go untriaged. ~0.2 s.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "#5205")]
+[metadata("guideline", "none", "RFC-0148 D8's lane triage; no guideline states it yet")]
 lane-triage:
     @python3 scripts/ci/lane-triage.py --gate
 
@@ -1272,6 +1461,8 @@ lane-triage:
 # Both self-tests: the split covers every gate exactly once whatever the
 # weights say, and the measurement parses a real shard log line. ~0.1 s.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "tool-tests")]
 build-gate-shards:
     @python3 scripts/build/gate-shard.py --self-test
     @python3 scripts/ci/build-gate-weights.py --self-test
@@ -1280,7 +1471,10 @@ build-gate-shards:
 # completed runs, posted once per state change, the latest marker per job is
 # the tracking issue's state, a recovery re-arms it. Its self-test runs on the
 # normal path too; this is the buildless, network-free half.
-# guideline: none -- a CI notifier's own rule, not a code convention
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "#6158")]
+[metadata("guideline", "none", "a CI notifier's own rule, not a code convention")]
 advisory-streak:
     @python3 scripts/ci/advisory-streak.py --self-test

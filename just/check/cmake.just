@@ -15,6 +15,8 @@
 
 # Check C formatting only (clang-format) — BUILDLESS, source-free → push lane.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("family", "fmt")]
 c-fmt:
     #!/usr/bin/env bash
     set -e
@@ -46,10 +48,12 @@ c-fmt:
 # editions. Issue 2464: the set and the call are `scripts/build/rustfmt-tracked.sh`,
 # shared with `just format`.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("family", "fmt")]
+[metadata("issue", "docs-0310")]
 cli-fmt:
     NIGHTLY="{{NIGHTLY}}" bash scripts/build/rustfmt-tracked.sh cli --check
 
-# guideline: GL-0059
 # #5390 -- the crates the root workspace EXCLUDES (cross-only boards,
 # bench and smoke bins, bare-metal ports, the Verus crate, ...). Root
 # `cargo fmt --check` (`workspace-fmt`) reaches members only, and the two
@@ -60,6 +64,10 @@ cli-fmt:
 # lane red. The set is read from the root manifest's `exclude` list, so a
 # crate added there is covered without an edit here.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("family", "fmt")]
+[metadata("issue", "#5390")]
+[metadata("guideline", "GL-0059")]
 excluded-fmt:
     NIGHTLY="{{NIGHTLY}}" bash scripts/build/rustfmt-tracked.sh excluded --check
 
@@ -70,6 +78,8 @@ excluded-fmt:
 # fragment -- an image with no zenoh link, configured without a word. Pins
 # `nros_cli_rows`, the hook's reader against the in-tree mps2-an385-zephyr +
 # cpp-port-minimal-publisher pair, and the sweep. Buildless (`cmake -P`).
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2200")]
 cmake-cli-rows:
     @bash packages/testing/nros-tests/tests/cmake_cli_rows.sh
 
@@ -78,7 +88,9 @@ cmake-cli-rows:
 # beside another spelling of the same file the build cannot LOAD ("defined as
 # an output multiple times"), the class of issue 0882. Static over every
 # tracked cmake file; `--self-test` holds the rule to the shape 3088 shipped.
-# guideline: none -- ninja's load-time output identity (issue 0882's class); no guideline states it yet
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-3088")]
+[metadata("guideline", "none", "ninja's load-time output identity (issue 0882's class); no guideline states it yet")]
 cmake-normalized-dep-paths:
     @python3 scripts/check/check-cmake-normalized-dep-paths.py
 
@@ -87,6 +99,8 @@ cmake-normalized-dep-paths:
 # (`SYSBUILD`, dir `<build>/<image>`), instead of reading "Zephyr" as "west"
 # and `CMAKE_BINARY_DIR` as the dir the user named. Drives the production
 # `nros_reconfigure_remedy` over all five shapes. Buildless (`cmake -P`).
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2276")]
 cmake-reconfigure-remedy:
     @bash packages/testing/nros-tests/tests/cmake_reconfigure_remedy.sh
 
@@ -95,14 +109,18 @@ cmake-reconfigure-remedy:
 # board facts and the image row, and an edited board descriptor re-exports on
 # an incremental build (issue 1018's edge). A real configure of a language-less
 # project against a stub resolver: no compiler, no cargo, no CLI build.
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2952")]
 cmake-log-level-export:
     @bash scripts/check/check-cmake-log-level-export.sh
 
-# guideline: GL-0074
 # Issue 0726 — `find_program(VAR ...)` is a NO-OP when VAR is already defined,
 # so the "initialise then search" spelling never searches. All three sites in
 # this tree paired it with a quiet fallback (FetchContent clone, "no SDK
 # libstdc++", host-idlc), so none failed loudly.
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-0726")]
+[metadata("guideline", "GL-0074")]
 cmake-find-program-shadowed:
     @python3 scripts/check-cmake-find-program-shadowed.py
 
@@ -126,6 +144,9 @@ cmake-find-program-shadowed:
 # Issue 1554 also moved the exemption from `cmake/` WHOLESALE to the tombstone
 # FUNCTION: three message() remedies in cmake/ told readers to write ENTITIES
 # for 24 days, and a tombstone's remedy may name only keywords its verb accepts.
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-1033")]
 retired-cmake-keywords:
     @python3 scripts/check-retired-cmake-keywords.py
 
@@ -140,6 +161,8 @@ retired-cmake-keywords:
 # Both sides are literals, so the comparison is static: what `cmake_root.rs`
 # emits, against the keyword lists of every cmake frame the call traverses.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1136")]
 generated-cmake-keywords:
     @python3 scripts/check-generated-cmake-keywords.py
 
@@ -153,6 +176,8 @@ generated-cmake-keywords:
 # (`check-build`) runs in CI on schedule/dispatch only — so it read as a
 # property of freshly provisioned worktrees for months. Buildless, milliseconds,
 # self-testing.
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1311")]
 cmake-generated-source-owners:
     @python3 scripts/check-cmake-generated-source-owners.py
 
@@ -166,6 +191,8 @@ cmake-generated-source-owners:
 # retired into it, with its function/macro-scope reading and its
 # `idf_component_register` image shape; images reached through a generated
 # `<msg>__nano_ros_c(pp)` library count too.
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-0719")]
 cmake-image-policy:
     @python3 scripts/check-cmake-image-policy.py
 
@@ -182,6 +209,7 @@ cmake-image-policy:
 # is documented to run green on a pristine worktree.
 [group('needs:cmake')]
 [group('needs:cc')]
+[metadata("topic", "cmake-build")]
 cmake-support-library:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -218,6 +246,8 @@ cmake-support-library:
 [group('needs:cmake')]
 [group('needs:cc')]
 [group('needs:sccache')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-3058")]
 stack-floor-compiler-cache:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -239,6 +269,8 @@ stack-floor-compiler-cache:
 # `cmake-support-library`. Loud skip when the host lacks a tool.
 [group('needs:cmake')]
 [group('needs:cc')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2092")]
 cmake-second-staticlib:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -260,13 +292,17 @@ cmake-second-staticlib:
 # `nano_ros_ROOT` only while that is unset, so every configure site names both.
 # Two fake SDK roots configured twice (with a root-only negative control), plus
 # a sweep that refuses the next site naming the root alone. cmake only, ~1 s.
-# guideline: none -- a CMake package-cache rule of find_package; no guideline states it yet
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#6168")]
+[metadata("guideline", "none", "a CMake package-cache rule of find_package; no guideline states it yet")]
 pinned-root-reconfigure:
     ./tests/pinned-root-reconfigure-tests.sh
 
 # Check C++ formatting only (clang-format) — BUILDLESS, source-free → push lane.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("family", "fmt")]
 cpp-fmt:
     #!/usr/bin/env bash
     set -e
@@ -279,12 +315,14 @@ cpp-fmt:
     git ls-files -z 'examples/*/cpp/**/*.cpp' 'examples/*/cpp/**/*.hpp' ':!examples/px4/**' | xargs -0 "$CF" --dry-run --Werror
     echo "C++ formatting OK."
 
-# guideline: GL-0012
 # Issue 0332 — nros-cpp public headers must not include a hosted STL header
 # (`<string>`/`<vector>`/…) outside an `#ifdef NROS_CPP_STD` region. Source-level
 # gate: the `-ffreestanding` compile probe runs against the host's full
 # libstdc++ and cannot see the 0112 class.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-0332")]
+[metadata("guideline", "GL-0012")]
 cpp-freestanding-includes:
     @bash scripts/check-cpp-freestanding-includes.sh
 
@@ -297,6 +335,8 @@ cpp-freestanding-includes:
 # Buildless, ~1.4 s, so the fast line — `check cpp` is `build-serial`, which no
 # merge-gating event runs (issue 1225's reason).
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1432")]
 cpp-hosted-minimal-libcpp:
     @bash scripts/check-cpp-hosted-minimal-libcpp.sh
 
@@ -308,6 +348,8 @@ cpp-hosted-minimal-libcpp:
 # which parses only nros-cpp HEADERS, stayed green (issue 0196's shape).
 # Harvested, not restated: uses are read from the sources, exports from the shim.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-0196")]
 cxx-compat-shim-coverage:
     @python3 scripts/check-cxx-compat-shim-coverage.py
 
@@ -324,6 +366,7 @@ cxx-compat-shim-coverage:
 # the function and array types a callback signature uses.
 [private]
 [group('needs:zephyr-tree')]
+[metadata("topic", "cmake-build")]
 cxx-compat-shim-facilities:
     @python3 scripts/check-cxx-compat-shim-facilities.py
 
@@ -346,10 +389,13 @@ cxx-compat-shim-facilities:
 # message edit left three needles stale and `ci gate` red on main ~3 h; this
 # reports the same thing on the PR, in under a second.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1225")]
 refusal-needles:
     @python3 scripts/check/check-refusal-needles.py
 
 [private]
+[metadata("topic", "cmake-build")]
 cpp-freestanding-mechanisms:
     @python3 scripts/check-cpp-freestanding-mechanisms.py
 
@@ -367,6 +413,8 @@ cpp-freestanding-mechanisms:
 [metadata("cpu-basis", "light", "one cmake configure and two object compiles, ~2 s; no parallel build")]
 [group('needs:arm-gcc')]
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#7180")]
 hosted-cxx-opt-in:
     @python3 scripts/check/check-hosted-cxx-opt-in.py
 
@@ -382,6 +430,8 @@ hosted-cxx-opt-in:
 # rule rather than an allowlist, so the one legitimate site
 # (`bind_subscription_raw`) is admitted by its shape.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1319")]
 cpp-subscription-bound-supplied:
     @python3 scripts/check-cpp-subscription-bound-supplied.py
 
@@ -391,6 +441,8 @@ cpp-subscription-bound-supplied:
 # the sizing descriptor credits the entry with the typed one. Shape-decided:
 # the names-only `_raw_with_info` has no descriptor, and its `0` is honest.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1376")]
 c-subscription-bound-supplied:
     @python3 scripts/check/check-c-subscription-bound-supplied.py
 
@@ -416,6 +468,8 @@ c-subscription-bound-supplied:
 # one arm at a time, 16 s at 2, 13 s at 4, 10 s at all ten. 2 is the knee.
 [private]
 [group('cpu:2')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1225")]
 cpp-capability-layout:
     @python3 scripts/check-cpp-capability-layout.py
 
@@ -427,6 +481,7 @@ cpp-capability-layout:
 # "zero outside the documented hosted-only family", as a gate. Source-only,
 # well under a second.
 [private]
+[metadata("topic", "cmake-build")]
 cpp-hosted-family:
     @python3 scripts/check-cpp-hosted-family.py
 
@@ -436,6 +491,7 @@ cpp-hosted-family:
 # next build of that file would report, or a reopened namespace. Comments are
 # exempt (history); string literals are not (emitted code). Source-only.
 [private]
+[metadata("topic", "cmake-build")]
 cpp-no-nros-namespace:
     @python3 scripts/check-cpp-no-nros-namespace.py
 
@@ -446,6 +502,7 @@ cpp-no-nros-namespace:
 # is affordable on the fast line — and it carries its own vacuity guards, since
 # a gate whose subject set emptied reports the same green as one that passed.
 [private]
+[metadata("topic", "cmake-build")]
 format-macro-scope:
     @python3 scripts/check-format-macro-scope.py
 
@@ -467,6 +524,8 @@ format-macro-scope:
 # Everything past the preconditions is a hard failure inside the script.
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1469")]
 probe-shared-types:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -506,6 +565,8 @@ probe-shared-types:
 [private]
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2278")]
 cmake-bundled-interfaces:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -559,7 +620,9 @@ cmake-bundled-interfaces:
 # compiler); everything past them is a hard failure.
 [group('needs:cli')]
 [group('needs:cmake')]
-[metadata("tier", "gate")]
+[metadata("tier", "compile")]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1470")]
 probe-workspace-caps:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -594,6 +657,8 @@ probe-workspace-caps:
 # `nros_image_env_value`, below a `-D` and the environment, on the cmake and the
 # west road alike. Script mode, cmake only, ~1 s.
 [group('needs:cmake')]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-2496")]
 image-knob-readers:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -610,8 +675,10 @@ image-knob-readers:
 # (and never a `CFLAGS_<triple>` row, the arch profile's alone, issue 2692),
 # and a board's `[board.c]` rows split back into cmake lists with a `:` in a
 # define intact. Script mode, cmake only, ~1 s.
-# guideline: none -- a behaviour test for #6045/#6046; no guideline states the one-C-toolchain rule yet
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#6045")]
+[metadata("guideline", "none", "a behaviour test for #6045/#6046; no guideline states the one-C-toolchain rule yet")]
 board-c-toolchain:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -634,6 +701,8 @@ board-c-toolchain:
 [group('needs:cc')]
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1261")]
 workspace-system-required:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -668,6 +737,8 @@ workspace-system-required:
 [group('needs:cc')]
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2587")]
 system-include:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -700,6 +771,8 @@ system-include:
 # Asserted against a stand-in for Zephyr's discovery rule, so it needs no SDK;
 # ninja because "a plain build re-runs discovery" is a ninja edge.
 [group('needs:cmake')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2374")]
 zephyr-discovered-config:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -727,6 +800,8 @@ zephyr-discovered-config:
 # absent" is a different claim from "it passed", and a gate that says the second
 # when it means the first is worth less than no gate.
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-0991")]
 resolved-seed:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -748,6 +823,7 @@ resolved-seed:
 # a failed configure; and the reach -- every hooked entry calls it, and nothing
 # else spells the command. A stand-in CLI, so seconds; same skip ledger.
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
 configure-hook:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -765,6 +841,8 @@ configure-hook:
 # configure's), and `nano_ros_add_executable(BRINGUP … IMAGE …)` asks the
 # image's domain. A stand-in CLI, so seconds; same skip ledger.
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2564")]
 hand-written-image-facts:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -786,6 +864,8 @@ hand-written-image-facts:
 # Configure + build of one C file; seconds.
 [group('needs:cmake')]
 [group('needs:cc')]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-2787")]
 can-census-mock:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -807,6 +887,8 @@ can-census-mock:
 # as not run instead of failing on "no in-tree nros CLI".
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2336")]
 threadx-app-config-per-image:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -823,6 +905,8 @@ threadx-app-config-per-image:
 # longer passes it applies none. CMake caches every `-D`, and before this only
 # a wipe dropped one. A probe project that includes the module file.
 [group('needs:cmake')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2363")]
 zephyr-transient-overrides:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -840,6 +924,8 @@ zephyr-transient-overrides:
 # fragment's value was dropped without a word. A probe project that includes
 # the module file.
 [group('needs:cmake')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2786")]
 zephyr-conf-capability-refusal:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -856,6 +942,8 @@ zephyr-conf-capability-refusal:
 # overflowed into .bss with no message. The module refuses that configure. A
 # probe project that includes the module file.
 [group('needs:cmake')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2785")]
 zephyr-socket-service-stack:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -872,6 +960,7 @@ zephyr-socket-service-stack:
 # (zephyr/cmake/nros_zpico_pthread_pools.cmake), and the build's refusal takes
 # its floor from the same function. A cmake -P probe, so seconds.
 [group('needs:cmake')]
+[metadata("topic", "knobs")]
 zephyr-pthread-pool-defaults:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -889,6 +978,7 @@ zephyr-pthread-pool-defaults:
 # of a probe project with a stand-in CLI, so seconds; plus the reach (every
 # census reader adds the step). Same skip ledger as its siblings.
 [group('needs:cmake')]
+[metadata("topic", "knobs")]
 census-step:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -910,7 +1000,9 @@ census-step:
 # app, with a control that reproduces the defect without the stamp. Needs a
 # Zephyr workspace: absent is a ledger skip here, never a pass.
 [group('needs:zephyr')]
-[metadata("tier", "exempt", "runs real Zephyr configures (~minutes) and needs a provisioned Zephyr 3.7 workspace; nightly.yml's dual-line Zephyr job runs it (phase-565 W4)")]
+[metadata("tier", "live", "runs real Zephyr configures (~minutes) and needs a provisioned Zephyr 3.7 workspace; nightly.yml's dual-line Zephyr job runs it (phase-565 W4)")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-1699")]
 zephyr-kconfig-stamp:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -925,7 +1017,6 @@ zephyr-kconfig-stamp:
     fi
     ./tests/zephyr-kconfig-stamp-tests.sh
 
-# guideline: GL-0121
 # #6107 -- a board package's Kconfig fragments merge AHEAD of the
 # application's conf files (`zephyr/cmake/nros_board_conf_first.cmake` takes
 # Zephyr's `pre_dt_board` step), so the application overrides its board. As
@@ -933,10 +1024,12 @@ zephyr-kconfig-stamp:
 # `MAIN_STACK_SIZE=16384` built with the board's 131072. Buildless (`cmake -P`):
 # the merge, the board's own `pre_dt_board.cmake` still chained, and the two
 # fail-closed refusals. The real-Zephyr half is `zephyr-board-conf-order`.
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#6107")]
+[metadata("guideline", "GL-0121")]
 board-conf-first:
     @./tests/board-conf-first-cmake-tests.sh
 
-# guideline: GL-0121
 # #6107 -- the merged `.config` of a real Zephyr configure (hello-world,
 # native_sim) where the application's `boards/<board>.conf` and a board
 # package's `prj.conf` set the same symbols: the application's value lands, a
@@ -946,7 +1039,10 @@ board-conf-first:
 # `zephyr.dts` takes the application's overlay over the board package's.
 # `NROS_ZEPHYR_VERSION` picks the line (default 3.7).
 [group('needs:zephyr')]
-[metadata("tier", "exempt", "runs real Zephyr configures (~1 min) and needs a provisioned Zephyr workspace; nightly.yml's dual-line Zephyr job runs it on 3.7 and 4.4")]
+[metadata("tier", "live", "runs real Zephyr configures (~1 min) and needs a provisioned Zephyr workspace; nightly.yml's dual-line Zephyr job runs it on 3.7 and 4.4")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "#6107")]
+[metadata("guideline", "GL-0121")]
 zephyr-board-conf-order:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -971,6 +1067,8 @@ zephyr-board-conf-order:
 # NIGHTLY, always: `rustfmt.toml` enables nightly-only options and stable
 # produces different output (CLAUDE.md).
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("family", "fmt")]
 workspace-fmt:
     cargo +{{NIGHTLY}} fmt --check
 
@@ -995,6 +1093,8 @@ workspace-fmt:
 # Zephyr at `-std=c++11`) carries `# nros-cxx-floor-exempt: <reason>`. The
 # reason is required, and the exempt sites print on the GREEN path.
 [group("check")]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1118")]
 cxx-standard-floor:
     @python3 scripts/check-cxx-standard-floor.py
 
@@ -1014,6 +1114,8 @@ cxx-standard-floor:
 # the change produces — the two images must COLLIDE. A green here is therefore
 # a demonstration, not an assertion.
 [group("check")]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0616")]
 cargo-dir-knob-key:
     @bash scripts/check-cargo-dir-knob-key.sh
 
@@ -1036,6 +1138,8 @@ cargo-dir-knob-key:
 # way to defer a call that genuinely needs one), and a comment quoting the
 # broken form -- the false reading this gate shipped with and had to fix.
 [group("ci")]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1132")]
 deferred-call-args:
     @python3 scripts/check-deferred-call-args.py
 
@@ -1055,10 +1159,11 @@ deferred-call-args:
 # output went through `head -6` and the first six matches were the module's own
 # lines.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1451")]
 cmake-verb-reachable:
     @python3 scripts/check-cmake-verb-reachable.py
 
-# guideline: GL-0149
 # issue 1467 — a PROPAGATED runtime-umbrella link must go through the resolver.
 #
 # `if(TARGET NanoRos::NanoRosCpp)` asks what the build tree DEFINES, not what
@@ -1077,6 +1182,9 @@ cmake-verb-reachable:
 # second invocation here — `check-gate-selftests` requires it, and it is right:
 # a control nobody runs decays into a comment.
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1467")]
+[metadata("guideline", "GL-0149")]
 runtime-umbrella-link-sites:
     @python3 scripts/check-runtime-umbrella-link-sites.py
 
@@ -1085,6 +1193,7 @@ runtime-umbrella-link-sites:
 # files. A user's vendor package is RFC-0087 D5's (`check-vendor-fetch-pinned`).
 # Buildless, ~0.1 s; self-tests its matcher.
 [private]
+[metadata("topic", "cmake-build")]
 no-build-time-fetch:
     @python3 scripts/check/check-no-build-time-fetch.py
 
@@ -1094,6 +1203,7 @@ no-build-time-fetch:
 # shapes compose `freertos_platform`. LANGUAGES NONE probes over directories the
 # gate creates, no compiler or SDK; seven configures in well under a second.
 [private]
+[metadata("topic", "cmake-build")]
 freertos-shell-diagnostics:
     @python3 scripts/check-freertos-shell-diagnostics.py
 
@@ -1104,6 +1214,8 @@ freertos-shell-diagnostics:
 # nightly's CMAKE_BUILD_TYPE=Release. Three cmake script runs, no compiler; ~0.3 s.
 [private]
 [group('needs:cli')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-1953")]
 generated-root-profiles:
     @python3 scripts/check-generated-root-profiles.py
 
@@ -1112,6 +1224,7 @@ generated-root-profiles:
 # happened, and the reasoning goes to nros_message_detail() for `nros build -v`.
 # Baseline zero: any site fails, named by file:line; static, ~0.2 s.
 [private]
+[metadata("topic", "cmake-build")]
 cmake-user-output-refs:
     @python3 scripts/check-cmake-user-output-refs.py
 
@@ -1123,10 +1236,10 @@ cmake-user-output-refs:
 [private]
 [group('needs:cmake')]
 [group('needs:cc')]
+[metadata("topic", "cmake-build")]
 toolchain-change-reconfigure:
     @bash scripts/check/check-toolchain-change-reconfigure.sh
 
-# guideline: GL-0077
 # A path under cmake/toolchain/ never disappears: CMake records a build dir's
 # toolchain file in CMakeFiles/<version>/CMakeSystem.cmake at first configure
 # and includes that path on every later configure, whatever
@@ -1140,6 +1253,9 @@ toolchain-change-reconfigure:
 # `pin-baseline.sh provide`. Buildless, ~0.1 s, self-tests first.
 [private]
 [group('needs:git-history')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-3500")]
+[metadata("guideline", "GL-0077")]
 toolchain-paths-persist:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1177,6 +1293,8 @@ toolchain-paths-persist:
 [group('cpu:6')]
 [metadata("tier", "build")]
 [metadata("cpu-basis", "knee", "the number of configures its script runs side by side (NROS_WORKSPACE_PROBE_JOBS); solo 375 s on host 139 (issue 2683)")]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2608")]
 workspace-probes:
     @bash scripts/check-workspace-probes.sh
 
@@ -1186,6 +1304,8 @@ workspace-probes:
 # non-derived one, which agrees with itself, is a detail line and no WARNING.
 # Both arms run the real function under `cmake -P`; seconds.
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "docs-2989")]
 promise-unseeded:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1203,6 +1323,8 @@ promise-unseeded:
 # no SDK stops the configure instead of letting CMake take the registry's.
 # A fake store under `cmake -P`; seconds.
 [group('needs:cmake')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-3004")]
 zephyr-sdk-dir:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1222,9 +1344,11 @@ zephyr-sdk-dir:
 # lookup hit, and the workspace's copy of a package wins over an underlay's
 # (#6333).
 # `project(NONE)` configures, no compiler; seconds.
-# guideline: none -- rosidl's interface-file layout rule (#6218); no guideline states it yet
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#6218")]
+[metadata("guideline", "none", "rosidl's interface-file layout rule (#6218); no guideline states it yet")]
 interface-files:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1251,8 +1375,10 @@ interface-files:
 # declares: literal, variable-built and `<abs>:<rel>` lists, an unlisted file
 # left out, a missing REQUIRED dependency tolerated, and a later error leaving
 # a complete record. Configures that enable no language; seconds.
-# guideline: none -- RFC-0152's declared-list rule (#6332); no guideline states it yet
 [group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#6332")]
+[metadata("guideline", "none", "RFC-0152's declared-list rule (#6332); no guideline states it yet")]
 record-interfaces:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1270,7 +1396,9 @@ record-interfaces:
 # (`.config/cmake-toolchain-smoke.toml`). The file set is derived, so a new
 # toolchain file with no entry fails here; a row whose board states another
 # toolchain file fails too. Buildless; `--check` runs the self-test first.
-# guideline: none -- a coverage table for one CI lane, not a code convention
 [private]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#5779")]
+[metadata("guideline", "none", "a coverage table for one CI lane, not a code convention")]
 cmake-toolchain-smoke:
     @python3 scripts/ci/cmake-toolchain-smoke.py --check

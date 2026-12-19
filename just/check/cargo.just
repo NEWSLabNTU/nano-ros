@@ -13,11 +13,13 @@
 # `just/check.just` became the worst conflict surface in the tree at 48 of
 # 300 commits.
 
-# guideline: GL-0043
 # issues 0320 / 0334 — no build-host absolute paths in tracked code/config.
 # A pure grep, so it belongs in the source-free tier (see #337 for what happens
 # when a gate here needs more than the index).
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0320")]
+[metadata("guideline", "GL-0043")]
 absolute-paths:
     @scripts/ci/absolute-path-check.sh
 
@@ -26,6 +28,7 @@ absolute-paths:
 # builder writes one directory, the reader looks in another), which is why it
 # is a gate and not a convention.
 [private]
+[metadata("topic", "spellings")]
 build-profile-literals:
     @bash scripts/check-build-profile-literals.sh
 
@@ -42,10 +45,12 @@ build-profile-literals:
 # that emitted an EMPTY `--target-dir` because it sourced build-root.sh from
 # inside a function. An in-process-only assertion could not see that.
 [private]
+[metadata("topic", "cargo-workspace")]
 build-root:
     @bash packages/testing/nros-tests/tests/build_root_derivation.sh
 
 [private]
+[metadata("topic", "cargo-workspace")]
 build-rs-rerun-paths:
     @python3 scripts/check-build-rs-rerun-paths.py
 
@@ -66,6 +71,9 @@ build-rs-rerun-paths:
 # binds immediately, and swapping one violating spelling for another is a new
 # violation rather than a grandfathered one. Buildless, ~0.2 s.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-0490")]
 build-type-spelling:
     @python3 scripts/check-build-type-spelling.py
 
@@ -92,6 +100,7 @@ build-type-spelling:
 # (`check-gate-lists.py` derives membership from the recipe's shape).
 # Buildless, ~0.05 s.
 [private]
+[metadata("topic", "cargo-workspace")]
 package-routing:
     @python3 scripts/check/check-package-routing.py
 
@@ -110,7 +119,6 @@ package-routing:
 # needs — which cfg gates a given `std::` line — and a second spelling of that
 # walk is the antipattern this repo keeps paying for. The counting path is
 # untouched; this is a separate mode, with its own `--self-test`.
-# guideline: GL-0168
 # issue 1236 / phase-450 W5 — the per-crate `unsafe` census, a shrink-only
 # ratchet. `forbid(unsafe_code)` (issue 1221) is a PROPERTY, so it fits the ten
 # crates at literal zero and says nothing about the 60-odd that legitimately
@@ -126,15 +134,18 @@ package-routing:
 # census reports a smaller, cleaner number than the truth — measured, 37 crates
 # against 73. Self-tests 13 cases on the normal path. Buildless, 0.3 s.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0701")]
+[metadata("guideline", "GL-0168")]
 unsafe-census:
     @python3 scripts/check-unsafe-census.py
 
 [group("ci")]
+[metadata("topic", "cargo-workspace")]
 capability-flavour-guards:
     @python3 scripts/check-std-census.py --self-test
     @python3 scripts/check-std-census.py --check-guards
 
-# guideline: GL-0016
 # Dependencies follow the layer map. Each crate under `packages/` gets a layer
 # from `config/layer-map.toml` (its directory's, or a per-crate override with a
 # reason), and every normal or build dependency on another in-tree crate must
@@ -144,22 +155,26 @@ capability-flavour-guards:
 # from the map's `proc-macro` layer. The upward edges main carried when this
 # landed sit in `config/layer-map-ratchet.toml`, each with a tracking issue; the
 # list only shrinks. Self-tests 17 cases on the normal path. About 5 s.
+[metadata("topic", "cargo-workspace")]
+[metadata("guideline", "GL-0016")]
 layer-dependencies:
     @python3 scripts/check-layer-dependencies.py --check
 
-# guideline: GL-0078
 # A leaf `.cargo/config.toml` under `packages/` or `tests/` is tracked iff it
 # holds content `nros configure` cannot regenerate. `**/.cargo/config.toml` is
 # gitignored (most are pure sync output); this is the discrimination the blanket
 # rule cannot make. `examples/**` is NOT its business any more — phase-445 W6
 # gave that tree the stronger rule below.
+[metadata("topic", "cargo-workspace")]
+[metadata("guideline", "GL-0078")]
 cargo-config-tracked:
     @bash scripts/check-cargo-config-tracked.sh
 
-# guideline: GL-0044, GL-0056
 # phase-445 W6 (RFC-0098 D1) — an example TRACKS nothing under `.cargo/`. Its
 # build configuration is generated into `build/<image>/nros-cargo.toml` from the
 # one board its `system.toml` names.
+[metadata("topic", "cargo-workspace")]
+[metadata("guideline", "GL-0044, GL-0056")]
 example-cargo-dirs:
     @python3 scripts/check-example-cargo-dirs.py
 
@@ -168,19 +183,23 @@ example-cargo-dirs:
 # `examples/`. It names the crate (`version = "*"`) and `nros configure` writes the
 # patch. The script runs its own negative control first, every time; the 24
 # workspace manifests main carried before this gate each tripped it.
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-2085")]
 example-path-deps:
     @python3 scripts/check-example-path-deps.py
 
 # phase-517 W8 (RFC-0098 amendment, accepted 2026-10-26) — a message `<depend>`
 # is one edit for Rust too: `nros configure` writes the `# nros-managed` path row, so
 # no tracked manifest hand-writes an untagged path row into `generated/`.
+[metadata("topic", "cargo-workspace")]
 managed-msg-deps:
     @python3 scripts/check-managed-msg-deps.py
 
-# guideline: GL-0056
 # phase-445 W6 (RFC-0098 D9) — a workspace is a directory of packages with no
 # root `Cargo.toml` / `CMakeLists.txt`. A single-package example under
 # `examples/templates/` is exempt by SHAPE (a `package.xml` at its root).
+[metadata("topic", "cargo-workspace")]
+[metadata("guideline", "GL-0056")]
 workspace-root-build-files:
     @python3 scripts/check-workspace-root-build-files.py
 
@@ -188,6 +207,8 @@ workspace-root-build-files:
 # CODE (comments stripped); the platform seam is the `*_entry` package and the
 # declaration is the bringup. Reads tracked files only (~0.1 s); ratcheted
 # exceptions in `.config/node-package-invariance-baseline.txt`.
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1509")]
 node-package-invariance:
     @python3 scripts/check-node-package-invariance.py
 
@@ -195,6 +216,7 @@ node-package-invariance:
 # bringup package, never beside a `Cargo.toml` / `CMakeLists.txt`. A ratchet
 # over phase-531 W1's measured sites
 # (`.config/system-toml-in-bringup-baseline.txt`) that may only shrink.
+[metadata("topic", "cargo-workspace")]
 system-toml-in-bringup:
     @python3 scripts/check-system-toml-in-bringup.py
 
@@ -203,6 +225,8 @@ system-toml-in-bringup:
 # a non-test Rust `fs::read_to_string` of the file around it, and (until the
 # Python check scripts read it expanded) a tracked `system.toml` using
 # `include`. Buildless; selftest on the normal path.
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-2587")]
 system-toml-one-reader:
     @python3 scripts/check/check-system-toml-one-reader.py
 
@@ -210,10 +234,10 @@ system-toml-one-reader:
 # `<pkg>_nros_selection` crate and no `nros-board-*` crate; the generated entry
 # names the board. Same shrink-only ratchet
 # (`.config/node-package-selection-free-baseline.txt`).
+[metadata("topic", "cargo-workspace")]
 node-package-selection-free:
     @python3 scripts/check-node-package-selection-free.py
 
-# guideline: GL-0056
 # issue 1366 (RFC-0098 D9) — the ON-DISK half of the rule above. The root that
 # takes a build down is the one phase-383 W3.a GENERATED: it is gitignored, so
 # the tracked-file gate cannot see it, and it sits in every checkout that ran
@@ -221,6 +245,9 @@ node-package-selection-free:
 # no tracked directory and no generator provides makes cargo refuse to LOAD the
 # workspace, at MANIFEST PARSE — which is what stopped `build-test-fixtures
 # lane=linux`.
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1366")]
+[metadata("guideline", "GL-0056")]
 example-workspace-members:
     @python3 scripts/check-example-workspace-members.py
 
@@ -230,6 +257,8 @@ example-workspace-members:
 # the nano-ros checkout (and a copied-out tree, having no `.git`, gets a refusal).
 # Subject: every tracked `system.toml` with no package manifest beside it — a
 # BRINGUP by `leaf_system::is_package_dir` — repo-wide, not a path list.
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1515")]
 bringup-workspace-root:
     @python3 scripts/check-bringup-workspace-root.py
 
@@ -251,6 +280,8 @@ bringup-workspace-root:
 #
 # Buildless — pure source analysis over the tracked cmake files, milliseconds.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0820")]
 cargo-custom-command-depfile:
     @python3 scripts/check-cargo-custom-command-depfile.py
 
@@ -260,6 +291,8 @@ cargo-custom-command-depfile:
 # This holds the retirement (no shim, the variable named nowhere outside docs/)
 # and that the closed-root builds pass `--locked` themselves. Buildless.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0359")]
 cargo-locked:
     @python3 scripts/check/check-cargo-locked.py
 
@@ -277,6 +310,8 @@ cargo-locked:
 # detector, the sanctioned spellings, and the brace-masking that keeps one
 # function from absorbing its neighbour's `--locked`.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1307")]
 nested-cargo-lock-discipline:
     @python3 scripts/check/check-nested-cargo-lock-discipline.py
 
@@ -288,8 +323,10 @@ nested-cargo-lock-discipline:
 # crate, `nros-c`'s `critical-section` capability, or a board crate. Source
 # only, ~0.3 s; self-tests every spelling (target-scoped dep, renamed dep,
 # `[features]` forward, `?/`), and on 2026-11-25's main it finds the four.
-# guideline: none -- the image root picks portable-atomic's backend; no guideline states it yet
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-2962")]
+[metadata("guideline", "none", "the image root picks portable-atomic's backend; no guideline states it yet")]
 portable-atomic-backend:
     @python3 scripts/check/check-portable-atomic-backend.py
 
@@ -301,6 +338,7 @@ portable-atomic-backend:
 # the metadata probe hung 3 h on exactly that. Buildless. The real-cargo half
 # is `shared-build-dir`'s `nested` scenario.
 [private]
+[metadata("topic", "cargo-workspace")]
 nested-cargo-build-dir:
     @python3 scripts/check/check-nested-cargo-build-dir.py
 
@@ -310,10 +348,10 @@ nested-cargo-build-dir:
 # silently gives half the tree different optimization settings, with no error
 # anywhere. Buildless.
 [private]
+[metadata("topic", "cargo-workspace")]
 cargo-profile-mirror:
     @bash scripts/check-cargo-profile-mirror.sh
 
-# guideline: GL-0150
 # phase-340 W3 — ONE `--target` spelling for every cargo command cmake emits.
 #
 # `--target <host-triple>` and no `--target` are different cargo identities on
@@ -330,6 +368,8 @@ cargo-profile-mirror:
 # FAILS rather than falling back to the implicit spelling. Buildless: no
 # compiler, no cargo, no fixtures.
 [private]
+[metadata("topic", "spellings")]
+[metadata("guideline", "GL-0150")]
 cargo-target-spelling:
     @bash packages/testing/nros-tests/tests/cargo_target_spelling.sh
 
@@ -341,6 +381,8 @@ cargo-target-spelling:
 # `_nros_root_cargo_dir()` for both packages, in the default and the shared
 # mode. Buildless: no compiler, no cargo, no fixtures.
 [private]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2281")]
 zephyr-api-cargo-target-dirs:
     @bash packages/testing/nros-tests/tests/zephyr_api_cargo_target_dirs.sh
 
@@ -348,10 +390,11 @@ zephyr-api-cargo-target-dirs:
 # (the strict diagnostics of 0383, and the clang-only frame-pointer flag gcc
 # rejects). Both classes escaped once through an unrouted call site.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0478")]
 cc-build-policy:
     @bash scripts/check-cc-build-policy.sh
 
-# guideline: GL-0154
 # Issue 0604 — `packages/cli/cli-source-dirs.txt` must equal cargo's resolve.
 #
 # That file IS the CLI freshness closure: `source_stamp.rs` hashes `packages/cli`
@@ -365,6 +408,9 @@ cc-build-policy:
 # The generated file is only as trustworthy as this check: a stale list is a
 # silent wrong stamp in whichever direction it drifted.
 [group("ci")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0604")]
+[metadata("guideline", "GL-0154")]
 cli-source-dirs:
     @python3 scripts/gen-cli-source-dirs.py --check
 
@@ -378,9 +424,11 @@ cli-source-dirs:
 # `check-cli-tests` job builds it first and runs this inside `cli-tests`.
 # Not on the fast line: that line may use only what it builds, and a pristine
 # checkout has no release `nros` to compare against.
-# guideline: GL-0053
 [group("ci")]
-[metadata("tier", "exempt", "needs a fresh release `nros` and its dep-info; `cli-tests` runs it after `setup-nros-cli` builds them, on every event that lane does, and a pristine fast-line checkout builds neither")]
+[metadata("tier", "post-build", "needs a fresh release `nros` and its dep-info; `cli-tests` runs it after `setup-nros-cli` builds them, on every event that lane does, and a pristine fast-line checkout builds neither")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-3149")]
+[metadata("guideline", "GL-0053")]
 cli-embedded-files:
     @python3 scripts/gen-cli-embedded-files.py --check
 
@@ -395,6 +443,8 @@ cli-embedded-files:
 # every workspace fixture for nothing. The one authored input, the leaf-verb
 # list, is checked by the same walk: a leaf that planning code reaches fails.
 [group("ci")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-2441")]
 cli-planning-set:
     @python3 scripts/gen-cli-planning-set.py --check
 
@@ -404,6 +454,8 @@ cli-planning-set:
 # merge-gating job, where a failed fetch is a red with nothing wrong in the
 # change. Buildless: the git index and some regexes.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1868")]
 rust-toolchains-list:
     @python3 scripts/gen-rust-toolchains.py --check
 
@@ -421,6 +473,8 @@ rust-toolchains-list:
 # when the flag moves the other way); one the list names and no probe compiles
 # is a spurious re-probe. The check names which.
 [group("ci")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1578")]
 probe-source-dirs:
     @python3 scripts/gen-probe-source-dirs.py --check
 
@@ -439,6 +493,8 @@ probe-source-dirs:
 # merge group would eject each other. Buildless: the git index, the knob
 # registry and some regexes, with a self-test first.
 [group("ci")]
+[metadata("topic", "knobs")]
+[metadata("issue", "#5770")]
 probe-orchestration-knobs:
     @python3 scripts/gen-probe-orchestration-knobs.py --check
 
@@ -456,6 +512,8 @@ probe-orchestration-knobs:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "#5770")]
 probe-size-neutral-features:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -463,7 +521,6 @@ probe-size-neutral-features:
     root="$(NROS_REPO_ROOT="$PWD" nros_build_root)"
     cargo run -q -p nros-sizes-build --example probe-size-neutral-features -- "$root/size-neutral-features"
 
-# guideline: GL-0154
 # Issue 1018 — every input the CLI source stamp folds must be one the stale-CLI
 # refusal can NAME.
 #
@@ -486,6 +543,9 @@ probe-size-neutral-features:
 #
 # Every CLI source-stamp input must have an attribution arm in the refusal.
 [group("ci")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1018")]
+[metadata("guideline", "GL-0154")]
 stale-cli-attribution:
     @python3 scripts/check-stale-cli-attribution.py
 
@@ -493,10 +553,10 @@ stale-cli-attribution:
 # holds it equivalent to the authored-`target_dir` spelling it replaced, on
 # every platform a caller actually passes.
 [private]
+[metadata("topic", "cargo-workspace")]
 core-only-predicate:
     @bash packages/testing/nros-tests/tests/core_only_predicate.sh
 
-# guideline: GL-0022, GL-0109
 # phase-361 W4 — the `std`/`alloc` feature contract (ARCHITECTURE.md §2).
 # Six clauses over every crate in `packages/`: `std` implies `alloc` in the
 # MANIFEST and nowhere else, the heap gate has one spelling, no `no_std` crate
@@ -509,10 +569,11 @@ core-only-predicate:
 # found a real violation (`nros-rmw-zenoh-staticlib`) on its first real run,
 # which W2.a's hand-sweep had missed.
 [group("ci")]
+[metadata("topic", "cargo-workspace")]
+[metadata("guideline", "GL-0022, GL-0109")]
 feature-contract:
     @python3 scripts/check-feature-contract.py
 
-# guideline: GL-0022
 # Phase: crate-version lockstep — every workspace crate shares the release
 # version (the bump script edits them atomically). Mirrors the `check.yml`
 # version-lockstep step so `just check` ⊇ the CI fast gate (single source of
@@ -522,6 +583,8 @@ feature-contract:
 # build failed on the wire, capabilities a mixed workspace lost), so drift here
 # needs a check rather than a convention. Buildless.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("guideline", "GL-0022")]
 feature-set-ssot:
     @./scripts/check-feature-set-ssot.sh
 
@@ -535,6 +598,7 @@ feature-set-ssot:
 # board it links does. `--print` feeds `lane-filter.sh nostd`, so the gate and
 # the lane share one derivation.
 [group("ci")]
+[metadata("topic", "cargo-workspace")]
 flavour-lanes:
     @python3 scripts/check-flavour-lanes.py
 
@@ -544,6 +608,9 @@ flavour-lanes:
 # names neither. Invisible on x86, which is why it survived a year after being
 # written down.
 [group("main")]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-0582")]
 host-triple-literals:
     @python3 scripts/check-host-triple-literals.py
 
@@ -558,10 +625,11 @@ host-triple-literals:
 # Parses definitions rather than `just --summary`, which omits private recipes —
 # bodies call those constantly (`just _count-real-failures`).
 [group("ci")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0660")]
 just-recipe-refs:
     @python3 scripts/check-just-recipe-refs.py
 
-# guideline: GL-0108
 # Issue 0359 — leaf `Cargo.lock` files outside the root workspace must keep
 # satisfying their own manifests. Nothing ran `--locked` over them, so drift
 # grew silently with every manifest edit and a drifted lock pins NOTHING (the
@@ -572,6 +640,9 @@ just-recipe-refs:
 # would conflate a cold cargo cache with real drift).
 [private]
 [group('needs:submodules')]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0359")]
+[metadata("guideline", "GL-0108")]
 leaf-lockfiles:
     @bash scripts/check-leaf-lockfiles.sh
 
@@ -623,6 +694,8 @@ leaf-lockfiles:
 # phase-465 regenerated the set there are none: all six now emit the bounds
 # `build.rs` whose channel `links` exists to carry.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1428")]
 message-crate-identity:
     @python3 scripts/check-message-crate-identity.py
 
@@ -630,6 +703,8 @@ message-crate-identity:
 # tree has many roots. A crate no root claims can carry a duplicate key that
 # cargo REFUSES, while `cargo metadata` from the repo root stays green.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0722")]
 manifests-parse:
     @python3 scripts/check-manifests-parse.py
 
@@ -641,6 +716,7 @@ manifests-parse:
 # resolves fine, so the break only shows up in the embedded lane. Pure text, no
 # cargo invocation. Buildless.
 [private]
+[metadata("topic", "cargo-workspace")]
 nested-workspace-excludes:
     @python3 scripts/check-nested-workspace-excludes.py
 
@@ -656,6 +732,8 @@ nested-workspace-excludes:
 # declared in `.config/workspace-exclude-reasons.txt`, a shrink-only ratchet.
 # Self-tests its rules on every run. Buildless.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1217")]
 workspace-exclude-list:
     @python3 scripts/check-workspace-exclude-list.py
 
@@ -668,6 +746,8 @@ workspace-exclude-list:
 # environment empties is passed as an explicit -D, so a cached one cannot
 # outlive the sccache it runs (one real cmake configure per case).
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1646")]
 rustc-wrapper-staticlib:
     @python3 scripts/check-rustc-wrapper-staticlib.py
     @bash tests/cmake-sccache-launcher-tests.sh
@@ -681,6 +761,8 @@ rustc-wrapper-staticlib:
 # to `cargo rustc --crate-type staticlib`, and no PX4 archive build says
 # `cargo build -p nros-cpp`. Buildless.
 [group("checks")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-2407")]
 staticlib-only-roads:
     @python3 scripts/check-staticlib-only-roads.py
 
@@ -689,14 +771,16 @@ staticlib-only-roads:
 # ANY real use — absolute since issue 1664 removed the last one; no allowlist.
 # Buildless.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1664")]
 no-allow-multiple-def:
     @python3 scripts/check-no-allow-multiple-def.py
 
 [group("check")]
+[metadata("topic", "shell-hygiene")]
 no-tracked-file-find:
     @./scripts/check-no-tracked-file-find.sh
 
-# guideline: GL-0042
 # issue 1565 — the CORRECTNESS half of the rule above. A walk from the checkout
 # root also counts every agent worktree under `.claude/worktrees/` and every
 # submodule's tree: measured, 19 copies of a generated header where this tree
@@ -705,10 +789,12 @@ no-tracked-file-find:
 # stops at every nested repository. The root is DERIVED per file (show-toplevel,
 # `__file__` depth, `justfile_directory()`), never a list of variable names.
 [group("check")]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-1565")]
+[metadata("guideline", "GL-0042")]
 repo-root-walk-scope:
     @python3 scripts/check-repo-root-walk-scope.py
 
-# guideline: GL-0050
 # issue 3121 -- `--base-paths` names the workspace's source roots, and every
 # lookup of the workspace's packages goes through the ONE resolver
 # (`cmd::ws::package_roots` / `package_root_dirs`, `bringup_dirs`,
@@ -720,10 +806,12 @@ repo-root-walk-scope:
 # not a package lookup, from a closed list; a lookup routes through the
 # resolver instead. Self-test plants each case first.
 [group("check")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-3121")]
+[metadata("guideline", "GL-0050")]
 workspace-source-root-lookups:
     @python3 scripts/check-workspace-source-root-lookups.py
 
-# guideline: GL-0152
 # issue 0491 — the sibling rule to the gate above: a `cargo:rerun-if-env-changed`
 # on a PATH-valued variable fingerprints the SPELLING of a directory, and one
 # directory has a different spelling per example leaf (`relative = true`), from
@@ -731,6 +819,9 @@ workspace-source-root-lookups:
 # then invalidate each other forever — six FreeRTOS rows rebuilt 6 units on every
 # probe, permanently. Self-tests its own classifier on every run.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0491")]
+[metadata("guideline", "GL-0152")]
 path-env-fingerprints:
     @python3 scripts/check-path-env-fingerprints.py
 
@@ -742,6 +833,8 @@ path-env-fingerprints:
 # roots can write one root unit (each depends on a package of its own leaf, or
 # its name and version are unique). Buildless; self-tests its rules first.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "#5770")]
 shared-class-premise:
     @python3 scripts/check-shared-class-premise.py
 
@@ -752,6 +845,8 @@ shared-class-premise:
 # every component/header edit linked into a museum image. Self-testing, and
 # fails if it matches nothing.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1570")]
 cc-header-deps:
     @python3 scripts/check/check-cc-header-deps.py
 
@@ -764,10 +859,11 @@ cc-header-deps:
 # `compile_commands.json`; this refuses a bare one, by file:line. Self-testing,
 # and fails if it matches nothing.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "#6013")]
 cc-compile-commands:
     @python3 scripts/check/check-cc-compile-commands.py
 
-# guideline: GL-0126
 # issue 1280 — the OTHER thing a path-valued variable does wrong. 0491 is about
 # how its SPELLING is fingerprinted; this is about the spelling being right at
 # all. Every such variable resolves ENV-FIRST, and a linked git worktree
@@ -787,10 +883,12 @@ cc-compile-commands:
 # itself against synthetic checkouts, because reading the source would pass an
 # implementation that never looks at the filesystem.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-1280")]
+[metadata("guideline", "GL-0126")]
 inherited-checkout-paths:
     @python3 scripts/check-inherited-checkout-paths.py
 
-# guideline: GL-0127
 # issue 1336 (which absorbed 1306) — the THIRD thing a linked worktree breaks,
 # after 1280's inherited paths: code that models where git keeps its own files.
 # `nros-cli-core/build.rs` watched `root.join(".git/index")`, and a worktree's
@@ -809,10 +907,12 @@ inherited-checkout-paths:
 # a style rule and the defect survived review in a file that discusses `.git`
 # being a file.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-1336")]
+[metadata("guideline", "GL-0127")]
 git-dir-layout-assumptions:
     @python3 scripts/check-git-dir-layout-assumptions.py
 
-# guideline: GL-0045
 # issue 1641 — the FOURTH time one rule was fixed where its symptom was seen.
 # `$NROS_REPO_DIR` in a linked worktree names the PARENT checkout (it is
 # inherited from the shell that spawned the worktree), and each Rust reader that
@@ -828,10 +928,12 @@ git-dir-layout-assumptions:
 # too: no CMakeLists / *.cmake reads `$ENV{NROS_REPO_DIR}` / `$ENV{nano_ros_ROOT}`,
 # and every copy of the shared leaf root block is byte-identical.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-1641")]
+[metadata("guideline", "GL-0045")]
 repo-dir-readers:
     @python3 scripts/check-repo-dir-readers.py
 
-# guideline: GL-0099, GL-0101
 # Issue 0336 — a retired submodule path must not survive anywhere that a user or
 # a CI job would follow it. RFC-0060's sweep missed scripts/bootstrap.sh, nine
 # doc copies and eight workflow refs; this grep would have caught all of them.
@@ -849,10 +951,15 @@ repo-dir-readers:
 # `[source.rosidl]` dest cannot name the store until W4 — and the list may only
 # shrink.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0336")]
+[metadata("guideline", "GL-0099, GL-0101")]
 third-party-is-submodules:
     @bash scripts/check-third-party-is-submodules.sh
 
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 retired-submodule-refs:
     @bash scripts/check-retired-submodule-refs.sh
 
@@ -865,6 +972,9 @@ retired-submodule-refs:
 # the healthy state and the four ways the redirect can be dead, including the
 # one only the symlink arm can catch. A witness that silently stopped
 # witnessing would be the defect it exists to prevent, one level up.
+[metadata("topic", "cargo-workspace")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-0945")]
 shared-cargo-dir-witness:
     @bash scripts/check-shared-cargo-dir-used.sh --self-test
 
@@ -880,6 +990,9 @@ shared-cargo-dir-witness:
 # covers the metadata probe's shared image roots: one a generated build file
 # names stays, an unnamed one and its lock go, and nothing goes while a
 # linking build dir cannot be read.
+[metadata("topic", "cargo-workspace")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-2222")]
 gc-shared-cargo-selftest:
     @python3 scripts/build/gc-shared-cargo.py --self-test
 
@@ -890,6 +1003,8 @@ gc-shared-cargo-selftest:
 # staging dir behind; other content gets its own root. No build: a few seconds.
 [group('needs:cli')]
 [group('needs:cmake')]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-2676")]
 shared-image-crate-race:
     @bash scripts/check/check-shared-image-crate-race.sh
 
@@ -905,10 +1020,11 @@ shared-image-crate-race:
 # filter, build output cannot leak in, deterministic order, dep-info parsed as
 # Make syntax, and failures fatal. Hermetic (throwaway git repo in $TMPDIR).
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0570")]
 source-manifest:
     @bash scripts/check-source-manifest.sh
 
-# guideline: GL-0062
 # The sibling of `check-submodule-pins`: that one asks whether a pin moved the
 # right DIRECTION, this one asks whether the commit it names exists anywhere a
 # CLONE can reach.
@@ -932,7 +1048,9 @@ source-manifest:
 # failure — "your submodule is unpushed" is a false and very specific
 # accusation to make at an offline laptop, and the remedy it implies is wrong.
 [group("check")]
-[metadata("tier", "exempt", "gate.yml runs it by name; needs the remote")]
+[metadata("tier", "live", "gate.yml runs it by name; needs the remote")]
+[metadata("topic", "cargo-workspace")]
+[metadata("guideline", "GL-0062")]
 submodule-commits-reachable:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -948,14 +1066,16 @@ submodule-commits-reachable:
     fi
     exit "$rc"
 
-# guideline: GL-0041
 # Issue 0550 — a submodule checked out BEHIND the commit the superproject
 # records. Not in `check-fast`: drift is a working-copy state, so the index and
 # the commit always agree in anything you can push and a source gate could never
 # observe it. It runs as the first item of `check-tier-preconditions`, ahead of
 # the CLI stamp, because `git submodule update` rewrites source mtimes and would
 # re-stale anything cleared before it. Exposed standalone for diagnosis.
-[metadata("tier", "exempt", "a working-copy precondition, not a gate: the lane preflight runs it for every lane that claims `submodules`, and `check-tier-preconditions` runs it first (issue 2701)")]
+[metadata("tier", "verb", "a working-copy precondition, not a gate: the lane preflight runs it for every lane that claims `submodules`, and `check-tier-preconditions` runs it first (issue 2701)")]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0550")]
+[metadata("guideline", "GL-0041")]
 submodule-drift:
     @bash scripts/check-submodule-drift.sh
 
@@ -966,6 +1086,8 @@ submodule-drift:
 # behind, ahead, diverged, unfetched, a working-tree edit, a shallow clone).
 # Buildless, ~0.5 s.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-2701")]
 pin-drift:
     @bash scripts/lib/pin-drift.sh
 
@@ -975,11 +1097,12 @@ pin-drift:
 # classifier as `pin-drift`, its own policy (behind/diverged/unfetched fail,
 # ahead warns), never moving the shared workspace. Self-tests first on scratch
 # repositories, every run.
-[metadata("tier", "exempt", "reads the HOST's provisioned Zephyr workspaces; runs as the Zephyr fixture lane's precondition (`_require-owned-provisioned-roots`) and as the gate-lane preflight probe for lanes claiming `zephyr`/`west`")]
+[metadata("tier", "verb", "reads the HOST's provisioned Zephyr workspaces; runs as the Zephyr fixture lane's precondition (`_require-owned-provisioned-roots`) and as the gate-lane preflight probe for lanes claiming `zephyr`/`west`")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2697")]
 zephyr-pin-drift:
     @python3 scripts/check-zephyr-pin-drift.py
 
-# guideline: GL-0101
 # issue 0560 — a lock whose dependency versions are decided by a SUBMODULE's
 # manifest goes stale when the pointer moves, and the two halves are updated by
 # different commits. `nros-launch-resolve` sat unbuildable on main that way:
@@ -990,10 +1113,12 @@ zephyr-pin-drift:
 # resolution is what breaks. Sub-second, no network, and the leaf set is DERIVED
 # from `.gitmodules` rather than listed.
 [private]
+[metadata("topic", "cargo-workspace")]
+[metadata("issue", "docs-0560")]
+[metadata("guideline", "GL-0101")]
 submodule-pinned-locks:
     @python3 scripts/check-submodule-pinned-locks.py
 
-# guideline: GL-0098
 # Its subject is a moved pin's ANCESTRY, which only the submodule's own history
 # can answer, so a checkout with no submodules can only report NOT VERIFIED —
 # and `pristine-checkout` (no submodules, a skip is a red) then failed every
@@ -1001,17 +1126,21 @@ submodule-pinned-locks:
 # lane that claims `submodules` still runs it, and so does the `pre-push` hook.
 [private]
 [group('needs:submodules')]
+[metadata("topic", "cargo-workspace")]
+[metadata("guideline", "GL-0098")]
 submodule-pins:
     @bash scripts/ci/submodule-pins-check.sh
 
 # phase-344 W7 — RFC-0070 R1 at WORKSPACE scope only. examples/** copy-out
 # leaves keep the Cargo/CMake convention and are deliberately exempt.
 [private]
+[metadata("topic", "cargo-workspace")]
 workspace-build-output:
     @bash scripts/check-workspace-build-output.sh
 
 [private]
 [group('needs:cli')]
+[metadata("topic", "cargo-workspace")]
 workspace-order:
     @bash packages/testing/nros-tests/tests/workspace_order_gate.sh
 
@@ -1022,7 +1151,8 @@ workspace-order:
 # database. Runs over the two closed-graph roots, which hold 482 of the 512
 # pins. Config and its measured allow-lists: `deny.toml`. Findings that need a
 # breaking bump are issues (the first run filed 1805).
-[metadata("tier", "exempt", "developer lane (phase-485 W9, RFC-0104 D8): needs cargo-deny and the network (RustSec); run by hand, never merge-gating")]
+[metadata("tier", "manual", "developer lane (phase-485 W9, RFC-0104 D8): needs cargo-deny and the network (RustSec); run by hand, never merge-gating")]
+[metadata("topic", "cargo-workspace")]
 deny:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1038,12 +1168,14 @@ deny:
     done
     exit "$rc"
 
-# guideline: none -- a tool's own rule, not a code convention
 # `just bump-manifest` refreshes every tracked lock that holds
 # ros-launch-manifest, except one that reaches it only through another
 # repository's pin (nros-launch-resolve, through play_launch): that lock is
 # skipped and named. The rule's helper self-tests here: a graph holding a
 # bumped manifest follows our pins, a submodule-only graph does not, and no
 # answer from cargo refreshes as before. Buildless.
+[metadata("topic", "cargo-workspace")]
+[metadata("family", "tool-tests")]
+[metadata("guideline", "none", "a tool's own rule, not a code convention")]
 bump-manifest-lock-rule:
     @python3 scripts/lib/lock_follows_pins.py --self-test
