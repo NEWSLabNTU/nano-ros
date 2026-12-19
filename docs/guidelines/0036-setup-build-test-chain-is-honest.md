@@ -10,8 +10,7 @@ gate:
 - preconditions-provisioned
 - tier-preconditions
 - lane-contracts
-- test-precondition-guards
-- no-vacuous-tests
+- rust-test-lint
 - out-of-lane-deselected
 - workflow-doctor-after-setup
 - test:packages/testing/nros-tests/tests/lane_build_covers_run.rs

@@ -210,33 +210,30 @@ lane-skip-protocol:
 named-lane-fails:
     @python3 scripts/check-named-lane-fails.py
 
-# Issue 1697 — a test read loop accumulates a child's output through
-# `nros_tests::capture::append`, which bounds it. The raw
-# `push_str(&String::from_utf8_lossy(&buf[..n]))` grew a test process to 91 GB
-# when a Zephyr guest flooded its console (issue 1696).
-[group("ci")]
-test-capture-bounded:
-    @python3 scripts/check-test-capture-bounded.py
-
-# guideline: GL-0026, GL-0036
+# GitHub #7184 -- the gates that read Rust test sources, as ONE process: each
+# old gate is a rule of this family (scripts/check/families/rust-test-lint.py,
+# run by scripts/check/gate_family.py), with its own verdict and nextest id
+# `fast::check::rust-test-lint#<rule>`. One rule alone:
+# `NROS_GATE_UNIT=<rule> just check rust-test-lint`. Each rule's own
+# rationale follows, under its name.
+#
+# guideline: GL-0026, GL-0028, GL-0036
+#
+# Rule `tests-can-fail`:
+# issue 0702 — a test that cannot fail is worse than no test. Rejects an `Err`
+# arm that prints a diagnosis and decides nothing, which is the shape eight
+# separate tests had been wearing for months (see the script's docstring for the
+# roll-call). Buildless: it reads tracked test sources, so it belongs on the
+# fast line beside the other source gates.
+#
+# Rule `no-vacuous-tests`:
 # A test whose body only PRINTS cannot fail, so it reports PASS on exactly the
 # host it was supposed to warn about. The 2026-08-21 cleanup removed 17 of these
 # (10 files, 2 of them literal cross-file duplicates); this keeps the shape from
 # growing back. Self-testing: `--self-test` covers the delegating-helper and
 # multi-line-print cases that a naive "has no assert!" rule gets wrong.
-[group("ci")]
-no-vacuous-tests:
-    @python3 scripts/check-no-vacuous-tests.py
-
-# guideline: GL-0028
-# An `#[ignore]` in nros-tests names the issue that decides its fate. Nothing
-# runs those tests (`test-ignored` leaves nros-tests out: fixtures), so the
-# reason string is the only tracker. Four had none and could no longer pass.
-[group("ci")]
-nros-tests-ignore-reasons:
-    @python3 scripts/check-nros-tests-ignore-reasons.py
-
-# guideline: GL-0036
+#
+# Rule `test-precondition-guards`:
 # Issue 1135 — the sibling of `no-vacuous-tests`, one level up. That gate reads a
 # test BODY ("it only prints"); this one reads a test-local GUARD's SIGNATURE. A
 # `require_*`/`ensure_*`/`need_*`/`maybe_*` helper that hands back a `bool` (or an
@@ -253,10 +250,46 @@ nros-tests-ignore-reasons:
 # the tree, mostly the legitimate form — an authored 40-entry allowlist, which is
 # the map shape CLAUDE.md already records drifting. Self-tests its classifier on
 # every run, not only behind `--self-test`.
-[private]
-test-precondition-guards:
-    @python3 scripts/check-test-precondition-guards.py
-
+#
+# Rule `nros-tests-ignore-reasons`:
+# An `#[ignore]` in nros-tests names the issue that decides its fate. Nothing
+# runs those tests (`test-ignored` leaves nros-tests out: fixtures), so the
+# reason string is the only tracker. Four had none and could no longer pass.
+#
+# Rule `test-capture-bounded`:
+# Issue 1697 — a test read loop accumulates a child's output through
+# `nros_tests::capture::append`, which bounds it. The raw
+# `push_str(&String::from_utf8_lossy(&buf[..n]))` grew a test process to 91 GB
+# when a Zephyr guest flooded its console (issue 1696).
+#
+# Rule `wait-evidence-discarded`:
+# Issue 0670 — a timed-out wait's evidence must not be thrown away.
+#
+# `wait_for_output*` returns `Err` carrying what the process PRINTED;
+# `.unwrap_or_default()` replaces it with `""`, so the assertion reports `got:`
+# with nothing after it. `contract_monitor_parity` failed exactly that way, and
+# the empty `got:` is why its real cause (issue 0671 — an unguarded
+# `epoch_us_fn` clobber leaving the age monitor with no clock) took a separate
+# investigation instead of being readable off the failure.
+#
+# A gate rather than a sweep, because the obvious mechanical fix is WRONG:
+# `unwrap_or_else(|e| e.to_string())` folds in text that NAMES the pattern being
+# waited for, so `seen.contains(<pattern>)` matches the complaint about the
+# missing pattern and the test passes exactly when it should fail. Each site
+# needs its assertion read. `collect_until_count` returns the two on separate
+# channels for that reason.
+#
+# 87 sites are baselined as a SHRINKING backlog; what this buys today is that an
+# eighty-eighth cannot arrive silently.
+#
+# Rule `test-tree-walkers`:
+# issue 2422 — a recursive directory walk in nros-tests names the build-output
+# predicate (`nros_tests::treewalk`) or carries a `treewalk-exempt:` reason.
+# `collect_overlays` walked every built Zephyr tree and timed out a tier-2
+# preflight at 60 s; it was the sixth private spelling of "is this build
+# output". Self-tests against that pre-fix walker on every run.
+#
+# Rule `test-generated-dir-guards`:
 # Issue 1430 — the third member of that family, keyed on the PATH a guard probes.
 # `no-vacuous-tests` reads a test BODY, `test-precondition-guards` reads a
 # helper's SIGNATURE; this reads what the condition is ABOUT.
@@ -283,9 +316,10 @@ test-precondition-guards:
 # is a `#[test]` body, and 20 of the 79 generated-output path bindings in this
 # corpus live in plain helper fns. Buildless, self-testing on the normal path,
 # every test target. `--sweep` re-runs the measurement.
-[private]
-test-generated-dir-guards:
-    @python3 scripts/check-test-generated-dir-guards.py
+[group("ci")]
+[group('units')]
+rust-test-lint:
+    @python3 scripts/check/gate_family.py rust-test-lint
 
 # Issue 1491 — `nros_scoped_target_dir <suffix>` puts a gate's cargo scratch at
 # `target-<suffix>/`, a SIBLING of `target/` that the root `.gitignore`'s
@@ -320,45 +354,6 @@ required-contexts-reportable:
 [private]
 skip-marker-matching:
     @python3 scripts/check-skip-marker-matching.py
-
-# issue 2422 — a recursive directory walk in nros-tests names the build-output
-# predicate (`nros_tests::treewalk`) or carries a `treewalk-exempt:` reason.
-# `collect_overlays` walked every built Zephyr tree and timed out a tier-2
-# preflight at 60 s; it was the sixth private spelling of "is this build
-# output". Self-tests against that pre-fix walker on every run.
-[private]
-test-tree-walkers:
-    @python3 scripts/check-test-tree-walkers.py
-
-# issue 0702 — a test that cannot fail is worse than no test. Rejects an `Err`
-# arm that prints a diagnosis and decides nothing, which is the shape eight
-# separate tests had been wearing for months (see the script's docstring for the
-# roll-call). Buildless: it reads tracked test sources, so it belongs on the
-# fast line beside the other source gates.
-[private]
-tests-can-fail:
-    @python3 scripts/check-tests-can-fail.py
-
-# Issue 0670 — a timed-out wait's evidence must not be thrown away.
-#
-# `wait_for_output*` returns `Err` carrying what the process PRINTED;
-# `.unwrap_or_default()` replaces it with `""`, so the assertion reports `got:`
-# with nothing after it. `contract_monitor_parity` failed exactly that way, and
-# the empty `got:` is why its real cause (issue 0671 — an unguarded
-# `epoch_us_fn` clobber leaving the age monitor with no clock) took a separate
-# investigation instead of being readable off the failure.
-#
-# A gate rather than a sweep, because the obvious mechanical fix is WRONG:
-# `unwrap_or_else(|e| e.to_string())` folds in text that NAMES the pattern being
-# waited for, so `seen.contains(<pattern>)` matches the complaint about the
-# missing pattern and the test passes exactly when it should fail. Each site
-# needs its assertion read. `collect_until_count` returns the two on separate
-# channels for that reason.
-#
-# 87 sites are baselined as a SHRINKING backlog; what this buys today is that an
-# eighty-eighth cannot arrive silently.
-wait-evidence-discarded:
-    @python3 scripts/check-wait-evidence-discarded.py
 
 # Issue 1523 — `NROS_COMPONENT_LANG` was written LOWERCASE by one verb and
 # UPPERCASE by another, against three case-sensitive `STREQUAL "C"` readers. So

@@ -99,16 +99,16 @@ How to run an audit, the severity scale and the gate-reach method are in
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
 | [GL-0025](../guidelines/0025-tests-never-compile.md) | E1 | Tests never compile; they resolve prebuilt fixtures and check staleness | convention | 1 |
-| [GL-0026](../guidelines/0026-no-pass-on-unmet-precondition.md) | E2 | A test never passes because a precondition is unmet | `no-vacuous-tests` | 0 |
+| [GL-0026](../guidelines/0026-no-pass-on-unmet-precondition.md) | E2 | A test never passes because a precondition is unmet | `rust-test-lint` | 0 |
 | [GL-0027](../guidelines/0027-tests-named-by-behaviour.md) | E3, E9 | Tests and test files are named by behaviour, never by phase | convention | 1 |
-| [GL-0028](../guidelines/0028-ignored-tests-name-their-issue.md) | E4 | Every ignored test names its reason and issue | `nros-tests-ignore-reasons` | 1 |
+| [GL-0028](../guidelines/0028-ignored-tests-name-their-issue.md) | E4 | Every ignored test names its reason and issue | `rust-test-lint` | 1 |
 | [GL-0029](../guidelines/0029-coverage-matrix-has-a-lane-per-cell.md) | E5 | Every supported RMW × language × platform cell has a runtime lane | convention | 0 |
 | [GL-0030](../guidelines/0030-e2e-lanes-are-matrix-cells.md) | E6 | Runtime e2e lanes are cells of the declared matrix | `test:packages/testing/nros-tests/tests/matrix_fixture_coverage.rs` | 0 |
 | [GL-0031](../guidelines/0031-output-markers-in-one-place.md) | E7 | Output markers live in `output.rs` | `readiness-marker-literals` | 1 |
 | [GL-0032](../guidelines/0032-ports-and-domains-from-the-allocator.md) | E8 | Ports and ROS domains come from the one allocator | `test-domain-assignment` | 1 |
 | [GL-0033](../guidelines/0033-launches-from-runner-metadata.md) | E9 | Runtime launches come from the framework's runner metadata | `qemu-one-ladder` | 0 |
 | [GL-0035](../guidelines/0035-every-test-in-a-lane-and-tier.md) | E10 | Every test belongs to a lane, and every lane to a tier | `required-features-reachable`, `tier-has-ci-owner`, `skippable-tests-tolerant` | 0 |
-| [GL-0036](../guidelines/0036-setup-build-test-chain-is-honest.md) | E11 | `setup → build → test` is complete for each scope | `preconditions-provisioned`, `tier-preconditions`, `lane-contracts`, `test-precondition-guards`, `no-vacuous-tests`, `out-of-lane-deselected`, `workflow-doctor-after-setup`, `test:packages/testing/nros-tests/tests/lane_build_covers_run.rs` | 0 |
+| [GL-0036](../guidelines/0036-setup-build-test-chain-is-honest.md) | E11 | `setup → build → test` is complete for each scope | `preconditions-provisioned`, `tier-preconditions`, `lane-contracts`, `rust-test-lint`, `out-of-lane-deselected`, `workflow-doctor-after-setup`, `test:packages/testing/nros-tests/tests/lane_build_covers_run.rs` | 0 |
 | [GL-0070](../guidelines/0070-native-sim-pairs-distinct-seed.md) | — | Give each process of a native_sim pair its own `--seed` | convention | 0 |
 | [GL-0080](../guidelines/0080-fixture-mtime-treadmill.md) | — | Rebase once, rebuild, then test without pulling | convention | 0 |
 | [GL-0082](../guidelines/0082-duration-bounds-on-host-clock.md) | — | A lower bound on a duration is measured on the host clock | convention | 0 |

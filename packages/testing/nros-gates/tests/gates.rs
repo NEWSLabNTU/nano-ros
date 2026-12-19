@@ -128,6 +128,21 @@ fn self_test() -> ExitCode {
         unread.join(", ")
     );
     let mut bad = Vec::new();
+    // GitHub #7184 -- a family rule's verdict file: only the exact shape reads.
+    if parse_verdict("ok\t12\t5\nfine\n") != Some((Verdict::Ok, 12, 5, "fine\n")) {
+        bad.push("a passing family verdict did not read");
+    }
+    if parse_verdict("fail\t1\t0\n").map(|v| v.0) != Some(Verdict::Fail) {
+        bad.push("a failing family verdict did not read as a failure");
+    }
+    if parse_verdict("skip\t1\t0\nx: NOT VERIFIED\n").map(|v| v.0) != Some(Verdict::Skip) {
+        bad.push("a skipping family verdict did not read as a skip");
+    }
+    for junk in ["", "ok", "ok\t1", "pass\t1\t1\n", "ok\t1\t1\t1\n", "ok\tx\t1\n"] {
+        if parse_verdict(junk).is_some() {
+            bad.push("a malformed family verdict was read");
+        }
+    }
     if !red(precondition_in(n, t, None)) {
         bad.push("no NROS_GATE_PRECONDITIONS passed");
     }
@@ -205,6 +220,19 @@ fn precondition_in(name: &str, target: &str, dir: Option<OsString>) -> ExitCode 
 }
 
 fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
+    run_with(root, name, target, unit, None)
+}
+
+/// [`run`], optionally as a family's one run (GitHub #7184): `family_out`
+/// is then `NROS_GATE_FAMILY_OUT` for the gate, and the usage record is left
+/// to [`run_family_rule`], which splits it by rule.
+fn run_with(
+    root: &Path,
+    name: &str,
+    target: &str,
+    unit: Option<&str>,
+    family_out: Option<&Path>,
+) -> ExitCode {
     let ledger = std::env::temp_dir().join(format!(
         "nros-gate-skips-{}-{}",
         std::process::id(),
@@ -242,6 +270,10 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
         Some(u) => cmd.env("NROS_GATE_UNIT", u),
         None => cmd.env_remove("NROS_GATE_UNIT"),
     };
+    match family_out {
+        Some(d) => cmd.env("NROS_GATE_FAMILY_OUT", d),
+        None => cmd.env_remove("NROS_GATE_FAMILY_OUT"),
+    };
     let inherited: Vec<OsString> = std::env::vars_os()
         .map(|(k, _)| k)
         .filter(|k| k.to_string_lossy().starts_with("NEXTEST"))
@@ -252,11 +284,13 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
     let cpu_before = children_cpu_ms();
     let started = Instant::now();
     let (status, terminated) = run_own_group(cmd, name);
-    record_usage(
-        name,
-        started.elapsed().as_millis(),
-        children_cpu_ms().saturating_sub(cpu_before),
-    );
+    if family_out.is_none() {
+        record_usage(
+            name,
+            started.elapsed().as_millis(),
+            children_cpu_ms().saturating_sub(cpu_before),
+        );
+    }
     let left = leftovers(root, &tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     let skipped = std::fs::read_to_string(&ledger).unwrap_or_default();
@@ -553,6 +587,190 @@ fn leak_note(left: &[String]) -> String {
     }
 }
 
+/// GitHub #7184 -- a gate FAMILY: a `[group('units')]` gate whose module is
+/// `scripts/check/families/<name>.py`. Its units are rules, each an old gate
+/// with its own test, `<tier>::check::<family>#<rule>`; the family itself runs
+/// ONCE per nextest run, not once per rule, because most of a small gate's
+/// time was the start-up of its own `just` and Python processes.
+fn family_of(root: &Path, target: &str) -> Option<String> {
+    let name = target.strip_prefix("check::")?;
+    root.join("scripts/check/families")
+        .join(format!("{name}.py"))
+        .is_file()
+        .then(|| name.to_string())
+}
+
+/// Where one nextest run's family verdicts live: the gate lane's cache dir
+/// (`NROS_GATE_CACHE_DIR`, `scripts/build/gate-lane.sh`), else a directory
+/// per `NEXTEST_RUN_ID` under `build/gates/family-runs`. Neither (a test run
+/// by hand with `--exact`): no sharing, and the rule runs alone.
+fn family_run_dir(root: &Path) -> Option<(PathBuf, bool)> {
+    if let Some(d) = std::env::var_os("NROS_GATE_CACHE_DIR").filter(|d| !d.is_empty()) {
+        return Some((PathBuf::from(d), false));
+    }
+    let id = std::env::var("NEXTEST_RUN_ID").ok().filter(|s| !s.is_empty())?;
+    Some((root.join(FAMILY_RUNS).join(id), true))
+}
+
+const FAMILY_RUNS: &str = "build/gates/family-runs";
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Ok,
+    Fail,
+    /// The rule recorded a skip (its ledger lines lead the body).
+    Skip,
+}
+
+/// A rule's verdict file, as `scripts/check/gate_family.py` writes it:
+/// `ok|fail|skip<TAB>wall_ms<TAB>cpu_ms`, then the rule's output.
+fn parse_verdict(text: &str) -> Option<(Verdict, u128, u128, &str)> {
+    let (head, body) = text.split_once('\n').unwrap_or((text, ""));
+    let mut f = head.split('\t');
+    let ok = match f.next()? {
+        "ok" => Verdict::Ok,
+        "fail" => Verdict::Fail,
+        "skip" => Verdict::Skip,
+        _ => return None,
+    };
+    let wall = f.next()?.parse().ok()?;
+    let cpu = f.next()?.parse().ok()?;
+    f.next().is_none().then_some((ok, wall, cpu, body))
+}
+
+fn run_family_rule(root: &Path, name: &str, target: &str, family: &str, rule: &str) -> ExitCode {
+    let Some((dir, prune)) = family_run_dir(root) else {
+        return run(root, name, target, Some(rule));
+    };
+    let out = dir.join(format!("family-{family}"));
+    let done = out.join(".done");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return fail(format_args!("cannot make {}: {e}", dir.display()));
+    }
+    let lock = match std::fs::File::create(dir.join(format!("family-{family}.lock"))) {
+        Ok(f) => f,
+        Err(e) => return fail(format_args!("cannot open the {family} family lock: {e}")),
+    };
+    if let Err(e) = lock_exclusive(&lock) {
+        return fail(format_args!("cannot take the {family} family lock: {e}"));
+    }
+    // The first rule test to get here runs the family; the rest wait on the
+    // lock, then read. `.done` is written last, so a run that died midway is
+    // run again by the next test rather than read half-written.
+    let mut shared: Option<(u128, u128)> = None;
+    if !done.is_file() {
+        if prune {
+            prune_family_runs(root, &dir);
+        }
+        let _ = std::fs::remove_dir_all(&out);
+        if let Err(e) = std::fs::create_dir_all(&out) {
+            return fail(format_args!("cannot make {}: {e}", out.display()));
+        }
+        let cpu_before = children_cpu_ms();
+        let started = Instant::now();
+        let code = run_with(root, name, target, None, Some(&out));
+        shared = Some((
+            started.elapsed().as_millis(),
+            children_cpu_ms().saturating_sub(cpu_before),
+        ));
+        let note = if code == ExitCode::SUCCESS {
+            String::new()
+        } else {
+            format!("the family run in `{name}` failed; its output says why")
+        };
+        let _ = std::fs::write(&done, note);
+    }
+    drop(lock);
+    let family_note = std::fs::read_to_string(&done).unwrap_or_default();
+    let text = match std::fs::read_to_string(out.join(rule)) {
+        Ok(t) => t,
+        Err(_) => {
+            return fail(format_args!(
+                "rule `{rule}` of the `{family}` family wrote no verdict{}{}",
+                if family_note.is_empty() { "" } else { ": " },
+                family_note
+            ));
+        }
+    };
+    let Some((ok, wall, cpu, body)) = parse_verdict(&text) else {
+        return fail(format_args!(
+            "rule `{rule}` of the `{family}` family wrote an unreadable verdict:\n{text}"
+        ));
+    };
+    print!("{body}");
+    // Each rule's own time is its record; the family's start-up and shared
+    // work go to the test that ran it, so the records sum to the family's
+    // real cost.
+    match shared {
+        Some((fwall, fcpu)) => {
+            let rules_cpu: u128 = std::fs::read_dir(&out)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                .filter_map(|t| parse_verdict(&t).map(|v| v.2))
+                .sum();
+            record_usage(name, fwall.max(wall), cpu + fcpu.saturating_sub(rules_cpu));
+        }
+        None => record_usage(name, wall, cpu),
+    }
+    match ok {
+        Verdict::Ok => ExitCode::SUCCESS,
+        Verdict::Fail => fail(format_args!(
+            "rule `{rule}` of the `{family}` family failed (output above)"
+        )),
+        // The message a recipe's skip gets in `run_with`: a skip is never a pass.
+        Verdict::Skip => fail(format_args!(
+            "[UNMET PRECONDITION] `{name}` skipped instead of running (ledger lines \
+             above). A skip is never a pass. Provision what it needs, or declare it \
+             on the family's recipe with `[group('needs:<cap>')]` so a lane that \
+             lacks it leaves the rule out of scope (.config/gate-lanes.toml)."
+        )),
+    }
+}
+
+unsafe extern "C" {
+    fn flock(fd: i32, operation: i32) -> i32;
+}
+const LOCK_EX: i32 = 2;
+
+/// `flock(LOCK_EX)`, released when the file closes. `File::lock` would say
+/// this, but it is newer than the crate's minimum Rust (1.87).
+fn lock_exclusive(f: &std::fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        // SAFETY: a valid open descriptor, borrowed for the call.
+        if unsafe { flock(f.as_raw_fd(), LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
+/// Removes other runs' family directories older than a day: one is made per
+/// nextest run outside a gate lane, and nothing else would remove it.
+fn prune_family_runs(root: &Path, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(root.join(FAMILY_RUNS)) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(24 * 3600));
+        if p != keep && old {
+            let _ = std::fs::remove_dir_all(&p);
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |f: &str| args.iter().any(|a| a == f);
@@ -584,7 +802,10 @@ fn main() -> ExitCode {
             Some((target, None)) if name.starts_with("precondition::") => {
                 precondition(name, target)
             }
-            Some((target, unit)) => run(&root, name, target, unit),
+            Some((target, unit)) => match unit.and_then(|u| Some((family_of(&root, target)?, u))) {
+                Some((family, rule)) => run_family_rule(&root, name, target, &family, rule),
+                None => run(&root, name, target, unit),
+            },
             None => fail(format_args!("`{name}` is not <tier>::<just target>")),
         },
         _ => {
