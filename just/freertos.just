@@ -531,6 +531,17 @@ test-ros2 verbose="":
 test-ros2-cyclone verbose="":
     @just _test-focused 'binary(=pubsub_freertos_an536_cyclone_ros2_interop_e2e)' {{verbose}}
 
+# GitHub #7143 -- the mps3-an536 FreeRTOS Rust zenoh listener against a stock
+# rclpy publisher that bursts 200 samples, then runs 5 s at 100 Hz, for 8
+# cycles while every host CPU is busy; every cycle's steady phase must arrive.
+# It saturates the host for about a minute. Needs ROS 2 + `rmw_zenoh_cpp`,
+# `arm-none-eabi-gcc`, `qemu-system-arm` with `mps3-an536`, the FreeRTOS +
+# lwIP trees and the `freertos-rust-zenoh-an536-listener` fixture; a missing
+# one is an `unmet!` red (issue 1758).
+[group("debug")]
+test-ros2-burst-load verbose="":
+    @just _test-focused 'binary(=pubsub_freertos_an536_zenoh_burst_load_e2e)' {{verbose}}
+
 # Phase 121.6 — build the FreeRTOS Posix-port smoke test for
 # nros-platform-freertos. Uses the in-tree FreeRTOS-Kernel + a
 # minimal FreeRTOSConfig.h. Excludes net.c (no lwIP in this harness).
