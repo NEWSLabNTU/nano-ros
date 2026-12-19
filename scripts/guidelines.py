@@ -263,7 +263,12 @@ def check_schema(root: Path, recipes: set[str] | None = None) -> list[str]:
 
 
 RECIPE_HEAD = re.compile(r"^@?([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^:=\n]*)?:(?!=)")
-LINK_LINE = re.compile(r"^#\s*guideline:\s*(.*?)\s*$")
+# GitHub #7182: a recipe's guideline is an attribute, read like every other
+# piece of gate metadata: `[metadata("guideline", "GL-NNNN[, GL-NNNN]")]` or
+# `[metadata("guideline", "none", "<reason>")]`. The old `# guideline:` comment
+# is refused, so the two spellings never both exist.
+LINK_ATTR = re.compile(r'^\[metadata\("guideline",\s*"([^"]*)"(?:,\s*"((?:[^"\\]|\\.)*)")?\)\]\s*$')
+LINK_OLD = re.compile(r"^#\s*guideline:")
 LINK_IDS = re.compile(r"^GL-\d{4}(?:\s*,\s*GL-\d{4})*$")
 LINK_NONE = re.compile(r"^none\s+--\s+\S")
 
@@ -277,9 +282,9 @@ def just_files(root: Path) -> list[Path]:
 
 
 def recipe_links(root: Path, recipes: set[str]) -> dict[str, list[str]]:
-    """Each check recipe's `# guideline:` lines, read from the comment block
-    above its header (attribute lines such as `[private]` sit in between).
-    `just --dump` keeps only the last comment line, so the source is read."""
+    """Each check recipe's guideline attributes, as text (`GL-0007`, or
+    `none -- <reason>`), read from the attribute block above its header. An
+    old `# guideline:` comment comes back as `#old` so the caller refuses it."""
     out: dict[str, list[str]] = {}
     for f in just_files(root):
         lines = f.read_text(encoding="utf-8").splitlines()
@@ -289,9 +294,12 @@ def recipe_links(root: Path, recipes: set[str]) -> dict[str, list[str]]:
                 continue
             found, j = [], i - 1
             while j >= 0 and lines[j].startswith(("#", "[")):
-                lm = LINK_LINE.match(lines[j])
+                lm = LINK_ATTR.match(lines[j])
                 if lm:
-                    found.append(lm.group(1))
+                    found.append(f"none -- {lm.group(2)}" if lm.group(1) == "none" and lm.group(2)
+                                 else lm.group(1))
+                elif LINK_OLD.match(lines[j]):
+                    found.append("#old")
                 j -= 1
             out[m.group(1)] = found
     return out
@@ -307,7 +315,7 @@ def read_gate_baseline(root: Path) -> set[str]:
     }
 
 
-GATE_BASELINE_HEAD = """# RFC-0147 D7.2: the check recipes that carried no `# guideline:` line on the
+GATE_BASELINE_HEAD = """# RFC-0147 D7.2: the check recipes that carried no guideline link on the
 # day `guideline-gate-links` landed. This list may only shrink: link a recipe
 # (or mark it `none -- <reason>`), then run
 #   python3 scripts/guidelines.py --update-gate-baseline
@@ -340,13 +348,20 @@ def gate_links(root: Path, recipes: set[str] | None = None,
             unlinked.append(r)
             if r in named_by:
                 probs.append(
-                    f"recipe `{r}` has no `# guideline:` line, but {', '.join(sorted(named_by[r]))} "
-                    f"name it as a gate; add `# guideline: {', '.join(sorted(named_by[r]))}`"
+                    f"recipe `{r}` has no guideline attribute, but {', '.join(sorted(named_by[r]))} "
+                    f"name it as a gate; add `[metadata(\"guideline\", \"{', '.join(sorted(named_by[r]))}\")]`"
                 )
             continue
         if len(lines) > 1:
-            probs.append(f"recipe `{r}` has {len(lines)} `# guideline:` lines; keep one")
+            probs.append(f"recipe `{r}` has {len(lines)} guideline attributes; keep one")
         text = lines[0]
+        if text == "#old":
+            probs.append(
+                f"recipe `{r}` uses the retired `# guideline:` comment; write it as "
+                "`[metadata(\"guideline\", \"GL-NNNN\")]` or "
+                "`[metadata(\"guideline\", \"none\", \"<reason>\")]`"
+            )
+            continue
         if LINK_NONE.match(text):
             counts["none"] += 1
             if r in named_by:
@@ -356,8 +371,8 @@ def gate_links(root: Path, recipes: set[str] | None = None,
             continue
         if not LINK_IDS.match(text):
             probs.append(
-                f"recipe `{r}`: `# guideline: {text}` is neither `GL-NNNN[, GL-NNNN]` "
-                "nor `none -- <reason>`"
+                f"recipe `{r}`: guideline `{text}` is neither `GL-NNNN[, GL-NNNN]` "
+                "nor `none` with a reason"
             )
             continue
         counts["linked"] += 1
@@ -373,8 +388,9 @@ def gate_links(root: Path, recipes: set[str] | None = None,
     for r in unlinked:
         if r not in base and r not in named_by:
             probs.append(
-                f"recipe `{r}` has no `# guideline:` line; add `# guideline: GL-NNNN` "
-                "(and list it in that guideline's `gate:`) or `# guideline: none -- <reason>`"
+                f"recipe `{r}` has no guideline; add `[metadata(\"guideline\", \"GL-NNNN\")]` "
+                "(and list it in that guideline's `gate:`) or "
+                "`[metadata(\"guideline\", \"none\", \"<reason>\")]`"
             )
     for r in sorted(base - set(unlinked)):
         probs.append(
@@ -660,24 +676,27 @@ def self_test() -> None:
                 bp.write_text(base)
             return gate_links(t, {"no-vacuous-tests", "other"})[0]
 
-        ok_just = ("# what it checks\n# guideline: GL-0007\n[private]\nno-vacuous-tests:\n    @true\n\n"
-                   "# guideline: none -- an aggregator\nother:\n    @true\n")
+        ok_just = ("# what it checks\n[private]\n[metadata(\"guideline\", \"GL-0007\")]\n"
+                   "no-vacuous-tests:\n    @true\n\n"
+                   "[metadata(\"guideline\", \"none\", \"an aggregator\")]\nother:\n    @true\n")
+        NONE_LINE = "[metadata(\"guideline\", \"none\", \"an aggregator\")]\n"
         if links(ok_just, linked):
             raise SystemExit(f"guidelines self-test: a two-sided link was refused: {links(ok_just, linked)}")
         link_cases = {
             "a guideline naming a missing recipe": (ok_just, linked.replace("[no-vacuous-tests]", "[no-vacuous-tests, gone]"), None),
             "a recipe naming a missing guideline": (ok_just.replace("GL-0007", "GL-0009"), linked, None),
             "a one-sided link (recipe only)": (ok_just, SAMPLE, None),
-            "a one-sided link (guideline only)": (ok_just.replace("# guideline: GL-0007\n", ""), linked, None),
+            "a one-sided link (guideline only)": (ok_just.replace("[metadata(\"guideline\", \"GL-0007\")]\n", ""), linked, None),
             "a malformed link": (ok_just.replace("GL-0007", "gl7"), linked, None),
-            "a `none` with no reason": (ok_just.replace("none -- an aggregator", "none"), linked, None),
-            "an unlinked recipe outside the baseline": (ok_just.replace("# guideline: none -- an aggregator\n", ""), linked, None),
+            "a `none` with no reason": (ok_just.replace("\"none\", \"an aggregator\"", "\"none\""), linked, None),
+            "the retired `# guideline:` comment": (ok_just.replace(NONE_LINE, "# guideline: none -- an aggregator\n"), linked, None),
+            "an unlinked recipe outside the baseline": (ok_just.replace(NONE_LINE, ""), linked, None),
             "a stale baseline entry": (ok_just, linked, "other\n"),
         }
         for what, (j, g_text, base) in link_cases.items():
             if not links(j, g_text, base):
                 raise SystemExit(f"guidelines self-test: {what} was not refused")
-        if links(ok_just.replace("# guideline: none -- an aggregator\n", ""), linked, "other\n"):
+        if links(ok_just.replace(NONE_LINE, ""), linked, "other\n"):
             raise SystemExit("guidelines self-test: a baselined unlinked recipe was refused")
         for p in (t / GUIDELINES).glob("*.md"):
             p.unlink()

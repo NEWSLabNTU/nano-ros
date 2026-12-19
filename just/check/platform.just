@@ -45,6 +45,8 @@
 # Buildless: it reads the platform manifests and `config/rust-targets.txt`, and
 # invokes no cargo. Self-test on the normal path.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1154")]
 arch-profile-resolution:
     @python3 scripts/check-arch-profile-resolution.py
 
@@ -56,6 +58,7 @@ arch-profile-resolution:
 # (the weak definition's one object). Compiles a small C program; ~1 s.
 [private]
 [group('needs:cc')]
+[metadata("topic", "platforms")]
 clock-epoch-store:
     @bash tests/clock-epoch-store-tests.sh
 
@@ -69,6 +72,8 @@ clock-epoch-store:
 [private]
 [group('needs:cmake')]
 [group('needs:cc')]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2788")]
 can-board-defaults:
     @bash tests/can-board-defaults-tests.sh
 
@@ -99,6 +104,7 @@ can-board-defaults:
 #
 [private]
 [group('needs:cc')]
+[metadata("topic", "platforms")]
 clock-resolve:
     @bash tests/clock-resolve-tests.sh
     @bash tests/clock-board-posix-tests.sh
@@ -112,6 +118,8 @@ clock-resolve:
 # retry fails to spawn. ~2 s.
 [private]
 [group('needs:cc')]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2934")]
 posix-task-priority:
     @bash tests/posix-task-priority-tests.sh
 
@@ -121,6 +129,7 @@ posix-task-priority:
 # removed from the CMake one fails 2 of its 6 rows.
 [private]
 [group('needs:cmake')]
+[metadata("topic", "platforms")]
 clock-selection-parity:
     @bash tests/clock-selection-cmake-parity.sh
 
@@ -137,6 +146,7 @@ clock-selection-parity:
 [group('needs:cc')]
 [group('needs:cmake')]
 [group('needs:freertos-kernel')]
+[metadata("topic", "platforms")]
 clock-board-freertos:
     @bash tests/clock-board-freertos-tests.sh
 
@@ -148,6 +158,7 @@ clock-board-freertos:
 # runs the lookup in script mode (used, in-tree fallback, outside board refused
 # by name, OPTIONAL empty, missing module refused). Buildless.
 [group('needs:cmake')]
+[metadata("topic", "platforms")]
 board-module-path:
     @bash scripts/check/check-board-module-path.sh
 
@@ -162,6 +173,9 @@ board-module-path:
 # unrelated variable and a re-configured dir pass, a no-change build re-runs
 # only the check. Buildless, ~2 s.
 [group('needs:cmake')]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
+[metadata("issue", "docs-2810")]
 knob-env-refusal:
     @bash scripts/check/check-knob-env-refusal.sh
 
@@ -175,10 +189,11 @@ knob-env-refusal:
 # nothing, one node derives exactly 112 KiB, more nodes add 12 buffers each.
 # Buildless, ~1 s.
 [group('needs:cmake')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2780")]
 zephyr-heap-param-floor:
     @bash scripts/check/check-zephyr-heap-param-floor.sh
 
-# guideline: none -- phase-593 W2's heap-placement check; no guideline states it yet
 # phase-593 W2 -- on a rest-of-RAM Zephyr image the heap is the SRAM above the
 # image's highest placement, so a section the link puts there would be handed
 # out and overwritten. `scripts/nros-heap-end-check.py` runs after every such
@@ -186,6 +201,9 @@ zephyr-heap-param-floor:
 # negative controls run here: a section at the top of RAM, one straddling
 # `_end`, and s32z270's `.last_section` marker, which sits below the arena
 # only while the load region ends past it. Buildless, ~0.1 s.
+[metadata("topic", "zephyr")]
+[metadata("family", "tool-tests")]
+[metadata("guideline", "none", "phase-593 W2's heap-placement check; no guideline states it yet")]
 zephyr-heap-end-of-ram:
     @python3 scripts/nros-heap-end-check.py --self-test
 
@@ -197,8 +215,10 @@ zephyr-heap-end-of-ram:
 # the collision was an advisory cross-build, so this links the same way on the
 # host, under both libraries, with a stand-in for Zephyr's definitions, and
 # counts allocations reaching the nros heap. ~1 s.
-# guideline: none -- a link-compatibility probe for one file (#5705's regression), not a general rule
 [group('needs:cc')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "#5705")]
+[metadata("guideline", "none", "a link-compatibility probe for one file (#5705's regression), not a general rule")]
 zephyr-cxx-heap-link:
     @bash scripts/zephyr/cxx-heap-link-probe.sh
 
@@ -207,6 +227,7 @@ zephyr-cxx-heap-link:
 # compiled-in table first, then the board catalog, so a board package outside
 # nano-ros is not "unknown". Refuses a new direct call to the table in
 # nros-cli-core/src. Buildless; selftest on the normal path.
+[metadata("topic", "platforms")]
 board-key-family-sites:
     @bash scripts/check/check-board-key-family-sites.sh
 # phase-575 W1 -- the hard-float Cortex-R5F profile, checked on real objects:
@@ -219,6 +240,7 @@ board-key-family-sites:
 # whichever arm-none-eabi-gcc the lane has.
 [group('needs:arm-gcc-any')]
 [group('needs:cmake')]
+[metadata("topic", "platforms")]
 r5f-hard-float-abi:
     @bash scripts/check/check-r5f-hard-float-abi.sh
 
@@ -227,8 +249,9 @@ r5f-hard-float-abi:
 # build. Links a two-symbol object through the mps2-an385 FreeRTOS scripts
 # with and without a build-id, plus a text object as the negative control.
 # The fast line: arm-none-eabi binutils only, under a second.
-# guideline: none -- RFC-0145/phase-578: a compact-log image without a GNU build-id is refused at link time; no guideline states it yet
 [group('needs:arm-gcc-any')]
+[metadata("topic", "platforms")]
+[metadata("guideline", "none", "RFC-0145/phase-578: a compact-log image without a GNU build-id is refused at link time; no guideline states it yet")]
 compact-log-build-id:
     @bash scripts/check/check-compact-log-build-id.sh
 
@@ -248,6 +271,8 @@ compact-log-build-id:
 [group('needs:cmake')]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "platforms")]
+[metadata("issue", "#6204")]
 out-of-tree-board-images:
     @bash scripts/check/check-out-of-tree-board-images.sh
 
@@ -264,6 +289,7 @@ out-of-tree-board-images:
 [group('needs:cc')]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "platforms")]
 c-image-one-cargo-run:
     @bash scripts/check/check-c-image-one-cargo-run.sh
 
@@ -279,6 +305,7 @@ c-image-one-cargo-run:
 [group('needs:tiarmclang')]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "platforms")]
 tiarmclang-image:
     @bash scripts/check/check-tiarmclang-image.sh
 
@@ -311,7 +338,9 @@ tiarmclang-image:
 # Needs built output, so it belongs with the lanes that produce it rather than
 # in `check-fast`.
 [private]
-[metadata("tier", "exempt", "needs a built CMake image link line; `build-test-fixtures` (justfile) runs it after the build, so every fixture lane reaches it (issue 1739: \"no caller found\" was stale)")]
+[metadata("tier", "post-build", "needs a built CMake image link line; `build-test-fixtures` (justfile) runs it after the build, so every fixture lane reaches it (issue 1739: \"no caller found\" was stale)")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0616")]
 archive-lang-items:
     @bash scripts/check-archive-lang-items.sh
 
@@ -329,6 +358,7 @@ archive-lang-items:
 # `check-example-cargo-dirs` is what stops the file coming back.
 
 [private]
+[metadata("topic", "platforms")]
 board-facts-delivery:
     @python3 scripts/check-board-facts-delivery.py
 
@@ -351,6 +381,7 @@ board-facts-delivery:
 # and its drift audit then examined zero boards for two independent reasons
 # while reporting OK.
 [private]
+[metadata("topic", "platforms")]
 board-descriptor-single-source:
     @python3 scripts/check-board-descriptor-single-source.py
 
@@ -366,6 +397,7 @@ board-descriptor-single-source:
 # `check-board-tiers` cannot see it. `qemu_cortex_a53` took this route for
 # months.
 [private]
+[metadata("topic", "platforms")]
 fixture-boards-declared:
     @python3 scripts/check-fixture-boards-declared.py
 
@@ -380,6 +412,7 @@ fixture-boards-declared:
 # of none — leaving each board with both fields AND a blob, which is worse than
 # the problem. The blob stays and gets the schema check it was missing.
 [private]
+[metadata("topic", "platforms")]
 board-cargo-config-shape:
     @python3 scripts/check-board-cargo-config-shape.py
 
@@ -388,6 +421,7 @@ board-cargo-config-shape:
 # did not, so 19 mps2 leaves carried the triple in the leaf config RFC-0098
 # deletes. Hosted and Zephyr boards are exempt by kind, and reported as such.
 [private]
+[metadata("topic", "platforms")]
 board-build-target:
     @python3 scripts/check-board-build-target.py
 
@@ -406,6 +440,8 @@ board-build-target:
 # negative controls as its self-test. Prints its known gaps every run.
 # Buildless, ~0.1 s.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2169")]
 board-registry:
     @python3 scripts/check-board-registry.py
 
@@ -417,7 +453,8 @@ board-registry:
 # derivation in a script would drift from it; `cli-tests` runs it with the
 # rest of the CLI suite, and this recipe runs it alone.
 [group("checks")]
-[metadata("tier", "exempt", "compiles the CLI test target; its test is one of `cli-tests`' (a `build-serial` gate), which runs on every event that lane does, so a second build-tier entry would only build it twice")]
+[metadata("tier", "verb", "compiles the CLI test target; its test is one of `cli-tests`' (a `build-serial` gate), which runs on every event that lane does, so a second build-tier entry would only build it twice")]
+[metadata("topic", "platforms")]
 board-runner-resolves:
     bash scripts/test/gate-nextest.sh board-runner-resolves --manifest-path packages/cli/Cargo.toml -p nros-cli-core --test board_runner_resolves
 
@@ -434,10 +471,11 @@ board-runner-resolves:
 # value meaning nothing becomes a remedy that fails. Five namespaces exist for
 # the concept; this does not unify them, it stops a value in none of them.
 [group("checks")]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-0876")]
 board-vocabulary:
     @python3 scripts/check-board-vocabulary.py
 
-# guideline: GL-0120
 # phase-447 F1 (issue 1275, RFC-0099 D10) — the west manifests' module
 # allowlists must be exactly what `[zephyr_module.*]` declares, per Zephyr line.
 # The set used to live ONLY in west.yml, so `west update` fetched 2.5 GB of
@@ -446,6 +484,9 @@ board-vocabulary:
 # index prices but west never fetches is a fiction, and a module west fetches
 # that the index never declares is the original defect.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-1275")]
+[metadata("guideline", "GL-0120")]
 zephyr-module-allowlist:
     @python3 scripts/check-zephyr-module-allowlist.py
 
@@ -455,6 +496,7 @@ zephyr-module-allowlist:
 # west row naming `zephyr_modules` must have its board's fragment declare them
 # (the module-fixtures job fetches through it).
 [group("checks")]
+[metadata("topic", "zephyr")]
 zephyr-west-downstream:
     @python3 scripts/check-zephyr-west-downstream.py
 
@@ -463,6 +505,8 @@ zephyr-west-downstream:
 # shared workspace whether it carries this checkout's edits by running the set
 # under `NROS_PATCH_CHECK=1`, and a script without the call would WRITE there.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2831")]
 zephyr-patch-check-mode:
     @python3 scripts/check-zephyr-patch-check-mode.py
 
@@ -470,6 +514,8 @@ zephyr-patch-check-mode:
 # each self-test still fails with its defect put back. `cargo-features-patch.sh`'s
 # had failed at main for an unknown time, because no lane ran it. Buildless.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2867")]
 zephyr-patch-self-tests:
     @bash scripts/check-zephyr-patch-self-tests.sh
 
@@ -479,6 +525,8 @@ zephyr-patch-self-tests:
 # lines and in that line's allowlist. A board that stated nothing would mean
 # "every line", which reported a 3.7-only board UNMET on 4.4.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2804")]
 zephyr-board-lines:
     @python3 scripts/check-zephyr-board-lines.py
 
@@ -488,6 +536,8 @@ zephyr-board-lines:
 # what to re-apply: the sync relied on its caller, and a standalone
 # `scripts/zephyr/setup.sh` applied two of ~20 patches.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2764")]
 west-update-patchset:
     @python3 scripts/check-west-update-patchset.py
 
@@ -496,6 +546,8 @@ west-update-patchset:
 # (issue 1279's registration step) outlived the sweep that moved the other four,
 # and on a store-provisioned host it registered nothing, silently.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-1254")]
 zephyr-sdk-path-asked:
     @python3 scripts/check/check-zephyr-sdk-path-asked.py
 
@@ -503,14 +555,17 @@ zephyr-sdk-path-asked:
 # and now the SDK, from another nano-ros checkout), run row by row under
 # `cmake -P`. No lane has two checkouts, so nothing else ever reaches them.
 [group("checks")]
+[metadata("topic", "zephyr")]
 zephyr-checkout-guard:
     @bash scripts/check/check-zephyr-checkout-guard.sh
 
 # #6351 -- an image's package must configure as the platform its board
 # declares: a Zephyr image's owned entry without `find_package(Zephyr)` used
 # to configure as a host build, with no error. One row per road, `cmake -P`.
-# guideline: none -- a configure-time refusal's own rows (#6351); no guideline states the rule yet
 [group("checks")]
+[metadata("topic", "knobs")]
+[metadata("issue", "#6351")]
+[metadata("guideline", "none", "a configure-time refusal's own rows (#6351); no guideline states the rule yet")]
 declared-platform:
     @bash scripts/check/check-declared-platform.sh
 
@@ -518,8 +573,10 @@ declared-platform:
 # image each: the program selector, the module's sysbuild hook (a strict no-op
 # without a programs list) and the per-image carrier import (no leak between
 # images, no stale entry), under `cmake -P` with Zephyr's entry points stubbed.
-# guideline: none -- the rows of one cmake module's rules (#6000); no guideline states them
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "#6000")]
+[metadata("guideline", "none", "the rows of one cmake module's rules (#6000); no guideline states them")]
 zephyr-programs:
     @bash scripts/check/check-zephyr-programs.sh
 
@@ -532,6 +589,8 @@ zephyr-programs:
 # private-copy remedy), every apply records the set it leaves, and every
 # recipe and per-line set asks that guard before patching.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "#6837")]
 zephyr-patch-set-workspace:
     @bash tests/zephyr-patch-set-workspace-tests.sh
     @bash tests/zephyr-shared-workspace-patch-set-tests.sh
@@ -541,6 +600,8 @@ zephyr-patch-set-workspace:
 # anchorless trees refused, both patch sets run it. ~1 s, tmpdir, no Zephyr
 # checkout needed; the live image is `just zephyr test-tracing-custom-backend`.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2878")]
 zephyr-tracing-custom-backend-patch:
     @bash tests/zephyr-tracing-custom-backend-patch-tests.sh
 
@@ -549,8 +610,10 @@ zephyr-tracing-custom-backend-patch:
 # (the negative control), the race shows. Also: atomic writes keep a file
 # whole when a write fails, and every patch body and per-line set uses both.
 # ~2 s, tmpdir, no Zephyr checkout needed.
-# guideline: none -- a regression test for one race in the patch scripts (#6881), not a general rule
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "#6881")]
+[metadata("guideline", "none", "a regression test for one race in the patch scripts (#6881), not a general rule")]
 zephyr-patch-concurrent-apply:
     @bash tests/zephyr-patch-concurrent-apply-tests.sh
 
@@ -579,6 +642,8 @@ zephyr-patch-concurrent-apply:
 # under `tests/zephyr/` can run without a provisioned workspace.
 [group("checks")]
 [group('needs:cc')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-0839")]
 zephyr-thread-slots:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -615,6 +680,8 @@ zephyr-thread-slots:
 # The same trade `zephyr-thread-slots` above made, for the same reason.
 [group("checks")]
 [group('needs:cc')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-1425")]
 zephyr-heap-exhaustion:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -650,6 +717,8 @@ zephyr-heap-exhaustion:
 # Buildless, and its negative control runs first on every invocation.
 [group("check")]
 [group('needs:submodules')]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1143")]
 capability-conditionals:
     @python3 scripts/check-capability-conditionals.py
 
@@ -658,10 +727,13 @@ capability-conditionals:
 # libstdc++ does not make; it built on every hosted target and failed only on
 # threadx-riscv64.
 [group("check")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0942")]
 cpp-no-std-stdio:
     @python3 scripts/check-cpp-no-std-stdio.py
 
 [private]
+[metadata("topic", "platforms")]
 deploy-board-resolves:
     @python3 scripts/check-deploy-board-resolves.py
 
@@ -675,6 +747,8 @@ deploy-board-resolves:
 # on the wrong label, so making the leaves honest would have stopped them
 # matching, silently. Buildless, reads the manifest and the leaves.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0835")]
 example-platform-not-shadowed:
     @python3 scripts/check-example-platform-not-shadowed.py
 
@@ -689,6 +763,8 @@ example-platform-not-shadowed:
 # producer still emit the define AND still compare against it" is exactly the
 # regression that would silently disarm it.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0961")]
 executor-stack-floor:
     @python3 scripts/check-executor-stack-floor.py
 
@@ -697,6 +773,7 @@ executor-stack-floor:
 # `native` (every general-purpose host) or `posix` (the platform). See
 # CLAUDE.md "Naming".
 [private]
+[metadata("topic", "spellings")]
 host-platform-vocabulary:
     @python3 scripts/check-host-platform-vocabulary.py
 
@@ -713,6 +790,8 @@ host-platform-vocabulary:
 # alone is the shape phase-400 W6 tried. Buildless; NO baseline and no ratchet
 # (phase-468 W1 emptied it), so an unanswered name can only be answered.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1145")]
 platform-name-answered:
     @python3 scripts/check-platform-name-answered.py
 
@@ -720,6 +799,8 @@ platform-name-answered:
 # declares matches what it supplies. `check-archive-lang-items` counts per LINK
 # LINE, which catches duplication and is blind to ABSENCE (an image with no
 # provider has no archive to count — issue 0617). Buildless, source-level.
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0617")]
 image-panic-policy:
     @python3 scripts/check-image-panic-policy.py
 
@@ -729,6 +810,8 @@ image-panic-policy:
 # lost `std` the one archive a mixed image links had no `#[panic_handler]`.
 # Buildless; self-tests on every run.
 [private]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2010")]
 zephyr-panic-suffix:
     @python3 scripts/check/check-zephyr-panic-suffix.py
 
@@ -739,15 +822,20 @@ zephyr-panic-suffix:
 # compiled its crates' defaults whatever Kconfig said — silently, for every
 # knob at once.
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
+[metadata("issue", "docs-0460")]
 kconfig-knob-forwarding:
     @bash scripts/check-kconfig-knob-forwarding.sh
 
-# guideline: GL-0022, GL-0140
 # phase-484 W5a (RFC-0103 D2b) — the knob registry is the ONE list of knob
 # spellings: `knobs.toml` is authored, the Rust table every build-script reader
 # resolves through is generated from it, and the two must agree. A hand edit to
 # the generated side is a second list, which is what the registry replaced.
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
+[metadata("guideline", "GL-0022, GL-0140")]
 knob-registry:
     @python3 scripts/gen-knob-registry.py --check
 
@@ -758,6 +846,7 @@ knob-registry:
 # one, so a retired int that lost its default passed a green `ci gate`.
 # Buildless, ~0.3 s; self-test on the normal path.
 [private]
+[metadata("topic", "zephyr")]
 kconfig-number-defaults:
     @python3 scripts/check/check-kconfig-number-defaults.py
 
@@ -771,6 +860,7 @@ kconfig-number-defaults:
 # catalog loader enforces the same rules on every package it loads. Buildless;
 # self-tests one planted violation per rule on each run.
 [private]
+[metadata("topic", "spellings")]
 config-names:
     @python3 scripts/check/check-config-names.py
 
@@ -783,6 +873,8 @@ config-names:
 # is why the rule is about env USE and not about the word. Buildless, ~1 s;
 # self-tests every shape both ways on each run.
 [private]
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
 retired-knob-spellings:
     @python3 scripts/check/check-retired-knob-spellings.py
 
@@ -793,6 +885,8 @@ retired-knob-spellings:
 # defined anywhere else in the file. Its negative controls (an edited section, a
 # second definition, a stray one, a missing marker) run on every call.
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
 zephyr-kconfig-knobs:
     @python3 scripts/gen-knob-registry.py --check-kconfig
 
@@ -806,6 +900,7 @@ zephyr-kconfig-knobs:
 # `the_derived_members_are_the_rendered_choice` holds the members the scan
 # derives equal to the Zephyr block.
 [private]
+[metadata("topic", "rmw")]
 rmw-choice:
     @python3 scripts/gen-rmw-choice.py --check
 
@@ -819,8 +914,9 @@ rmw-choice:
 # Its `[[pending]]` entries (classified rows not yet folded) only shrink.
 # Buildless; the self-test plants a hand `config NROS_X` and a typed field and
 # requires both named.
-# guideline: GL-0140
 [private]
+[metadata("topic", "platforms")]
+[metadata("guideline", "GL-0140")]
 hand-kept-config-lists:
     @python3 scripts/check/check-hand-kept-config-lists.py
 
@@ -835,13 +931,15 @@ hand-kept-config-lists:
 # `packages/tooling/nros-knob-catalog/config-exemptions.toml`. Buildless; the
 # self-test plants a bypassing `getenv`, an unknown watch, a core
 # `NROS_ZENOH_*` read and a stale exemption and requires each named.
-# guideline: GL-0140
 [private]
+[metadata("topic", "knobs")]
+[metadata("guideline", "GL-0140")]
 config-reads-through-registry:
     @python3 scripts/check/check-config-reads-through-registry.py
 
-# guideline: GL-0121
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("guideline", "GL-0121")]
 kconfig-overridden-values:
     @python3 scripts/check-kconfig-overridden-values.py
 
@@ -850,26 +948,31 @@ kconfig-overridden-values:
 # drops. `zephyr/Kconfig` makes a thread's message wait for room instead; this
 # holds both defaults there and refuses a tracked `.conf` that turns them back.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2847")]
 zephyr-log-markers-lossless:
     @python3 scripts/check/check-zephyr-log-markers-lossless.py
 
-# guideline: GL-0132
 # issue 0997 — a FreeRTOS board on an FPU-optional port (ARM_CRx/CR5/CA9/AArch64)
 # sets `configUSE_TASK_FPU_SUPPORT 2` in its FreeRTOSConfig.h and states
 # `configFPU_D32` as a compile definition portASM.S can see. Without the first,
 # hard-float tasks clobber each other's d-registers; mps3-an536's Cyclone
 # participant went silent after discovery for exactly that reason.
 [group("checks")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0997")]
+[metadata("guideline", "GL-0132")]
 freertos-fpu-context:
     @python3 scripts/check-freertos-fpu-context.py
 
-# guideline: GL-0022
 # phase-481 W2 (RFC-0098 D10/D11) — a tracked `examples/**/*.conf` may not
 # assign a nano-ros knob (the RMW choice, the language API, the deploy endpoint,
 # or any `CONFIG_NROS_*` an `[image.<id>] env` row renders to): the module's
 # `module_ext_root` hook renders them from `system.toml`, and a second statement
 # is a second source. A shrink-only RATCHET until W3 migrates the examples.
 [group("checks")]
+[metadata("topic", "knobs")]
+[metadata("guideline", "GL-0022")]
 leaf-conf-nros-knobs:
     @python3 scripts/check-leaf-conf-nros-knobs.py
 
@@ -879,6 +982,7 @@ leaf-conf-nros-knobs:
 # CONFIG_MAX_PTHREAD_{COND,MUTEX}_COUNT: an assignment beats the derived
 # default and pins the pool below the next entity.
 [group("checks")]
+[metadata("topic", "knobs")]
 zenoh-pthread-pools-derived:
     @python3 scripts/check-zenoh-pthread-pools-derived.py
 
@@ -889,6 +993,8 @@ zenoh-pthread-pools-derived:
 # deselected on a lane that claims none (the pristine checkout).
 [group("checks")]
 [group('needs:submodules')]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2779")]
 platform-tcp-eof:
     @python3 scripts/check-platform-tcp-eof.py
 
@@ -897,14 +1003,18 @@ platform-tcp-eof:
 # its router was killed. Every host send()/sendto() in our C passes MSG_NOSIGNAL
 # or states why it cannot raise SIGPIPE (a datagram socket).
 [group("checks")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2799")]
 host-send-nosignal:
     @python3 scripts/check-host-send-nosignal.py
 
-# guideline: GL-0121
 # issue 2157 — native_sim's network (NSOS) has ONE source, the module's
 # `nros-nsos` snippet, which a board package names: no tracked conf elsewhere
 # enables it or names a line-specific TAP-driver symbol.
 [group("checks")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2157")]
+[metadata("guideline", "GL-0121")]
 nsos-single-source:
     @python3 scripts/check-nsos-single-source.py
 
@@ -913,8 +1023,10 @@ nsos-single-source:
 # CONFIG_NET_QEMU_USER=y (QEMU's user network) or an explicit
 # CONFIG_NET_QEMU_ETHERNET=y TAP opt-in, never Zephyr's default (on
 # qemu_cortex_a53 a TAP that needs root).
-# guideline: none -- a per-board configuration fact (issue 3014), not a general rule
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-3014")]
+[metadata("guideline", "none", "a per-board configuration fact (issue 3014), not a general rule")]
 west-qemu-user-net:
     @python3 scripts/check-west-qemu-user-net.py
 
@@ -924,6 +1036,8 @@ west-qemu-user-net:
 # (`nros-stack-floor.py --board-floor`, phase-557 W10), or the overflow halts
 # the image silently.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2359")]
 zephyr-rust-main-stack:
     @python3 scripts/check-zephyr-rust-main-stack.py
 
@@ -937,6 +1051,8 @@ zephyr-rust-main-stack:
 # tracked source and carry a reason (`check-max-frame.py --check-allow`); a
 # row whose name left the tree would exempt any later symbol containing it.
 [group("checks")]
+[metadata("topic", "platforms")]
+[metadata("issue", "#5740")]
 stack-floor-table:
     @python3 scripts/nros-stack-floor.py --validate-table config/stack-floors.toml
     @python3 scripts/stack-floor-drift.py --self-test
@@ -952,8 +1068,10 @@ stack-floor-table:
 # It is a MEASUREMENT (`lane-step`): a lane runs it even after an earlier step
 # went red, because a red `test-all` is when the frame data is wanted most, and
 # run-matrix 48001059811 and 48068636267 both withdrew it that way.
-[metadata("tier", "exempt", "needs built 32-bit ARM fixtures; a step of `just ci` matrix/matrix-nightly/full after the fixture build (issue 2815)")]
+[metadata("tier", "post-build", "needs built 32-bit ARM fixtures; a step of `just ci` matrix/matrix-nightly/full after the fixture build (issue 2815)")]
 [metadata("lane-step", "measurement", "frame sizes of the images the lane built; read them whatever test-all said")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2815")]
 max-frame:
     @python3 scripts/check-max-frame.py
 
@@ -962,6 +1080,7 @@ max-frame:
 # Ubuntu 22.04's system Python, and it has no `tomllib`. The stack-floor CHECK
 # once imported `tomli` and stopped a stock 22.04 user's Zephyr build.
 [group("checks")]
+[metadata("topic", "platforms")]
 build-python-stdlib:
     @python3 scripts/check-build-python-stdlib.py
 
@@ -969,6 +1088,8 @@ build-python-stdlib:
 # follow CONFIG_MAIN_STACK_SIZE: 2359's 16 -> 32 KiB main raise used to double
 # both zenoh stacks too, which overflowed the nucleo C talker's RAM.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2365")]
 zephyr-task-stack-decoupled:
     @python3 scripts/check-zephyr-task-stack-decoupled.py
 
@@ -981,6 +1102,8 @@ zephyr-task-stack-decoupled:
 # has. Derived from `nros-platform`'s own manifest, so a fourth bare-metal board
 # is asked for without editing the gate.
 [group("checks")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1512")]
 baremetal-platform-arms:
     @python3 scripts/check-baremetal-platform-arms.py
 
@@ -990,15 +1113,19 @@ baremetal-platform-arms:
 # a new caller made the linker fetch the POSIX port's `platform.o` instead: 56
 # duplicate symbols in a different file. Buildless; self-tests on every run.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2032")]
 platform-port-arms:
     @python3 scripts/check/check-platform-port-arms.py
 
-# guideline: none -- one defect class (#6730), stated per port in the script
 # Every platform port says how the C library's `malloc` is locked. newlib's
 # default lock does nothing, so a port that forgets it links, runs, and corrupts
 # the heap later in some other task: ThreadX was fixed for it (issue 0680),
 # FreeRTOS was not. Buildless; self-tests on every run.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "#6730")]
+[metadata("guideline", "none", "one defect class (#6730), stated per port in the script")]
 libc-heap-lock:
     @python3 scripts/check/check-libc-heap-lock.py
 
@@ -1009,6 +1136,8 @@ libc-heap-lock:
 # Rust extern blocks must carry `feature = "platform-posix"`. Buildless; it
 # self-tests on every run.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2032")]
 posix-port-private-symbols:
     @python3 scripts/check/check-posix-port-private-symbols.py
 
@@ -1036,7 +1165,9 @@ posix-port-private-symbols:
 # NV_SPE_FSP_DIR names a tree.
 [group("checks")]
 [group('needs:fsp')]
-[metadata("tier", "exempt", "needs the NVIDIA Orin SPE FSP tree (NV_SPE_FSP_DIR), which no runner carries; run by hand on a host that has it")]
+[metadata("tier", "manual", "needs the NVIDIA Orin SPE FSP tree (NV_SPE_FSP_DIR), which no runner carries; run by hand on a host that has it")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1122")]
 ivc-fsp:
     @bash scripts/check-ivc-fsp-compile.sh
 
@@ -1050,6 +1181,7 @@ ivc-fsp:
 # must not be silent. Three registries used to describe three different subsets
 # of this and all three were green.
 [group("checks")]
+[metadata("topic", "knobs")]
 declared-fact-carriers:
     @python3 scripts/check-declared-fact-carriers.py
 
@@ -1077,6 +1209,8 @@ declared-fact-carriers:
 # map also stopped being 1:1 — one fact feeds two resolved knobs twice over, and
 # a value that arrived at one and was dropped at the other used to be green.
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "tool-tests")]
 knob-delivery:
     @python3 scripts/check-knob-delivery.py --self-test
 
@@ -1089,10 +1223,12 @@ knob-delivery:
 # dir. Point it at one by hand:
 #     python3 scripts/check-knob-one-pass.py <build-dir> --configure "<cmd>"
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
+[metadata("issue", "docs-1002")]
 knob-one-pass:
     @python3 scripts/check-knob-one-pass.py --self-test
 
-# guideline: GL-0141
 # Issue 1015 — a knob that SIZES A FIXED C ARRAY states its smallest legal
 # value, and the floor is applied by the CONSUMER that names the knob.
 #
@@ -1110,6 +1246,9 @@ knob-one-pass:
 # derivation, which is where the first fix put it and where it silently
 # defeated 1033 the day before that landed.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1015")]
+[metadata("guideline", "GL-0141")]
 c-array-pool-floors:
     @python3 scripts/check-c-array-pool-floors.py
 
@@ -1121,6 +1260,8 @@ c-array-pool-floors:
 # session open. Refuses any `-Dconfig*` / `.define("config*")` /
 # `*_compile_definitions(... config*)` in a tracked build file.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1657")]
 freertos-config-single-carrier:
     @python3 scripts/check-freertos-config-single-carrier.py
 
@@ -1132,6 +1273,8 @@ freertos-config-single-carrier:
 # provisions it (after `clock-board-freertos`).
 [private]
 [group('needs:freertos-kernel')]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-3034")]
 freertos-config-branch-carriers:
     @python3 scripts/check-freertos-config-single-carrier.py --branches
 
@@ -1147,6 +1290,8 @@ freertos-config-branch-carriers:
 # other knob gate: each number is derived correctly and delivered faithfully,
 # and they disagree about what they MEAN.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1125")]
 payload-class-ceiling:
     @python3 scripts/check-payload-class-ceiling.py
 
@@ -1162,10 +1307,11 @@ payload-class-ceiling:
 # wrong together, which is why reading the diff does not catch it — and no
 # merge-gating event builds Zephyr, so it reached `main`.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1167")]
 c-knob-guard-order:
     @python3 scripts/check-c-knob-guard-order.py
 
-# guideline: GL-0133
 # issue 1171 — the picolibc arena and the executor backing are ONE decision, and
 # 1145 wrote half of it as a literal copied out of `nm`.
 #
@@ -1183,6 +1329,9 @@ c-knob-guard-order:
 # the executor needs. This gate is the other half: a conf that states it must
 # record the arena it lowered FROM and hold to `arena + 8 * words == base`.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1171")]
+[metadata("guideline", "GL-0133")]
 executor-backing-arena-pairing:
     @python3 scripts/check-executor-backing-arena-pairing.py
 
@@ -1197,26 +1346,33 @@ executor-backing-arena-pairing:
 # run said they were, and a checker that flags a correct idiom trains people to
 # ignore it.
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
 knob-resolved-once:
     @python3 scripts/check-knob-resolved-once.py
 
-# guideline: GL-0022, GL-0140
 # phase-400 W8 — a knob migrated into the RFC-0049 ladder has exactly one
 # reader. Retirement is a wave, not a side effect: a mechanism that still
 # resolves is one people still use, and a fallback that silently wins is how
 # issues 0135 and 0316 happened.
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
+[metadata("issue", "docs-0135")]
+[metadata("guideline", "GL-0022, GL-0140")]
 knob-single-reader:
     @python3 scripts/check/check-knob-single-reader.py
 
-# guideline: GL-0067
 [group("main")]
+[metadata("topic", "platforms")]
+[metadata("guideline", "GL-0067")]
 literal-domain-id:
     @python3 scripts/check-literal-domain-id.py
 
 # Phase 313 W6 — forbid the retired `nros_board_common::board_init` API from
 # creeping back (boards use `nros_platform::board::*` or the C ABI). Buildless.
 [private]
+[metadata("topic", "platforms")]
 no-board-init:
     @bash scripts/check-no-board-init.sh
 
@@ -1225,10 +1381,10 @@ no-board-init:
 # nros_platform_alloc. Advisory until Wave 1 migrates the inventory
 # (set NROS_ALLOC_GATE_HARD=1 to enforce).
 [private]
+[metadata("topic", "platforms")]
 no-direct-kernel-alloc:
     @bash scripts/check-no-direct-kernel-alloc.sh
 
-# guideline: GL-0131
 # Issue 0589 — no `std::`-qualified stdio in a `#![no_std]` crate's `src/`.
 #
 # On Zephyr `native_sim` a Rust `std::eprintln!` does not print, it SIGSEGVs the
@@ -1243,6 +1399,9 @@ no-direct-kernel-alloc:
 # readings this gate shipped with and had to fix: a `cfg_attr(not(feature =
 # "std"), no_std)` crate read as hosted, and two calls on one line counted once.
 [group("ci")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0589")]
+[metadata("guideline", "GL-0131")]
 no-std-stdio:
     @python3 scripts/check-no-std-stdio.py
 
@@ -1251,6 +1410,7 @@ no-std-stdio:
 # an idle sched task woke 100 times a second whatever its park could do. Buildless;
 # `--self-test` runs the matcher over synthetic calls, single- and multi-line.
 [group("ci")]
+[metadata("topic", "platforms")]
 entry-spin-budget:
     @python3 scripts/check-entry-spin-budget.py
 
@@ -1276,6 +1436,8 @@ entry-spin-budget:
 # readings that would make it useless: host-side `std::` outside a `quote!`, and
 # a second function borrowing the hosted emitter's licence.
 [group("ci")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1381")]
 no-std-entry-emission:
     @python3 scripts/check-no-std-entry-emission.py
 
@@ -1293,6 +1455,8 @@ no-std-entry-emission:
 # Buildless, and NOT about the alloc axis: a core crate may still use `alloc`
 # behind its own feature. That axis is issue 1177.
 [group("ci")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1177")]
 core-crates-are-no-std:
     @python3 scripts/check-core-crates-are-no-std.py
 
@@ -1300,6 +1464,8 @@ core-crates-are-no-std:
 # Makefile settles. The build itself is `just nuttx build-make-road`, run daily
 # by `nightly.yml` (phase-550 W1).
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0488")]
 nuttx-integration-makefile:
     @bash scripts/check-nuttx-integration-makefile.sh
 
@@ -1314,6 +1480,8 @@ nuttx-integration-makefile:
 # (a lane without it leaves the gate out of scope). Self-tests first. ~1 s.
 [private]
 [group('needs:submodules')]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2236")]
 nuttx-rust-triple:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1334,6 +1502,8 @@ nuttx-rust-triple:
 # architecture's fixtures. Consumers resolve the per-arch export snapshot
 # through `nros_board_build::nuttx_export` instead. Source grep, buildless.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0433")]
 nuttx-links-snapshot:
     @bash scripts/check-nuttx-links-snapshot.sh
 
@@ -1344,6 +1514,8 @@ nuttx-links-snapshot:
 # checker's self-test (a planted foreign member in a synthetic archive, long
 # GNU member names, a non-ELF member). Buildless, <1 s.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2773")]
 nuttx-export-machine:
     @python3 scripts/nuttx/check-export-machine.py
 
@@ -1353,8 +1525,10 @@ nuttx-export-machine:
 # link into build/nuttx-configure/, so clearing build/ made an arch switch skip
 # the distclean and export the old arch's objects. Drives the distclean and
 # `nros_nuttx_own_makedefs` over a fake tree. Buildless, about 1 s.
-# guideline: none -- a NuttX build-script behaviour (#6443), not a code convention
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "#6443")]
+[metadata("guideline", "none", "a NuttX build-script behaviour (#6443), not a code convention")]
 nuttx-distclean:
     @bash tests/nuttx-distclean-tests.sh
 
@@ -1364,8 +1538,10 @@ nuttx-distclean:
 # `nros_nuttx_kernel_archives_env`. The first fix missed the nuttx-env-probe
 # fixture, whose offline build then tried to reach github.com. Self-test
 # first (the probe's pre-fix shape is refused). Buildless, <1 s.
-# guideline: none -- a NuttX build-script behaviour (#6532), not a code convention
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "#6532")]
+[metadata("guideline", "none", "a NuttX build-script behaviour (#6532), not a code convention")]
 nuttx-kernel-make-archives:
     @python3 scripts/check-nuttx-kernel-make-archives.py
 
@@ -1376,6 +1552,8 @@ nuttx-kernel-make-archives:
 # tree. Self-test of the helpers it sources, with a negative control per case.
 # Buildless, <1 s.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2914")]
 nuttx-build-inputs:
     @bash scripts/nuttx/check-build-inputs.sh
 
@@ -1384,6 +1562,8 @@ nuttx-build-inputs:
 # LAST. A compile input taken from there silently gets the other arch (issue
 # 0511: the ARM image linked with the RISC-V memory map). Buildless.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0525")]
 nuttx-shared-tree-headers:
     @python3 scripts/check-nuttx-shared-tree-headers.py
 
@@ -1397,6 +1577,7 @@ nuttx-shared-tree-headers:
 # fallback's LITERAL values are compared against the runtime's constants —
 # exact, not an upper bound like every size macro beside them. Buildless.
 [private]
+[metadata("topic", "knobs")]
 config-header-producers:
     @python3 scripts/check-config-header-producers.py
 
@@ -1412,12 +1593,14 @@ config-header-producers:
 # rather than listed. A ratchet: `.config/board-name-reach-baseline.txt` holds
 # the nine names phase-437 W4-W6 retire, and may only shrink. Buildless.
 [private]
+[metadata("topic", "platforms")]
 board-name-reach:
     @python3 scripts/check-board-name-reach.py
 
 # `nros-platform-posix` is named for a standard — keep it holding to one, so
 # the board layer stays the only place that is Linux-only (phase-401 W4).
 [private]
+[metadata("topic", "platforms")]
 posix-platform-purity:
     @python3 scripts/check-posix-platform-purity.py
 
@@ -1426,6 +1609,7 @@ posix-platform-purity:
 # prelude only if the parity ledger does not call it an `extension`), plus an
 # argued allow-list for the extensions a node cannot start without.
 [private]
+[metadata("topic", "platforms")]
 prelude-tiers:
     @python3 scripts/check-prelude-tiers.py
 
@@ -1435,6 +1619,7 @@ prelude-tiers:
 # (`NodeHandle`, `NodeCtx`, `StandaloneNode`, `DeclaredNode`, ...). The
 # Rust half of the acceptance; `cpp-no-nros-namespace` is the C++ half.
 [private]
+[metadata("topic", "platforms")]
 rust-one-node-type:
     @python3 scripts/check-rust-one-node-type.py
 
@@ -1448,6 +1633,8 @@ rust-one-node-type:
 # reject. This gate runs the real cmake predicate against fixtures in BOTH
 # directions; a guard nobody has seen fail is the bug it is guarding against.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1050")]
 px4-archive-header-pairing:
     @bash scripts/check-px4-archive-header-pairing.sh
 
@@ -1457,6 +1644,8 @@ px4-archive-header-pairing:
 # floor. `nros_px4_add_module` refuses that at configure time by knob name; this
 # runs the real cmake functions in both directions, with the stock numbers.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2398")]
 px4-thread-stacks:
     @bash scripts/check-px4-thread-stacks.sh
 
@@ -1466,6 +1655,9 @@ px4-thread-stacks:
 # (#541, upstream 5dc2fa869, #547, #548), and #548 asked for this gate by name.
 # Two arms: a use with the header out of scope, and a hand-written `extern`
 # declaration — which compiles and then fails at link. Buildless.
+[metadata("topic", "spellings")]
+[metadata("family", "retired-spellings")]
+[metadata("issue", "docs-0555")]
 retired-platform-clock-symbols:
     @python3 scripts/check-retired-platform-clock-symbols.py
 
@@ -1476,6 +1668,8 @@ retired-platform-clock-symbols:
 # boards returned uptime as wall time to keep them moving. Every file that
 # reads the wall clock is named with why; a new one fails until it is.
 # Buildless.
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2760")]
 wall-clock-readers:
     @python3 scripts/check-wall-clock-readers.py
 
@@ -1487,6 +1681,8 @@ wall-clock-readers:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default", "two small cargo test builds, each a parallel build; knee not measured")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2760")]
 bare-metal-wall-clock:
     bash scripts/test/gate-nextest.sh wall-clock-stm32f4 --manifest-path packages/platform/nros-platform-stm32f4/Cargo.toml --lib wall_clock
     bash scripts/test/gate-nextest.sh wall-clock-mps2 --manifest-path packages/platform/nros-platform-mps2-an385/Cargo.toml --lib wall_clock
@@ -1498,6 +1694,8 @@ bare-metal-wall-clock:
 # hang. Every call of an allocation primitive that takes a wait option
 # (ThreadX/NetX/Zephyr) must pass the kernel's no-wait token. Buildless,
 # self-testing (planted violations in its own self-test, run every time).
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1717")]
 allocator-never-waits:
     @python3 scripts/check-allocator-never-waits.py
 
@@ -1507,6 +1705,8 @@ allocator-never-waits:
 # once existed and self-tested while no recipe ran it, so no lane did (found
 # while doing issue 1717, the same "no unbounded wait" class one primitive
 # over).
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1196")]
 no-unbounded-condvar-wait:
     @bash scripts/check-no-unbounded-condvar-wait.sh
 
@@ -1520,6 +1720,8 @@ no-unbounded-condvar-wait:
 # RTOSes beside it or is classified in the script with the OTHER question it
 # asks. Buildless.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1028")]
 rtos-target-os:
     @python3 scripts/check/check-rtos-target-os.py
 
@@ -1527,6 +1729,8 @@ rtos-target-os:
 # print on native_sim, it recurses in `zvfs_write` until the stack is gone. Go
 # through `cpp_diag!`, which uses std stdio only where that is safe.
 [private]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0589")]
 rust-stdio-on-zephyr:
     @python3 scripts/check-rust-stdio-on-zephyr.py
 
@@ -1539,6 +1743,7 @@ rust-stdio-on-zephyr:
 # cross-references each plan against the code it describes, so the plan cannot
 # drift into a second spelling of the same fact. Buildless.
 [private]
+[metadata("topic", "platforms")]
 sched-task-priority-plan:
     @python3 scripts/check-sched-task-priority-plan.py
 
@@ -1563,11 +1768,16 @@ sched-task-priority-plan-image config="":
 # bringup that authors a `[tasks.*.zephyr]` pin is built by a Zephyr row in
 # examples/fixtures.toml, so no pin can drift into "judged against nothing".
 [private]
+[metadata("topic", "platforms")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-1583")]
 sched-task-priority-plan-image-selftest:
     @python3 scripts/check-sched-task-priority-plan-image.py --selftest
 
 # Issue 0636 option 3 — every sched task spin loop reaches a scheduling point.
 [group("check")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-0636")]
 sched-task-spin-gap:
     @python3 scripts/check-sched-task-spin-gap.py
 
@@ -1582,6 +1792,8 @@ sched-task-spin-gap:
 # then became load-bearing in three unrelated guards. Scans BOTH producers
 # (the platform manifests and `runner.rs`'s `build.define`), and runs its own
 # negative control first.
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0654")]
 zenoh-platform-macros:
     @python3 scripts/check-zenoh-platform-macros.py
 
@@ -1602,7 +1814,9 @@ zenoh-platform-macros:
 # OK with a footnote. It used to fail only when NO line was present, so the
 # ordinary dev host — 3.7 present, 4.4 nowhere — went green having measured
 # nothing about the line the gate exists for.
-[metadata("tier", "exempt", "needs the 3.7 and 4.4 Zephyr trees (~600 MB); nightly.yml's dual-line Zephyr job, which provisions both, runs it")]
+[metadata("tier", "live", "needs the 3.7 and 4.4 Zephyr trees (~600 MB); nightly.yml's dual-line Zephyr job, which provisions both, runs it")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-0651")]
 zephyr-kconfig-symbols:
     @python3 scripts/check-zephyr-kconfig-symbols.py
 
@@ -1612,6 +1826,9 @@ zephyr-kconfig-symbols:
 # [knobs.zenoh.tx] (the RFC-0049 ladder, Rust lane). They agree today only by coincidence; this compares them so a
 # divergence is loud. Buildless.
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
+[metadata("issue", "docs-0529")]
 zephyr-knob-agreement:
     @python3 scripts/check-zephyr-knob-agreement.py
 
@@ -1626,6 +1843,7 @@ zephyr-knob-agreement:
 # `check-cli-source-dirs` it names the DIRECTION: a file that GAINED the ladder
 # is a fourth spelling, a listed file that LOST it is a stale licence to delete.
 [private]
+[metadata("topic", "zephyr")]
 zephyr-workspace-resolvers:
     @python3 scripts/check-zephyr-workspace-resolvers.py
 
@@ -1634,6 +1852,8 @@ zephyr-workspace-resolvers:
 # `zephyr-workspace/zephyr`, no `.west/`) is not one. Rows: nothing, the sparse
 # tree, the same tree after `west init`, the override. Buildless, tmpdir.
 [private]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2308")]
 zephyr-workspace-resolve:
     @bash tests/zephyr-workspace-resolve-tests.sh
 
@@ -1644,15 +1864,19 @@ zephyr-workspace-resolve:
 # and said nothing. phase-449 W1 fixed three of the seven call sites; this gate
 # is what keeps the eighth from being written without it.
 [private]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-1379")]
 zephyr-module-binding:
     @python3 scripts/check-zephyr-module-binding.py
 
-# guideline: GL-0112
 # Issue 1016 — `require_west_leaf_in_lane` fails OPEN on a build-dir name the
 # manifest does not model, so such a name is a leaf every lane's RUN demands and
 # no lane's BUILD produces. The verdict is a STALE message nobody can tell from a
 # cell that ran and failed; issue 0968 read six of them as failures. 18 existed.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-1016")]
+[metadata("guideline", "GL-0112")]
 west-leaf-vocabulary:
     @python3 scripts/check-west-leaf-vocabulary.py
 
@@ -1666,6 +1890,8 @@ west-leaf-vocabulary:
 # matter keep the SHAPE valid (report() naming a different tool than resolve()
 # configures still prints a provenance line, about the wrong compiler).
 [group("check")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1117")]
 cross-toolchain-provenance:
     @python3 scripts/check-cross-toolchain-provenance.py
 
@@ -1692,6 +1918,8 @@ cross-toolchain-provenance:
 # callers.
 [private]
 [group('needs:zephyr')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-1387")]
 zephyr-workspace-foreign-checkout:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1723,6 +1951,7 @@ zephyr-workspace-foreign-checkout:
 # An exemption is stated at the site (`// nros-board-common-exempt: <reason>`),
 # next to the code it excuses rather than in a distant list. There are none.
 [private]
+[metadata("topic", "platforms")]
 board-build-wiring:
     @python3 scripts/check-board-build-wiring.py
 
@@ -1731,12 +1960,15 @@ board-build-wiring:
 # it compiled, through its `links` key) before compiling a second one. Without
 # the ask, `cargo test --workspace` linked the POSIX and ThreadX ports into one
 # host test binary wherever the ThreadX submodule was initialised.
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1779")]
 platform-port-single-provider:
     @python3 scripts/check-platform-port-single-provider.py
 
 # Every `Driver` variant is a road the build-wiring map knows, both directions
 # (issue-0196 shape: an authored structure beside a live enum drifts, and this
 # repo has measured that drift three times in the safe-looking direction).
+[metadata("topic", "platforms")]
 build-wiring-roads:
     @python3 scripts/check-build-wiring-roads.py
 
@@ -1746,13 +1978,17 @@ build-wiring-roads:
 # The STATIC half: config/census-road-coverage.toml is total over the derived
 # pairs and its rows exist on the road and language they claim. The runtime
 # half is nros-tests' `census_road_coverage`, over the built rows.
-# guideline: none -- GL-0160 states this rule and lands in PR #5693; the later of the two links them
+[metadata("topic", "knobs")]
+[metadata("issue", "#5794")]
+[metadata("guideline", "none", "GL-0160 states this rule and lands in PR #5693; the later of the two links them")]
 census-road-coverage:
     @python3 scripts/check-census-road-coverage.py
 
 # phase-471 W3 — issue 1280's BUILD-SCRIPT half. `check-inherited-checkout-paths`
 # holds the shell exports to the re-root wrapper and names no `build.rs` at all;
 # that reach gap is how issue 1527's five sites drifted with every gate green.
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1280")]
 build-script-path-resolution:
     @python3 scripts/check-build-script-path-resolution.py
 
@@ -1762,6 +1998,8 @@ build-script-path-resolution:
 # by construction. This asks the decidable question instead: a FOREIGN name (no
 # row, not cargo's own, nothing here sets it) is CLASSIFIED, because what the
 # value is, is known at the call site and by no probe. A ratchet; it falls only.
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-1588")]
 foreign-env-path-inputs:
     @python3 scripts/check-foreign-env-path-inputs.py
 
@@ -1770,6 +2008,8 @@ foreign-env-path-inputs:
 # holds the OUTPUT to one rule: `metadata-mode` iff cpp + posix + native,
 # `profile-mode` iff cpp + posix + native. Planted FreeRTOS sets carrying either are its
 # negative control, every run.
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1419")]
 rtos-feature-set-excludes-analysis:
     @cmake -P scripts/check/rtos-feature-set-excludes-analysis.cmake
 
@@ -1778,7 +2018,9 @@ rtos-feature-set-excludes-analysis:
 # `nros_feature_set` for every crate x platform with the knob rows set, and
 # holds the output to the rule; a planted set missing the ring is the
 # negative control, every run. Buildless, under a second.
-# guideline: none -- a feature-assembly rule with one owner, no guideline covers it
+[metadata("topic", "knobs")]
+[metadata("issue", "#7073")]
+[metadata("guideline", "none", "a feature-assembly rule with one owner, no guideline covers it")]
 feature-set-trace-knobs:
     @cmake -P scripts/check/feature-set-trace-knobs.cmake
 
@@ -1788,6 +2030,8 @@ feature-set-trace-knobs:
 # never-exiting board build compiles `nros-board-common/c/cxx_static_abi.c`
 # (`__dso_handle` / `__cxa_atexit` / `_fini`), hosted ones must not. The
 # rv-virt-threadx TYPED carrier failed to link on both.
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1753")]
 crt-free-runtime-symbols:
     @python3 scripts/check-crt-free-runtime-symbols.py
 
@@ -1795,6 +2039,8 @@ crt-free-runtime-symbols:
 # variant spelling (`threadx_riscv64`); the three typed-entry carriers compared
 # the raw value with `"threadx"`, so no lane-built carrier ever fired. The
 # dispatchers compare `nros_platform_family()`, the one normaliser.
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-1795")]
 road-dispatch-platform-family:
     @python3 scripts/check-road-dispatch-platform-family.py
 
@@ -1804,11 +2050,14 @@ road-dispatch-platform-family:
 # `nros_zephyr_sdk_env` tests the status, since a swallowed refusal is the
 # silent fall-through that let live-peer build `mps2_an385` with the CI
 # image's 0.17.4.
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-1811")]
 zephyr-sdk-env:
     @bash scripts/check-zephyr-sdk-env.sh
 
 # phase-550 W3b — NuttX states its CPU flags once (the export Make.defs
 # ARCHCPUFLAGS); a NuttX build file that restates one is refused.
+[metadata("topic", "platforms")]
 nuttx-cpu-flag-copies:
     @python3 scripts/check/check-nuttx-cpu-flag-copies.py
 
@@ -1816,6 +2065,8 @@ nuttx-cpu-flag-copies:
 # sizes opaque C types from Kconfig, and two fixed-size mirrors smashed stack
 # frames (issues 0167, 0570). Static half: no tracked `[patch]` row for `libc`,
 # no `nuttx-libc` source.
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-0167")]
 nuttx-libc-retired:
     @python3 scripts/check/check-nuttx-libc-retired.py
 
@@ -1823,7 +2074,8 @@ nuttx-libc-retired:
 # NuttX cargo root. The workspace entries exist only after a NuttX fixture
 # build, so `just nuttx build-fixtures` runs it at its end.
 [private]
-[metadata("tier", "exempt", "resolves the NuttX workspace entries a NuttX fixture build generates; `just nuttx build-fixtures` runs it after building them")]
+[metadata("tier", "post-build", "resolves the NuttX workspace entries a NuttX fixture build generates; `just nuttx build-fixtures` runs it after building them")]
+[metadata("topic", "platforms")]
 nuttx-libc-graph:
     @python3 scripts/check/check-nuttx-libc-retired.py --graph
 
@@ -1836,6 +2088,8 @@ nuttx-libc-graph:
 # first included inside a function frame: no fragment or one node adds nothing,
 # more nodes add 12 buffers each, more machines 10. Buildless, ~1 s.
 [group('needs:cmake')]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2812")]
 rtos-service-heap:
     @bash scripts/check/check-rtos-service-heap.sh
 
@@ -1849,5 +2103,7 @@ rtos-service-heap:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default", "four small host cargo builds of bare-metal crates; knee not measured")]
+[metadata("topic", "platforms")]
+[metadata("issue", "docs-2932")]
 host-libc-symbols:
     @python3 scripts/check/check-host-libc-symbols.py

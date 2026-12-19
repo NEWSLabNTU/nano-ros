@@ -909,7 +909,7 @@ matrix-nightly:
 full:
     #!/usr/bin/env bash
     # Same stop-at-first-failure trade as `gate`, and the same reporting, for
-    # the same reason: `just check` alone is ~200 gates, and a red one used to
+    # the same reason: `just check` alone is hundreds of gates, and a red one used to
     # withdraw `test-all` and the Zephyr cell without saying it had. On the
     # longest lane in the ladder that is the most expensive place to misread a
     # result (issue 0952).

@@ -53,9 +53,10 @@ guideline and run `python3 scripts/guidelines.py --gen-index`.
 One rule per file: if it needs two `## Rule` paragraphs, it is two files. A
 measurement or a date is not a rule; it goes in a findings log, or dated in
 `## How to apply`. A gate that enforces the rule names it back with a
-`# guideline: GL-NNNN` line in its recipe's comment block (GL-0001). Name
-several as `# guideline: GL-0012, GL-0031`. A recipe that enforces no rule, such
-as a lane verb that runs other gates, says `# guideline: none -- <reason>`.
+`[metadata("guideline", "GL-NNNN")]` attribute on its recipe (GL-0001). Name
+several as `[metadata("guideline", "GL-0012, GL-0031")]`. A recipe that
+enforces no rule, such as a lane verb that runs other gates, says
+`[metadata("guideline", "none", "<reason>")]`.
 
 Gates:
 

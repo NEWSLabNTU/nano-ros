@@ -20,8 +20,8 @@ since: 2026-12
 
 Every guideline names the gate that enforces it, or says `convention`
 when none does. Every `just check` recipe names the guideline it enforces in a
-`# guideline: GL-NNNN` line of its doc comment, or says `none -- <reason>` for
-plumbing. The two names agree.
+`[metadata("guideline", "GL-NNNN")]` attribute, or says
+`[metadata("guideline", "none", "<reason>")]` for plumbing. The two names agree.
 
 ## Why
 

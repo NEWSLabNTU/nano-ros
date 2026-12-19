@@ -19,6 +19,8 @@
 # live in `nros-node`, which does not depend on it — so nothing in the type
 # system ties them together.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0460")]
 capability-slot-counts:
     @bash scripts/check-capability-slot-counts.sh
 
@@ -31,6 +33,8 @@ capability-slot-counts:
 # `build.rs` already carried a comment warning about this exact drift. A comment
 # is not a check.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0984")]
 cyclone-backend-sources:
     @python3 scripts/check-cyclone-backend-sources.py
 
@@ -46,16 +50,20 @@ cyclone-backend-sources:
 # the CLI producer's `backend_dispatch()` table agrees; the `links` carrier's
 # three ends exist. Buildless, self-test on the normal path.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1577")]
 backend-dispatch-declared:
     @python3 scripts/check/check-backend-dispatch-declared.py
 
-# guideline: GL-0067
 # issue 0974 — `CONFIG_NROS_CYCLONEDDS_DOMAIN_ID` defaults to `NROS_DOMAIN_ID` so
 # the two knobs cannot split; pinning a literal breaks that link silently, which
 # is phase-180's split-brain (issue 0161). Both `nros new`'s template and the
 # Zephyr getting-started page were emitting the pin, so every generated
 # cyclonedds project started split-brained and the book taught the pattern.
 [group("check")]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0974")]
+[metadata("guideline", "GL-0067")]
 cyclone-domain-not-pinned:
     @python3 scripts/check-cyclone-domain-not-pinned.py
 
@@ -90,6 +98,8 @@ cyclone-domain-not-pinned:
 # passing when any is missing, because a gate that examined nothing must not
 # read as a pass.
 [group('needs:cli')]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1084")]
 declared-qos-header:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -179,7 +189,9 @@ declared-qos-header:
 # Tier `gate`, not fast (GitHub #7180): it runs `cargo test -p nros-node`, and
 # the fast tier is the source-only lane. gate.yml's `check-fast-compile` runs it
 # by name on every event, beside `api-parity`; `just ci gate` runs it locally.
-[metadata("tier", "gate")]
+[metadata("tier", "compile")]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1256")]
 declared-qos-registration:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -304,6 +316,8 @@ declared-qos-registration:
 # Buildless and 0.2 s, so it belongs on the fast line — no ROS, no cargo, no
 # fixtures, and it does NOT degrade to a pass when ROS is absent.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1256")]
 qos-profile-ssot:
     @python3 scripts/check-qos-profile-ssot.py
 
@@ -326,6 +340,7 @@ qos-profile-ssot:
 #
 # Buildless and ~0.4 s — it reads sources, nothing else.
 [private]
+[metadata("topic", "knobs")]
 qos-mask-derivation:
     @python3 scripts/check-qos-mask-derivation.py
 
@@ -341,6 +356,8 @@ qos-mask-derivation:
 # which is why the island's 33 declared entities want 19 and why the bring-up's
 # hand-count of "33 handles" over-sized by 14.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-0965")]
 entity-slot-costs:
     @python3 scripts/check-entity-slot-costs.py
 
@@ -358,6 +375,8 @@ entity-slot-costs:
 # passes to `nros_rmw_cffi_register_named`) agreed by convention and nothing
 # held them there. Buildless: both are read out of the sources.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-1050")]
 entry-rmw-vocabulary:
     @python3 scripts/check-entry-rmw-vocabulary.py
 
@@ -382,6 +401,8 @@ entry-rmw-vocabulary:
 # C++-only, and an exemption list for those is the "only as complete as whoever
 # wrote it" problem this gate exists to answer. Buildless.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1531")]
 entry-rung-consumers:
     @python3 scripts/check-entry-rung-consumers.py
 
@@ -394,6 +415,8 @@ entry-rung-consumers:
 # `#[cfg(test)]` items) and there is no allowlist. Buildless; self-tests on its
 # normal path.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-2295")]
 rmw-resolve-sites:
     @python3 scripts/check/check-rmw-resolve-sites.py
 
@@ -402,6 +425,8 @@ rmw-resolve-sites:
 # queryable, so these are a term in every service-buffer pool the RMW sizes;
 # they had SEVEN spellings and no definition, two of them already wrong.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0827")]
 infra-queryable-counts:
     @python3 scripts/check-infra-queryable-counts.py
 
@@ -420,6 +445,8 @@ infra-queryable-counts:
 # undefined `config_variant`), each fixed at its own site. This is the class.
 # Buildless: two manifests, the rmw descriptors, and a scan of the build glue.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1461")]
 nros-c-feature-agreement:
     @python3 scripts/check-nros-c-feature-agreement.py
 
@@ -427,6 +454,8 @@ nros-c-feature-agreement:
 # From outside the process a silent `return` and a message that never arrived
 # are the SAME observation; that ambiguity cost two hosts an investigation each.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0737")]
 no-silent-sample-drop:
     @python3 scripts/check-no-silent-sample-drop.py
 
@@ -434,16 +463,20 @@ no-silent-sample-drop:
 # status into a data flag by hand (`rc == NROS_RMW_RET_OK && has`): a failing
 # backend then reads as a quiet one. One spelling, `status_report::status_ok`,
 # which reports the first error per site. Buildless; self-test on every run.
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-2410")]
 cffi-swallowed-status:
     @python3 scripts/check-cffi-swallowed-status.py
 
-# guideline: GL-0169
 # issue 0777 — seven ABI deviations were justified by "pools are baked", a claim
 # true of one backend in five. The conclusion held; the reason did not. This is
 # the re-run: every allocation site in a backend, split by whether it is on the
 # per-message path or at entity creation. `--check` fails on a steady-state
 # allocation with no declared reason, so a new one is argued for rather than
 # merged. Source-only, no ROS install, fast line.
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0777")]
+[metadata("guideline", "GL-0169")]
 rmw-alloc-sites:
     @python3 scripts/rmw-alloc-sites.py --check
 
@@ -455,6 +488,8 @@ rmw-alloc-sites:
 # `zephyr_component_main!` (so it could not go missing); 0330 moved it to the
 # app crate, which is what makes this gate necessary. Buildless.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0330")]
 rmw-force-link-anchor:
     @bash scripts/check-rmw-force-link-anchor.sh
 
@@ -464,6 +499,8 @@ rmw-force-link-anchor:
 # but not expect-ed refuses working backends (0349 — how xrce became
 # unregistrable). Checked both directions. Buildless.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0332")]
 rmw-required-slots:
     @bash scripts/check-rmw-required-slots.sh
 
@@ -484,10 +521,13 @@ rmw-required-slots:
 # IS 1068, one conditional over), and that no backend source is compiled by
 # nobody. Buildless, ~40 ms.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1068")]
 xrce-source-manifest:
     @python3 scripts/check-xrce-source-manifest.py
 
 [private]
+[metadata("topic", "rmw")]
 zenoh-config-template:
     @python3 scripts/check-zenoh-config-template.py
 
@@ -504,6 +544,8 @@ zenoh-config-template:
 # `check fast` on pull_request / merge_group, where it runs. ~5 s at 4 jobs.
 [private]
 [group('needs:submodules')]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1021")]
 zenoh-feature-off-compile:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -527,6 +569,7 @@ zenoh-feature-off-compile:
 # recorded skip where neither is provisioned, as `zenoh-feature-off-compile`.
 [private]
 [group('needs:submodules')]
+[metadata("topic", "rmw")]
 zpico-connect-eintr:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -551,11 +594,13 @@ zpico-connect-eintr:
 # output (and anything short of `all checks passed`) as a failure: a green
 # here means every case ran. Recorded skip only where the source, cmake or a
 # C compiler is missing. Host build of the library plus one test, ~5 s cold.
-# guideline: none -- the fork's tx lock ordering (#6679, issue 2575); no guideline states it
 [private]
 [group('needs:submodules')]
 [group('needs:cmake')]
 [group('needs:cc')]
+[metadata("topic", "rmw")]
+[metadata("issue", "#6679")]
+[metadata("guideline", "none", "the fork's tx lock ordering (#6679, issue 2575); no guideline states it")]
 zpico-tx-split-lock:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -600,11 +645,11 @@ zpico-tx-split-lock:
         exit 1
     fi
 
-# guideline: GL-0065
+[metadata("topic", "rmw")]
+[metadata("guideline", "GL-0065")]
 zenohd-flag-invocations:
     @python3 scripts/check-zenohd-flag-invocations.py
 
-# guideline: GL-0118
 # issue 2344 — the three router launchers (zenohd.sh, nros-tests'
 # zenohd_router.rs, `nros run`'s run_exec.rs) decide "is this ROS prefix
 # sourced?" in three spellings no shared helper reaches. They must all test
@@ -613,6 +658,9 @@ zenohd-flag-invocations:
 # loader half alone starts a router that aborts on a missing AMENT_PREFIX_PATH.
 # The shell twin's behaviour in each environment shape:
 # tests/router-sourced-env-tests.sh.
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-2344")]
+[metadata("guideline", "GL-0118")]
 router-sourced-twins:
     @python3 scripts/check-router-sourced-twins.py
     @bash tests/router-sourced-env-tests.sh
@@ -621,6 +669,8 @@ router-sourced-twins:
 # answer (present at the deadline AND a clean exit on SIGTERM), never
 # `timeout`'s 124, which a router still dumping core also earns. Stand-ins for
 # each verdict, plus the negative control that 124 passes the crashing one.
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-2973")]
 router-alive-probe:
     @bash tests/router-alive-probe-tests.sh
 
@@ -632,16 +682,20 @@ router-alive-probe:
 # open`. Stand-in router plus a negative control against main's function; the
 # real router is checked with `ldd` where a ROS install has one. Starts no
 # router on a port.
-# guideline: none -- a regression test for one launcher defect (#6916), not a general rule
+[metadata("topic", "rmw")]
+[metadata("issue", "#6916")]
+[metadata("guideline", "none", "a regression test for one launcher defect (#6916), not a general rule")]
 router-zenohc-pairing:
     @bash tests/router-zenohc-pairing-tests.sh
 
 # phase-519 W4 — the XRCE agent's sibling: no doc or example starts
 # `MicroXRCEAgent <transport>` by hand; `just xrce agent <locator>` is the door.
+[metadata("topic", "rmw")]
 xrce-agent-invocations:
     @python3 scripts/check-xrce-agent-invocations.py
 
 # phase-519 W4 — the agent door's locator -> argv translation, as a table.
+[metadata("topic", "rmw")]
 xrce-agent-door:
     @bash tests/xrce-agent-door-tests.sh
 
@@ -658,6 +712,8 @@ xrce-agent-door:
 # (`scripts/dev/zenohd-resolution-cases.tsv`), answered here for the shell and by
 # `zenohd_resolution_matches_the_shared_table` for the Rust — behaviour on both
 # sides, not a diff of two languages.
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0653")]
 zenohd-resolution-parity:
     @bash scripts/check-zenohd-resolution-parity.sh
 
@@ -668,10 +724,16 @@ zenohd-resolution-parity:
 # a plain failure.
 # 31 sites went around it, which is why tier 2 reported 7 real failures on a
 # host whose ROS lives in a distrobox. Source-only, fast line.
+[metadata("topic", "rmw")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-0804")]
 zenohd-router-skips:
     @python3 scripts/check-zenohd-router-skips.py
 
 # Issue 0573 — ZenohRouter must stay the only zenohd spawner.
+[metadata("topic", "rmw")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-0573")]
 zenohd-spawn-sites:
     @bash scripts/check-zenohd-spawn-sites.sh
 
@@ -689,6 +751,8 @@ zenohd-spawn-sites:
 # must stay green on a pristine detached worktree (issue 0650).
 [private]
 [group('needs:submodules')]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0650")]
 zpico-config-keys:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -727,6 +791,8 @@ zpico-config-keys:
 # under the reader's "selected no sources" guard because 125 is not 0.
 # Buildless, ~40 ms.
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1068")]
 zenoh-source-manifest:
     @python3 scripts/check-zenoh-source-manifest.py
 
@@ -739,6 +805,7 @@ zenoh-source-manifest:
 # Buildless; NOT VERIFIED when zenoh-pico is not checked out. Self-tests.
 [private]
 [group('needs:submodules')]
+[metadata("topic", "rmw")]
 zenoh-port-links:
     @python3 scripts/check/check-zenoh-port-links.py
 
@@ -759,6 +826,8 @@ zenoh-port-links:
 # the authored `nros-sdk-index.toml` rows. Buildless, ~30 ms.
 [private]
 [group('needs:submodules')]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1069")]
 xrce-vendored-versions:
     @python3 scripts/check-xrce-vendored-versions.py
 
@@ -779,6 +848,7 @@ xrce-vendored-versions:
 # row whose columns are perfect and whose env name points at the wrong knob
 # fails. Buildless, ~40 ms.
 [private]
+[metadata("topic", "rmw")]
 xrce-config-manifest:
     @python3 scripts/check-xrce-config-manifest.py
 
@@ -833,6 +903,8 @@ xrce-config-manifest:
 # Buildless, ~1.1 s measured (check 7 reads every tracked build-ish file; the
 # other eight are a handful of files and are instant).
 [private]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0135")]
 zenoh-lane-ownership:
     @python3 scripts/check-zenoh-lane-ownership.py
 
@@ -853,6 +925,7 @@ zenoh-lane-ownership:
 # name and keys on each side. Direction is checked, not just the count: swapping
 # the two declarations leaves every tree compiled exactly once and ships an
 # archive with no XRCE in it. Buildless, ~0.05 s.
+[metadata("topic", "rmw")]
 xrce-one-vendored-compile:
     @python3 scripts/check-xrce-one-vendored-compile.py
 
@@ -874,6 +947,8 @@ xrce-one-vendored-compile:
 # is per `(path, name)` and fails if it matches nothing.
 #
 # Buildless (`git ls-files` + a read), ~0.4 s, self-test on the normal path.
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-1219")]
 rmw-agnostic:
     @python3 scripts/check-rmw-agnostic.py
 
@@ -891,10 +966,11 @@ rmw-agnostic:
 # ~0.3 s with the cross compiler, which is its one capability.
 [group('needs:arm-gcc-any')]
 [group('needs:cmake')]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-2419")]
 px4-uorb-nuttx-compile:
     @python3 scripts/check/check-px4-uorb-nuttx-compile.py
 
-# guideline: none -- issue 3159's regression guard for one driver defect; no guideline states it
 # Issue 3159 — every `uart_fifo_fill(` in the zenoh-pico source nano-ros builds
 # takes its length from `_z_serial_fill_len(...)`, capped at
 # `_Z_ZEPHYR_SERIAL_FIFO_FILL_MAX` (<= 255). Zephyr 3.7's `uart_stm32` counts a
@@ -907,5 +983,8 @@ px4-uorb-nuttx-compile:
 # provide it. Buildless; self-tests.
 [private]
 [group('needs:submodules')]
+[metadata("topic", "zephyr")]
+[metadata("issue", "#5797")]
+[metadata("guideline", "none", "issue 3159's regression guard for one driver defect; no guideline states it")]
 zephyr-uart-fill-cap:
     @python3 scripts/check/check-zephyr-uart-fill-cap.py

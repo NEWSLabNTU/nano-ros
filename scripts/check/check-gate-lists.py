@@ -23,8 +23,9 @@ queue for `open.md` was to stop committing the shared line at all. The same
 answer applies here, and this file is it:
 
     a recipe in `just/check.just` is a FAST-LANE GATE unless it carries
-    `[metadata("tier", "build")]` (it needs something built) or
-    `[metadata("tier", "exempt", "<why>")]` (in no lane, with a reason), or
+    `[metadata("tier", "build")]` (it needs something built),
+    `[metadata("tier", "compile")]` (`just ci gate` only), or one of the four
+    laneless tiers with a reason (`post-build`, `live`, `manual`, `verb`), or
     declares parameters (a gate is invoked as `just check <name>` with no
     arguments, so a recipe that requires one cannot be one).
 
@@ -87,14 +88,27 @@ BASELINE_HEADER = (
 
 # phase-543 W6 — a recipe's TIER is an attribute on the recipe itself:
 #   [metadata("tier", "build")]             compiles, or needs something built
-#   [metadata("tier", "gate")]              run by `just ci gate` only (phase-584 W1)
-#   [metadata("tier", "exempt", "<why>")]   in no lane; the reason is required
+#   [metadata("tier", "compile")]           run by `just ci gate` only (phase-584 W1)
+# and four tiers in NO lane, each with a required reason (GitHub #7182 split
+# the old `exempt` by what keeps a recipe out of a lane):
+#   [metadata("tier", "post-build", "<why>")]  needs a build first: a build
+#       step's artifacts, or a build of its own too heavy for a lane; a named
+#       CI step runs it after that build
+#   [metadata("tier", "live", "<why>")]        needs something outside the
+#       checkout: the network, a remote, a provisioned workspace, a nightly
+#       toolchain component
+#   [metadata("tier", "manual", "<why>")]      run by hand: hardware no runner
+#       has, or it rewrites tracked files
+#   [metadata("tier", "verb", "<why>")]        not a gate: a lane verb, an
+#       aggregate, a precondition reporter, or a helper another gate calls
 # No attribute: a fast gate. There is no list to append to, so two pull
 # requests adding gates never touch the same line (issues 0883/0884/1072), and
-# the reason for an exemption sits beside the recipe it explains.
-TIERS = ("build", "exempt", "gate")
+# the reason sits beside the recipe it explains.
+LANED_TIERS = ("fast", "build", "compile")
+LANELESS_TIERS = ("post-build", "live", "manual", "verb")
+TIERS = ("build", "compile") + LANELESS_TIERS
 # Every tier a test name can carry, in listing order.
-LISTED_TIERS = ("fast", "build", "gate", "exempt")
+LISTED_TIERS = LANED_TIERS + LANELESS_TIERS
 
 # A recipe header at column 0. Variables use `:=`, attributes start with `[`,
 # comments with `#`, and bodies are indented, so none of them match.
@@ -178,18 +192,16 @@ def recipe_tiers() -> dict[str, list[str]]:
 
 
 def classify(just_text: str, tiers: dict[str, list[str]]) -> tuple[dict[str, list[str]], list[str]]:
-    """Split every recipe into fast / build / exempt / parameterized.
+    """Split every recipe into one bucket per tier, plus parameterized.
 
     Returns (buckets, problems). A recipe lands in exactly one bucket: its
-    `tier` metadata says build or exempt, a recipe with parameters can never
-    be a gate, and the fast lane is whatever is left over.
+    `tier` metadata names one, a recipe with parameters can never be a gate,
+    and the fast lane is whatever is left over.
     """
     rec = recipes(just_text.split("\n"))
     problems: list[str] = []
     parameterized = sorted(n for n, has_args in rec.items() if has_args)
-    build: list[str] = []
-    exempt: list[str] = []
-    gate: list[str] = []
+    by_tier: dict[str, list[str]] = {t: [] for t in TIERS}
     for name, vals in sorted(tiers.items()):
         tier = vals[0] if vals else ""
         if name not in rec:
@@ -208,30 +220,28 @@ def classify(just_text: str, tiers: dict[str, list[str]]) -> tuple[dict[str, lis
                 f"      so it is excluded structurally and needs no attribute."
             )
             continue
-        if tier == "exempt":
-            if len(vals) < 2 or not vals[1].strip():
-                problems.append(
-                    f"  `{name}`: exempt with no reason.\n"
-                    f'      Write `[metadata("tier", "exempt", "<why>")]`: say why it is not\n'
-                    f"      a gate. A bare exemption is how a temporary one becomes permanent."
-                )
-            exempt.append(name)
-        elif tier == "gate":
-            gate.append(name)
-        else:
-            build.append(name)
+        if tier in LANELESS_TIERS and (len(vals) < 2 or not vals[1].strip()):
+            problems.append(
+                f"  `{name}`: tier `{tier}` with no reason.\n"
+                f'      Write `[metadata("tier", "{tier}", "<why>")]`: say why it is in no\n'
+                f"      lane. A bare exemption is how a temporary one becomes permanent."
+            )
+        by_tier[tier].append(name)
     plain = {n for n, has_args in rec.items() if not has_args}
-    fast = sorted(plain - set(build) - set(exempt) - set(gate))
+    fast = sorted(plain - {n for names in by_tier.values() for n in names})
     if not fast:
         problems.append(
             "  the derived FAST lane is EMPTY.\n"
             "      Refusing to report OK over nothing — the runner would too."
         )
-    return (
-        {"fast": fast, "build": sorted(build), "exempt": sorted(exempt),
-         "gate": sorted(gate), "parameterized": parameterized},
-        problems,
-    )
+    out = {"fast": fast, "parameterized": parameterized}
+    out.update({t: sorted(v) for t, v in by_tier.items()})
+    return out, problems
+
+
+def laneless(b: dict[str, list[str]]) -> list[str]:
+    """Every recipe in no lane, across the four laneless tiers."""
+    return sorted(n for t in LANELESS_TIERS for n in b[t])
 
 
 def recipe_groups() -> dict[str, set[str]]:
@@ -327,9 +337,9 @@ def outside_gates(dump: dict | None = None) -> tuple[list[tuple[str, str, set[st
                 if isinstance(a, dict) and isinstance(a.get("metadata"), list) \
                         and a["metadata"][:1] == ["tier"]:
                     tier = (a["metadata"][1:] or [""])[0]
-            if tier not in ("fast", "build", "gate"):
+            if tier not in LANED_TIERS:
                 problems.append(f"  `{target}`: a `[group('gate')]` recipe with tier "
-                                f"`{tier}`; outside `check` a gate is fast, build or gate")
+                                f"`{tier}`; outside `check` a gate is fast, build or compile")
                 continue
             if any(prm.get("default") is None for prm in r.get("parameters", [])):
                 problems.append(f"  `{target}`: a `[group('gate')]` recipe with a parameter "
@@ -444,7 +454,7 @@ def test_names(b: dict[str, list[str]], lane_name: str | None = None) -> list[tu
 
     A name is `<tier>::<just target>`, or `<tier>::<just target>#<unit>` for
     a `[group('units')]` gate; the part after the first `::` and before `#` is
-    the target. Lane-exempt recipes are listed as `exempt::`, so ONE listing
+    the target. A laneless recipe is listed under its tier (`verb::`, `live::`, …), so ONE listing
     names every gate. With a lane, a test whose tier or `needs:` the lane does
     not cover carries the reason, and the harness lists it as ignored. A gate
     out of scope as a whole is not asked for its units: a lister may need what
@@ -738,9 +748,12 @@ def ratchet(present: set[str], baseline: set[str] | None) -> list[str]:
 
 
 def self_test() -> None:
-    # phase-584 W1: tier `gate` is its own bucket, never fast.
-    b, probs = classify("a:\nb:\nc:\n", {"b": ["gate"], "c": ["build"]})
-    assert b["gate"] == ["b"] and b["fast"] == ["a"] and b["build"] == ["c"], (b, probs)
+    # phase-584 W1: tier `compile` (was `gate`) is its own bucket, never fast.
+    b, probs = classify("a:\nb:\nc:\n", {"b": ["compile"], "c": ["build"]})
+    assert b["compile"] == ["b"] and b["fast"] == ["a"] and b["build"] == ["c"], (b, probs)
+    # GitHub #7182: the old name is refused, not read as the new one.
+    assert any("is not one of" in p for p in classify("a:\n", {"a": ["gate"]})[1])
+    assert any("is not one of" in p for p in classify("a:\n", {"a": ["exempt", "x"]})[1])
     # phase-584 W1 (RFC-0131 D2): `[group('gate')]` outside `check` is a gate,
     # named by its path; a defaulted parameter is fine, a bare one is refused.
     def rec(groups, tier=None, params=()):
@@ -750,7 +763,7 @@ def self_test() -> None:
         return {"attributes": attrs, "parameters": [{"default": d} for d in params]}
     dump = {
         "recipes": {
-            "test-unit": rec(["main", "gate"], "gate", params=[""]),
+            "test-unit": rec(["main", "gate"], "compile", params=[""]),
             "plain": rec(["main"]),
             "needs-arg": rec(["gate"], params=[None]),
         },
@@ -760,7 +773,7 @@ def self_test() -> None:
         },
     }
     got, probs = outside_gates(dump)
-    assert got == [("test-unit", "gate", {"main"}), ("zephyr::probe", "fast", {"needs:west"})], got
+    assert got == [("test-unit", "compile", {"main"}), ("zephyr::probe", "fast", {"needs:west"})], got
     assert len(probs) == 1 and "needs-arg" in probs[0], probs
     # issue 3132: a lister's lines are unit names, or the listing is refused.
     assert parse_units("g", "a\nb\tneeds:west,nuttx\n\n") == [("a", set()), ("b", {"west", "nuttx"})]
@@ -845,7 +858,7 @@ def self_test() -> None:
         'stack-elf elf top="30":',
         "    @true",
     ])
-    t = {"heavy-gate": ["build"], "some-verb": ["exempt", "a verb"]}
+    t = {"heavy-gate": ["build"], "some-verb": ["verb", "a verb"]}
     b, problems = classify(mini, t)
     assert problems == [], f"selftest: rejected a well-formed tree: {problems}"
     # Issue 2625: every build gate states its weight's basis.
@@ -860,7 +873,7 @@ def self_test() -> None:
         assert f"`{bad}`" in wp, f"selftest: weight basis `{bad}` passed: {wp}"
     assert b["fast"] == ["alpha-gate", "beta-gate"], b["fast"]
     assert b["build"] == ["heavy-gate"], b["build"]
-    assert b["exempt"] == ["some-verb"], b["exempt"]
+    assert b["verb"] == ["some-verb"] and laneless(b) == ["some-verb"], b["verb"]
     assert b["parameterized"] == ["stack-elf"], b["parameterized"]
 
     # A NEW recipe joins the fast lane with nothing else to edit.
@@ -869,10 +882,10 @@ def self_test() -> None:
         "selftest: a new recipe did not become a fast gate"
     )
     # A reason is mandatory.
-    assert any("no reason" in p for p in classify(mini, {**t, "beta-gate": ["exempt"]})[1]), (
+    assert any("no reason" in p for p in classify(mini, {**t, "beta-gate": ["live"]})[1]), (
         "selftest: accepted an exemption with no reason"
     )
-    assert any("no reason" in p for p in classify(mini, {**t, "beta-gate": ["exempt", " "]})[1]), (
+    assert any("no reason" in p for p in classify(mini, {**t, "beta-gate": ["manual", " "]})[1]), (
         "selftest: accepted a blank reason"
     )
     # An unknown tier.
@@ -933,8 +946,7 @@ def main(argv: list[str]) -> int:
             return 2
         lane = load_lane(argv[1])
         b, problems = buckets()
-        known = set(b["fast"]) | set(b["build"]) | set(b["exempt"]) | set(b["gate"]) \
-            | set(recipe_groups())
+        known = {n for t in LISTED_TIERS for n in b[t]} | set(recipe_groups())
         bad = [n for n in lane["preconditions"] if n not in known]
         if bad:
             print(f"check-gate-lists: lane `{argv[1]}` names precondition(s) no `check` "
@@ -1009,20 +1021,21 @@ def main(argv: list[str]) -> int:
                 return 2
             print(nextest_config(b, junit, order))
             return 0
-        if lane == "exempt":
-            # The gates in NO lane, with the reason each carries:
-            # `<name>\t<reason>` (check-default-gates-run-somewhere's R4).
-            # phase-584 W1: tier `gate` is listed here too until W2/W6 give it
-            # its lane (`ci`) and R4 reads that lane, so a gate moved out of
-            # `exempt` is still proved to run somewhere in between.
+        if lane == "laneless":
+            # The recipes in NO lane, with the reason each carries:
+            # `<name>\t<tier>: <reason>` (check-default-gates-run-somewhere's R4).
+            # phase-584 W1: tier `compile` is listed here too until W2/W6 give
+            # it its lane (`ci`) and R4 reads that lane, so a gate moved out of
+            # a laneless tier is still proved to run somewhere in between.
             tiers = recipe_tiers()
-            for name in b["exempt"]:
-                print(f"{name}\t{' '.join(tiers.get(name, [])[1:])}")
-            for name in b["gate"]:
-                print(f"{name}\ttier gate: run by `just ci gate`")
+            for name in laneless(b):
+                t = tiers.get(name, [""])
+                print(f"{name}\t{t[0]}: {' '.join(t[1:])}")
+            for name in b["compile"]:
+                print(f"{name}\ttier compile: run by `just ci gate`")
             return 0
-        if lane == "gate":
-            print("\n".join(b["gate"] + [t for t, tier, _ in b["outside"] if tier == "gate"]))
+        if lane == "compile":
+            print("\n".join(b["compile"] + [t for t, tier, _ in b["outside"] if tier == "compile"]))
             return 0
         if lane == "all":
             names = sorted(b["fast"] + b["build"])
@@ -1037,10 +1050,11 @@ def main(argv: list[str]) -> int:
     # The deletion ratchet (issue 1071) reads the DERIVED set, not a registry
     # line — that is the whole of its 1072 rebase. A gate can now only leave by
     # having its recipe deleted, and this is what notices. Every tier counts as
-    # present: a gate moved to `gate` or `exempt` still exists, and reading only
-    # fast + build made a tier change look like a deletion (GitHub #7180).
+    # present: a gate moved to `compile` or a laneless tier still exists, and
+    # reading only fast + build made a tier change look like a deletion
+    # (GitHub #7180).
     if not problems:
-        problems = ratchet(set(b["fast"] + b["build"] + b["gate"] + b["exempt"]), load_baseline())
+        problems = ratchet({n for t in LISTED_TIERS for n in b[t]}, load_baseline())
     problems += weight_basis_problems(b["build"], recipe_groups(), recipe_metadata("cpu-basis"))
 
     if problems:
@@ -1048,7 +1062,8 @@ def main(argv: list[str]) -> int:
         print("\n".join(problems))
         print(
             "\nA recipe in just/check.just is a FAST gate unless it carries\n"
-            "`[metadata(\"tier\", \"build\")]`, `[metadata(\"tier\", \"exempt\", \"<why>\")]`,\n"
+            "`[metadata(\"tier\", \"build\")]`, `[metadata(\"tier\", \"compile\")]`, a laneless\n"
+            "tier with its reason (`post-build`, `live`, `manual`, `verb`),\n"
             "or declares parameters. There is deliberately no gate list to\n"
             "append to: a shared authored list is the\n"
             "conflict issues 0883/0884/1072 measured, and no merge driver can\n"
@@ -1059,8 +1074,8 @@ def main(argv: list[str]) -> int:
     print(
         f"check-gate-lists OK — {len(b['fast'])} fast gate(s) derived, "
         f"{len(b['build'])} build-tier, "
-        f"{len(b['gate'])} `ci gate`-tier ({len(b['outside'])} outside `check`), "
-        f"{len(b['exempt'])} exempt with a reason, "
+        f"{len(b['compile'])} compile-tier ({len(b['outside'])} outside `check`), "
+        + ", ".join(f"{len(b[t])} {t}" for t in LANELESS_TIERS) + " (in no lane, each with a reason), "
         f"{len(b['parameterized'])} parameterized recipe(s) excluded."
     )
     return 0

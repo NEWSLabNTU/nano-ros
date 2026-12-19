@@ -36,6 +36,7 @@
 # still exists — those need the extractor, so a green here is narrower than it
 # looks and the script says so.
 [private]
+[metadata("topic", "docs")]
 ledger-orphan-refs:
     @python3 scripts/check-ledger-orphan-refs.py
 
@@ -57,11 +58,15 @@ ledger-orphan-refs:
 # written. It does NOT ask whether a well-spelled key has a subject; that is
 # issue 1323 and it needs the extractor.
 [private]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-1351")]
 ledger-key-spelling:
     @python3 scripts/check-ledger-key-spelling.py
 
 # Check the API-parity ledger and the correlator's matching rules.
 [group("check")]
+[metadata("topic", "docs")]
+[metadata("family", "tool-tests")]
 api-parity-ledger:
     @python3 scripts/api-parity.py --self-test
     @python3 scripts/gen-api-comparison.py --self-test
@@ -73,6 +78,7 @@ api-parity-ledger:
 # name is listed in `scripts/check/comment-foreign-names.txt`. Scope: all of
 # `packages/` and `examples/`.
 [group("check")]
+[metadata("topic", "docs")]
 comment-names:
     @python3 scripts/check/check-comment-names.py
 
@@ -82,6 +88,7 @@ comment-names:
 # try_recv_safe…) — plausible spellings nothing failed on until a reader typed
 # them. First run of this gate caught 8 more.
 [private]
+[metadata("topic", "docs")]
 book-identifiers:
     @python3 scripts/check-book-identifiers.py
 
@@ -92,6 +99,9 @@ book-identifiers:
 # seven were plain depth errors (`../../docs/…` from `book/src/<dir>/` is
 # `book/docs/…`). Buildless: reads tracked files, resolves paths, no mdbook.
 [private]
+[metadata("topic", "docs")]
+[metadata("family", "docs-refs")]
+[metadata("issue", "docs-0123")]
 book-links:
     # The pool inventory is GENERATED and not tracked, so on a fresh clone it
     # does not exist and every link to it reads as dead. `just book` and the
@@ -111,6 +121,7 @@ book-links:
 # generated user pages rendered in memory (`--stdout`, so parallel gates never
 # race on the file) and held to the user-surface rules. Buildless.
 [private]
+[metadata("topic", "docs")]
 book-audience:
     @python3 scripts/check-book-audience.py
 
@@ -122,6 +133,7 @@ book-audience:
 # clean clone that never built the CLI) it still refuses a page naming another
 # pin, and reports the table comparison NOT VERIFIED. Buildless, ~0.1 s.
 [private]
+[metadata("topic", "docs")]
 contract-format:
     @python3 scripts/gen-contract-format.py --check
 
@@ -132,6 +144,7 @@ contract-format:
 # stale one (`cli-fresh` owns that failure), is NOT VERIFIED. ~1 s.
 [private]
 [group('needs:cli')]
+[metadata("topic", "docs")]
 cli-reference:
     @python3 scripts/gen-cli-reference.py --check
 
@@ -142,6 +155,7 @@ cli-reference:
 # pending; freshness needs the in-tree CLI, and is NOT VERIFIED without one.
 [private]
 [group('needs:cli')]
+[metadata("topic", "docs")]
 board-examples:
     @python3 scripts/gen-board-examples.py --check
 
@@ -153,6 +167,7 @@ board-examples:
 # time; the derived half needs one and is NOT VERIFIED without it. ~2 s cold.
 [private]
 [group('needs:cli')]
+[metadata("topic", "fixtures")]
 fixture-cmake-build-dirs:
     @python3 scripts/check-fixture-cmake-build-dirs.py
 
@@ -161,6 +176,7 @@ fixture-cmake-build-dirs:
 # record `edit_count.py --check` holds to the file pairs) between its markers,
 # so the book cannot restate a count by hand. Buildless.
 [private]
+[metadata("topic", "docs")]
 rclcpp-examples-table:
     @python3 scripts/gen-rclcpp-examples-table.py --check
 
@@ -169,6 +185,7 @@ rclcpp-examples-table:
 # key set is held to the schema instead: every key `ImageBlock` deserializes is
 # on the page, and every key the table lists is one it deserializes. Buildless.
 [private]
+[metadata("topic", "docs")]
 system-toml-keys:
     @python3 scripts/check-system-toml-keys.py
 
@@ -180,6 +197,7 @@ system-toml-keys:
 # and listed a `stm32f4` key the index never had. Its self-test (a planted
 # `nros setup native` must fail) runs on every call. Buildless, ~0.2 s.
 [private]
+[metadata("topic", "docs")]
 book-board-names:
     @python3 scripts/check-book-board-names.py
 
@@ -190,6 +208,8 @@ book-board-names:
 # reads the retired set from the knob registry and fails on any page outside
 # `migrating/` that names one without saying it is retired. Buildless.
 [private]
+[metadata("topic", "docs")]
+[metadata("family", "retired-spellings")]
 book-retired-names:
     @python3 scripts/check-book-retired-names.py
 
@@ -205,6 +225,7 @@ book-retired-names:
 # rehearsal's checkout shape — a detached non-tip SHA with a `main` ahead of it
 # — and asserts the probe tests the SHA (phase-567 W3c). Buildless, ~19 s.
 [private]
+[metadata("topic", "docs")]
 book-probe-tracks:
     @python3 scripts/check-book-probe-tracks.py
 
@@ -219,6 +240,7 @@ book-probe-tracks:
 # `git clone …/nano-ros.git` in run-a-talker.md must fail) runs every call.
 # Buildless, ~0.1 s.
 [private]
+[metadata("topic", "docs")]
 book-no-checkout:
     @python3 scripts/check-book-no-checkout.py
 
@@ -228,6 +250,7 @@ book-no-checkout:
 # explicitly contributor-marked block ("**Contributors (…):**" within 8
 # lines). Buildless: tracked files + regex, no mdbook.
 [private]
+[metadata("topic", "docs")]
 book-no-just:
     @python3 scripts/check-book-no-just.py
 
@@ -243,6 +266,7 @@ book-no-just:
 # rest is buildless, ~1 s.
 [private]
 [group('needs:cli')]
+[metadata("topic", "docs")]
 user-surface-ids:
     @python3 scripts/check/check-user-surface-ids.py
 
@@ -255,6 +279,7 @@ user-surface-ids:
 # a few seconds cold.
 [private]
 [group('needs:git-history')]
+[metadata("topic", "docs")]
 diagnostics:
     @python3 scripts/check/check-diagnostics.py
 
@@ -269,12 +294,14 @@ diagnostics:
 # evidence; the token stays an integer, because a reader must be able to order
 # two of them. Buildless — pure source analysis, ~0.3 s.
 [private]
+[metadata("topic", "docs")]
 codegen-version-surface:
     @python3 scripts/check-codegen-version-surface.py
 
 # phase-400 — the config census, and the ratchet on it. The ladder knob count
 # is the number every wave gate is stated against; it was unmeasurable until
 # this existed, because the phase doc recorded a table and no method.
+[metadata("topic", "docs")]
 config-knob-census:
     @python3 scripts/check/config-knob-census.py --check
 
@@ -283,6 +310,9 @@ config-knob-census:
 # (issue 1181: a renamed knob stayed documented, and a fixture built with it);
 # every build-script knob and Zephyr-C default must have a PRODUCER (the tier
 # pool's two defines were named by diagnostics nothing could set). Buildless.
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
+[metadata("issue", "docs-1181")]
 knob-ends:
     @python3 scripts/check/check-knob-ends.py
 
@@ -293,6 +323,8 @@ knob-ends:
 # the CLI is missing or stale); and every zephyr/Kconfig symbol classified --
 # a registry knob's symbol by its row's `class` -- with none dead (issue 0934).
 [private]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-0934")]
 config-surface:
     @python3 scripts/gen-config-surface.py --check
 
@@ -302,6 +334,7 @@ config-surface:
 # missing or stale CLI is NOT VERIFIED here.
 [private]
 [group('needs:cli')]
+[metadata("topic", "docs")]
 config-surface-cli:
     @python3 scripts/gen-config-surface.py --check-cli
 
@@ -313,8 +346,9 @@ config-surface-cli:
 # statement and env row of the catalog is on the page, and the board table's
 # platform rule is the CLI's. Writes nothing (`book-links` writes the page it
 # reads). Buildless.
-# guideline: GL-0049
 [private]
+[metadata("topic", "docs")]
+[metadata("guideline", "GL-0049")]
 config-reference:
     @python3 scripts/gen-config-reference.py --check
 
@@ -329,6 +363,9 @@ config-reference:
 # would replace a dead command with a wrong one. Buildless: markdown + the
 # justfile grammar.
 [private]
+[metadata("topic", "docs")]
+[metadata("family", "docs-refs")]
+[metadata("issue", "docs-0936")]
 doc-recipe-refs:
     @python3 scripts/check-doc-recipe-refs.py
 
@@ -357,6 +394,8 @@ doc-recipe-refs:
 # the same lane as issue 1476's. rc 78 puts it in the skip ledger instead.
 [private]
 [group('needs:git-history')]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-1205")]
 doc-commit-citations:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -371,20 +410,22 @@ doc-commit-citations:
     printf '%s\n' "$out"
     exit "$rc"
 
-# guideline: GL-0099, GL-0101
 # phase-523 W4 — every fork the tree carries has a generated delta page
 # (docs/reference/forks/) that names the commit the superproject pins. A pin
 # moved without `python3 scripts/gen-fork-deltas.py` (which needs `gh`) is red
 # here; this half is offline and buildless.
+[metadata("topic", "docs")]
+[metadata("guideline", "GL-0099, GL-0101")]
 fork-deltas:
     @python3 scripts/check/check-fork-deltas.py
 
-# guideline: none -- RFC-0150 §6.3: a profile that restates submodule code is re-read when the pin moves
 # phase-601 W13 — a white-box transport profile (`[rmw.realtime]`,
 # `nros-link.toml`) that restates code living in a submodule names that
 # submodule and the commit it was read against (`describes`). A pin move that
 # does not re-read the profile and move its `pin` is red here. Offline and
 # buildless: it reads tracked files and the index only.
+[metadata("topic", "docs")]
+[metadata("guideline", "none", "RFC-0150 §6.3: a profile that restates submodule code is re-read when the pin moves")]
 transport-profile-pins:
     @python3 scripts/check/check-transport-profile-pins.py
 
@@ -393,22 +434,28 @@ transport-profile-pins:
 # branch name, a fix pushed to it never reached an existing build. The
 # selftest moves a throwaway remote's branch under an unchanged stamp and
 # requires a rebuild. Buildless, ~1 s.
-# guideline: GL-0117
+[metadata("topic", "rmw")]
+[metadata("issue", "#5776")]
+[metadata("guideline", "GL-0117")]
 xrce-agent-paired-stamp:
     @bash scripts/check/check-xrce-agent-paired-stamp.sh
 
 # Every `docs/{design,issues}/NNNN-*.md` path written anywhere — prose, issue
 # frontmatter, or a cmake error message — must resolve. Renumbering on an id
 # collision is what breaks these.
+[metadata("topic", "docs")]
+[metadata("family", "docs-refs")]
 doc-refs:
     @bash scripts/check-doc-refs.sh
 
-# guideline: GL-0084
 # RFC ids unique in docs/design/, and docs/issues/ frozen. It also held issue
 # ids unique and each file's `id:` to its name -- parallel sessions kept picking
 # the same "next free" id -- until GitHub #7181: issues are GitHub issues now,
 # every file is archived, and a new file there is what can still go wrong.
 [private]
+[metadata("topic", "docs")]
+[metadata("issue", "#7181")]
+[metadata("guideline", "GL-0084")]
 issue-ids:
     @scripts/ci/issue-ids-check.sh
 
@@ -419,10 +466,10 @@ issue-ids:
 # lock has under another name. Network-free: the claim half (b) needs the
 # remote and runs at push.
 [private]
+[metadata("topic", "docs")]
 diag-codes:
     @scripts/ci/diag-codes-check.sh --no-remote
 
-# guideline: none -- phase-596 W11f's issue lookup; no guideline states it yet
 # The one issue lookup (`scripts/lib/issue_status.py`, phase-596 W11f): every
 # gate that asks "is issue N open?" calls it, for an old docs/issues id (through
 # docs/issues/MIGRATED.jsonl once it moved) and for a GitHub `issue #N` (through
@@ -431,6 +478,9 @@ diag-codes:
 # refused as a possible pull request, and an unreadable mirror answering
 # NOT VERIFIED rather than either verdict. Hermetic, offline, ~0.1 s.
 [private]
+[metadata("topic", "docs")]
+[metadata("family", "tool-tests")]
+[metadata("guideline", "none", "phase-596 W11f's issue lookup; no guideline states it yet")]
 issue-resolver:
     @python3 scripts/lib/issue_status.py --self-test
 
@@ -439,10 +489,11 @@ issue-resolver:
 # conflicted in up to 17 paths without disagreeing about anything — the class
 # issues 0883/0884 record, one surface over.
 [group("checks")]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-1095")]
 ledger-doc-single-home:
     @python3 scripts/check-ledger-doc-single-home.py
 
-# guideline: GL-0048
 # issue 1085 — a markdown LINK must resolve EXACTLY, where `doc-refs` above is
 # deliberately loose.
 #
@@ -458,6 +509,10 @@ ledger-doc-single-home:
 # COUNTED rather than fixed, as a ratchet that may only fall. Code spans are
 # stripped first: `T operator[](i)` is C++, not a link.
 [private]
+[metadata("topic", "docs")]
+[metadata("family", "docs-refs")]
+[metadata("issue", "docs-1085")]
+[metadata("guideline", "GL-0048")]
 markdown-links:
     @python3 scripts/check-markdown-links.py
 
@@ -465,8 +520,9 @@ markdown-links:
 # `nets:` frontmatter (`docs/guidelines/`, RFC-0147 D6), and
 # `scripts/audit-nets.py` runs them for the audit. This gate runs every one, so
 # a net with a typo fails here instead of reading as "0 hits" during an audit.
-# guideline: none -- runs the nets the guidelines own; GL-0001 owns the schema
 [private]
+[metadata("topic", "docs")]
+[metadata("guideline", "none", "runs the nets the guidelines own; GL-0001 owns the schema")]
 audit-nets:
     @python3 scripts/audit-nets.py --check
 
@@ -476,16 +532,18 @@ audit-nets:
 # `convention` (an empty list is refused), nets are runnable `git grep`s,
 # `source:` RFCs and `incidents:` issues exist, `## Rule` is short. The
 # self-test plants each defect first.
-# guideline: GL-0001
 [private]
+[metadata("topic", "docs")]
+[metadata("guideline", "GL-0001")]
 guideline-schema:
     @python3 scripts/guidelines.py --check-schema
 
 # RFC-0147 D4 (phase-594 W1) -- the audit checklist is GENERATED from the
 # guideline files. A hand edit, or a guideline changed without regenerating,
 # is refused here: `python3 scripts/guidelines.py --gen-index` fixes it.
-# guideline: none -- freshness of a generated file
 [private]
+[metadata("topic", "docs")]
+[metadata("guideline", "none", "freshness of a generated file")]
 guideline-index:
     @python3 scripts/guidelines.py --check-index
 
@@ -495,8 +553,9 @@ guideline-index:
 # its `gate:`, and a guideline's `gate:` recipe names it back. The recipes that
 # were unlinked on the day this landed sit in config/guideline-gate-baseline.txt,
 # which may only shrink (`python3 scripts/guidelines.py --update-gate-baseline`).
-# guideline: GL-0001
 [private]
+[metadata("topic", "docs")]
+[metadata("guideline", "GL-0001")]
 guideline-gate-links:
     @python3 scripts/guidelines.py --check-gate-links
 
@@ -504,8 +563,9 @@ guideline-gate-links:
 # book-internals/ or .claude/skills/ that shares 3 six-word shingles (or 40%)
 # with a guideline's `## Rule`, and neither links the file nor names its GL-
 # id, is a restatement. config/guideline-restated-baseline.txt may only shrink.
-# guideline: GL-0053
 [private]
+[metadata("topic", "docs")]
+[metadata("guideline", "GL-0053")]
 guideline-restated:
     @python3 scripts/guidelines.py --check-restated
 
@@ -516,6 +576,7 @@ guideline-restated:
 # the document contradicts ITSELF, and no judgment is involved. Ratcheted;
 # the judgment half is phase-419 W3, a report and never a gate.
 [private]
+[metadata("topic", "docs")]
 roadmap-claims:
     @python3 scripts/check-roadmap-claims.py
 
@@ -525,6 +586,7 @@ roadmap-claims:
 # three build scripts after its directory went (found by nros 133).
 # Buildless, well under a second. No allowlist.
 [private]
+[metadata("topic", "docs")]
 example-platform-names:
     @python3 scripts/check/check-example-platform-names.py
 
@@ -558,6 +620,8 @@ example-platform-names:
 # line names it instead of letting "Fast checks passed!" stand for it.
 [private]
 [group('needs:git-history')]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-1234")]
 roadmap-commit-refs:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -576,10 +640,10 @@ roadmap-commit-refs:
 # belongs in `docs/roadmap/archived/`. A one-off pass does not hold — four
 # phases lost theirs within days of `ecc195ed6` doing exactly that.
 [private]
+[metadata("topic", "docs")]
 roadmap-status:
     @bash scripts/check-roadmap-status.sh
 
-# guideline: GL-0130
 # Issue 1110 — the PUBLISHED API docs must still build, on a lane a PR runs.
 #
 # rustdoc's broken-link lint is deny-level here, and NOTHING on a merge-gating
@@ -645,7 +709,10 @@ roadmap-status:
 # provisioning step, so on that job an absent source is the WORKFLOW's
 # regression and must be a red, not a skip.
 [group("ci")]
-[metadata("tier", "exempt", "`cargo doc` over the deployed crate set; compiles `zpico-sys`, whose build script needs the zenoh-pico source. Its own pull-request step in gate.yml runs it AFTER provisioning")]
+[metadata("tier", "post-build", "`cargo doc` over the deployed crate set; compiles `zpico-sys`, whose build script needs the zenoh-pico source. Its own pull-request step in gate.yml runs it AFTER provisioning")]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-1110")]
+[metadata("guideline", "GL-0130")]
 rustdoc-links:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -692,7 +759,6 @@ rustdoc-links:
         "${pkgs[@]}"
     echo "rustdoc-links OK — the ${#NROS_RUSTDOC_CRATES[@]} published crates document cleanly."
 
-# guideline: GL-0130
 # Issue 1116 / phase-452 W4 — the OTHER scope: every workspace crate documents,
 # not just the six the book deploys.
 #
@@ -713,7 +779,10 @@ rustdoc-links:
 # crate with no `[lints]` table, and that the derived scope really is wider
 # than the deployed set. `--self-test` runs it alone and verbosely.
 [group("ci")]
-[metadata("tier", "exempt", "`cargo doc` over every workspace crate; runs the cyclonedds/xrce/zenoh-pico build scripts too. Its own pull-request step in gate.yml runs it AFTER provisioning (issue 1116)")]
+[metadata("tier", "post-build", "`cargo doc` over every workspace crate; runs the cyclonedds/xrce/zenoh-pico build scripts too. Its own pull-request step in gate.yml runs it AFTER provisioning (issue 1116)")]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-1116")]
+[metadata("guideline", "GL-0130")]
 rustdoc-workspace:
     @bash scripts/check-rustdoc-workspace.sh
 
@@ -723,6 +792,7 @@ rustdoc-workspace:
 # <reason>`. The RFCs that failed on the day it landed are a baseline that may
 # only shrink.
 [private]
+[metadata("topic", "docs")]
 rfc-phase-tracking:
     @python3 scripts/check-rfc-phase-tracking.py
 
@@ -732,10 +802,10 @@ rfc-phase-tracking:
 # OPEN or BLOCKED item, and the unmarked items of the day it landed are a
 # per-doc baseline that may only fall.
 [private]
+[metadata("topic", "docs")]
 phase-item-status:
     @python3 scripts/check-phase-item-status.py
 
-# guideline: GL-0011
 # phase-359 W0 — the `std` census ratchet. Buildless (reads sources), so it
 # belongs in the fast tier next to the other convention gates.
 #
@@ -746,6 +816,8 @@ phase-item-status:
 # to lower the baseline in the same commit, so progress lands in the diff
 # instead of a claim in a message.
 [group("ci")]
+[metadata("topic", "docs")]
+[metadata("guideline", "GL-0011")]
 std-census:
     @python3 scripts/check-std-census.py
 
@@ -762,6 +834,9 @@ std-census:
 # A RATCHET, not a hard zero: a doc on main can correctly cite an issue whose
 # file is still in another open PR, and deleting that citation would be the
 # wrong fix. Buildless, milliseconds, self-testing.
+[metadata("topic", "docs")]
+[metadata("family", "docs-refs")]
+[metadata("issue", "docs-0989")]
 prose-issue-refs:
     @python3 scripts/check-prose-issue-refs.py
 
@@ -779,6 +854,8 @@ prose-issue-refs:
 # Both directions: a missing directory hides a layer, an extra one sends the
 # reader after something that is not there. Buildless, milliseconds, self-testing.
 [group("ci")]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-1211")]
 package-directories:
     @python3 scripts/check-package-directories.py
 
@@ -790,6 +867,7 @@ package-directories:
 # tracks sat behind an awaits. An index bump now moves the page's two literals
 # with it, or this fails naming the version. Buildless, ~0.05 s.
 [private]
+[metadata("topic", "docs")]
 book-pinned-example:
     @python3 scripts/lib/pinned_example.py --check
 
@@ -799,6 +877,7 @@ book-pinned-example:
 # that refusal on every run, dry runs included, ahead of the build. This gate
 # runs the refusal's negative controls and checks that wiring. Buildless, ~0.1 s.
 [private]
+[metadata("topic", "docs")]
 release-notes:
     @python3 scripts/lib/release_notes.py --gate
 
@@ -809,5 +888,6 @@ release-notes:
 # XRCE stamps through the Agent's time sync; the built image delivered 0.
 # Buildless, ~0.05 s; self-tests its planted bad rows on each run.
 [private]
+[metadata("topic", "docs")]
 source-timestamp-table:
     @python3 scripts/check/check-source-timestamp-table.py

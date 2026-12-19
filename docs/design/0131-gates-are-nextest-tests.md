@@ -73,8 +73,13 @@ interfaces for the same jobs: filters, timeouts, junit, sharding and kills.
 | --- | --- |
 | `[group('gate')]` | a recipe outside `check` is a gate; inside `check`, every non-private recipe is |
 | `[metadata("tier", "build")]` | the build tier (needs a build); the default is `fast` |
-| `[metadata("tier", "gate")]` | the `ci gate` tier: a gate `just ci gate` runs and neither `check fast` nor `check build` does (amended 2026-11-20) |
-| `[metadata("tier", "exempt", "<why>")]` | in no tier, with its reason stated on the recipe |
+| `[metadata("tier", "compile")]` | the `ci gate` tier: a gate `just ci gate` runs and neither `check fast` nor `check build` does (amended 2026-11-20; named `gate` until 2026-12-19) |
+| `[metadata("tier", "post-build", "<why>")]` | in no lane: needs a build first (a build step's artifacts, or a heavy build of its own); a named CI step runs it |
+| `[metadata("tier", "live", "<why>")]` | in no lane: needs something outside the checkout (network, a remote, a provisioned workspace, a nightly component) |
+| `[metadata("tier", "manual", "<why>")]` | in no lane: run by hand (hardware no runner has, or it rewrites tracked files) |
+| `[metadata("tier", "verb", "<why>")]` | in no lane, and no gate: a lane verb, an aggregate, a precondition reporter, or a helper another gate calls |
+| `[metadata("topic", "<topic>")]` | required: one of the 17 topics `scripts/check/gate-catalog.py` names |
+| `[metadata("family", …)]`, `[metadata("issue", "#N")]`, `[metadata("guideline", …)]`, `[metadata("budget", "<N>s")]`, `[metadata("called-by", …)]` | optional; `just check list` prints them and `gate-metadata` holds their shape |
 | `[group('needs:<cap>')]` | a capability the gate requires (D3) |
 | `[group('uses:<res>')]` | a shared resource the gate holds (D4) |
 | `[group('cpu:<n>')]` | `threads-required = n` |
@@ -256,3 +261,8 @@ in D3 below, as phase-565 built it.
 - 2026-11-20: the `gate` tier (D2), the `ci` lane and lane preconditions (D3,
   D5), approved by the user as proposed; `just ci gate` becomes one nextest
   run. Implemented by phase-584.
+- 2026-12-19: D2 extended (GitHub #7182). The `gate` tier is renamed
+  `compile`; `exempt` splits into `post-build`, `live`, `manual` and `verb` by
+  what keeps a recipe out of a lane; every gate carries a `topic`, and may
+  carry `family`, `issue`, `guideline`, `budget` and `called-by`.
+  `just check list` prints them; the `gate-metadata` gate holds their shape.
