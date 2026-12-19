@@ -118,14 +118,12 @@ packages/cli/nros-cli-core/tests/fixtures/extension_packages/dispatch/ws/src/dis
 packages/cli/nros-cli-core/tests/fixtures/extension_packages/src/fixture_command/Cargo.toml
 packages/cli/nros-cli-core/tests/fixtures/extension_packages/src/fixture_runner/Cargo.toml
 packages/cli/nros-cli/Cargo.toml
-packages/cli/nros-entry-lower/Cargo.toml
 packages/cli/nros-lang/Cargo.toml
 packages/cli/nros-launch-parser/Cargo.toml
 packages/cli/nros-launch-resolve/Cargo.lock
 packages/cli/nros-launch-resolve/Cargo.toml
 packages/cli/nros-launcher/Cargo.toml
 packages/cli/nros-msg-to-idl/Cargo.toml
-packages/cli/nros-pkg-index/Cargo.toml
 packages/cli/rosidl-bindgen/Cargo.toml
 packages/cli/rosidl-bindgen/askama.toml
 packages/cli/rosidl-bindgen/templates/action.rs.jinja
@@ -206,6 +204,8 @@ packages/rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml
 packages/rmw/zenoh/nros-rmw-zenoh/package.xml
 packages/rmw/zenoh/nros-zenoh-session-config/Cargo.toml
 packages/runners/nros-extension/Cargo.toml
+packages/tooling/nros-board-build/Cargo.toml
+packages/tooling/nros-board-facts/Cargo.toml
 packages/tooling/nros-build-paths/Cargo.toml
 packages/tooling/nros-cargo-profile/Cargo.toml
 packages/tooling/nros-cc-flags/Cargo.toml
@@ -247,9 +247,11 @@ packages/tooling/nros-diagnostic-codes/explain/NROS-0039.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0043.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0044.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0046.md
+packages/tooling/nros-entry-lower/Cargo.toml
 packages/tooling/nros-knob-catalog/Cargo.toml
 packages/tooling/nros-knob-catalog/config-exemptions.toml
 packages/tooling/nros-knob-catalog/config-names.toml
+packages/tooling/nros-pkg-index/Cargo.toml
 packages/tooling/nros-platform-config/Cargo.toml
 packages/tooling/nros-qemu-ladder/Cargo.toml
 packages/tooling/nros-rt-driver/Cargo.toml
