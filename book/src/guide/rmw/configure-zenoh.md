@@ -184,8 +184,16 @@ toward a zenoh-pico session can leave that session receiving nothing for the
 rest of its life. Its keep-alives continue, so nothing reports a fault: the
 subscription simply goes silent. This was measured with the router of
 `rmw_zenoh_cpp` 0.1.9 and 0.1.11. The ROS 2 nodes on the same router keep
-receiving. A 200 ms deadline kept every zenoh-pico subscriber receiving
-through the same bursts.
+receiving.
+
+This is a bug in zenoh itself, reported upstream in
+[a zenoh bug report](https://github.com/eclipse-zenoh/zenoh/issues/2842) and present up to zenoh 1.10.2: a
+session without QoS, which every zenoh-pico session is, never leaves the
+congested state once one sample is dropped. The longer deadline does not fix
+it. It makes the first drop much less likely: a 200 ms deadline kept every
+zenoh-pico subscriber receiving through the same bursts. A router stalled for
+longer than the deadline can still cut a subscriber off until its session
+reconnects.
 
 The value bounds how long the router may hold a sample during a burst, not
 the latency of steady traffic. The router `nros run` starts already carries
