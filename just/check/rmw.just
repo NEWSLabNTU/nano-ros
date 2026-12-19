@@ -167,6 +167,15 @@ declared-qos-header:
 # table as proof that no table exists. Measured: the third step passed 2 tests
 # that step 2 had built. A `touch` on build.rs would also force it and would
 # re-stale every prebuilt fixture in the tree; a second directory costs ~4 s.
+#
+# TWO directories, not three. The descriptor's needs its own for the reason
+# above. The variable and no carrier can share one, because
+# `NROS_ENTITY_DECLARED_DEPTHS` IS a fingerprint input (`rerun-if-env-changed`):
+# going from it to nothing, or back, reruns the build script and rebuilds
+# nros-node alone, so each step runs its own table. A third directory was a
+# third cold build of every dependency, and on a loaded fast lane most of this
+# gate's wall time was spent waiting for those builds. The descriptor's
+# directory builds in the background while the shared one runs.
 declared-qos-registration:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -176,10 +185,16 @@ declared-qos-registration:
     _filter="declared_qos::tests::declared_image"
     _dqr_desc="$PWD/packages/core/nros-node/tests/fixtures/declared-qos-descriptor.toml"
     [ -f "$_dqr_desc" ] || { echo "ERROR: missing descriptor fixture $_dqr_desc" >&2; exit 1; }
+    # The descriptor's directory, built while the shared one runs; its own
+    # steps below wait for it and then find it up to date.
+    _dqr_pre="$_dqr_dir/descriptor.prebuild.log"
+    NROS_SIZING_DESCRIPTOR="$_dqr_desc" CARGO_TARGET_DIR="$_dqr_dir/descriptor" \
+        cargo test -p nros-node --lib --no-run >"$_dqr_pre" 2>&1 &
+    _dqr_pre_pid=$!
     echo "  - carrier 1/2, the cmake road: NROS_ENTITY_DECLARED_DEPTHS"
     _dqr_rc=0
     _dqr_with="$(NROS_ENTITY_DECLARED_DEPTHS='std_msgs/msg/Int32|/chatter=1' \
-        CARGO_TARGET_DIR="$_dqr_dir/env" \
+        CARGO_TARGET_DIR="$_dqr_dir/shared" \
         cargo test -p nros-node --lib "$_filter" 2>&1)" || _dqr_rc=$?
     [ "$_dqr_rc" -eq 0 ] || _dqr_with="cargo exited $_dqr_rc"$'\n'"$_dqr_with"
     case "$_dqr_with" in \
@@ -192,6 +207,9 @@ declared-qos-registration:
            echo "--- cargo said ---" >&2; echo "$_dqr_with" >&2; exit 1 ;; \
     esac
     echo "  - carrier 2/2, the cargo leaf road: a sizing descriptor, no variable"
+    # Its build's status is not judged here: a build that failed fails the
+    # step below, which builds again and says why.
+    wait "$_dqr_pre_pid" || true
     _dqr_rc=0
     _dqr_desc_out="$(NROS_SIZING_DESCRIPTOR="$_dqr_desc" \
         CARGO_TARGET_DIR="$_dqr_dir/descriptor" \
@@ -217,7 +235,7 @@ declared-qos-registration:
     esac
     echo "  - WITHOUT either: those tests do not exist, so the cfg is load-bearing"
     _dqr_rc=0
-    _dqr_without="$(CARGO_TARGET_DIR="$_dqr_dir/none" \
+    _dqr_without="$(CARGO_TARGET_DIR="$_dqr_dir/shared" \
         cargo test -p nros-node --lib "$_filter" 2>&1)" || _dqr_rc=$?
     [ "$_dqr_rc" -eq 0 ] || _dqr_without="cargo exited $_dqr_rc"$'\n'"$_dqr_without"
     case "$_dqr_without" in \
@@ -231,20 +249,22 @@ declared-qos-registration:
     # Its five declared-image tests exist on the descriptor step alone (one
     # holds a registration to the generated table); the
     # depth-only variable must never make the table complete, and neither must
-    # nothing at all. Same three target dirs, so these reuse the builds above.
+    # nothing at all. Same two target dirs, so these reuse the builds above.
     _inv_filter="declared_inventory::tests::declared_image"
-    for _inv_step in "env:0" "descriptor:5" "none:0"; do
+    # `none` first: the shared directory was left with no carrier, so the
+    # inventory reuses that build and switches it once, to the variable.
+    for _inv_step in "none:0" "descriptor:5" "env:0"; do
         _inv_dir="${_inv_step%%:*}"; _inv_want="${_inv_step##*:}"
         echo "  - endpoint inventory, $_inv_dir: expect $_inv_want declared-image test(s)"
         _inv_rc=0
         case "$_inv_dir" in \
             env) _inv_out="$(NROS_ENTITY_DECLARED_DEPTHS='std_msgs/msg/Int32|/chatter=1' \
-                     CARGO_TARGET_DIR="$_dqr_dir/env" \
+                     CARGO_TARGET_DIR="$_dqr_dir/shared" \
                      cargo test -p nros-node --lib "$_inv_filter" 2>&1)" || _inv_rc=$? ;; \
             descriptor) _inv_out="$(NROS_SIZING_DESCRIPTOR="$_dqr_desc" \
                      CARGO_TARGET_DIR="$_dqr_dir/descriptor" \
                      cargo test -p nros-node --lib "$_inv_filter" 2>&1)" || _inv_rc=$? ;; \
-            *) _inv_out="$(CARGO_TARGET_DIR="$_dqr_dir/none" \
+            *) _inv_out="$(CARGO_TARGET_DIR="$_dqr_dir/shared" \
                      cargo test -p nros-node --lib "$_inv_filter" 2>&1)" || _inv_rc=$? ;; \
         esac
         [ "$_inv_rc" -eq 0 ] || _inv_out="cargo exited $_inv_rc"$'\n'"$_inv_out"
