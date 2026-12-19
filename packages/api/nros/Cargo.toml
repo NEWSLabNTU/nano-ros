@@ -82,7 +82,10 @@ probe-descriptor-text = ["nros-params/descriptor-text-observer"]
 # watch: the registration observers that hear an imperative declaration or a
 # node opting into undeclared parameters, so the harness may state that its
 # `parameters` list is whole (`parameter_declarations_watched`). Probe only.
-probe-param-watch = ["nros-node/registration-observer"]
+# GitHub #7220: it also takes the recorder state the executor watch reads
+# (`nros-metadata/metadata-mode`), which the probe already gets through the
+# metadata backend it links; without it the watch compiled out of every probe.
+probe-param-watch = ["nros-node/registration-observer", "nros-metadata/metadata-mode"]
 # phase-463 W7 — the PROFILING half: per-callback host `max_observed` (ns) and
 # the topics each invocation published, as `nros.wcet.measurements/1`
 # (`nros_node::executor::profile`). The census hooks below label every executor

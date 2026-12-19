@@ -1049,6 +1049,12 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
         w.whole_program |= whole_program;
     }
 
+    /// Forget what the executor watch saw and stop watching: for a probe
+    /// whose own setup opened an executor before the code under it ran.
+    pub fn clear_executor_watch(&mut self) {
+        self.executor_watch = None;
+    }
+
     /// Fold in what another recorder's watch saw. Arms this one first, so a
     /// watch handed over is never lost.
     pub fn absorb_executor_watch(&mut self, seen: ExecutorWatch) {
