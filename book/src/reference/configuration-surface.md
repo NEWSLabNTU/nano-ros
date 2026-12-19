@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-191 knobs in 29 groups.
+195 knobs in 30 groups.
 
 ## `action`
 
@@ -2361,6 +2361,101 @@ batch) and every family paid it; the parameter family's own depth is
 - **Scope:** image
 - **Values:** an integer of 0 or more
 - **Default:** set per platform and board; `nros knob list --platform <p>` shows the value one platform gets, and which rung set it
+
+## `slot`
+
+Knobs for the core slot pool a device job claims and releases.
+
+| Knob | Scope | Default | What it is |
+| --- | --- | --- | --- |
+| [`slot.large_count`](#slotlarge_count) | image | `0` | Slots in the `large` class. |
+| [`slot.large_slot_bytes`](#slotlarge_slot_bytes) | image | `65536` | Bytes in each slot of the `large` class. |
+| [`slot.small_count`](#slotsmall_count) | image | `0` | Slots in the `small` class. |
+| [`slot.small_slot_bytes`](#slotsmall_slot_bytes) | image | `2048` | Bytes in each slot of the `small` class. |
+
+### `slot.large_count`
+
+Slots in the `large` class.
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.slot] large_count`
+- **Or for a board:** `nros-board.toml`, `[knobs] slot.large_count`
+- **Scope:** image
+- **Values:** an integer
+- **Default:** `0`
+
+Slots in the `large` class. The core slot pool a device job claims a slot from and
+releases it to, from any thread or from an interrupt handler.
+Read by nros-node/build.rs as `slot.large_count`.
+
+0, the default, reserves nothing: the class claims nothing and costs no
+.bss. Raise it to the number of large slots the image holds at once.
+
+The storage is a .bss static of count x slot_bytes per class. A claim
+with no free slot in its class is refused, never waits and never
+allocates, and the class counts the refusal.
+
+### `slot.large_slot_bytes`
+
+Bytes in each slot of the `large` class.
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.slot] large_slot_bytes`
+- **Or for a board:** `nros-board.toml`, `[knobs] slot.large_slot_bytes`
+- **Scope:** image
+- **Values:** an integer
+- **Default:** `65536`
+
+Bytes in each slot of the `large` class. The core slot pool a device job claims a slot from and
+releases it to, from any thread or from an interrupt handler.
+Read by nros-node/build.rs as `slot.large_slot_bytes`.
+
+The `large` class is for an input as big as the largest a job takes, a
+camera frame or a model input, so its slots are few.
+
+The storage is a .bss static of count x slot_bytes per class. A claim
+with no free slot in its class is refused, never waits and never
+allocates, and the class counts the refusal.
+
+### `slot.small_count`
+
+Slots in the `small` class.
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.slot] small_count`
+- **Or for a board:** `nros-board.toml`, `[knobs] slot.small_count`
+- **Scope:** image
+- **Values:** an integer
+- **Default:** `0`
+
+Slots in the `small` class. The core slot pool a device job claims a slot from and
+releases it to, from any thread or from an interrupt handler.
+Read by nros-node/build.rs as `slot.small_count`.
+
+0, the default, reserves nothing: the class claims nothing and costs no
+.bss. Raise it to the number of small slots the image holds at once.
+
+The storage is a .bss static of count x slot_bytes per class. A claim
+with no free slot in its class is refused, never waits and never
+allocates, and the class counts the refusal.
+
+### `slot.small_slot_bytes`
+
+Bytes in each slot of the `small` class.
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.slot] small_slot_bytes`
+- **Or for a board:** `nros-board.toml`, `[knobs] slot.small_slot_bytes`
+- **Scope:** image
+- **Values:** an integer
+- **Default:** `2048`
+
+Bytes in each slot of the `small` class. The core slot pool a device job claims a slot from and
+releases it to, from any thread or from an interrupt handler.
+Read by nros-node/build.rs as `slot.small_slot_bytes`.
+
+The `small` class holds what fits in 2 KiB by default, so a small input
+never takes a `large` slot.
+
+The storage is a .bss static of count x slot_bytes per class. A claim
+with no free slot in its class is refused, never waits and never
+allocates, and the class counts the refusal.
 
 ## `sntp`
 

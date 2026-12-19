@@ -432,6 +432,52 @@ impl ServiceKnobs {
     }
 }
 
+/// `[knobs.slot]`: the ladder rows `slot.*` of the knob registry.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlotKnobs {
+    /// `slot.large_count` (`NROS_SLOT_LARGE_COUNT`).
+    #[serde(default)]
+    pub large_count: Option<usize>,
+    /// `slot.large_slot_bytes` (`NROS_SLOT_LARGE_SLOT_BYTES`).
+    #[serde(default)]
+    pub large_slot_bytes: Option<usize>,
+    /// `slot.small_count` (`NROS_SLOT_SMALL_COUNT`).
+    #[serde(default)]
+    pub small_count: Option<usize>,
+    /// `slot.small_slot_bytes` (`NROS_SLOT_SMALL_SLOT_BYTES`).
+    #[serde(default)]
+    pub small_slot_bytes: Option<usize>,
+}
+
+impl SlotKnobs {
+    /// Every field, by its `[knobs]` name, in key order.
+    pub const NAMES: &'static [&'static str] = &["large_count", "large_slot_bytes", "small_count", "small_slot_bytes"];
+
+    /// This rung over `lower`, field by field.
+    #[must_use]
+    pub fn or(self, lower: Self) -> Self {
+        SlotKnobs {
+            large_count: self.large_count.or(lower.large_count),
+            large_slot_bytes: self.large_slot_bytes.or(lower.large_slot_bytes),
+            small_count: self.small_count.or(lower.small_count),
+            small_slot_bytes: self.small_slot_bytes.or(lower.small_slot_bytes),
+        }
+    }
+
+    /// A numeric field by name; `None` for an unset or unknown one.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<usize> {
+        match name {
+            "large_count" => self.large_count,
+            "large_slot_bytes" => self.large_slot_bytes,
+            "small_count" => self.small_count,
+            "small_slot_bytes" => self.small_slot_bytes,
+            _ => None,
+        }
+    }
+}
+
 /// `[knobs.xrce]`: the ladder rows `xrce.*` of the knob registry.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

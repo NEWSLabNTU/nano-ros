@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 3
+reason = "the core slot pool is Sync: its claim bitmap gives one claimer exclusive access to a slot's bytes until it releases the slot (one unsafe impl); its tests write and read claimed slots through the raw slot pointer (three blocks)"
+
+[[change]]
+crate = "nros-node"
+kind = "impl"
+from = 44
+delta = 1
+reason = "the core slot pool is Sync: its claim bitmap gives one claimer exclusive access to a slot's bytes until it releases the slot (one unsafe impl); its tests write and read claimed slots through the raw slot pointer (three blocks)"

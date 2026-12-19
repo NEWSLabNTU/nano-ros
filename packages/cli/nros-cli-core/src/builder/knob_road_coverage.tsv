@@ -108,6 +108,10 @@ RUNTIME_MAX_COMPONENTS	yes	yes	yes
 SERVICE_INBOX_BYTES	yes	yes	yes	
 SERVICE_INBOX_DEPTH	yes	yes	yes	
 SERVICE_TIMEOUT_MS	yes	yes	yes	
+SLOT_LARGE_COUNT	yes	yes	yes	
+SLOT_LARGE_SLOT_BYTES	yes	yes	yes	
+SLOT_SMALL_COUNT	yes	yes	yes	
+SLOT_SMALL_SLOT_BYTES	yes	yes	yes	
 SNTP_SERVER	?	?	yes	
 SNTP_TIMEOUT_MS	?	?	yes	
 SUBSCRIBER_BUFFER_BYTES	yes	yes	yes	
