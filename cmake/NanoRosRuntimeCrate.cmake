@@ -248,6 +248,15 @@ ${_backend_ctor}
 // One anchor per workspace Rust node — keep its __nros_component_<pkg>_register C symbol
 // (called by the entry's generated `main`) from staticlib DCE.
 ${_anchor_lines}")
+    # #7241 — this umbrella is its own workspace root: its lock comes from the
+    # registry pins, as every generated root's does. After lib.rs: the seed
+    # reads the graph through cargo, which cannot load a package without it.
+    nros_seed_cargo_lock("${_W_OUT_DIR}"
+        REPO "${NROS_REPO_DIR}" TOOL "${_NANO_ROS_CODEGEN_TOOL}" RESULT _lock_seeded)
+    set(_NROS_WS_RUNTIME_LOCKED "" PARENT_SCOPE)
+    if(_lock_seeded)
+        set(_NROS_WS_RUNTIME_LOCKED LOCKED PARENT_SCOPE)
+    endif()
 endfunction()
 
 function(nros_synth_runtime_umbrella)
@@ -388,11 +397,13 @@ function(nros_synth_runtime_umbrella)
     # default, and its definition is injected so the SYNTHESIZED manifest needs
     # no `[profile.*]` block of its own (this file used to mirror one).
     nros_resolve_cargo_profile()
+    # #7241 — LOCKED when the umbrella's lock is held to the registry pins.
     corrosion_import_crate(
         MANIFEST_PATH "${_crate_dir}/Cargo.toml"
         CRATES        nros_ws_runtime
         CRATE_TYPES   staticlib
         PROFILE       ${NROS_CARGO_PROFILE}
+        ${_NROS_WS_RUNTIME_LOCKED}
     )
     nros_cargo_profile_env(nros_ws_runtime-static)
 # issue 0657 — the riscv64 float ABI, per target (see the helper's comment).
