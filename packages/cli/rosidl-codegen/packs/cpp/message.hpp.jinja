@@ -11,6 +11,7 @@
 
 #include "rclcpp/fixed_string.hpp"
 #include "rclcpp/fixed_sequence.hpp"
+#include "rclcpp/msg_array.hpp" // GitHub #7081 — fixed-size array fields
 #include "rclcpp/heap_sequence.hpp"
 #include "rclcpp/heap_string.hpp"
 #include "rclcpp/size_bound.hpp"
@@ -45,7 +46,7 @@ namespace {{ cpp_package }} { namespace msg {
 /// {{ message_name }} message structure (repr(C) compatible)
 struct {{ message_name }} {
 {%- for field in fields %}
-    {{ field | cpp_type }} {{ field.name }}{{ field | cpp_array_suffix }} = {};
+    {{ field | cpp_type }} {{ field.name }} = {};
 {%- endfor %}
 {%- if not has_fields %}
     uint8_t _dummy; // Empty struct placeholder
@@ -201,7 +202,7 @@ struct {{ message_name }}View {
 {%- if field.is_view %}
     {{ field.view_cpp_type }} {{ field.name }};
 {%- else %}
-    {{ field | cpp_type }} {{ field.name }}{{ field | cpp_array_suffix }} = {};
+    {{ field | cpp_type }} {{ field.name }} = {};
 {%- endif %}
 {%- endfor %}
 
@@ -213,6 +214,40 @@ struct {{ message_name }}View {
 };
 {%- endif %}
 
+// rosidl's builder (GitHub #7081): `{{ cpp_package }}::build<{{ cpp_package }}::msg::{{ message_name }}>()`
+// sets every field in declaration order, one call each, and the last call
+// yields the message: `build<Point>().x(1.0).y(2.0).z(3.0)`.
+{%- if has_fields %}
+namespace builder {
+{%- for field in fields | reverse %}
+
+class Init_{{ message_name }}_{{ field.name }} {
+public:
+{%- if loop.last %}
+    Init_{{ message_name }}_{{ field.name }}() : msg_() {}
+{%- else %}
+    explicit Init_{{ message_name }}_{{ field.name }}(::{{ cpp_package }}::msg::{{ message_name }}& msg) : msg_(static_cast<::{{ cpp_package }}::msg::{{ message_name }}&&>(msg)) {}
+{%- endif %}
+{%- if loop.first %}
+    ::{{ cpp_package }}::msg::{{ message_name }} {{ field.name }}(::{{ cpp_package }}::msg::{{ message_name }}::_{{ field.name }}_type arg) {
+        msg_.{{ field.name }} = static_cast<::{{ cpp_package }}::msg::{{ message_name }}::_{{ field.name }}_type&&>(arg);
+        return static_cast<::{{ cpp_package }}::msg::{{ message_name }}&&>(msg_);
+    }
+{%- else %}
+    Init_{{ message_name }}_{{ loop.previtem.name }} {{ field.name }}(::{{ cpp_package }}::msg::{{ message_name }}::_{{ field.name }}_type arg) {
+        msg_.{{ field.name }} = static_cast<::{{ cpp_package }}::msg::{{ message_name }}::_{{ field.name }}_type&&>(arg);
+        return Init_{{ message_name }}_{{ loop.previtem.name }}(msg_);
+    }
+{%- endif %}
+
+private:
+    ::{{ cpp_package }}::msg::{{ message_name }} msg_;
+};
+{%- endfor %}
+
+} // namespace builder
+{%- endif %}
+
 // Constants — namespace-level `<Msg>_<NAME>` aliases (legacy shape; prefer
 // the struct-member `<Msg>::<NAME>` above, which matches rosidl C++).
 {%- for constant in constants %}
@@ -220,6 +255,17 @@ static constexpr {{ constant.c_type }} {{ message_name }}_{{ constant.name }} = 
 {%- endfor %}
 
 }} // namespace {{ cpp_package }}::msg
+
+namespace {{ cpp_package }} {
+template <typename MessageType> auto build();
+template <> inline auto build<::{{ cpp_package }}::msg::{{ message_name }}>() {
+{%- if has_fields %}
+    return ::{{ cpp_package }}::msg::builder::Init_{{ message_name }}_{{ fields[0].name }}();
+{%- else %}
+    return ::{{ cpp_package }}::msg::{{ message_name }}();
+{%- endif %}
+}
+} // namespace {{ cpp_package }}
 
 // RFC-0088 D5 — state this type's serialization format.
 //

@@ -2702,12 +2702,7 @@ fn generate_cpp_with(
                 // prefixed `<package>_msg_<snake_name>.hpp`. Lets
                 // users write `#include <std_msgs/msg/int32.hpp>`
                 // instead of the prefixed flat form.
-                write_b8_alias_header(
-                    &msg_dir.join(rosidl_codegen::generator::naming::ros_alias_header(
-                        file_name,
-                    )),
-                    &generated.header_name,
-                )?;
+                write_ros_alias_headers(&msg_dir, file_name, &generated.header_name)?;
 
                 msg_headers.push(generated.header_name);
                 ffi_rs_files.push(format!("msg/{}", generated.ffi.types_rs_name));
@@ -2752,12 +2747,7 @@ fn generate_cpp_with(
                 }
 
                 // Phase 123.B.8 — ROS-style alias header.
-                write_b8_alias_header(
-                    &srv_dir.join(rosidl_codegen::generator::naming::ros_alias_header(
-                        file_name,
-                    )),
-                    &generated.header_name,
-                )?;
+                write_ros_alias_headers(&srv_dir, file_name, &generated.header_name)?;
 
                 srv_headers.push(generated.header_name);
                 for part in [&generated.request_ffi, &generated.response_ffi] {
@@ -2812,12 +2802,7 @@ fn generate_cpp_with(
                 }
 
                 // Phase 123.B.8 — ROS-style alias header.
-                write_b8_alias_header(
-                    &action_dir.join(rosidl_codegen::generator::naming::ros_alias_header(
-                        file_name,
-                    )),
-                    &generated.header_name,
-                )?;
+                write_ros_alias_headers(&action_dir, file_name, &generated.header_name)?;
 
                 action_headers.push(generated.header_name);
                 for part in [
@@ -2906,13 +2891,54 @@ fn generate_cpp_with(
 /// matches rclcpp's include style — without the codegen having
 /// to abandon the unique-prefix naming scheme (which avoids
 /// collisions when two packages declare a `Header.msg`).
+/// The ROS-style alias headers of one type, all forwarding to its canonical
+/// prefixed header in `kind_dir`: `<snake>.hpp` (Phase 123.B.8) and, since
+/// GitHub #7081, rosidl's `detail/<snake>__struct.hpp` and
+/// `detail/<snake>__builder.hpp`, which ported code also includes.
+fn write_ros_alias_headers(
+    kind_dir: &Path,
+    type_name: &str,
+    canonical_filename: &str,
+) -> Result<()> {
+    write_b8_alias_header(
+        &kind_dir.join(rosidl_codegen::generator::naming::ros_alias_header(
+            type_name,
+        )),
+        canonical_filename,
+    )?;
+    let canonical_from_detail = format!("../{canonical_filename}");
+    for detail in rosidl_codegen::generator::naming::ros_detail_alias_headers(type_name) {
+        let path = kind_dir.join(detail);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        write_b8_alias_header(&path, &canonical_from_detail)?;
+    }
+    Ok(())
+}
+
 fn write_b8_alias_header(alias_path: &Path, canonical_filename: &str) -> Result<()> {
-    let guard = alias_path
+    // GitHub #7081: the guard names the CANONICAL header too. The alias stem
+    // alone (`point`) is the same in every package that has a `Point`, so the
+    // second package's alias was skipped as already included.
+    let canonical_stem = Path::new(canonical_filename)
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("nros_alias")
-        .to_uppercase()
-        .replace('-', "_");
+        .unwrap_or("nros");
+    let alias_stem = alias_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("nros_alias");
+    let guard: String = format!("{canonical_stem}__{alias_stem}")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
     // Phase 123.B.8.
     let content = format!(
         "#ifndef NROS_ALIAS_{guard}_HPP_\n\

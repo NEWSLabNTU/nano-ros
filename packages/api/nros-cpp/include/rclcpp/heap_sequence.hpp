@@ -65,6 +65,21 @@ template <typename T> struct HeapSequence {
     size_t size_;
     size_t capacity;
 
+    /// `std::vector`'s member types, which ported code names.
+    /// `reserve` already exists (it allocates, and answers `false` when the
+    /// allocator refuses). `emplace_back()` keeps its pointer answer,
+    /// `nullptr` when growth fails, because a heap sequence can run out of
+    /// memory at any length and a trap there would be a crash on a full heap.
+    using value_type = T;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T&;
+    using const_reference = const T&;
+    using pointer = T*;
+    using const_pointer = const T*;
+    using iterator = T*;
+    using const_iterator = const T*;
+
     HeapSequence() : data(nullptr), size_(0), capacity(0) {}
     ~HeapSequence() {
         destroy_elements();

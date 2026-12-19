@@ -12,6 +12,7 @@
 
 #include "rclcpp/fixed_string.hpp"
 #include "rclcpp/fixed_sequence.hpp"
+#include "rclcpp/msg_array.hpp" // GitHub #7081 — fixed-size array fields
 #include "rclcpp/heap_sequence.hpp"
 #include "rclcpp/heap_string.hpp"
 #include "rclcpp/size_bound.hpp"
@@ -21,8 +22,8 @@
 
 #include <rclc/detail/nros_config_generated.h>
 
-/* RFC-0090 — emitted by nano-ros codegen version 23. */
-#define NROS_EMITTED_CODEGEN_VERSION 23
+/* RFC-0090 — emitted by nano-ros codegen version 24. */
+#define NROS_EMITTED_CODEGEN_VERSION 24
 
 #ifndef NROS_CODEGEN_VERSION
 #error "nros: the generated config header did not define NROS_CODEGEN_VERSION. This generated artifact cannot tell whether the runtime accepts it; rebuild the nano-ros runtime so its config header is regenerated."
@@ -56,7 +57,7 @@ struct Shapes {
     rclcpp::FixedString<256> text = {};
     rclcpp::FixedSequence<int64_t, 64> seq_prim = {};
     rclcpp::FixedSequence<rclcpp::FixedString<256>, 64> seq_string = {};
-    double arr_fixed[3] = {};
+    ::rclcpp::msg_array<double, 3> arr_fixed = {};
     rclcpp::FixedSequence<int32_t, 4> seq_bounded = {};
     rclcpp::FixedString<8> str_bounded = {};
 
@@ -186,10 +187,228 @@ struct Shapes {
     }
 };
 
+// rosidl's builder (GitHub #7081): `fingerprint_corpus::build<fingerprint_corpus::msg::Shapes>()`
+// sets every field in declaration order, one call each, and the last call
+// yields the message: `build<Point>().x(1.0).y(2.0).z(3.0)`.
+namespace builder {
+
+class Init_Shapes_str_bounded {
+public:
+    explicit Init_Shapes_str_bounded(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    ::fingerprint_corpus::msg::Shapes str_bounded(::fingerprint_corpus::msg::Shapes::_str_bounded_type arg) {
+        msg_.str_bounded = static_cast<::fingerprint_corpus::msg::Shapes::_str_bounded_type&&>(arg);
+        return static_cast<::fingerprint_corpus::msg::Shapes&&>(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_seq_bounded {
+public:
+    explicit Init_Shapes_seq_bounded(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_str_bounded seq_bounded(::fingerprint_corpus::msg::Shapes::_seq_bounded_type arg) {
+        msg_.seq_bounded = static_cast<::fingerprint_corpus::msg::Shapes::_seq_bounded_type&&>(arg);
+        return Init_Shapes_str_bounded(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_arr_fixed {
+public:
+    explicit Init_Shapes_arr_fixed(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_seq_bounded arr_fixed(::fingerprint_corpus::msg::Shapes::_arr_fixed_type arg) {
+        msg_.arr_fixed = static_cast<::fingerprint_corpus::msg::Shapes::_arr_fixed_type&&>(arg);
+        return Init_Shapes_seq_bounded(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_seq_string {
+public:
+    explicit Init_Shapes_seq_string(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_arr_fixed seq_string(::fingerprint_corpus::msg::Shapes::_seq_string_type arg) {
+        msg_.seq_string = static_cast<::fingerprint_corpus::msg::Shapes::_seq_string_type&&>(arg);
+        return Init_Shapes_arr_fixed(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_seq_prim {
+public:
+    explicit Init_Shapes_seq_prim(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_seq_string seq_prim(::fingerprint_corpus::msg::Shapes::_seq_prim_type arg) {
+        msg_.seq_prim = static_cast<::fingerprint_corpus::msg::Shapes::_seq_prim_type&&>(arg);
+        return Init_Shapes_seq_string(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_text {
+public:
+    explicit Init_Shapes_text(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_seq_prim text(::fingerprint_corpus::msg::Shapes::_text_type arg) {
+        msg_.text = static_cast<::fingerprint_corpus::msg::Shapes::_text_type&&>(arg);
+        return Init_Shapes_seq_prim(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_f64_v {
+public:
+    explicit Init_Shapes_f64_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_text f64_v(::fingerprint_corpus::msg::Shapes::_f64_v_type arg) {
+        msg_.f64_v = static_cast<::fingerprint_corpus::msg::Shapes::_f64_v_type&&>(arg);
+        return Init_Shapes_text(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_f32_v {
+public:
+    explicit Init_Shapes_f32_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_f64_v f32_v(::fingerprint_corpus::msg::Shapes::_f32_v_type arg) {
+        msg_.f32_v = static_cast<::fingerprint_corpus::msg::Shapes::_f32_v_type&&>(arg);
+        return Init_Shapes_f64_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_u64_v {
+public:
+    explicit Init_Shapes_u64_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_f32_v u64_v(::fingerprint_corpus::msg::Shapes::_u64_v_type arg) {
+        msg_.u64_v = static_cast<::fingerprint_corpus::msg::Shapes::_u64_v_type&&>(arg);
+        return Init_Shapes_f32_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_i64_v {
+public:
+    explicit Init_Shapes_i64_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_u64_v i64_v(::fingerprint_corpus::msg::Shapes::_i64_v_type arg) {
+        msg_.i64_v = static_cast<::fingerprint_corpus::msg::Shapes::_i64_v_type&&>(arg);
+        return Init_Shapes_u64_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_u32_v {
+public:
+    explicit Init_Shapes_u32_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_i64_v u32_v(::fingerprint_corpus::msg::Shapes::_u32_v_type arg) {
+        msg_.u32_v = static_cast<::fingerprint_corpus::msg::Shapes::_u32_v_type&&>(arg);
+        return Init_Shapes_i64_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_i32_v {
+public:
+    explicit Init_Shapes_i32_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_u32_v i32_v(::fingerprint_corpus::msg::Shapes::_i32_v_type arg) {
+        msg_.i32_v = static_cast<::fingerprint_corpus::msg::Shapes::_i32_v_type&&>(arg);
+        return Init_Shapes_u32_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_u16_v {
+public:
+    explicit Init_Shapes_u16_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_i32_v u16_v(::fingerprint_corpus::msg::Shapes::_u16_v_type arg) {
+        msg_.u16_v = static_cast<::fingerprint_corpus::msg::Shapes::_u16_v_type&&>(arg);
+        return Init_Shapes_i32_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_i16_v {
+public:
+    explicit Init_Shapes_i16_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_u16_v i16_v(::fingerprint_corpus::msg::Shapes::_i16_v_type arg) {
+        msg_.i16_v = static_cast<::fingerprint_corpus::msg::Shapes::_i16_v_type&&>(arg);
+        return Init_Shapes_u16_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_u8_v {
+public:
+    explicit Init_Shapes_u8_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_i16_v u8_v(::fingerprint_corpus::msg::Shapes::_u8_v_type arg) {
+        msg_.u8_v = static_cast<::fingerprint_corpus::msg::Shapes::_u8_v_type&&>(arg);
+        return Init_Shapes_i16_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_i8_v {
+public:
+    explicit Init_Shapes_i8_v(::fingerprint_corpus::msg::Shapes& msg) : msg_(static_cast<::fingerprint_corpus::msg::Shapes&&>(msg)) {}
+    Init_Shapes_u8_v i8_v(::fingerprint_corpus::msg::Shapes::_i8_v_type arg) {
+        msg_.i8_v = static_cast<::fingerprint_corpus::msg::Shapes::_i8_v_type&&>(arg);
+        return Init_Shapes_u8_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+class Init_Shapes_flag {
+public:
+    Init_Shapes_flag() : msg_() {}
+    Init_Shapes_i8_v flag(::fingerprint_corpus::msg::Shapes::_flag_type arg) {
+        msg_.flag = static_cast<::fingerprint_corpus::msg::Shapes::_flag_type&&>(arg);
+        return Init_Shapes_i8_v(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Shapes msg_;
+};
+
+} // namespace builder
+
 // Constants — namespace-level `<Msg>_<NAME>` aliases (legacy shape; prefer
 // the struct-member `<Msg>::<NAME>` above, which matches rosidl C++).
 
 }} // namespace fingerprint_corpus::msg
+
+namespace fingerprint_corpus {
+template <typename MessageType> auto build();
+template <> inline auto build<::fingerprint_corpus::msg::Shapes>() {
+    return ::fingerprint_corpus::msg::builder::Init_Shapes_flag();
+}
+} // namespace fingerprint_corpus
 
 // RFC-0088 D5 — state this type's serialization format.
 //

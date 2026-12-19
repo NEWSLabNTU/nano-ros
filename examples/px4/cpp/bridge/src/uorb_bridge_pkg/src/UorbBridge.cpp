@@ -61,12 +61,13 @@ void translate(const debug_key_value_s& in, px4_msgs::msg::DebugKeyValue& out) {
     // `char[10]`, NUL-terminated. Copy at most capacity-1 and terminate, so the
     // CDR side's `fixed_str` (which stops at the first NUL) never reads past the
     // data — the bytes after a terminator are uninitialized.
+    // `out.key` is rosidl's `std::array` (GitHub #7081), so its bytes are
+    // `.data()` and its length `.size()`.
     static_assert(sizeof(out.key) >= sizeof(in.key), "ROS key buffer smaller than PX4's");
-    std::memset(out.key, 0, sizeof(out.key));
-    std::memcpy(out.key, in.key, sizeof(in.key));
-    out.key[sizeof(out.key) - 1] = '\0';
+    std::memset(out.key.data(), 0, out.key.size());
+    std::memcpy(out.key.data(), in.key, sizeof(in.key));
+    out.key[out.key.size() - 1] = '\0';
 }
-
 
 ::rclcpp::Subscription<DebugKeyValueIn> g_in_sub{};
 UorbBridge* g_self = nullptr;

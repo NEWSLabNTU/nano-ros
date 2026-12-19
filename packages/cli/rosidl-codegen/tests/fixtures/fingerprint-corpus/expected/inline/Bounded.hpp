@@ -12,6 +12,7 @@
 
 #include "rclcpp/fixed_string.hpp"
 #include "rclcpp/fixed_sequence.hpp"
+#include "rclcpp/msg_array.hpp" // GitHub #7081 — fixed-size array fields
 #include "rclcpp/heap_sequence.hpp"
 #include "rclcpp/heap_string.hpp"
 #include "rclcpp/size_bound.hpp"
@@ -21,8 +22,8 @@
 
 #include <rclc/detail/nros_config_generated.h>
 
-/* RFC-0090 — emitted by nano-ros codegen version 23. */
-#define NROS_EMITTED_CODEGEN_VERSION 23
+/* RFC-0090 — emitted by nano-ros codegen version 24. */
+#define NROS_EMITTED_CODEGEN_VERSION 24
 
 #ifndef NROS_CODEGEN_VERSION
 #error "nros: the generated config header did not define NROS_CODEGEN_VERSION. This generated artifact cannot tell whether the runtime accepts it; rebuild the nano-ros runtime so its config header is regenerated."
@@ -47,7 +48,7 @@ struct Bounded {
     uint8_t narrow = {};
     double d = {};
     rclcpp::FixedString<8> label = {};
-    int32_t fixed[4] = {};
+    ::rclcpp::msg_array<int32_t, 4> fixed = {};
     rclcpp::FixedSequence<rclcpp::FixedString<8>, 4> labels = {};
 
     // rosidl's member type aliases (`Msg::_<field>_type`), which ported code
@@ -143,10 +144,108 @@ struct Bounded {
     }
 };
 
+// rosidl's builder (GitHub #7081): `fingerprint_corpus::build<fingerprint_corpus::msg::Bounded>()`
+// sets every field in declaration order, one call each, and the last call
+// yields the message: `build<Point>().x(1.0).y(2.0).z(3.0)`.
+namespace builder {
+
+class Init_Bounded_labels {
+public:
+    explicit Init_Bounded_labels(::fingerprint_corpus::msg::Bounded& msg) : msg_(static_cast<::fingerprint_corpus::msg::Bounded&&>(msg)) {}
+    ::fingerprint_corpus::msg::Bounded labels(::fingerprint_corpus::msg::Bounded::_labels_type arg) {
+        msg_.labels = static_cast<::fingerprint_corpus::msg::Bounded::_labels_type&&>(arg);
+        return static_cast<::fingerprint_corpus::msg::Bounded&&>(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Bounded msg_;
+};
+
+class Init_Bounded_fixed {
+public:
+    explicit Init_Bounded_fixed(::fingerprint_corpus::msg::Bounded& msg) : msg_(static_cast<::fingerprint_corpus::msg::Bounded&&>(msg)) {}
+    Init_Bounded_labels fixed(::fingerprint_corpus::msg::Bounded::_fixed_type arg) {
+        msg_.fixed = static_cast<::fingerprint_corpus::msg::Bounded::_fixed_type&&>(arg);
+        return Init_Bounded_labels(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Bounded msg_;
+};
+
+class Init_Bounded_label {
+public:
+    explicit Init_Bounded_label(::fingerprint_corpus::msg::Bounded& msg) : msg_(static_cast<::fingerprint_corpus::msg::Bounded&&>(msg)) {}
+    Init_Bounded_fixed label(::fingerprint_corpus::msg::Bounded::_label_type arg) {
+        msg_.label = static_cast<::fingerprint_corpus::msg::Bounded::_label_type&&>(arg);
+        return Init_Bounded_fixed(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Bounded msg_;
+};
+
+class Init_Bounded_d {
+public:
+    explicit Init_Bounded_d(::fingerprint_corpus::msg::Bounded& msg) : msg_(static_cast<::fingerprint_corpus::msg::Bounded&&>(msg)) {}
+    Init_Bounded_label d(::fingerprint_corpus::msg::Bounded::_d_type arg) {
+        msg_.d = static_cast<::fingerprint_corpus::msg::Bounded::_d_type&&>(arg);
+        return Init_Bounded_label(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Bounded msg_;
+};
+
+class Init_Bounded_narrow {
+public:
+    explicit Init_Bounded_narrow(::fingerprint_corpus::msg::Bounded& msg) : msg_(static_cast<::fingerprint_corpus::msg::Bounded&&>(msg)) {}
+    Init_Bounded_d narrow(::fingerprint_corpus::msg::Bounded::_narrow_type arg) {
+        msg_.narrow = static_cast<::fingerprint_corpus::msg::Bounded::_narrow_type&&>(arg);
+        return Init_Bounded_d(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Bounded msg_;
+};
+
+class Init_Bounded_wide {
+public:
+    explicit Init_Bounded_wide(::fingerprint_corpus::msg::Bounded& msg) : msg_(static_cast<::fingerprint_corpus::msg::Bounded&&>(msg)) {}
+    Init_Bounded_narrow wide(::fingerprint_corpus::msg::Bounded::_wide_type arg) {
+        msg_.wide = static_cast<::fingerprint_corpus::msg::Bounded::_wide_type&&>(arg);
+        return Init_Bounded_narrow(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Bounded msg_;
+};
+
+class Init_Bounded_flag {
+public:
+    Init_Bounded_flag() : msg_() {}
+    Init_Bounded_wide flag(::fingerprint_corpus::msg::Bounded::_flag_type arg) {
+        msg_.flag = static_cast<::fingerprint_corpus::msg::Bounded::_flag_type&&>(arg);
+        return Init_Bounded_wide(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Bounded msg_;
+};
+
+} // namespace builder
+
 // Constants — namespace-level `<Msg>_<NAME>` aliases (legacy shape; prefer
 // the struct-member `<Msg>::<NAME>` above, which matches rosidl C++).
 
 }} // namespace fingerprint_corpus::msg
+
+namespace fingerprint_corpus {
+template <typename MessageType> auto build();
+template <> inline auto build<::fingerprint_corpus::msg::Bounded>() {
+    return ::fingerprint_corpus::msg::builder::Init_Bounded_flag();
+}
+} // namespace fingerprint_corpus
 
 // RFC-0088 D5 — state this type's serialization format.
 //

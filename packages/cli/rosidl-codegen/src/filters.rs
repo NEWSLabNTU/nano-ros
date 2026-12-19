@@ -76,7 +76,7 @@ impl RustTypeSpell {
     }
 }
 
-/// Neutral facts the `cpp_type` / `cpp_array_suffix` pack filters compose the
+/// Neutral facts the `cpp_type` pack filter composes the
 /// C++ header type from.
 #[derive(serde::Deserialize)]
 struct CppTypeSpell {
@@ -168,20 +168,12 @@ const C: FilterSet = FilterSet {
 const CPP: FilterSet = FilterSet {
     language: Some(Language::Cpp),
     name: "cpp",
-    filters: &[
-        "cpp_type",
-        "cpp_array_suffix",
-        "cpp_repr_c_type",
-        "cpp_view_repr_type",
-    ],
+    filters: &["cpp_type", "cpp_repr_c_type", "cpp_view_repr_type"],
     register: |env| {
         env.add_filter("cpp_type", |v: ViaDeserialize<CppTypeSpell>| {
             let c = &v.0;
             let cp = (!c.current_package.is_empty()).then_some(c.current_package.as_str());
             crate::types::cpp_type_spelling(&c.field_type, c.is_view, c.is_heap, c.cap, cp)
-        });
-        env.add_filter("cpp_array_suffix", |v: ViaDeserialize<CppTypeSpell>| {
-            crate::types::cpp_array_suffix_spelling(&v.0.field_type, v.0.is_view)
         });
         env.add_filter("cpp_repr_c_type", |v: ViaDeserialize<CppReprSpell>| {
             let c = &v.0;

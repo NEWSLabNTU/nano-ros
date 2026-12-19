@@ -37,6 +37,18 @@ template <typename T, size_t N> struct FixedSequence {
     uint32_t size_;
     T data[N];
 
+    /// `std::vector`'s member types, which ported code names
+    /// (`decltype(msg.points)::value_type`).
+    using value_type = T;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T&;
+    using const_reference = const T&;
+    using pointer = T*;
+    using const_pointer = const T*;
+    using iterator = T*;
+    using const_iterator = const T*;
+
     /// Default constructor — empty sequence.
     FixedSequence() : size_(0), data{} {}
 
@@ -44,6 +56,12 @@ template <typename T, size_t N> struct FixedSequence {
     bool push_back(const T& val) {
         if (size_ >= N) return false;
         data[size_++] = val;
+        return true;
+    }
+    /// Append by move (`push_back(T&&)`); refused past the capacity as above.
+    bool push_back(T&& val) {
+        if (size_ >= N) return false;
+        data[size_++] = static_cast<T&&>(val);
         return true;
     }
 
@@ -93,6 +111,29 @@ template <typename T, size_t N> struct FixedSequence {
         size_ = static_cast<uint32_t>(n);
         return true;
     }
+
+    /// `std::vector::emplace_back(args...)`: constructs the new
+    /// last element from `args` and returns a reference to it, as upstream
+    /// does from C++17. Past the capacity there is no element to return:
+    /// upstream's bounded vector throws `std::length_error`, and with no
+    /// exceptions here the call traps, as `at()` does. A caller that must not
+    /// stop checks `size() < max_size()` first, or uses `push_back`, which
+    /// answers `false` instead.
+    template <typename... Args> T& emplace_back(Args&&... args) {
+        if (size_ >= N) __builtin_trap();
+        data[size_] = T(static_cast<Args&&>(args)...);
+        return data[size_++];
+    }
+
+    /// `std::vector::reserve(n)`. The storage is inline and
+    /// already holds `N` elements, so nothing is allocated: up to `N` this
+    /// does nothing and answers `true`. Past `N` it is refused, the sequence is
+    /// unchanged and the answer is `false`, as for `resize` (rosidl's bounded
+    /// vector throws `std::length_error`).
+    bool reserve(size_t n) const { return n <= N; }
+
+    /// `std::vector::capacity()`: the inline capacity, `N`.
+    static constexpr size_t capacity() { return N; }
 
     /// Maximum capacity.
     static constexpr size_t max_size() { return N; }

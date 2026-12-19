@@ -12,6 +12,7 @@
 
 #include "rclcpp/fixed_string.hpp"
 #include "rclcpp/fixed_sequence.hpp"
+#include "rclcpp/msg_array.hpp" // GitHub #7081 — fixed-size array fields
 #include "rclcpp/heap_sequence.hpp"
 #include "rclcpp/heap_string.hpp"
 #include "rclcpp/size_bound.hpp"
@@ -22,8 +23,8 @@
 
 #include <rclc/detail/nros_config_generated.h>
 
-/* RFC-0090 — emitted by nano-ros codegen version 23. */
-#define NROS_EMITTED_CODEGEN_VERSION 23
+/* RFC-0090 — emitted by nano-ros codegen version 24. */
+#define NROS_EMITTED_CODEGEN_VERSION 24
 
 #ifndef NROS_CODEGEN_VERSION
 #error "nros: the generated config header did not define NROS_CODEGEN_VERSION. This generated artifact cannot tell whether the runtime accepts it; rebuild the nano-ros runtime so its config header is regenerated."
@@ -142,10 +143,48 @@ struct Nested {
     }
 };
 
+// rosidl's builder (GitHub #7081): `fingerprint_corpus::build<fingerprint_corpus::msg::Nested>()`
+// sets every field in declaration order, one call each, and the last call
+// yields the message: `build<Point>().x(1.0).y(2.0).z(3.0)`.
+namespace builder {
+
+class Init_Nested_many {
+public:
+    explicit Init_Nested_many(::fingerprint_corpus::msg::Nested& msg) : msg_(static_cast<::fingerprint_corpus::msg::Nested&&>(msg)) {}
+    ::fingerprint_corpus::msg::Nested many(::fingerprint_corpus::msg::Nested::_many_type arg) {
+        msg_.many = static_cast<::fingerprint_corpus::msg::Nested::_many_type&&>(arg);
+        return static_cast<::fingerprint_corpus::msg::Nested&&>(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Nested msg_;
+};
+
+class Init_Nested_one {
+public:
+    Init_Nested_one() : msg_() {}
+    Init_Nested_many one(::fingerprint_corpus::msg::Nested::_one_type arg) {
+        msg_.one = static_cast<::fingerprint_corpus::msg::Nested::_one_type&&>(arg);
+        return Init_Nested_many(msg_);
+    }
+
+private:
+    ::fingerprint_corpus::msg::Nested msg_;
+};
+
+} // namespace builder
+
 // Constants — namespace-level `<Msg>_<NAME>` aliases (legacy shape; prefer
 // the struct-member `<Msg>::<NAME>` above, which matches rosidl C++).
 
 }} // namespace fingerprint_corpus::msg
+
+namespace fingerprint_corpus {
+template <typename MessageType> auto build();
+template <> inline auto build<::fingerprint_corpus::msg::Nested>() {
+    return ::fingerprint_corpus::msg::builder::Init_Nested_one();
+}
+} // namespace fingerprint_corpus
 
 // RFC-0088 D5 — state this type's serialization format.
 //

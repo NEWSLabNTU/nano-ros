@@ -389,6 +389,120 @@ pub fn escape_keyword(name: &str) -> String {
     }
 }
 
+/// C++ keywords and alternative tokens (C++20), plus C's `restrict`, that a
+/// field may not be named in a C or C++ header.
+///
+/// GitHub #7082: the C and C++ surfaces used [`escape_keyword`], the RUST
+/// list, so a field named `type` (`visualization_msgs/msg/Marker`) came out as
+/// `type_`, and upstream code writing `marker.type` did not compile. The C
+/// list is the C++ one because a generated C header is also included from C++.
+const CPP_KEYWORDS: &[&str] = &[
+    "alignas",
+    "alignof",
+    "and",
+    "and_eq",
+    "asm",
+    "auto",
+    "bitand",
+    "bitor",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "char8_t",
+    "char16_t",
+    "char32_t",
+    "class",
+    "compl",
+    "concept",
+    "const",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "const_cast",
+    "continue",
+    "co_await",
+    "co_return",
+    "co_yield",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "not",
+    "not_eq",
+    "nullptr",
+    "operator",
+    "or",
+    "or_eq",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "requires",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typeid",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "xor",
+    "xor_eq",
+];
+
+/// Escape a field name for a C or C++ header by appending an underscore, only
+/// when it is a C++ keyword. rosidl spells every other name as written, and so
+/// do these surfaces (GitHub #7082).
+pub fn escape_cpp_keyword(name: &str) -> String {
+    if CPP_KEYWORDS.contains(&name) {
+        format!("{}_", name)
+    } else {
+        name.to_string()
+    }
+}
+
 /// Get the Rust type string for a field type
 /// If `rmw_layer` is true, returns RMW types (rosidl_runtime_rs::*), else idiomatic types
 /// `current_package` is used to detect self-references and use `crate::` instead of `pkg::`
@@ -1429,9 +1543,13 @@ pub fn cpp_type_for_field(field_type: &FieldType, current_package: Option<&str>)
         FieldType::WString => format!("rclcpp::FixedString<{}>", CPP_DEFAULT_STRING_CAPACITY),
         FieldType::BoundedWString(size) => format!("rclcpp::FixedString<{}>", size),
 
+        // GitHub #7081: rosidl spells a fixed-size array `std::array<T, N>`.
+        // `rclcpp::msg_array` IS `std::array` on the porting surface
+        // (`NROS_CPP_STD`) and a same-layout aggregate with the same members
+        // elsewhere, so one spelling serves both and the layout stays `T[N]`.
         FieldType::Array { element_type, size } => {
             let elem = cpp_type_for_field(element_type, current_package);
-            format!("{}[{}]", elem, size)
+            format!("::rclcpp::msg_array<{}, {}>", elem, size)
         }
 
         FieldType::Sequence { element_type } => {
@@ -1529,10 +1647,6 @@ pub fn repr_c_type_for_field_with_capacity(
     }
 }
 
-/// Get the C++ array suffix for a field type (e.g., "[3]" for fixed arrays)
-///
-/// Unlike C where strings use array suffix, C++ uses `FixedString<N>` which
-/// doesn't need a suffix. Only fixed arrays need the suffix.
 /// RFC-0068 Stage 3 — the C++ header `cpp_type` spelling as a function a pack
 /// filter calls (phase-335 step 2). Reproduces `build_cpp_field`'s branch from
 /// the neutral facts a `CppField` now carries. `cap = Some(n)` marks an
@@ -1552,43 +1666,11 @@ pub fn cpp_type_spelling(
         // Owned struct keeps its resolved-capacity container (publish path).
         return owned_or_plain(cap);
     }
-    let cpp_type = if is_heap {
+    if is_heap {
         cpp_type_for_field_heap(field_type, current_package)
             .expect("resolve_cap_override only yields Heap for bridgeable shapes")
     } else {
         owned_or_plain(cap)
-    };
-    // Fixed-size arrays split the `[N]` off into the suffix; the base type is the
-    // element type. Everything else keeps `cpp_type` whole.
-    if !cpp_array_suffix_for_field(field_type).is_empty() {
-        match field_type {
-            FieldType::Array { element_type, .. } => {
-                cpp_type_for_field(element_type, current_package)
-            }
-            _ => cpp_type,
-        }
-    } else {
-        cpp_type
-    }
-}
-
-/// RFC-0068 Stage 3 — the C++ header `cpp_array_suffix` (companion to
-/// [`cpp_type_spelling`]); empty for a borrowed field.
-pub fn cpp_array_suffix_spelling(field_type: &FieldType, is_view: bool) -> String {
-    if is_view {
-        String::new()
-    } else {
-        cpp_array_suffix_for_field(field_type)
-    }
-}
-
-pub fn cpp_array_suffix_for_field(field_type: &FieldType) -> String {
-    match field_type {
-        FieldType::Array { element_type, size } => {
-            let inner_suffix = cpp_array_suffix_for_field(element_type);
-            format!("[{}]{}", size, inner_suffix)
-        }
-        _ => String::new(),
     }
 }
 
