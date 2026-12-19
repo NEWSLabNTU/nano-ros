@@ -417,6 +417,12 @@ def scan_reads(rel, text, local, tree, forwarders=None):
         c_consts = c_constants(text)
     out = []
     for rx, idx, label in _calls(rel, lang, forwarders):
+        # A forwarder's pattern holds its name literally, so a file without
+        # that name cannot match it. Asking first skips ~35 scans of every
+        # file, each trying an optional `path::` prefix at every position
+        # (~9 s of this gate's CPU).
+        if label is not None and label not in code_s:
+            continue
         for m in rx.finditer(code_s):
             before = code_s[max(0, m.start() - 40):m.start()]
             if re.search(r"\bfn\s+$", before):
