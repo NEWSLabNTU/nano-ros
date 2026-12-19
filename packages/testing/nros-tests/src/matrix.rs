@@ -1285,6 +1285,9 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         "borrowed_e2e",
         NonCell::Probe("borrowed-view serdes, no RMW"),
     ),
+    // GitHub #7155 -- the bounded-chain image's probe sidecar, compared with
+    // the executor facts its analysis states.
+    ("bounded_chain_probe", NonCell::CompileCheck),
     (
         "bridge_mixed_rmw",
         NonCell::Secondary("Linux/Rust bridge — answered by the interop cell bridge-zenoh-to-xrce"),

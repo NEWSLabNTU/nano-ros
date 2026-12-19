@@ -536,7 +536,7 @@ target_dir = "target-fixtures"
 # the `stub` image runs on `noio`, which is descriptor-only, and the probe
 # links the metadata RMW whatever the image's, so this build leaves the same
 # `bounded_pkg/bounded` sidecar the `stub` analysis needs. Consumed by
-# tests/bounded_chain_analysis.rs.
+# tests/bounded_chain_probe.rs.
 [[workspace_fixture]]
 id = "workspace-rust-native-bounded-chain"
 platform = "linux"
