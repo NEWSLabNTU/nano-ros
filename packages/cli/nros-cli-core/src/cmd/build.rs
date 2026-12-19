@@ -17501,7 +17501,10 @@ mod per_image_configure_tests {
             if coord.contains('/') || !FAMILIES.iter().any(|f| coord.starts_with(f)) {
                 continue;
             }
-            match fixture_row_cmake_build_dir(&repo, &catalog, dir, None, None, true) {
+            // GitHub #7208 -- a template with several default images names the
+            // one its `output` is in.
+            let image = row.get("image").and_then(|v| v.as_str());
+            match fixture_row_cmake_build_dir(&repo, &catalog, dir, None, image, true) {
                 Err(e) => wrong.push(format!("{id}: {e}")),
                 Ok(None) => wrong.push(format!(
                     "{id}: output {output:?} is in a cmake build dir, but `nros build` \

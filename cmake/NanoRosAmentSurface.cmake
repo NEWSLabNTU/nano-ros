@@ -176,6 +176,23 @@ if(NOT _nros_add_executable_wrapped AND NROS_PLATFORM AND NOT NROS_PLATFORM STRE
         endif()
         set(_nae_srcs ${ARGN})
         list(REMOVE_ITEM _nae_srcs WIN32 MACOSX_BUNDLE EXCLUDE_FROM_ALL)
+        # GitHub #7208 -- in a WORKSPACE configure (`nano_ros_workspace(SYSTEM
+        # ...)`, the root `nros build` generates for a bringup) the images are
+        # the bringup's `[image.*]` entries, built after the packages. A
+        # package's own program is not one of them: made an image here it had
+        # no app config of its own and failed to link `NROS_APP_CONFIG`, which
+        # broke the whole image build. That is every node registered with
+        # upstream's `rclcpp_components_register_node(... EXECUTABLE ...)`. So
+        # the target still exists (a CMakeLists may link to it or set its
+        # properties) but is left out of the build.
+        get_property(_nae_ws_system GLOBAL PROPERTY NROS_WORKSPACE_SYSTEM)
+        if(_nae_ws_system)
+            message(STATUS "nano-ros: add_executable(${name}) is not built: in this "
+                           "${NROS_PLATFORM} workspace build the images are the bringup's "
+                           "(${_nae_ws_system}), and a package's own program is not one of them")
+            _add_executable(${name} EXCLUDE_FROM_ALL ${_nae_srcs})
+            return()
+        endif()
         message(STATUS "nano-ros: add_executable(${name}) is a ${NROS_PLATFORM} image: "
                        "built as nano_ros_add_executable(${name} ... ROS2_MAIN)")
         nros_message_detail(
