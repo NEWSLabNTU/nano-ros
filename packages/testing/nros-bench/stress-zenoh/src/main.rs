@@ -355,6 +355,13 @@ fn run_ping() {
     let mut buf = vec![0u8; size];
     let mut rtts: Vec<u64> = Vec::with_capacity(samples);
     let mut lost = 0usize;
+    // GitHub #7201 -- a put on a session whose link is down (a router
+    // restart) fails, and that sample is lost like one whose echo never came.
+    let mut publish_failed = 0usize;
+    // The longest stretch between two measured pings that got their echo: the
+    // outage a reconnect costs, as ping saw it.
+    let mut prev_reply: Option<Instant> = None;
+    let mut max_gap = std::time::Duration::ZERO;
     // The last measured ping that got its echo: after a long callback on the
     // echo side, echoes resume only if the session survived it.
     let mut last_reply: Option<u32> = None;
@@ -363,7 +370,17 @@ fn run_ping() {
     for seq in 0..(warmup + samples) as u32 {
         let release = Instant::now();
         build_payload(&mut buf, seq, size);
-        publisher.publish_serialized(&buf).expect("publish ping");
+        if publisher.publish_serialized(&buf).is_err() {
+            if seq as usize >= warmup {
+                lost += 1;
+                publish_failed += 1;
+            }
+            // Keep driving the session so it can reconnect, for one period.
+            while release.elapsed() < period {
+                executor.spin_once(spin);
+            }
+            continue;
+        }
         let mut got = false;
         while release.elapsed() < reply_timeout {
             executor.spin_once(spin);
@@ -382,6 +399,10 @@ fn run_ping() {
             if got {
                 rtts.push(rtt.as_micros() as u64);
                 last_reply = Some(seq - warmup as u32);
+                if let Some(prev) = prev_reply {
+                    max_gap = max_gap.max(release.duration_since(prev));
+                }
+                prev_reply = Some(release);
             } else {
                 lost += 1;
             }
@@ -399,10 +420,12 @@ fn run_ping() {
             .unwrap_or(0)
     };
     println!(
-        "PING_DONE: samples={} lost={} rtt_us_min={} median={} p99={} max={} cpu_ms={} wall_ms={} \
-         last_reply={}",
+        "PING_DONE: samples={} lost={} publish_failed={} max_gap_ms={} rtt_us_min={} median={} \
+         p99={} max={} cpu_ms={} wall_ms={} last_reply={}",
         rtts.len(),
         lost,
+        publish_failed,
+        max_gap.as_millis(),
         q(0.0),
         q(0.5),
         q(0.99),

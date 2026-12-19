@@ -2802,7 +2802,7 @@ pub const STRESS_ZENOH_PONG_READY: &str = "Ready: pong";
 /// GitHub #6623 -- `MODE=sink`'s ready line.
 pub const STRESS_ZENOH_SINK_READY: &str = "Ready: sink";
 /// GitHub #6623 -- `MODE=ping`'s summary line
-/// (`PING_DONE: samples=N lost=L rtt_us_min=.. median=M p99=.. ...`).
+/// (`PING_DONE: samples=N lost=L publish_failed=F max_gap_ms=G rtt_us_min=.. median=M ...`).
 pub const STRESS_ZENOH_PING_DONE: &str = "PING_DONE:";
 /// GitHub #6623 -- `MODE=source`'s summary line (`SOURCE_DONE: sent=N ...`).
 pub const STRESS_ZENOH_SOURCE_DONE: &str = "SOURCE_DONE:";
