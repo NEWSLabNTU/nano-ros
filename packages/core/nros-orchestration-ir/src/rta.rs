@@ -3624,6 +3624,15 @@ fn never_lets_up() -> Outcome {
     }
 }
 
+// GitHub #7192: the one count that mixes the two windows, on purpose.
+/// What `l` preempts a job that starts at `s` and finishes at `f` with: its
+/// releases in (s, f). One at or before `s` ran ahead of the job (counted
+/// by the closed `released_by`), and one at `f` comes after it is done
+/// (the half-open `eta`).
+fn preempted_after_start(l: &Load, s: u64, f: u64) -> u64 {
+    l.arrival.eta(f).saturating_sub(l.arrival.released_by(s)) * l.c
+}
+
 /// S7.R1: the worst response over every job of the level-i busy period.
 /// `c` includes the kernel overhead.
 fn busy_period_response(
@@ -3721,7 +3730,7 @@ fn busy_period_jobs(
                 + c
                 + preempt
                     .iter()
-                    .map(|l| l.arrival.eta(f).saturating_sub(l.arrival.released_by(s)) * l.c)
+                    .map(|l| preempted_after_start(l, s, f))
                     .sum::<u64>();
             if next == f {
                 break;
@@ -4145,6 +4154,117 @@ mod tests {
                 "{:?}",
                 copy.gaps
             );
+        }
+    }
+
+    // GitHub #7192 -- every η caller, pinned at a window of exactly k·T, so
+    // that a later switch between the half-open count ⌈(Δ + J)/T⌉ and the
+    // closed ⌊(Δ + J)/T⌋ + 1 moves a number. RFC-0150's window rule: an
+    // interference sum is over a half-open window; a start time or an
+    // occupancy at an instant is closed, unless the item provably leaves
+    // before the window ends.
+    mod windows {
+        use super::{super::*, task};
+
+        fn every_10(c: u64) -> Load {
+            Load {
+                c,
+                arrival: Arrival {
+                    period_us: 10,
+                    jitter_us: 0,
+                },
+                carry_in: 0,
+            }
+        }
+
+        // #1: interference in a busy period of length 20 is the releases
+        // at 0 and 10; one at 20 opens the next window.
+        #[test]
+        fn interference_is_counted_over_a_half_open_window() {
+            assert_eq!(every_10(1).in_window(20), 2);
+            assert_eq!(every_10(1).in_window(21), 3);
+        }
+
+        // #2: a busy period that closes at exactly T holds one job; the job
+        // released at T starts the next one.
+        #[test]
+        fn a_busy_period_of_exactly_one_period_holds_one_job() {
+            let me = Arrival {
+                period_us: 10,
+                jitter_us: 0,
+            };
+            // Blocking 6 and C 4: the period is 6 + 4 = 10.
+            let per_job = busy_period_jobs(me, 4, 0, 6, &[], &[]).unwrap();
+            assert_eq!(per_job, [10]);
+        }
+
+        // #3: a job running over (s, f) is preempted by the releases in
+        // that open interval only.
+        #[test]
+        fn a_job_is_preempted_by_the_releases_between_its_start_and_its_finish() {
+            let l = every_10(1);
+            assert_eq!(
+                preempted_after_start(&l, 10, 20),
+                0,
+                "10 ran ahead, 20 after"
+            );
+            assert_eq!(preempted_after_start(&l, 10, 21), 1, "20 lands inside");
+            assert_eq!(preempted_after_start(&l, 9, 20), 1, "10 lands inside");
+        }
+
+        fn reader(depth: u32) -> Task {
+            let mut t = task("sub", 0, 0, 1, 4, 100);
+            t.queue = Queue::KeepLast { depth };
+            t
+        }
+
+        fn served_in(r_us: u64) -> Verdict {
+            Verdict {
+                callback: "sub".into(),
+                rule: "S7.R1",
+                outcome: Outcome::Meets { r_us },
+                evidence: Evidence::Measured,
+                gaps: Vec::new(),
+                findings: Vec::new(),
+                runs: Vec::new(),
+                weakest: None,
+            }
+        }
+
+        // #4, S3.R7: a sample leaves the queue at its reader's job start,
+        // no later than its arrival + R − C. With C ≥ 1 µs (refused below
+        // that) the samples a later arrival can find there arrived in
+        // [a₀, a₀ + R − C], ⌊(R − C + J)/T⌋ + 1 ≤ ⌈(R + J)/T⌉ of them: the
+        // half-open η(R) holds, and no schedule exceeds it. At R = 8 and
+        // T = 4, η = 2: a depth of 2 holds, 1 does not.
+        #[test]
+        fn a_queue_holds_its_half_open_backlog_at_a_whole_number_of_periods() {
+            let mut v = served_in(8);
+            queue_holds_its_backlog(&reader(2), &mut v);
+            assert!(v.findings.is_empty(), "{:?}", v.findings);
+            let mut v = served_in(8);
+            queue_holds_its_backlog(&reader(1), &mut v);
+            assert_eq!(v.findings.len(), 1, "{:?}", v.findings);
+        }
+
+        // #5: the shared queue's sum, by the same argument per stream: two
+        // streams every 4 over R = 8 put 2 + 2 in it.
+        #[test]
+        fn a_shared_queue_holds_its_half_open_backlog_at_a_whole_number_of_periods() {
+            let run = |depth: u32| {
+                let copy = |name: &str| {
+                    let mut t = task(name, 0, 0, 1, 4, 100);
+                    t.queue = Queue::Shared { depth, streams: 2 };
+                    t
+                };
+                let tasks = [copy("sub"), copy(&format!("sub{STREAM}1"))];
+                let mut v = [served_in(8), served_in(8)];
+                v[1].callback = format!("sub{STREAM}1");
+                shared_queues_hold_their_backlog(&tasks, &mut v);
+                v[0].findings.len()
+            };
+            assert_eq!(run(4), 0);
+            assert_eq!(run(3), 1);
         }
     }
 
