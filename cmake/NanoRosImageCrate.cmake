@@ -41,7 +41,8 @@
 #   <prefix>_MANIFEST  the manifest to import
 #   <prefix>_CRATE     the package to import
 #   <prefix>_FEATURES  the features to import it with
-#   <prefix>_LOCKED    LOCKED, or empty when the root has no seeded lock
+#   <prefix>_LOCKED    LOCKED, or empty when the root's lock could not be held
+#                      to the registry pins (the configure warns)
 #
 # A backend the image does not bundle as an rlib (CMake-linked Cyclone and
 # uORB, or no backend) leaves everything as it was: the API crate itself, with
@@ -166,25 +167,12 @@ static _KEEP_BACKEND: fn() = || {
 " PARENT_SCOPE)
 endfunction()
 
-# Seed `<dir>/Cargo.lock` from the registry pins (RFC-0104 D3), when absent.
-function(_nros_image_seed_lock dir repo)
-    if(EXISTS "${dir}/Cargo.lock")
-        return()
-    endif()
+# `<dir>/Cargo.lock` held to the registry pins (RFC-0104 D3): the shared
+# helper. `<out>` is TRUE when the root may build `--locked`.
+function(_nros_image_seed_lock dir repo out)
     _nros_rmw_cli(_tool)
-    set(_seed_rc 1)
-    if(_tool)
-        # A configure-time emitter: a rebuilt `nros` must re-run it (issue 1018).
-        nros_codegen_tool_reconfigure("${_tool}")
-        execute_process(
-            COMMAND "${_tool}" dev lock seed "${dir}" --nano-ros-path "${repo}"
-            RESULT_VARIABLE _seed_rc OUTPUT_QUIET ERROR_VARIABLE _seed_err)
-    endif()
-    if(NOT _seed_rc EQUAL 0)
-        message(STATUS
-            "nano-ros: could not seed ${dir}/Cargo.lock from the pins "
-            "(${_seed_err}); cargo resolves the image crate unseeded.")
-    endif()
+    nros_seed_cargo_lock("${dir}" REPO "${repo}" TOOL "${_tool}" RESULT _seeded)
+    set(${out} ${_seeded} PARENT_SCOPE)
 endfunction()
 
 function(nros_image_crate prefix)
@@ -401,7 +389,7 @@ ${_root_marker}${_ib_ANCHOR}${_bm_ANCHOR}")
             file(MAKE_DIRECTORY "${_stage}/src")
             file(WRITE "${_stage}/src/lib.rs" "${_lib}")
             file(WRITE "${_stage}/Cargo.toml" "${_manifest}")
-            _nros_image_seed_lock("${_stage}" "${_repo}")
+            _nros_image_seed_lock("${_stage}" "${_repo}" _stage_seeded)
             file(RENAME "${_stage}" "${_IC_OUT_DIR}" RESULT _rename_rc)
             if(NOT _rename_rc EQUAL 0)
                 file(REMOVE_RECURSE "${_stage}")
@@ -430,11 +418,12 @@ ${_root_marker}${_ib_ANCHOR}${_bm_ANCHOR}")
 
     # A generated root is a leaf: its lock is SEEDED from the registry pins
     # (RFC-0104 D3), never resolved fresh. The seed holds the REGISTRY versions
-    # only; the path packages (the API crate, the backend, nano-ros's own
-    # crates) have no entry until cargo adds them, which `--locked` forbids. So
-    # the import runs without LOCKED, as `nros_ws_runtime` always has: cargo
-    # keeps every seeded version and only adds the local entries.
-    _nros_image_seed_lock("${_lock_root}" "${_repo}")
+    # only, so the helper completes it offline (the path packages: the API
+    # crate, the backend, nano-ros's own crates), and the import then runs
+    # LOCKED (#7241): a lock that would have to move is refused, not fetched.
+    # A root the helper could not hold to the pins imports unlocked, as before,
+    # and the configure says so.
+    _nros_image_seed_lock("${_lock_root}" "${_repo}" _seeded)
 
     # History: RFC-0071 D9.
     message(STATUS
@@ -443,7 +432,11 @@ ${_root_marker}${_ib_ANCHOR}${_bm_ANCHOR}")
     set(${prefix}_MANIFEST "${_IC_OUT_DIR}/Cargo.toml" PARENT_SCOPE)
     set(${prefix}_CRATE "${_api_pkg}-image" PARENT_SCOPE)
     set(${prefix}_FEATURES "${_api_feats}" PARENT_SCOPE)
-    set(${prefix}_LOCKED "" PARENT_SCOPE)
+    if(_seeded)
+        set(${prefix}_LOCKED LOCKED PARENT_SCOPE)
+    else()
+        set(${prefix}_LOCKED "" PARENT_SCOPE)
+    endif()
 endfunction()
 
 if(CMAKE_SCRIPT_MODE_FILE AND

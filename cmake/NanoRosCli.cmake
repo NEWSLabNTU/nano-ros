@@ -201,3 +201,77 @@ function(nros_codegen_tool_reconfigure _tool)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_tool}")
     endif()
 endfunction()
+
+# nros_seed_cargo_lock(<dir> REPO <nano-ros root> TOOL <nros> [RESULT <var>])
+#
+# Hold a cargo root this configure GENERATES to the registry pin set
+# (RFC-0104 D3). Such a root is no locked root and no user leaf, so nothing
+# else seeds it: unseeded, cargo resolves its graph against the crates.io index
+# on every fresh build dir, which takes it off the pins (#7241 measured the C++
+# message glue on `byteorder 1.5.1` against a pinned 1.5.0), needs the network,
+# and holds cargo's package-cache lock while it does.
+#
+# Two steps, every configure:
+#   1. `nros dev lock seed` writes the pins into `<dir>/Cargo.lock`, realigning
+#      one an earlier build resolved off them.
+#   2. `cargo metadata --offline` completes it: the seed holds registry
+#      versions only, and cargo must still add the root's path packages and
+#      drop pins it does not use. Offline, so a package the pins do not hold
+#      fails here instead of being fetched.
+# Both done, `<var>` is TRUE and the caller builds the root `--locked`: from
+# then on a lock that would have to move is a refusal, not a silent fetch.
+# Either step failing (an install prefix without the pin set, a dependency the
+# pins lack) leaves `<var>` FALSE and the root resolving unseeded, as before,
+# with a WARNING that names the root and the reason.
+function(nros_seed_cargo_lock dir)
+    cmake_parse_arguments(_SL "" "REPO;TOOL;RESULT" "" ${ARGN})
+    set(_ok FALSE)
+    set(_why "no `nros` CLI to seed with")
+    if(_SL_TOOL AND EXISTS "${_SL_TOOL}")
+        # A configure-time emitter: a rebuilt `nros` must re-run it (issue 1018).
+        nros_codegen_tool_reconfigure("${_SL_TOOL}")
+        # A lock already on the pins is left alone, unwritten: a generated root
+        # can be shared between build dirs (the image crate's), and reseeding it
+        # would put a raw, not yet completed lock under a sibling's `--locked`
+        # build for a moment.
+        set(_rc 1)
+        if(EXISTS "${dir}/Cargo.lock")
+            execute_process(
+                COMMAND "${_SL_TOOL}" dev lock check "${dir}" --nano-ros-path "${_SL_REPO}"
+                RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
+        endif()
+    endif()
+    if(_SL_TOOL AND EXISTS "${_SL_TOOL}" AND NOT _rc EQUAL 0)
+        execute_process(
+            COMMAND "${_SL_TOOL}" dev lock seed "${dir}" --nano-ros-path "${_SL_REPO}"
+            RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_VARIABLE _err)
+        set(_why "${_err}")
+    endif()
+    if(_SL_TOOL AND EXISTS "${_SL_TOOL}" AND _rc EQUAL 0)
+        # Complete it, in both cases. Cargo writes the lock only when the
+        # resolution changes, so a lock that is already complete stays untouched.
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NanoRosRustTool.cmake")
+        nros_rust_tool(_cargo cargo)
+        execute_process(
+            COMMAND "${_cargo}" metadata --offline --format-version 1
+                    --manifest-path "${dir}/Cargo.toml"
+            RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_VARIABLE _err)
+        if(_rc EQUAL 0)
+            set(_ok TRUE)
+        else()
+            set(_why "the seeded lock does not resolve offline: ${_err}")
+        endif()
+    endif()
+    if(NOT _ok)
+        string(STRIP "${_why}" _why)
+        # Loud (#7241): an unseeded root resolves against the index, off the
+        # pins and online, and nothing downstream says so.
+        message(WARNING
+            "nano-ros: ${dir} builds UNSEEDED: its Cargo.lock could not be held "
+            "to the registry pins (${_why}), so cargo resolves it against the "
+            "crates.io index, off the pins and online.")
+    endif()
+    if(_SL_RESULT)
+        set(${_SL_RESULT} ${_ok} PARENT_SCOPE)
+    endif()
+endfunction()

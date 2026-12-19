@@ -252,6 +252,10 @@ fn ws_cmd_name(args: &cmd::ws::Args) -> &'static str {
         // Issue 2085 added `CentralPatch`: the CMake runtime umbrella
         // (`cmake/NanoRosRuntimeCrate.cmake`) asks it at configure time for the
         // `[patch.crates-io]` table its members' `version = "*"` deps need.
+        // #7241 added `CheckLock`: cmake asks whether a generated cargo root's
+        // lock is already on the registry pins before it reseeds it
+        // (`nros_seed_cargo_lock` in `cmake/NanoRosCli.cmake`), from the same
+        // build directories `SeedLock` runs in.
         cmd::ws::Sub::CentralPatch(_)
         | cmd::ws::Sub::Providers(_)
         | cmd::ws::Sub::Order(_)
@@ -264,6 +268,7 @@ fn ws_cmd_name(args: &cmd::ws::Args) -> &'static str {
         | cmd::ws::Sub::WestLeafSizing(_)
         | cmd::ws::Sub::RmwDispatch(_)
         | cmd::ws::Sub::SeedLock(_)
+        | cmd::ws::Sub::CheckLock(_)
         | cmd::ws::Sub::EntityCensus(_)
         | cmd::ws::Sub::DeviceStub(_) => "ws-build",
         _ => "ws",

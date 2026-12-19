@@ -593,6 +593,13 @@ function(nros_generate_interfaces target)
         TEMPLATE "${_NANO_ROS_CMAKE_DIR}/ffi_lib_rs.in"
         RS_FILES ${_ffi_rs_all}
         PATH_MODE relative)
+      # #7241 — the crate is its own workspace root, so its lock comes from the
+      # registry pins like every generated root's, never from the index. After
+      # the manifest AND lib.rs: the seed reads the graph through cargo, which
+      # cannot load a package with no library source yet.
+      nros_seed_cargo_lock("${_ffi_crate_dir}"
+        REPO "${_NANO_ROS_PREFIX}" TOOL "${_NANO_ROS_CODEGEN_TOOL}"
+        RESULT _ffi_lock_seeded)
 
       # For Tier 3 targets (e.g. armv7a-nuttx-eabi), generate a .cargo/config.toml
       # with build-std=core and use nightly toolchain.
@@ -647,6 +654,12 @@ function(nros_generate_interfaces target)
         PROFILE "${_NROS_FFI_PROFILE}"
         RUST_TARGET "${_ffi_rust_target}"
         ${_ffi_target_in_config})
+      # #7241 — a lock held to the pins builds `--locked`, so it cannot move
+      # under the build; one the seed could not hold builds as before (the
+      # configure warned).
+      if(_ffi_lock_seeded)
+        list(APPEND _ffi_cargo_args --locked)
+      endif()
 
       # Build the FFI staticlib after codegen runs
       # The preset's definition has to ride ON the command: this is a plain
@@ -686,9 +699,11 @@ function(nros_generate_interfaces target)
       # Without it, editing the CDR serializer left every generated message
       # staticlib holding the previous build's code, with a fresh mtime — the
       # museum-archive shape 0820 hit one seam over, on NuttX.
-      # Issue 1304 — by name where the name resolves (the contributor's
-      # `--locked` shim), else the rustup proxy FindRust found; see
-      # NanoRosRustTool.cmake.
+      # Issue 1304 — by name where the name resolves, else the rustup proxy
+      # FindRust found; see NanoRosRustTool.cmake. (No `--locked` shim checks
+      # this root: that shim is retired, phase-485 W4, and its replacement
+      # compares locked roots and leaf locks only, so the pins reach this crate
+      # through the seed above — #7241.)
       nros_rust_tool(_ffi_cargo cargo)
       add_custom_command(
         OUTPUT "${_ffi_lib}"
