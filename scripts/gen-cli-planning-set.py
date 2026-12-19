@@ -155,7 +155,7 @@ CFG_TEST = source_lex.CFG_TEST
 def strip_tests(raw):
     clean = blank(raw)
     keep_clean, keep_raw, last = [], [], 0
-    for a, b in rust_cfg_test_ranges(raw):
+    for a, b in rust_cfg_test_ranges(raw, clean=clean):
         keep_clean.append(clean[last:a])
         keep_raw.append(raw[last:a])
         last = b
