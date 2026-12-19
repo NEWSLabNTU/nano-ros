@@ -43,6 +43,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
@@ -155,6 +156,70 @@ def source_files(suffix):
         out += [os.path.relpath(os.path.join(d, f), ROOT) for f in sorted(files)
                 if f.endswith(suffix)]
     return out
+
+
+# Every knob pattern above starts at one of these literals. A file holding none of them can match no pattern, so the scan
+# skips it on a substring test: Python's `re` gets no literal-prefix speed-up
+# from a pattern that starts at `\b`, and each pattern cost ~0.8 s over the
+# ~45 MB of tracked Rust, ~15 s a run. The bare word `knob` is too common to
+# filter on (a quarter of the files hold it), so the call forms are listed.
+# A new pattern must start at one of these, or be added here;
+# `self_test` holds every pattern to it.
+KNOB_LITERALS = ("env_usize", "knob(", "knob_usize(", "std::env::var(")
+
+
+def may_read_knob(text):
+    return any(lit in text for lit in KNOB_LITERALS)
+
+
+def pattern_literals(src):
+    """The KNOB_LITERALS a pattern can open on, one per top-level alternative
+    (as written in the pattern, a `(` escaped), or None if some alternative
+    opens on none of them."""
+    src = src.removeprefix(r"\b")
+    lits = [(lit, lit.replace("(", r"\(")) for lit in KNOB_LITERALS]
+
+    def opening(text):
+        return next((lit for lit, esc in lits if text.startswith(esc)), None)
+
+    if not src.startswith("(?:"):
+        got = opening(src)
+        return None if got is None else (got,)
+    depth, alts, cur, end = 0, [], "", None
+    for i, ch in enumerate(src[3:], 3):
+        if ch == ")" and depth == 0:
+            alts.append(cur)
+            end = i
+            break
+        if ch == "|" and depth == 0:
+            alts.append(cur)
+            cur = ""
+            continue
+        depth += ch == "("
+        depth -= ch == ")"
+        cur += ch
+    else:
+        return None
+    # What follows the group opens every alternative too: `(?:a|knob)\(`.
+    after = src[end + 1:]
+    got = [opening(a + after) for a in alts]
+    return None if None in got else tuple(dict.fromkeys(got))
+
+
+def pattern_opens_on_literal(src):
+    return pattern_literals(src) is not None
+
+
+_PATTERN_LITERALS = {}
+
+
+def may_match(pat, text):
+    """Whether `text` holds a literal `pat` must open on (so it may match).
+    A pattern opening on no known literal is never skipped."""
+    lits = _PATTERN_LITERALS.get(pat)
+    if lits is None:
+        lits = _PATTERN_LITERALS[pat] = pattern_literals(pat.pattern) or ("",)
+    return any(lit in text for lit in lits)
 
 
 def tracked_rust():
@@ -393,39 +458,44 @@ def scan(files=None, xrce=True):
                 text = fh.read()
         except OSError:
             continue
-        for pat in KNOB_PATTERNS:
-            for m in pat.finditer(text):
-                name = m.group(1)
-                default = int(m.group(2).replace("_", ""))
+        if may_read_knob(text):
+            for pat in KNOB_PATTERNS:
+                if not may_match(pat, text):
+                    continue
+                for m in pat.finditer(text):
+                    name = m.group(1)
+                    default = int(m.group(2).replace("_", ""))
+                    line = text[: m.start()].count("\n") + 1
+                    # First definition wins, but a later one that DISAGREES is a
+                    # real finding: two crates defaulting one knob differently is
+                    # how a consumer sets it and only half the tree moves.
+                    if name in knobs and knobs[name][0] != default:
+                        knobs[name] = (knobs[name][0], knobs[name][1], knobs[name][2], True)
+                        continue
+                    knobs.setdefault(name, (default, rel, line, False))
+            # The named builtin, resolved in the file that names it. A const this
+            # file cannot see leaves the knob with a computed default, which is the
+            # same honest answer as before — never a guess.
+            unwraps = list(KNOB_UNWRAP_OR_CONST.finditer(text)) if may_match(
+                KNOB_UNWRAP_OR_CONST, text) else []
+            consts = {n: int(v.replace("_", "")) for n, v in CONST_USIZE.findall(text)} if unwraps else {}
+            for m in unwraps:
+                name, ident = m.group(1), m.group(2)
+                if ident not in consts:
+                    continue
+                default = consts[ident]
                 line = text[: m.start()].count("\n") + 1
-                # First definition wins, but a later one that DISAGREES is a
-                # real finding: two crates defaulting one knob differently is
-                # how a consumer sets it and only half the tree moves.
-                if name in knobs and knobs[name][0] != default:
+                if name in knobs and knobs[name][0] is not None and knobs[name][0] != default:
                     knobs[name] = (knobs[name][0], knobs[name][1], knobs[name][2], True)
                     continue
                 knobs.setdefault(name, (default, rel, line, False))
-        # The named builtin, resolved in the file that names it. A const this
-        # file cannot see leaves the knob with a computed default, which is the
-        # same honest answer as before — never a guess.
-        consts = {n: int(v.replace("_", "")) for n, v in CONST_USIZE.findall(text)}
-        for m in KNOB_UNWRAP_OR_CONST.finditer(text):
-            name, ident = m.group(1), m.group(2)
-            if ident not in consts:
-                continue
-            default = consts[ident]
-            line = text[: m.start()].count("\n") + 1
-            if name in knobs and knobs[name][0] is not None and knobs[name][0] != default:
-                knobs[name] = (knobs[name][0], knobs[name][1], knobs[name][2], True)
-                continue
-            knobs.setdefault(name, (default, rel, line, False))
-        for m in KNOB_ANY.finditer(text):
-            name = m.group(1)
-            if name not in knobs:
-                line = text[: m.start()].count("\n") + 1
-                # None default = computed expression; render says so rather
-                # than dropping the row.
-                knobs.setdefault(name, (None, rel, line, False))
+            for m in KNOB_ANY.finditer(text) if may_match(KNOB_ANY, text) else ():
+                name = m.group(1)
+                if name not in knobs:
+                    line = text[: m.start()].count("\n") + 1
+                    # None default = computed expression; render says so rather
+                    # than dropping the row.
+                    knobs.setdefault(name, (None, rel, line, False))
         if "_env_key" in text:
             for m in LADDER_ENV_KEY.finditer(text):
                 name = m.group(1)
@@ -499,7 +569,13 @@ def scan_derived(files=None):
                 text = fh.read()
         except OSError:
             continue
+        # A kept match holds DERIVED_MARK (`declared`, any case), so a file
+        # without the word keeps none.
+        if not may_read_knob(text) or "declared" not in text.lower():
+            continue
         for pat in KNOB_PATTERNS + [KNOB_UNWRAP_OR_CONST]:
+            if not may_match(pat, text):
+                continue
             for m in pat.finditer(text):
                 if DERIVED_MARK.search(m.group(0)):
                     derived.add(m.group(1))
@@ -591,22 +667,31 @@ def formula_knobs(pools):
     return out
 
 
-_CRATE_DIRS = {}
+_CRATE_DIRS = None
+_CRATE_DIRS_LOCK = threading.Lock()
 
 
 def crate_dir_named(ident):
-    """The tracked crate directory whose package name is `ident` (`-` == `_`)."""
-    if not _CRATE_DIRS:
-        for rel in source_files("Cargo.toml"):
-            if "/third-party/" in rel:
-                continue
-            try:
-                with open(os.path.join(ROOT, rel), encoding="utf8") as fh:
-                    m = re.search(r'^\s*name\s*=\s*"([^"]+)"', fh.read(), re.M)
-            except OSError:
-                continue
-            if m:
-                _CRATE_DIRS.setdefault(m.group(1).replace("-", "_"), os.path.dirname(rel))
+    """The tracked crate directory whose package name is `ident` (`-` == `_`).
+
+    `cost_problems` asks from several threads at once, so the map is built
+    whole under a lock and published in one assignment: a reader never sees
+    a half-filled map (one did, and called a defined pool UNDEFINED)."""
+    global _CRATE_DIRS
+    with _CRATE_DIRS_LOCK:
+        if _CRATE_DIRS is None:
+            dirs = {}
+            for rel in source_files("Cargo.toml"):
+                if "/third-party/" in rel:
+                    continue
+                try:
+                    with open(os.path.join(ROOT, rel), encoding="utf8") as fh:
+                        m = re.search(r'^\s*name\s*=\s*"([^"]+)"', fh.read(), re.M)
+                except OSError:
+                    continue
+                if m:
+                    dirs.setdefault(m.group(1).replace("-", "_"), os.path.dirname(rel))
+            _CRATE_DIRS = dirs
     return _CRATE_DIRS.get(ident)
 
 
@@ -642,6 +727,13 @@ def cost_problems(knobs, pools, costs, defined=symbol_defined):
                 f"UNCLASSIFIED `{name}` ({knobs[name][1]}:{knobs[name][2]}): no "
                 f"`nros-pool:` formula prices it and {KNOB_COSTS} has no row for it"
             )
+    # One `git grep` a symbol, ~45 of them: run them side by side. The answers
+    # are the same; only the wall time moves.
+    from concurrent.futures import ThreadPoolExecutor
+
+    syms = sorted({sym for (_k, symbols, _r, _l) in costs.values() for sym in symbols})
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        is_defined = dict(zip(syms, ex.map(defined, syms)))
     for name, (_kind, symbols, _reason, line) in sorted(costs.items()):
         if name not in knobs:
             problems.append(
@@ -649,7 +741,7 @@ def cost_problems(knobs, pools, costs, defined=symbol_defined):
                 "source — delete the row (or the scan lost a reader spelling)"
             )
         for sym in symbols:
-            if not defined(sym):
+            if not is_defined[sym]:
                 problems.append(
                     f"UNDEFINED {KNOB_COSTS}:{line}: `{name}` names `{sym}`, which no "
                     "tracked source defines any more"
@@ -787,6 +879,16 @@ def self_test():
     assert got == 128 and err is None, f"product at defaults wrong: {got} {err}"
     got, err = pool_bytes("A * NOPE", knobs)
     assert got is None and "NOPE" in err, "an unknown knob must not silently vanish"
+    # The scan's prefilter skips a file holding no KNOB_LITERALS, so a pattern
+    # that could match without one would lose knobs silently. Each pattern's
+    # every top-level alternative must open on one of them.
+    for pat in KNOB_PATTERNS + [KNOB_ANY, KNOB_UNWRAP_OR_CONST]:
+        assert pattern_opens_on_literal(pat.pattern), (
+            f"knob pattern {pat.pattern!r} does not open on one of {KNOB_LITERALS}; "
+            "the scan's prefilter would skip the files it matches")
+    assert not pattern_opens_on_literal(r"\b(?:env_usize|my_reader)\(\s*\"")
+    assert not pattern_opens_on_literal(r"\b(?:env_usize|knob)_\w+\(")
+    assert not may_read_knob('let x = my_reader("NROS_X", 4);')
     # Every reader spelling gets a probe line. A spelling with no case here is
     # a spelling that can be added, break the scan, and still self-test green —
     # which is how `env_usize_min` deleted two knobs and two pool figures.
