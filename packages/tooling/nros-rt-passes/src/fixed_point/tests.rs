@@ -1914,3 +1914,39 @@ fn a_pass_work_released_at_a_slower_completion_delays_a_less_urgent_callback_mor
     assert_eq!(r_of(&fp, "/h/tick"), Some(3_400));
     assert_eq!(r_of(&fp, "/lo/tick"), Some(10_000));
 }
+
+// GitHub #7174: a completion with no bound carried its verdict's reasons,
+// each round's quoted the round before's, and the fixed point never settled.
+/// [`chores`] with no execution time stated for `/h`: it has no bound, and
+/// neither has any level its pass work loads, each of which releases pass
+/// work of its own. The fixed point still settles, and no reason grows with
+/// the rounds it took.
+#[test]
+fn unbounded_completions_that_load_each_other_settle_with_reasons_that_do_not_grow() {
+    let mut ir = chores(1_000);
+    ir.tir.callback_records[0].exec_us = None;
+    let fp = iterate(&ir).expect("built");
+    assert!(fp.settled, "rounds: {}", fp.rounds.len());
+    assert!(fp.rounds.len() <= 4, "rounds: {}", fp.rounds.len());
+    let reasons: Vec<&str> = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .flat_map(|v| {
+            let missing = match &v.outcome {
+                nros_orchestration_ir::rta::Outcome::Unbounded { missing } => missing.as_slice(),
+                _ => &[],
+            };
+            v.gaps.iter().chain(missing)
+        })
+        .map(|g| g.reason.as_str())
+        .collect();
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r.contains("its response time has no bound")),
+        "a completion with no bound reached a gap: {reasons:#?}"
+    );
+    let longest = reasons.iter().map(|r| r.len()).max().unwrap_or(0);
+    assert!(longest < 2_000, "a reason of {longest} bytes");
+}
