@@ -120,6 +120,26 @@ fn every_component_has_a_probed_sidecar() -> nros_tests::TestResult<()> {
             std::fs::read_to_string(&failed).unwrap_or_default()
         );
     }
+    // GitHub #7209 -- a stock-registered class names its own node
+    // (`Node("stock_talker")`); the registration's `EXECUTABLE`
+    // (`stock_talker_node`) is a program name and must not rename it.
+    for (pkg, executable, node) in [
+        ("stock_talker", "stock_talker_node", "stock_talker"),
+        ("agnocast_talker", "agnocast_talker_node", "agnocast_talker"),
+    ] {
+        let path = ws
+            .join("src")
+            .join(pkg)
+            .join("metadata")
+            .join(format!("{executable}.json"));
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path)?).expect("sidecar is JSON");
+        let ids: Vec<&str> = doc["nodes"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|n| n["id"].as_str()).collect())
+            .unwrap_or_default();
+        assert_eq!(ids, [node], "{pkg}: the probe named its node {ids:?}");
+    }
     let listener = std::fs::read_to_string(ws.join("src/typed_listener/metadata/listener.json"))?;
     assert!(
         listener.contains("\"name\": \"msg/String\""),
