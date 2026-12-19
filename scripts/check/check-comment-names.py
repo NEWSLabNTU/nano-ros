@@ -48,6 +48,7 @@ baseline, and nothing inside it is exempt.
 Buildless, tracked files only; `--self-test` runs both directions of every
 rule and runs first on every check.
 """
+import bisect
 import argparse
 import importlib.util
 import os
@@ -154,19 +155,32 @@ def load_foreign(path=FOREIGN_LIST):
     return names
 
 
+NEWLINE_RE = re.compile("\n")
+
+
 def comment_names(text):
     """`(line, name, tail, struck)` for every judged name in `text`'s comments."""
     out = []
+    newlines = None  # offsets of every "\n", built on the first hit
+
+    def line_at(pos):
+        # The newlines before `pos`, plus one: what `text.count("\n", 0, pos) + 1`
+        # gives, without rescanning the file from its start for every name.
+        nonlocal newlines
+        if newlines is None:
+            newlines = [m.start() for m in NEWLINE_RE.finditer(text)]
+        return bisect.bisect_left(newlines, pos) + 1
+
     for m in COMMENT_RE.finditer(text):
         if m.group(1):
             continue
         comment, base = m.group(0), m.start()
         for link in STRUCK_LINK_RE.finditer(comment):
-            out.append((text.count("\n", 0, base + link.start()) + 1, "[~~", "", "link"))
+            out.append((line_at(base + link.start()), "[~~", "", "link"))
         struck = [(s.start(1), s.end(1)) for s in STRUCK_RE.finditer(comment)]
         for q in ap.quoted_name_matches(comment):
             pos = q.start()
-            out.append((text.count("\n", 0, base + pos) + 1, q.group(1), q.group(2),
+            out.append((line_at(base + pos), q.group(1), q.group(2),
                         any(a <= pos < b for a, b in struck)))
     return out
 
