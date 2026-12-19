@@ -7,7 +7,7 @@ legacy:
 status: active
 source: []
 gate:
-- nros-tests-ignore-reasons
+- rust-test-lint
 nets:
 - git grep -n '#\[ignore' -- packages/testing
 incidents: []
