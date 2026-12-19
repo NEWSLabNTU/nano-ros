@@ -35,7 +35,7 @@ The retired set is read from the same registry `check-config-names` reads
 edit to this file.
 
 Run:  python3 scripts/check-book-retired-names.py [--selftest]
-Gate: just check book-retired-names
+Gate: rule `book-retired-names` of `just check retired-spellings`
 """
 
 from __future__ import annotations

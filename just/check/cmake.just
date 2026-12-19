@@ -124,32 +124,6 @@ cmake-log-level-export:
 cmake-find-program-shadowed:
     @python3 scripts/check-cmake-find-program-shadowed.py
 
-# issue 1033 — a RETIRED cmake API keyword must survive in no caller.
-#
-# Our verbs retire a keyword by keeping it PARSED and raising a FATAL_ERROR
-# naming the replacement, so an old caller fails loudly instead of having the
-# keyword fall into UNPARSED_ARGUMENTS and become source files nobody can find.
-# Right shape, but it only fires when somebody CONFIGURES the caller — and the
-# six standalone `examples/zephyr/cpp` leaves are configured by no lane a pull
-# request runs. phase-412 retired `ENTITIES`, migrated the six workspace
-# packages and missed those six, so all of them (and the 19 fixture rows over
-# them, across all three RMWs, since the error precedes the RMW) could not
-# configure on main and nothing said so. The retirement is a good mechanism
-# reporting to nobody; this is the reader.
-#
-# The retired set is DISCOVERED from the cmake sources, so the next retirement
-# arms this gate by itself — and a retirement whose wording it cannot attribute
-# is now a FAILURE (issue 1554: moving the ENTITIES refusal to `${_call}: …`
-# silently dropped that keyword while HOST/MODEL kept the gate green).
-# Issue 1554 also moved the exemption from `cmake/` WHOLESALE to the tombstone
-# FUNCTION: three message() remedies in cmake/ told readers to write ENTITIES
-# for 24 days, and a tombstone's remedy may name only keywords its verb accepts.
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-[metadata("issue", "docs-1033")]
-retired-cmake-keywords:
-    @python3 scripts/check-retired-cmake-keywords.py
-
 # issue 1136 — the same question from the GENERATOR's end. The sibling above
 # scans tracked cmake for a caller still passing a retired keyword; a generated
 # root lives under `build/<coord>/` and is tracked by nothing, so the one caller

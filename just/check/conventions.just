@@ -323,30 +323,103 @@ user-surface:
 node-ref-fresh-mint:
     @python3 scripts/check-node-ref-fresh-mint.py
 
-# phase-484 W1 (RFC-0103 D6) — the nano-ros store root has ONE variable,
-# `NROS_HOME`. `NROS_STORE` (read by the CLI first) and `NROS_SDK_STORE` (read
-# by cmake's cross toolchain and the riscv64 helpers, which ignored NROS_HOME)
-# let one host resolve two stores (issue 1767); both are retired and refused.
-# This keeps a READ of either from coming back outside the refusal sites.
-# Buildless, ~0.3 s; self-tests every read shape on each run.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-[metadata("issue", "docs-1767")]
-retired-store-vars:
-    @python3 scripts/check/check-retired-store-vars.py
-
+# GitHub #7184 -- the gates that refuse a retired name in the tracked tree, as
+# ONE process: each old gate is a rule of this family
+# (scripts/check/families/retired-spellings.py, run by
+# scripts/check/gate_family.py), with its own verdict and nextest id
+# `fast::check::retired-spellings#<rule>`. One rule alone:
+# `NROS_GATE_UNIT=<rule> just check retired-spellings`. `cli-old-spellings`
+# stays its own recipe (it needs the CLI; see the family module). Each rule's
+# own rationale follows, under its name.
+#
+# Rule `retired-cmake-names`:
+# phase-484 W8 — cmake's `NANO_ROS_*` names are retired (each a configure error
+# naming its `NROS_*` replacement, `cmake/NanoRosRetiredNames.cmake`). No
+# tracked file outside that error table, the history record and a few named
+# exemptions names one — or one of the retired internal prefixes.
+# Buildless, ~0.3 s; self-tests its pattern and its exemptions on each run.
+#
+# Rule `retired-runtime-aliases`:
 # phase-484 W8c — the runtime aliases `ZENOH_LOCATOR` / `ZENOH_MODE` are
 # retired (both hosted readers REFUSE a set one, from ONE table in
 # `packages/api/nros/src/retired_env.rs`) and so is `nros::main!(board = X)`
 # (a `compile_error!`). This keeps a READ of either alias, or a Form 2 call,
 # from coming back anywhere outside that table and the one verdict fixture
 # that proves the refusal. Buildless, ~0.3 s; self-tests every shape each run.
-[private]
+#
+# Rule `retired-store-vars`:
+# phase-484 W1 (RFC-0103 D6) — the nano-ros store root has ONE variable,
+# `NROS_HOME`. `NROS_STORE` (read by the CLI first) and `NROS_SDK_STORE` (read
+# by cmake's cross toolchain and the riscv64 helpers, which ignored NROS_HOME)
+# let one host resolve two stores (issue 1767); both are retired and refused.
+# This keeps a READ of either from coming back outside the refusal sites.
+# Buildless, ~0.3 s; self-tests every read shape on each run.
+#
+# Rule `retired-knob-spellings`:
+# phase-484 W8 (RFC-0103 D2b) — the 32 `legacy` spellings in `knobs.toml` are
+# RETIRED: every reader refuses one that is set. This keeps any ENV reader or
+# writer (a Rust literal / `knob()` / `rerun-if-env-changed`, a cargo `[env]` or
+# `[image] env` row, cmake `ENV{}` / `_nros_knob_env(`, a shell `export` or
+# `X=` prefix, a workflow `env:` row, Python `os.environ`, a documented command)
+# from naming one. The same words stay legal as the shim's C MACRO names, which
+# is why the rule is about env USE and not about the word. Buildless, ~1 s;
+# self-tests every shape both ways on each run.
+#
+# Rule `retired-platform-clock-symbols`:
+# Issue 0555 — `nros_platform_clock_{ms,us}` are `static inline` wrappers in
+# `nros/platform.h` now (RFC-0073), so the header IS the definition. The rename
+# broke four consumers in a row, each visible only after the previous cleared
+# (#541, upstream 5dc2fa869, #547, #548), and #548 asked for this gate by name.
+# Two arms: a use with the header out of scope, and a hand-written `extern`
+# declaration — which compiles and then fails at link. Buildless.
+#
+# Rule `retired-submodule-refs`:
+# (no comment on the old recipe)
+#
+# Rule `retired-cmake-keywords`:
+# issue 1033 — a RETIRED cmake API keyword must survive in no caller.
+#
+# Our verbs retire a keyword by keeping it PARSED and raising a FATAL_ERROR
+# naming the replacement, so an old caller fails loudly instead of having the
+# keyword fall into UNPARSED_ARGUMENTS and become source files nobody can find.
+# Right shape, but it only fires when somebody CONFIGURES the caller — and the
+# six standalone `examples/zephyr/cpp` leaves are configured by no lane a pull
+# request runs. phase-412 retired `ENTITIES`, migrated the six workspace
+# packages and missed those six, so all of them (and the 19 fixture rows over
+# them, across all three RMWs, since the error precedes the RMW) could not
+# configure on main and nothing said so. The retirement is a good mechanism
+# reporting to nobody; this is the reader.
+#
+# The retired set is DISCOVERED from the cmake sources, so the next retirement
+# arms this gate by itself — and a retirement whose wording it cannot attribute
+# is now a FAILURE (issue 1554: moving the ENTITIES refusal to `${_call}: …`
+# silently dropped that keyword while HOST/MODEL kept the gate green).
+# Issue 1554 also moved the exemption from `cmake/` WHOLESALE to the tombstone
+# FUNCTION: three message() remedies in cmake/ told readers to write ENTITIES
+# for 24 days, and a tombstone's remedy may name only keywords its verb accepts.
+#
+# Rule `book-retired-names`:
+# Every knob, statement and env row lists the spellings it retired; a build
+# refuses most of them, so a reader who copies one from the book gets an error.
+# After the phase-581 renames the book still taught `buffer_size` under
+# `[knobs.xrce]` and three retired `ZENOH_TLS_*` variables as current. This
+# reads the retired set from the knob registry and fails on any page outside
+# `migrating/` that names one without saying it is retired. Buildless.
+#
+# Rule `user-text-dev-verbs`:
+# phase-542 W3 (RFC-0117 D3, RFC-0124 D8) - a build tool may CALL a dev-tier
+# verb; user-facing text never has one typed or told. Refuses advice-shaped
+# cmake message() text and CLI strings, and every dev verb in user-tree
+# READMEs, templates and Kconfig help. A gap with no user-tier verb yet carries
+# `dev-verb-advice-ok: issue NNNN`, which needs a tracked OPEN issue.
+# Buildless; self-tests on each run.
+[group('units')]
 [metadata("topic", "spellings")]
 [metadata("family", "retired-spellings")]
-retired-runtime-aliases:
-    @python3 scripts/check/check-retired-runtime-aliases.py
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0051")]
+retired-spellings:
+    @python3 scripts/check/gate_family.py retired-spellings
 
 # phase-484 W3 (RFC-0103 D5) — every `[source.*]` row that names a `submodule`
 # states its pin (`git` + `ref`), so the pin can be read without a checkout: an
@@ -530,29 +603,6 @@ board-net-one-home:
 [metadata("issue", "docs-1768")]
 build-wiring-classified:
     @python3 scripts/nros-build-wiring.py --check-classified
-
-# phase-484 W8 — cmake's `NANO_ROS_*` names are retired (each a configure error
-# naming its `NROS_*` replacement, `cmake/NanoRosRetiredNames.cmake`). No
-# tracked file outside that error table, the history record and a few named
-# exemptions names one — or one of the retired internal prefixes.
-# Buildless, ~0.3 s; self-tests its pattern and its exemptions on each run.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-retired-cmake-names:
-    @python3 scripts/check/check-retired-cmake-names.py
-
-# phase-542 W3 (RFC-0117 D3, RFC-0124 D8) - a build tool may CALL a dev-tier
-# verb; user-facing text never has one typed or told. Refuses advice-shaped
-# cmake message() text and CLI strings, and every dev verb in user-tree
-# READMEs, templates and Kconfig help. A gap with no user-tier verb yet carries
-# `dev-verb-advice-ok: issue NNNN`, which needs a tracked OPEN issue.
-# Buildless; self-tests on each run.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-user-text-dev-verbs:
-    @python3 scripts/check-user-text-dev-verbs.py
 
 # phase-526 W4 (RFC-0117 D5) — every old `nros` spelling still works as a
 # hidden alias, but the tree's own cmake, recipes, scripts, examples and docs
