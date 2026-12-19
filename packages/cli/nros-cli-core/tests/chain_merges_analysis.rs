@@ -574,11 +574,24 @@ fn the_fully_stated_image_bounds_its_chain() {
     // each released at the next 1 ms kernel tick (RFC-0154 D5, GitHub #6786).
     assert_eq!(gap, Some(20_000 + 1_000), "{r:#}");
     assert_eq!(sampling, Some(50_000 + 1_000), "{r:#}");
+    // R(on_sample), by hand. 1 780 µs is the response before #6820 charged
+    // the pass's own work (its C and job overhead, the level's pass ahead of
+    // it, the kernel tick and its jitter). Since then, everything released
+    // before it starts, once each (it starts at s = 3 188 − 1 000 of its own
+    // tick jitter − 509 of its C and overhead − 3 of a tick = 1 676 µs, and
+    // every stream below has T > s):
+    //  - the pass's own work of 13 wakes (`on_tick`, `tick_in`, 11 service
+    //    streams), never its own: 13 × (6 chores + 11 × 2 idle polls + 3
+    //    monitor check) = 13 × 31 = 403
+    //  - the component tick after `on_tick` and after `tick_in`: 2 × 10 = 20
+    //  - one request to each of the 11 built-in services, each a job with its
+    //    overhead: 11 × (80 + 4 + 2 + 3) = 979
+    //  - two more kernel ticks the longer window crosses: 2 × 3 = 6
+    // 1 780 + 403 + 20 + 979 + 6 = 3 188. The request spacing is 100 ms; any
+    // T above s gives the same bound (2 ms: 3 188), and T below it a second
+    // request per stream (1 650 µs: 4 511).
     let response = response.expect("the response is known");
-    assert!(
-        response >= 500,
-        "at least the sampling timer's own 500 µs: {r:#}"
-    );
+    assert_eq!(response, 1_780 + 403 + 20 + 979 + 6, "{r:#}");
     assert_eq!(
         r["verdict"]["bound"]["us"].as_u64(),
         Some(21_000 + 51_000 + response),
@@ -589,6 +602,90 @@ fn the_fully_stated_image_bounds_its_chain() {
 
 /// RFC-0154 D1 fire test: the same image with `crpd_us` removed from its
 /// timing profile has no bound, and the report names `crpd_us`.
+/// The bounded image resolved from a copy of its bringup whose contract
+/// `edit` rewrites.
+fn bounded_with_contract(tag: &str, edit: impl Fn(&str) -> String) -> SystemModel {
+    let src = repo().join(BOUNDED);
+    // Alone in its parent: the ament prefix registers every package beside it.
+    let dir = common::scratch_base()
+        .join(format!("{tag}-{}", common::unique_stamp()))
+        .join("bounded_bringup");
+    fs::create_dir_all(dir.join("launch")).expect("create the bringup copy");
+    for f in ["package.xml", "system.toml", "launch/system.launch.xml"] {
+        fs::copy(src.join(f), dir.join(f)).expect("copy the bringup");
+    }
+    let contract = fs::read_to_string(src.join("launch/system.contract.yaml")).expect("read");
+    fs::write(dir.join("launch/system.contract.yaml"), edit(&contract))
+        .expect("write the contract");
+    resolve(dir.to_str().expect("utf-8"), tag)
+}
+
+/// The response term of the bounded chain's one segment.
+fn bounded_response(model: &SystemModel) -> Option<u64> {
+    let c = compile_placed_with(model, &bounded_facts("stub", &bounded_system_toml()));
+    let r = route_verdict(&c, "tick.out");
+    r["segments"][0]["terms"][2]["value"]["known"]["us"].as_u64()
+}
+
+// GitHub #6820: on one non-preemptive level a request counts ahead of
+// `on_sample` when it is released by its start s = 1 676 µs, not over its
+// response. A release AT s counts (`released_by` is ⌊(s + J)/T⌋ + 1, the
+// closed interval [0, s]). So every request spacing above s gives one
+// request per service, and one below it a second.
+#[test]
+fn a_request_counts_ahead_of_the_job_when_it_is_released_by_its_start() {
+    let at = |n: &str| {
+        let model = bounded_with_contract(&format!("bounded-srv-{n}"), |c| {
+            c.replace("min_interarrival: 100ms", &format!("min_interarrival: {n}"))
+        });
+        bounded_response(&model)
+    };
+    assert_eq!(at("1700us"), Some(3_188), "one request per service");
+    // A second request to each of 11: 11 × (80 + 9 of overhead + 31 of its
+    // wake's pass work), and one more tick of 3 µs.
+    assert_eq!(at("1650us"), Some(3_188 + 11 * (80 + 9 + 31) + 3));
+}
+
+// GitHub #6820: a pass runs a built-in service's callback once per
+// request, so a node whose contract states no request spacing has a pass
+// with no rate. The bounded image without its `srv:` curves names exactly
+// those, and the release of `tick_in` that follows from them.
+#[test]
+fn the_image_without_its_service_request_spacing_is_unbounded_naming_it() {
+    let model = bounded_with_contract("bounded-no-srv", |contract| {
+        let kept: Vec<&str> = contract
+            .lines()
+            .filter(|l| !l.contains("arrival_curve: { min_interarrival:") && l.trim() != "srv:")
+            .collect();
+        assert_eq!(contract.lines().count() - kept.len(), 12, "the srv block");
+        kept.join("\n") + "\n"
+    });
+    let c = compile_placed_with(&model, &bounded_facts("stub", &bounded_system_toml()));
+    let r = route_verdict(&c, "tick.out");
+    assert_eq!(r["verdict"]["kind"], "unbounded", "{r:#}");
+    let bounds: Vec<&str> = r["verdict"]["gaps"]
+        .as_array()
+        .expect("gaps")
+        .iter()
+        .map(|g| g[1]["bounds"].as_str().expect("a fact gap"))
+        .collect();
+    assert_eq!(bounds.len(), 5, "{bounds:#?}");
+    for named in [
+        "the lifecycle transition callbacks of `/bounded` run once per request, and the \
+         contract states no least spacing",
+        "the set-parameter callbacks of `/bounded` run once per request, and the contract \
+         states no least spacing",
+        "`/bounded/tick_in` has no bounded release",
+        "`/bounded/tick_in` wakes level 0 and states no release",
+        "the component tick on `/bounded` runs after `/bounded/tick_in`, which states no release",
+    ] {
+        assert!(
+            bounds.iter().any(|b| b.contains(named)),
+            "{named}: {bounds:#?}"
+        );
+    }
+}
+
 #[test]
 fn removing_one_timing_profile_row_unbounds_the_chain_naming_it() {
     let sys: String = bounded_system_toml()
@@ -662,21 +759,32 @@ fn the_same_image_on_zenoh_is_refused_only_for_its_socket_write_under_zp_tx() {
             .collect();
         dims.sort_unstable();
         dims.dedup();
+        // And the release of `tick_in`, which `on_tick`'s refusal leaves
+        // with no bound (GitHub #6820: its wake and tick are pass work).
         assert_eq!(
             dims,
-            vec!["rmw-backend", "rmw-lock-io"],
+            vec!["release", "rmw-backend", "rmw-lock-io"],
             "{cb}: {:?}",
             v.gaps
         );
-        let backend = v
-            .gaps
-            .iter()
-            .find(|g| g.dim == "rmw-backend")
-            .expect("the backend task's gap");
         assert!(
-            backend.reason.contains("`zpico_exec`") && backend.reason.contains(under_zp_tx),
-            "{cb}: {}",
-            backend.reason
+            v.gaps
+                .iter()
+                .filter(|g| g.dim == "release")
+                .all(|g| g.reason.contains("`/bounded/tick_in`")),
+            "{cb}: {:?}",
+            v.gaps
+        );
+        // The backend task reaches it through its `message` work, whose
+        // release follows `on_tick`'s refusal: named by its dimension, as a
+        // cause carried between rounds is (GitHub #7174); the construct is
+        // the verdict's own, above.
+        assert!(
+            v.gaps.iter().any(|g| g.dim == "rmw-backend"
+                && g.reason.contains("`zpico_exec`")
+                && g.reason.contains("(rmw-lock-io)")),
+            "{cb}: {:?}",
+            v.gaps
         );
     }
 }
