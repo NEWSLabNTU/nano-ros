@@ -1,0 +1,1 @@
+`nros configure` no longer reports "up to date" after a file changed while an earlier configure was still running. That configure now notes that an input changed during its run, and the next configure runs again. A package `CMakeLists.txt` outside the project is now also checked when deciding whether a configure is up to date.

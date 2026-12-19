@@ -418,7 +418,9 @@ pub fn refuse_undeclared_workspace_uses(
     let mut found = Vec::new();
     for pkg in discovered.packages.iter().filter(|p| kept.contains(&p.dir)) {
         let file = pkg.dir.join("CMakeLists.txt");
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        // #7190 — a package found through `--base-paths` sits outside the
+        // project, where the stamp's digest does not reach: record the read.
+        let Ok(text) = crate::configure_stamp::read_external(&file) else {
             continue;
         };
         let code: String = text
