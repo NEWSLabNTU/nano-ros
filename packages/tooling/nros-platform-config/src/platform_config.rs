@@ -204,6 +204,9 @@ pub struct Knobs {
     /// phase-581 W5 — the core service tenant. See [`ServiceKnobs`].
     #[serde(default)]
     pub service: ServiceKnobs,
+    /// GitHub #5979 -- the core slot pool's two size classes. See [`SlotKnobs`].
+    #[serde(default)]
+    pub slot: SlotKnobs,
     /// Issue 2194 — EVERY registry knob a BOARD states, keyed by the row's
     /// `image_key` (`zenoh.max_subscribers`, `memory.heap_bytes`,
     /// `executor.max_cbs`) — the spelling an image uses in
@@ -1429,6 +1432,14 @@ pub fn service_env_key(knob: &str) -> &'static str {
 /// Every XRCE knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
 pub const XRCE_KNOBS: &[&str] = XrceKnobs::NAMES;
 
+/// Every slot-pool knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
+pub const SLOT_KNOBS: &[&str] = SlotKnobs::NAMES;
+
+/// The canonical env spelling of a slot-pool knob, from the knob registry.
+pub fn slot_env_key(knob: &str) -> &'static str {
+    registry_env("slot", knob).unwrap_or_else(|| panic!("unknown slot knob `{knob}`"))
+}
+
 /// The canonical env spelling of an XRCE knob, from the knob registry.
 pub fn xrce_env_key(knob: &str) -> &'static str {
     registry_env("xrce", knob).unwrap_or_else(|| panic!("unknown xrce knob `{knob}`"))
@@ -2297,6 +2308,36 @@ impl PlatformsTree {
             out = file.knobs.service.clone().or(out);
         }
         Ok(out)
+    }
+
+    /// The `[knobs.slot]` rungs for a platform, inherits chain applied.
+    pub fn platform_slot_rungs(&self, platform: &str) -> Result<SlotKnobs, ConfigError> {
+        let chain = self.chain(platform)?;
+        let mut out = SlotKnobs::default();
+        for file in chain.iter().rev() {
+            out = file.knobs.slot.clone().or(out);
+        }
+        Ok(out)
+    }
+
+    /// Resolve the slot-pool tenant over the ladder, with the rung that set
+    /// each value, for `nros config explain`. `defaults` are the caller's:
+    /// the authority on them is `nros-node`'s build script.
+    pub fn resolve_slot(
+        &self,
+        platform: &str,
+        board: Option<&SlotKnobs>,
+        env: &dyn Fn(&str) -> Option<String>,
+        defaults: &[(&'static str, usize)],
+    ) -> Result<Vec<(&'static str, ResolvedUsize)>, ConfigError> {
+        let plat = self.platform_slot_rungs(platform)?;
+        Ok(resolve_usize_tenant(
+            defaults,
+            |name| board.and_then(|b| b.get(name)),
+            |name| plat.get(name),
+            env,
+            slot_env_key,
+        ))
     }
 
     /// Resolve the service tenant over the RFC-0049 ladder, with the rung
@@ -4141,6 +4182,7 @@ mod tests {
             ("zenoh", ZENOH_LIMIT_KNOBS, zenoh_limit_env_key),
             ("zenoh", WIRE_KNOBS, wire_env_key),
             ("service", SERVICE_KNOBS, service_env_key),
+            ("slot", SLOT_KNOBS, slot_env_key),
         ];
         for (group, knobs, env_key) in tenants {
             for knob in *knobs {

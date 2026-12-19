@@ -778,6 +778,7 @@ EXPLAIN_PREFIX = {
     "ZenohKnobs": "zenoh.",
     "XrceKnobs": "xrce.",
     "ServiceKnobs": "service.",
+    "SlotKnobs": "slot.",
 }
 
 EXPLAIN_SRC = "packages/cli/nros-cli-core/src/cmd/config.rs"
