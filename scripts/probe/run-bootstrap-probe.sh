@@ -194,9 +194,15 @@ PROBE_VARIANT=""
 # phase-522 W2 — the track table is the board registry's `[[probe]]` list,
 # generated into probe-tracks.json; weekly.yml reads the same file.
 # Each track's history is its `notes` in packages/boards/board-support.toml.
-if ! track_row="$(python3 "$SCRIPT_DIR/probe-track.py" "$PROBE_PLATFORM")"; then
+# One read of the track: `--shell` answers the five questions below (its row,
+# language, prior chapters, awaits, twin facts) as shell assignments, each what
+# the matching `probe-track.py <flag>` prints. Five interpreter starts per
+# extraction were most of `check-book-probe-tracks`' CPU.
+if ! track_env="$(python3 "$SCRIPT_DIR/probe-track.py" --shell "$PROBE_PLATFORM")"; then
     exit 2
 fi
+track_row="" PROBE_LANG="" PROBE_AFTER="" track_awaits="" twin_env=""
+eval "$track_env"
 PLATFORM_CHAPTER="${track_row%%$'\t'*}"
 track_rest="${track_row#*$'\t'}"
 PROBE_VARIANT="${track_rest%%$'\t'*}"
@@ -217,15 +223,9 @@ PROBE_OFFLINE="${track_rest%%$'\t'*}"
 PROBE_BUDGET_MIN="${track_rest#*$'\t'}"
 # phase-537 W2 (RFC-0124 D9) — the language a track replays a chapter's tabbed
 # steps in (extract-book-steps.py --lang); "" for a chapter with no tabs.
-if ! PROBE_LANG="$(python3 "$SCRIPT_DIR/probe-track.py" --lang "$PROBE_PLATFORM")"; then
-    exit 2
-fi
 # phase-537 W5 (RFC-0124 D3) — a Tutorial track replays the chapters before
 # its own first, in one shell, because every chapter grows the one project the
 # chapters before it made. Each is a book/src path; none for other tracks.
-if ! PROBE_AFTER="$(python3 "$SCRIPT_DIR/probe-track.py" --after "$PROBE_PLATFORM")"; then
-    exit 2
-fi
 AFTER_CHAPTERS=()
 CHAPTER_ARGS=()
 if [[ -n "$PROBE_AFTER" ]]; then
@@ -241,9 +241,6 @@ fi
 # naming it, before any asset build or container (never a skip). The checkout
 # and zenoh tracks resolve the `linux` row, whose chapters are ahead too.
 # PROBE_EXTRACT_ONLY still extracts: the per-push drift check stays live.
-if ! track_awaits="$(python3 "$SCRIPT_DIR/probe-track.py" --awaits "$PROBE_PLATFORM")"; then
-    exit 2
-fi
 if [[ -n "$track_awaits" && -z "${PROBE_EXTRACT_ONLY:-}" ]]; then
     echo "probe: [UNMET PRECONDITION] track $PROBE_PLATFORM replays a chapter written ahead of the CLI; it awaits: $track_awaits (the \`awaits\` line of its [[probe]] row in packages/boards/board-support.toml; delete it when that lands)" >&2
     exit 1
@@ -254,9 +251,6 @@ fi
 # image's locator and knobs, the HAL module, what the emulator kind needs of
 # the host) come from probe-tracks.json: the registry row and the board
 # descriptor. Empty for every other track.
-if ! twin_env="$(python3 "$SCRIPT_DIR/probe-track.py" --twin "$PROBE_PLATFORM")"; then
-    exit 2
-fi
 NROS_TWIN_KIND="" NROS_TWIN_SECRET="" NROS_TWIN_PREREQS="" NROS_TWIN_MODULES=""
 NROS_TWIN_BOARD="" NROS_TWIN_CHAPTER_RUN=""
 eval "$twin_env"
