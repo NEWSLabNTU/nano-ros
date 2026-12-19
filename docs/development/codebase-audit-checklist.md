@@ -104,7 +104,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0028](../guidelines/0028-ignored-tests-name-their-issue.md) | E4 | Every ignored test names its reason and issue | `rust-test-lint` | 1 |
 | [GL-0029](../guidelines/0029-coverage-matrix-has-a-lane-per-cell.md) | E5 | Every supported RMW × language × platform cell has a runtime lane | convention | 0 |
 | [GL-0030](../guidelines/0030-e2e-lanes-are-matrix-cells.md) | E6 | Runtime e2e lanes are cells of the declared matrix | `test:packages/testing/nros-tests/tests/matrix_fixture_coverage.rs` | 0 |
-| [GL-0031](../guidelines/0031-output-markers-in-one-place.md) | E7 | Output markers live in `output.rs` | `readiness-marker-literals` | 1 |
+| [GL-0031](../guidelines/0031-output-markers-in-one-place.md) | E7 | Output markers live in `output.rs` | `retired-spellings` | 1 |
 | [GL-0032](../guidelines/0032-ports-and-domains-from-the-allocator.md) | E8 | Ports and ROS domains come from the one allocator | `test-domain-assignment` | 1 |
 | [GL-0033](../guidelines/0033-launches-from-runner-metadata.md) | E9 | Runtime launches come from the framework's runner metadata | `qemu-one-ladder` | 0 |
 | [GL-0035](../guidelines/0035-every-test-in-a-lane-and-tier.md) | E10 | Every test belongs to a lane, and every lane to a tier | `required-features-reachable`, `tier-has-ci-owner`, `skippable-tests-tolerant` | 0 |

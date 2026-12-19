@@ -7,7 +7,7 @@ legacy:
 status: active
 source: []
 gate:
-- readiness-marker-literals
+- retired-spellings
 nets:
 - git grep -nE '"Received:"|"I heard"|"Publishing:"' -- packages/testing/nros-tests/tests
 incidents: []

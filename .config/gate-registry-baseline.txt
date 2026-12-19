@@ -31,7 +31,6 @@ build-profile-literals
 build-root
 build-rs-rerun-paths
 build-tool-verbs-exempt
-build-type-spelling
 c
 c-array-guard-probe
 c-array-pool-floors
@@ -149,7 +148,6 @@ generator-output-glob
 goal-cdr-stripped
 hook-repo-side-effects
 host-platform-vocabulary
-host-triple-literals
 image-panic-policy
 infra-queryable-counts
 interface-glob-configure-depends
@@ -235,7 +233,6 @@ px4-archive-header-pairing
 python
 qos-profile-ssot
 queue-runner-label
-readiness-marker-literals
 reconfigure-stale
 release-fixture-intermediates
 release-manifest
@@ -265,7 +262,6 @@ road-dispatch-platform-family
 roadmap-claims
 roadmap-commit-refs
 roadmap-status
-ros-env-spelling
 rosdep-snapshot
 rtos-target-os
 runner-sweep-eviction-order
@@ -314,7 +310,6 @@ workflow-indexed-apt
 workflow-job-timeouts
 workflow-repo-env
 workflow-runner-isolation
-workflow-setup-spelling
 workflow-sparse-imports
 workspace-all
 workspace-build-output

@@ -480,23 +480,6 @@ provider-announcements:
 provider-index:
     @bash packages/testing/nros-tests/tests/provider_index_gate.sh
 
-# Issue 0763 — a test's ROS 2 environment is spelled in ONE place
-# (`nros_tests::ros_env::RosEnv` + `Middleware`, RFC-0058 / phase-309, over the
-# `ros2::ros2_env_setup_*` helpers). A hand-rolled `source /opt/ros/<distro>/
-# setup.bash && export ...` elsewhere is a second place, and every second place
-# has drifted invisibly: one dropped the peer's ROS_DOMAIN_ID (the first segment
-# of an rmw_zenoh keyexpr, and the key ros2cli's daemon is singleton on),
-# another opened with a `ros2 daemon stop` that killed the daemon a parallel
-# test was mid-query against, another hardcoded `humble` so every guarded test
-# SKIPPED forever on a jazzy host. The gate does not forbid the exception — it
-# makes adding one a reviewable line in a diff. Buildless: greps tracked source.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-[metadata("issue", "docs-0763")]
-ros-env-spelling:
-    @python3 scripts/check-ros-env-spelling.py
-
 # Issue 1333 — the sibling of the gate above, one layer in. That one asks WHICH
 # environment a `ros2` peer gets; this one asks whether a graph QUERY is allowed
 # to answer from a daemon that does not share it.
@@ -1237,12 +1220,6 @@ runner-fresh-workspace:
     @python3 scripts/ci/runner-isolation-probe.py --self-test 2>/dev/null
     @bash tests/runner-store-retire-tests.sh
     @bash tests/runner-drain-tests.sh
-
-[group("checks")]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-workflow-setup-spelling:
-    @python3 scripts/check-workflow-setup-spelling.py
 
 # A hook must leave the repository it guards byte-identical — issues 0986/0988.
 #
