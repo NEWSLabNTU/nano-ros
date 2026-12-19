@@ -190,16 +190,6 @@ locate-configure-inputs:
 codegen-search-path:
     @python3 scripts/check/check-codegen-search-path.py
 
-# Forbid `find` scans for git-tracked files (7m36s -> 0.8s, measured).
-# Ratchet: no NEW `grep -q` conditional that reads a tool error as a
-# non-match (issue 0726). Existing sites are baselined per file.
-[private]
-[metadata("topic", "shell-hygiene")]
-[metadata("family", "shell-lint")]
-[metadata("issue", "docs-0726")]
-grep-q-error-conflation:
-    @python3 scripts/check-grep-q-error-conflation.py
-
 # Every CI job gated on a `vars.*` interlock must have a job that reports
 # whether it ran. A skipped job does not colour its run, so post-submit reported
 # SUCCESS on runs where the tier-2 matrix — every fixture build and every E2E

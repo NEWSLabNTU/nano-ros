@@ -491,17 +491,6 @@ provider-announcements:
 provider-index:
     @bash packages/testing/nros-tests/tests/provider_index_gate.sh
 
-# A `ps` scan enumerating process-GROUP membership must exclude zombies — a
-# corpse keeps its pgid and, under a PID 1 that never reaps (a GitHub Actions
-# container job: `tail -f /dev/null`), never leaves `ps`. Issue 0853: three
-# sites had the idiom and all three were wrong.
-[private]
-[metadata("topic", "shell-hygiene")]
-[metadata("family", "shell-lint")]
-[metadata("issue", "docs-0853")]
-ps-zombie-blind:
-    @bash scripts/check-ps-zombie-blind.sh
-
 # Issue 0763 — a test's ROS 2 environment is spelled in ONE place
 # (`nros_tests::ros_env::RosEnv` + `Middleware`, RFC-0058 / phase-309, over the
 # `ros2::ros2_env_setup_*` helpers). A hand-rolled `source /opt/ros/<distro>/

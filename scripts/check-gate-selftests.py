@@ -224,7 +224,36 @@ def gate_scripts():
                 continue
             if os.path.exists(os.path.join(ROOT, p)):
                 found.add(p)
+    found |= family_scripts()
     return sorted(found)
+
+
+def family_scripts(families=None):
+    """Scripts a gate FAMILY runs, read from each family's rule table.
+
+    GitHub #7184 folds small gates into families: one recipe runs
+    `scripts/check/gate_family.py <family>`, and the old gate scripts become
+    rules in `scripts/check/families/<family>.py`. Those scripts appear in no
+    recipe body, so a census of recipe bodies alone would lose every one of
+    them, a family at a time, and print OK while its reach shrank. The table
+    is the runner's own (`Rule.scripts`), not a second spelling of it.
+    """
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "check"))
+    try:
+        import gate_family
+    finally:
+        sys.path.pop(0)
+    if families is None:
+        families = os.path.join(ROOT, "scripts", "check", "families")
+    found = set()
+    for name in sorted(os.listdir(families)) if os.path.isdir(families) else []:
+        if not name.endswith(".py") or name.startswith("_"):
+            continue
+        for rule in gate_family.rules_in(gate_family.Path(families, name)):
+            for p in rule.scripts:
+                if not p.startswith("scripts/build/") and os.path.exists(os.path.join(ROOT, p)):
+                    found.add(p)
+    return found
 
 
 def _py_callee(call):
@@ -633,29 +662,7 @@ def main():
             f"      The script runs its self-test on the normal path already, so the\n"
             f"      flagged line only repeats it. Delete that line (GitHub #7181).")
 
-    for rel, (state, _ev) in sorted(states.items()):
-        if state != "auto" and rel not in baseline:
-            errs.append(
-                f"{rel}: a gate must run its own selftest on the NORMAL path.\n"
-                f"      state: {state}\n"
-                f"      A negative control nobody runs decays into a comment. Call\n"
-                f"      it from main (see scripts/check-board-tiers.py), do NOT add\n"
-                f"      a second `--selftest` invocation to the justfile."
-            )
-
-    for rel in sorted(baseline):
-        if rel not in states:
-            errs.append(
-                f"{rel}: in the baseline but backs no `check-*` recipe any more.\n"
-                f"      Delete the line. A stale entry is inert while reading as\n"
-                f"      tracked debt — the issue-0743 class."
-            )
-        elif states[rel][0] == "auto":
-            errs.append(
-                f"{rel}: now runs its selftest — remove it from the baseline.\n"
-                f"      The ratchet only tightens; leaving it here lets the gate\n"
-                f"      be silently loosened again later."
-            )
+    errs += problems(states, baseline)
 
     if errs:
         print(f"check-gate-selftests: {len(errs)} problem(s):\n", file=sys.stderr)
@@ -670,6 +677,35 @@ def main():
     print(f"check-gate-selftests OK — {auto}/{len(states)} gate script(s) run their own "
           f"selftest; {len(baseline)} still owe one and may only decrease.")
     return 0
+
+
+def problems(states, baseline):
+    """The ratchet's verdicts over the census `states` and the `baseline`."""
+    errs = []
+    for rel, (state, _ev) in sorted(states.items()):
+        if state != "auto" and rel not in baseline:
+            errs.append(
+                f"{rel}: a gate must run its own selftest on the NORMAL path.\n"
+                f"      state: {state}\n"
+                f"      A negative control nobody runs decays into a comment. Call\n"
+                f"      it from main (see scripts/check-board-tiers.py), do NOT add\n"
+                f"      a second `--selftest` invocation to the justfile."
+            )
+
+    for rel in sorted(baseline):
+        if rel not in states:
+            errs.append(
+                f"{rel}: in the baseline but backs no `check-*` recipe or family rule any more.\n"
+                f"      Delete the line. A stale entry is inert while reading as\n"
+                f"      tracked debt — the issue-0743 class."
+            )
+        elif states[rel][0] == "auto":
+            errs.append(
+                f"{rel}: now runs its selftest — remove it from the baseline.\n"
+                f"      The ratchet only tightens; leaving it here lets the gate\n"
+                f"      be silently loosened again later."
+            )
+    return errs
 
 
 def self_test(quiet=True):
@@ -786,6 +822,7 @@ def self_test(quiet=True):
         got = bool(duplicate_selftest_calls(text, {s}))
         if got != want:
             fails.append(f"duplicate rule, {desc}: expected {'refused' if want else 'accepted'}")
+    fails += _family_reach_cases()
     if fails:
         for f in fails:
             print(f"check-gate-selftests self-test: FAIL {f}", file=sys.stderr)
@@ -793,6 +830,59 @@ def self_test(quiet=True):
     if not quiet:
         print("check-gate-selftests self-test: OK")
     return 0
+
+
+def _family_reach_cases():
+    """Negative controls for a script a FAMILY runs (GitHub #7184): it is in
+    the census, and the ratchet holds it like a recipe's script, through both
+    rule kinds. A census that lost family scripts would pass a missing
+    self-test and keep a stale baseline row silently."""
+    import tempfile
+    fails = []
+    with tempfile.TemporaryDirectory() as d:
+        fam = os.path.join(d, "scripts", "check", "families")
+        os.makedirs(fam)
+        files = {
+            "scripts/check/families/f.py":
+                "from gate_family import command_rule, script_rule\n"
+                "RULES = [\n"
+                "    command_rule('a', 'bash', 'scripts/a.sh'),\n"
+                "    script_rule('b', 'scripts/b.py'),\n"
+                "    script_rule('c', 'scripts/build/c.py'),\n"
+                "]\n",
+            "scripts/a.sh": "echo no selftest here\n",
+            "scripts/b.py": "def self_test():\n    return 0\n\n"
+                            "def main():\n    self_test()\n    return 0\n\nmain()\n",
+            "scripts/build/c.py": "def main():\n    return 0\n",
+        }
+        for rel, body in files.items():
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            with open(os.path.join(d, rel), "w", encoding="utf8") as fh:
+                fh.write(body)
+        g, real = globals(), globals()["ROOT"]
+        g["ROOT"] = d
+        try:
+            got = family_scripts(fam)
+            states = {r: classify(r) for r in got}
+            if got != {"scripts/a.sh", "scripts/b.py"}:
+                fails.append(f"family census: expected a.sh and b.py, got {sorted(got)}")
+            cases = [
+                ("a family script with no self-test, not baselined", set(),
+                 "scripts/a.sh: a gate must run"),
+                ("a baselined family script that gained a self-test",
+                 {"scripts/a.sh", "scripts/b.py"}, "scripts/b.py: now runs its selftest"),
+                ("a baseline row no recipe or family rule runs",
+                 {"scripts/a.sh", "scripts/gone.sh"}, "scripts/gone.sh: in the baseline but"),
+            ]
+            for desc, baseline, want in cases:
+                errs = problems(states, baseline)
+                if not any(e.startswith(want) for e in errs):
+                    fails.append(f"family reach, {desc}: not refused ({errs})")
+            if problems(states, {"scripts/a.sh"}):
+                fails.append("family reach: a correctly baselined family was refused")
+        finally:
+            g["ROOT"] = real
+    return fails
 
 
 if __name__ == "__main__":

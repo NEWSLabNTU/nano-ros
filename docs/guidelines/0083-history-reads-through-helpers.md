@@ -5,7 +5,7 @@ category: L
 status: active
 source: []
 gate:
-- history-object-reads
+- shell-lint
 - ancestry-truncation
 nets: []
 incidents:

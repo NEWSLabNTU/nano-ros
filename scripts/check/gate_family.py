@@ -53,6 +53,10 @@ NAME = "gate_family"
 class Rule:
     id: str
     run: Callable[[], tuple[bool, str]]
+    # The checkout-relative gate scripts the rule runs. `check-gate-selftests`
+    # reads them: a script a family runs is still a gate script, and owes a
+    # self-test on its normal path like one a recipe runs.
+    scripts: tuple[str, ...] = ()
 
 
 def _cpu_ms() -> int:
@@ -98,18 +102,54 @@ def script_rule(rule_id: str, script: str, *args: str) -> Rule:
             buf.write(rc + "\n")
         return ok, buf.getvalue()
 
-    return Rule(rule_id, run)
+    return Rule(rule_id, run, (script,))
+
+
+def command_rule(rule_id: str, *argv: str) -> Rule:
+    """A rule that is a command, a shell gate script say, run as a child of
+    this process from the checkout root: its exit status is the verdict and
+    its output, both streams, is the rule's. It still saves the gate's own
+    `just` start-up, which is most of a small gate's cost."""
+
+    def run() -> tuple[bool, str]:
+        import subprocess
+
+        try:
+            p = subprocess.run(list(argv), cwd=ROOT, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True)
+        except OSError as e:
+            return False, f"{NAME}: rule `{rule_id}` could not run {argv[0]}: {e}\n"
+        return p.returncode == 0, p.stdout
+
+    return Rule(rule_id, run, tuple(a for a in argv if _is_script(a)))
+
+
+def _is_script(arg: str) -> bool:
+    return arg.startswith("scripts/") and arg.endswith((".sh", ".py"))
+
+
+def family_names() -> list[str]:
+    """Every family module, by name: `scripts/check/families/<name>.py`."""
+    return sorted(p.stem for p in FAMILIES.glob("*.py") if not p.name.startswith("_"))
+
+
+def rules_in(path: Path) -> list[Rule]:
+    """The `RULES` table of the family module at `path`, unchecked."""
+    spec = importlib.util.spec_from_file_location(
+        "nros_family_" + path.stem.replace("-", "_"), path)
+    mod = importlib.util.module_from_spec(spec)
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    spec.loader.exec_module(mod)
+    return list(mod.RULES)
 
 
 def load(family: str) -> list[Rule]:
     path = FAMILIES / f"{family}.py"
     if not path.is_file():
         raise SystemExit(f"{NAME}: no family `{family}` ({path.relative_to(ROOT)} does not exist)")
-    spec = importlib.util.spec_from_file_location("nros_family_" + family.replace("-", "_"), path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.path.insert(0, str(ROOT / "scripts" / "check"))
-    spec.loader.exec_module(mod)
-    rules = list(mod.RULES)
+    rules = rules_in(path)
     bad = shape_problems(family, rules)
     if bad:
         raise SystemExit(f"{NAME}: family `{family}`:\n  " + "\n  ".join(bad))
@@ -200,6 +240,11 @@ def self_test() -> None:
         c = (Path(d) / "c").read_text().splitlines()
         assert c[0].startswith("skip\t") and "shallow clone" in c[1], c
         assert sorted(p.name for p in Path(d).iterdir()) == ["a", "b", "c"], "a temp file was left"
+    assert command_rule("t", "true").run()[0] and not command_rule("f", "false").run()[0]
+    assert command_rule("s", "bash", "scripts/x.sh", "--y").scripts == ("scripts/x.sh",)
+    assert script_rule("p", "scripts/y.py").scripts == ("scripts/y.py",)
+    ok, text = command_rule("e", "sh", "-c", "echo out; echo err >&2; exit 3").run()
+    assert not ok and "out" in text and "err" in text, text
     dup = shape_problems("x", [rules[0], rules[0]])
     assert any("twice" in p for p in dup), dup
     # A script rule reads its exit status, a `sys.exit("…")` message included.

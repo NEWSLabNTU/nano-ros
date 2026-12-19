@@ -201,7 +201,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0060](../guidelines/0060-never-merge-in-git.md) | — | Never create a merge commit | convention | 0 |
 | [GL-0062](../guidelines/0062-push-fork-branch-first.md) | — | Push a vendored fork's branch before bumping its pointer | `submodule-commits-reachable` | 0 |
 | [GL-0081](../guidelines/0081-bisect-protocol-matches-failure.md) | — | A bisect step reproduces the failing environment's protocol | convention | 0 |
-| [GL-0083](../guidelines/0083-history-reads-through-helpers.md) | — | Old trees are read through the history helpers | `history-object-reads`, `ancestry-truncation` | 0 |
+| [GL-0083](../guidelines/0083-history-reads-through-helpers.md) | — | Old trees are read through the history helpers | `shell-lint`, `ancestry-truncation` | 0 |
 | [GL-0084](../guidelines/0084-reserve-numbers-with-new-recipes.md) | — | Numbers are reserved only with the `*-new` recipes; GitHub numbers issues | `issue-ids` | 0 |
 | [GL-0085](../guidelines/0085-resolved-issue-digest-in-archive.md) | — | A resolved issue is closed by the PR that resolves it | convention | 0 |
 | [GL-0086](../guidelines/0086-no-git-stash-as-scratch.md) | — | Don't use `git stash` as a scratch buffer | convention | 0 |
@@ -222,7 +222,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0110](../guidelines/0110-scratch-files-outside-checkout-tmpdir.md) | — | Scratch files go in the project's `tmp/` | convention | 0 |
 | [GL-0122](../guidelines/0122-no-heredoc-in-recipes.md) | — | No heredoc in a `just` recipe or a YAML `run:` block | convention | 0 |
 | [GL-0123](../guidelines/0123-no-committed-file-every-pr-touches.md) | — | Don't commit a generated file every pull request touches | convention | 0 |
-| [GL-0124](../guidelines/0124-inspect-a-status-safely-under-set-e.md) | — | Capture a command's status so `set -e` cannot swallow it | `set-e-bare-assignment`, `workflow-indexed-apt` | 0 |
+| [GL-0124](../guidelines/0124-inspect-a-status-safely-under-set-e.md) | — | Capture a command's status so `set -e` cannot swallow it | `shell-lint`, `workflow-indexed-apt` | 0 |
 | [GL-0125](../guidelines/0125-hook-scripts-clear-git-env.md) | — | A script a git hook reaches clears the inherited git environment | `hook-repo-side-effects` | 0 |
 | [GL-0128](../guidelines/0128-triage-a-red-lane-by-step.md) | — | Triage a red lane by the step that failed | `lane-stage-reporting` | 0 |
 | [GL-0129](../guidelines/0129-runner-deps-in-the-image.md) | — | A missing dependency on a self-hosted runner is fixed in its image | convention | 0 |

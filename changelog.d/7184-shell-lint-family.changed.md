@@ -1,0 +1,3 @@
+The nine gates that read shell run as one gate, `just check shell-lint`, in one process. Each old gate is a rule with its own verdict and test id, `fast::check::shell-lint#<old name>`: `set-e-bare-assignment`, `pipefail-sigpipe-assertions`, `process-substitution-status`, `read-array-substitution`, `export-f-closure`, `grep-q-error-conflation`, `git-grep-status`, `history-object-reads` and `ps-zombie-blind`. Run one rule with `NROS_GATE_UNIT=<rule> just check shell-lint`.
+
+`check gate-selftests` now also reads the scripts that gate families run, from each family's rule table, so a script that moved from a recipe into a family still has to run its own self-test.

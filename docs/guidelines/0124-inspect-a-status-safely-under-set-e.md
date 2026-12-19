@@ -5,7 +5,7 @@ category: L
 status: active
 source: []
 gate:
-- set-e-bare-assignment
+- shell-lint
 - workflow-indexed-apt
 nets: []
 incidents:

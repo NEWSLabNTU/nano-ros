@@ -493,7 +493,7 @@ build-all:
     # The version test used to be a quiet `-q` match piped from `make
     # --version`, inline in the condition below. Such a match cannot
     # distinguish a NON-MATCH from a matcher that failed to START, and
-    # `check::grep-q-error-conflation` ratchets on that shape. Here
+    # `check::shell-lint#grep-q-error-conflation` ratchets on that shape. Here
     # the mis-read is quiet rather than loud — a failed grep reads as "not 4.4"
     # and silently drops to the slower non-jobserver path — which is exactly the
     # kind of degradation nobody would ever trace back to a fork.
