@@ -238,6 +238,63 @@ def join_logical(lines: list[str], start: int) -> tuple[str, int]:
     return text, i + 1
 
 
+def split_same_line(rhs: str) -> tuple[str, str]:
+    """Split the assignment's right-hand side at its first top-level `;`.
+
+    Returns (the assignment itself, the statement after the `;`, stripped).
+    `out="$(false)"; rc=$?` is the two-line defect on one line (GitHub #7254):
+    under `set -e` the script ends at the assignment, so the `rc=$?` after the
+    `;` never runs. Quote- and `$(`-aware, so a `;` inside the substitution or a
+    string does not split it, and a `case` arm terminator (`;;`, `;&`) is not a
+    statement separator.
+    """
+    quote = ""
+    depth = 0
+    backtick = False
+    i = 0
+    while i < len(rhs):
+        c = rhs[i]
+        if quote:
+            if quote == '"' and c == "\\" and i + 1 < len(rhs):
+                i += 2
+                continue
+            if c == quote:
+                quote = ""
+            elif quote == '"' and rhs.startswith("$(", i):
+                depth += 1
+                i += 2
+                continue
+            elif quote == '"' and c == ")" and depth:
+                depth -= 1
+            i += 1
+            continue
+        if c == "\\" and i + 1 < len(rhs):
+            i += 2
+            continue
+        if c == "'" and not depth and not backtick:
+            quote = c
+        elif c == '"':
+            quote = c
+        elif c == "`":
+            backtick = not backtick
+        elif rhs.startswith("$(", i):
+            depth += 1
+            i += 2
+            continue
+        elif c == "(" and depth:
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+        elif c == "#" and not depth and not backtick and (i == 0 or rhs[i - 1] in " \t"):
+            break  # a comment: nothing after it is a statement
+        elif c == ";" and not depth and not backtick:
+            if rhs[i + 1:i + 2] in (";", "&"):
+                break  # a case arm terminator, not a separator
+            return rhs[:i], rhs[i + 1:].strip()
+        i += 1
+    return rhs, ""
+
+
 def pipeline_heads(rhs: str) -> list[str]:
     """First word of each pipeline stage inside the command substitution.
 
@@ -394,8 +451,9 @@ def scan_text(rel: str, text: str) -> list[tuple[int, str, str, str]]:
             continue
 
         statement, nxt = join_logical(lines, i)
+        rhs, same_line = split_same_line(statement.split("=", 1)[1])
         # Already spelled safely, or its status is deliberately discarded.
-        if re.search(r"\|\||&&", statement.split("=", 1)[1]):
+        if re.search(r"\|\||&&", rhs):
             i = nxt
             continue
 
@@ -409,21 +467,28 @@ def scan_text(rel: str, text: str) -> list[tuple[int, str, str, str]]:
         # further away is about something else). The `$?` read may sit behind
         # any number of block closers, because that is what `rc=$?` after
         # `esac` means: the status of the last command the compound ran.
-        j = nxt
-        while j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith("#")):
-            j += 1
-        following = lines[j] if j < len(lines) else ""
+        #
+        # A statement after a `;` on the assignment's own line IS the next
+        # statement (GitHub #7254), and then no later line can read the
+        # assignment's status: that statement ran in between.
+        if same_line:
+            following, j = same_line, nxt - 1
+        else:
+            j = nxt
+            while j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith("#")):
+                j += 1
+            following = lines[j] if j < len(lines) else ""
 
-        k = j
-        while k < len(lines) and (
-            not lines[k].strip()
-            or lines[k].strip().startswith("#")
-            or BLOCK_CLOSER.match(lines[k])
-        ):
-            k += 1
-        after_closers = lines[k] if k < len(lines) else ""
-        if not STATUS_CAPTURE.match(following) and STATUS_CAPTURE.match(after_closers):
-            following, j = after_closers, k
+            k = j
+            while k < len(lines) and (
+                not lines[k].strip()
+                or lines[k].strip().startswith("#")
+                or BLOCK_CLOSER.match(lines[k])
+            ):
+                k += 1
+            after_closers = lines[k] if k < len(lines) else ""
+            if not STATUS_CAPTURE.match(following) and STATUS_CAPTURE.match(after_closers):
+                following, j = after_closers, k
 
         rule = evidence = None
         if STATUS_CAPTURE.match(following):
@@ -437,7 +502,7 @@ def scan_text(rel: str, text: str) -> list[tuple[int, str, str, str]]:
                 rule = "status"
                 evidence = f"{j + 1}: {following.strip()}  -- unreachable under set -e"
         elif empties_var(following, var):
-            heads = pipeline_heads(statement.split("=", 1)[1])
+            heads = pipeline_heads(rhs)
             # Without pipefail only the LAST stage decides the status.
             candidates = heads if pipefail_active else heads[-1:]
             hazard = next((h for h in candidates if h in EMPTY_IS_NONZERO), None)
@@ -635,6 +700,68 @@ hits="$(grep -n 'needle' "$file")"
 if [ -z "$hits" ]; then
     echo "nothing to do"
 fi
+""",
+    ),
+    (
+        # GitHub #7254: the two-line defect written on ONE line. A mutation
+        # test planted exactly this and the detector, which only looked at
+        # the next LINE, passed it.
+        "one line: `out=\"$(false)\"; rc=$?` -- the `;` form of the status read",
+        "scripts/x.sh",
+        1,
+        """#!/usr/bin/env bash
+set -euo pipefail
+out="$(false)"; rc=$?
+""",
+    ),
+    (
+        "one line: `local` masks the status, with the `$?` read after a `;`",
+        "scripts/x.sh",
+        1,
+        """#!/usr/bin/env bash
+set -euo pipefail
+f() {
+    local out="$("$tool" --x 2>&1)"; rc=$?
+}
+""",
+    ),
+    (
+        "one line: an emptiness test after a `;`",
+        "scripts/x.sh",
+        1,
+        """#!/usr/bin/env bash
+set -euo pipefail
+hit="$(grep -l needle file)"; if [ -n "$hit" ]; then echo yes; fi
+""",
+    ),
+    (
+        "one line, safe: `|| rc=$?` reads the status, the `;` part is unrelated",
+        "scripts/x.sh",
+        0,
+        """#!/usr/bin/env bash
+set -euo pipefail
+rc=0; out="$(false)" || rc=$?; echo "$rc"
+""",
+    ),
+    (
+        "one line, safe: a `;` INSIDE the substitution or a string splits nothing",
+        "scripts/x.sh",
+        0,
+        """#!/usr/bin/env bash
+set -euo pipefail
+out="$(cd /tmp; ls "a;b")"
+echo "$out"
+""",
+    ),
+    (
+        "one line: an unrelated statement after the `;` runs between, so the "
+        "`$?` on the NEXT line reads that statement, not the assignment",
+        "scripts/x.sh",
+        0,
+        """#!/usr/bin/env bash
+set -euo pipefail
+out="$(true)"; echo "$out"
+rc=$?
 """,
     ),
     (
