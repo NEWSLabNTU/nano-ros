@@ -3129,6 +3129,10 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     // a more urgent one is a job of its level, at its own source's rate, and
     // a pass's own work is charged once per wake of its level.
     let mut tail_runs = Vec::new();
+    // GitHub #6820 (142's ruling of 2026-12-19): what κ's own job releases runs in the same
+    // hold after it, so it is κ's own demand on its later jobs, never a load
+    // with κ's own R as its jitter, which ratcheted each round.
+    let mut own = 0u64;
     for loads in [
         tail::piece_loads(core, me, os, preemption),
         tail::pass_overhead_loads(core, me),
@@ -3147,6 +3151,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 }
                 missing.extend(l.missing);
                 tail_runs.extend(l.runs);
+                own = own.saturating_add(l.own);
             }
             Err(r) => {
                 match r.rule {
@@ -3288,6 +3293,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             match busy_period_jobs(
                 me.arrival.unwrap(),
                 c + os,
+                own,
                 blocking + pass,
                 &before,
                 &preempt,
@@ -3708,7 +3714,7 @@ fn busy_period_response(
     before: &[Load],
     preempt: &[Load],
 ) -> Outcome {
-    match busy_period_jobs(me, c, blocking, before, preempt) {
+    match busy_period_jobs(me, c, 0, blocking, before, preempt) {
         Ok(r) => settle(r.iter().copied().max().unwrap_or(0), d),
         Err(o) => o,
     }
@@ -3721,9 +3727,15 @@ fn busy_period_response(
 /// (q − 1)T − J after the start, and the synchronous arrangement maximises
 /// the work ahead of it (Davis, Burns, Bril and Lukkien 2007). S7.R8-wh
 /// counts misses from these.
+///
+/// `own` is what each job releases at its completion and runs straight after
+/// it in the same hold (its pass's own work, its tick): it is in the busy
+/// period and ahead of every later job, q·(C + own), but not in the job's
+/// own finish.
 fn busy_period_jobs(
     me: Arrival,
     c: u64,
+    own: u64,
     blocking: u64,
     before: &[Load],
     preempt: &[Load],
@@ -3739,7 +3751,7 @@ fn busy_period_jobs(
     // than by iterating to the horizon.
     let mut all = before.to_vec();
     all.push(Load {
-        c,
+        c: c + own,
         arrival: me,
         carry_in: 0,
     });
@@ -3747,11 +3759,12 @@ fn busy_period_jobs(
         return Err(never_lets_up());
     }
     // The level-i busy period.
-    let mut len = blocking + c + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
+    let mut len = blocking + c + own + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
     loop {
         fixed_point_step();
-        let next =
-            blocking + me.eta(len) * c + before.iter().map(|l| l.in_window(len)).sum::<u64>();
+        let next = blocking
+            + me.eta(len) * (c + own)
+            + before.iter().map(|l| l.in_window(len)).sum::<u64>();
         if next == len {
             break;
         }
@@ -3767,10 +3780,11 @@ fn busy_period_jobs(
     let mut per_job = Vec::with_capacity(jobs as usize);
     for q in 0..jobs {
         // Its start: everything ahead of it released by then.
-        let mut s = blocking + q * c + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
+        let mut s = blocking + q * (c + own) + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
         loop {
             fixed_point_step();
-            let next = blocking + q * c + before.iter().map(|l| l.released_by(s)).sum::<u64>();
+            let next =
+                blocking + q * (c + own) + before.iter().map(|l| l.released_by(s)).sum::<u64>();
             if next == s {
                 break;
             }
@@ -5244,6 +5258,7 @@ mod tests {
                 jitter_us: 0,
             },
             6,
+            0,
             0,
             std::slice::from_ref(&h),
             std::slice::from_ref(&h),
@@ -7563,10 +7578,10 @@ mod tests {
             c.overheads.idle_poll = stated(3);
             let polled = crate::executor_sizing::PARAM_SERVICE_SLOTS as u64;
             assert_eq!(r_us(&c), base + 70 + 3 * polled);
-            // The chores are in the hold once, and in every pass of the
-            // urgent level, once per wake.
+            // The chores are in the hold once. The urgent level's only wake
+            // is `urgent`'s own, which runs after it completes.
             c.overheads.pass_chores = stated(5);
-            assert!(r_us(&c) > base + 70 + 3 * polled + 5);
+            assert_eq!(r_us(&c), base + 70 + 3 * polled + 5);
         }
 
         /// The measured case with the boot level, less urgent, serving one
@@ -7867,71 +7882,56 @@ mod tests {
             assert!(PieceKind::Tick.services().is_empty());
         }
 
-        // GitHub #6820 R3: a tick is released at its callback's completion.
+        // GitHub #6820 (142's ruling of 2026-12-19): a tick runs in the same hold
+        // straight after its callback, so it is part of that callback's job,
+        // charged at the callback's own release, with no R in its jitter.
         #[test]
-        fn a_ticks_release_jitter_is_its_callbacks_response_time_more() {
-            let mut c = ticking(Some(100), &["/n/a"]);
+        fn a_tick_is_charged_at_its_callbacks_own_release() {
+            let c = ticking(Some(100), &["/n/a"]);
             let lo = c.tasks.iter().find(|t| t.name == "lo").unwrap().clone();
-            let jitter = |c: &Core| {
-                tail::piece_loads(c, &lo, 0, 0)
-                    .expect("bounded")
-                    .before
-                    .iter()
-                    .map(|x| x.arrival.jitter_us)
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(jitter(&c), [0], "R = 0 where the iteration starts");
-            c.completions
-                .insert("/n/a".into(), Completion::Within(4_000));
-            assert_eq!(jitter(&c), [4_000]);
-            c.completions.insert(
-                "/n/a".into(),
-                Completion::Unbounded("it misses its deadline".into()),
-            );
-            let m = missing(&c, "lo");
-            assert!(
-                m.iter()
-                    .any(|g| g.dim == "release"
-                        && g.reason.contains("whose response time has no bound")),
-                "{m:?}"
-            );
+            let a = c.tasks.iter().find(|t| t.name == "/n/a").unwrap().arrival;
+            let load = tail::piece_loads(&c, &lo, 0, 0).expect("bounded");
+            let arrivals: Vec<_> = load.before.iter().map(|x| Some(x.arrival)).collect();
+            assert_eq!(arrivals, [a]);
+            assert_eq!(load.own, 0, "`lo` releases no tick");
         }
 
-        // GitHub #6820 R3: the pass's own work per callback wake is
-        // released at the callback's completion, as its tick is.
+        // GitHub #6820: the pass's own work per callback wake is part of
+        // that callback's job, as its tick is.
         #[test]
-        fn a_pass_works_release_jitter_is_its_callbacks_response_time_more() {
+        fn a_pass_work_is_charged_at_its_callbacks_own_release() {
             let mut c = ticking(Some(0), &[]);
             c.overheads.pass_chores = stated(7);
             let lo = c.tasks.iter().find(|t| t.name == "lo").unwrap().clone();
-            let jitter = |c: &Core| {
-                tail::pass_overhead_loads(c, &lo)
-                    .expect("bounded")
-                    .preempt
-                    .iter()
-                    .map(|x| (x.arrival.period_us, x.arrival.jitter_us))
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(
-                jitter(&c),
-                [(10_000, 0), (20_000, 0)],
-                "R = 0 where the iteration starts"
-            );
-            c.completions
-                .insert("/n/a".into(), Completion::Within(4_000));
-            assert_eq!(jitter(&c), [(10_000, 4_000), (20_000, 0)]);
-            c.completions.insert(
-                "/n/a".into(),
-                Completion::Unbounded("it misses its deadline".into()),
-            );
-            let m = missing(&c, "lo");
+            let load = tail::pass_overhead_loads(&c, &lo).expect("bounded");
+            let urgent: Vec<_> = load
+                .preempt
+                .iter()
+                .map(|x| (x.arrival.period_us, x.arrival.jitter_us))
+                .collect();
+            assert_eq!(urgent, [(10_000, 0), (20_000, 0)]);
+            // `lo`'s own wake is its own demand, never a load on itself.
+            assert_eq!(load.own, 7);
             assert!(
-                m.iter().any(|g| g.dim == "release"
-                    && g.reason
-                        .contains("the pass work its completion releases has none")
-                    && g.reason.contains("it misses its deadline")),
-                "{m:?}"
+                !load.before.iter().any(|x| Some(x.arrival) == lo.arrival),
+                "`lo` loads itself"
             );
+        }
+
+        // GitHub #6820: what a job releases at its completion delays its
+        // later jobs and never itself: job q starts after q·(C + C_pass).
+        #[test]
+        fn a_jobs_own_pass_work_delays_its_later_jobs_and_never_itself() {
+            let me = Arrival {
+                period_us: 10,
+                jitter_us: 0,
+            };
+            let (blocking, c, pass) = (5, 6, 3);
+            let per_job = busy_period_jobs(me, c, pass, blocking, &[], &[]).unwrap();
+            // Job 0: blocking + C; its own pass is not in its R.
+            assert_eq!(per_job[0], blocking + c);
+            // Job 1: blocking + (q + 1)·C + q·C_pass, less its release at T.
+            assert_eq!(per_job[1], blocking + 2 * c + pass - me.period_us);
         }
 
         // GitHub #6820 R3.
@@ -7955,11 +7955,11 @@ mod tests {
             let quiet = r_of(&analyse(&c), "lo");
             assert_eq!(quiet, Outcome::Meets { r_us: 30 });
             c.overheads.pass_chores = stated(7);
-            // Wakes in `lo`'s window: `/n/a`, `/n/b`, the transport poll on
-            // the urgent level, and `lo`'s own on its level.
+            // Wakes in `lo`'s window: `/n/a`, `/n/b` and the transport poll
+            // on the urgent level. `lo`'s own runs after it completes.
             assert_eq!(
                 r_of(&analyse(&c), "lo"),
-                Outcome::Meets { r_us: 30 + 4 * 7 }
+                Outcome::Meets { r_us: 30 + 3 * 7 }
             );
             // A source with no period has no rate.
             c.pass_wake.as_mut().unwrap().sources[0].period_us = None;

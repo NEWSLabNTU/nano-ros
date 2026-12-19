@@ -1842,23 +1842,24 @@ fn ticking(h_c: u64) -> Ir {
     ir
 }
 
-// GitHub #6820: a tick is released at its callback's completion, so its
-// release jitter is J + R, iterated with the response times.
+// GitHub #6820 (142's ruling of 2026-12-19): a tick runs in the same hold
+// straight after its callback, so it is part of that callback's job: it
+// delays the callback's later jobs and the less urgent levels at the
+// callback's own release, and never the job that released it.
 #[test]
-fn a_tick_released_at_a_slower_completion_delays_a_less_urgent_callback_more() {
+fn a_tick_is_part_of_its_callbacks_job_and_never_delays_that_job() {
     let fp = iterate(&ticking(1_000)).expect("built");
     assert!(fp.settled, "{fp:?}");
-    // R(/n/tick) = 1 + 1 + 0.5 ms; J + R = 2.5 ms keeps one tick of `/n` in
-    // `/lo`'s window.
-    assert_eq!(r_of(&fp, "/n/tick"), Some(2_500));
+    // R(/n/tick) = 1 ms of `/h` + its own 1 ms; its 0.5 ms tick runs after.
+    assert_eq!(r_of(&fp, "/n/tick"), Some(2_000));
+    // `/lo`: 5 + 1 + 1 ms and one tick of `/n`.
     assert_eq!(r_of(&fp, "/lo/tick"), Some(7_500));
-    // `/h` slower: R(/n/tick) = 3 + 1 + 0.5 ms, and J + R = 4.5 ms lets a
-    // second tick into `/lo`'s window. On J alone it would be 9.5 ms.
+    // `/h` slower moves `/n`'s response, and nothing else of `/n`'s tick:
+    // no R in its jitter, so still one tick in `/lo`'s window.
     let fp = iterate(&ticking(3_000)).expect("built");
     assert!(fp.settled, "{fp:?}");
-    assert!(fp.rounds.len() > 1, "R moved the tick: {}", fp.rounds.len());
-    assert_eq!(r_of(&fp, "/n/tick"), Some(4_500));
-    assert_eq!(r_of(&fp, "/lo/tick"), Some(10_000));
+    assert_eq!(r_of(&fp, "/n/tick"), Some(4_000));
+    assert_eq!(r_of(&fp, "/lo/tick"), Some(9_500));
 }
 
 /// `/h/tick` (C = `h_c`), `/n/tick` and `/lo/tick`, each on its own level,
@@ -1888,31 +1889,23 @@ fn chores(h_c: u64) -> Ir {
     ir
 }
 
-// GitHub #6820: the pass's own work per callback wake is released at the
-// callback's completion, so its release jitter is J + R, iterated with the
-// response times.
+// GitHub #6820: the pass's own work per callback wake is part of that
+// callback's job, as its tick is.
 #[test]
-fn a_pass_work_released_at_a_slower_completion_delays_a_less_urgent_callback_more() {
+fn a_pass_work_is_part_of_its_callbacks_job_and_never_delays_that_job() {
     let fp = iterate(&chores(1_000)).expect("built");
     assert!(fp.settled, "{fp:?}");
-    // R(/h) = 1 ms + 0.2 of its own wake's chores + 0.2 blocked by a less
-    // urgent level's hold; R(/n) = 1 + 1 + 3 * 0.2 ms.
-    assert_eq!(r_of(&fp, "/h/tick"), Some(1_400));
-    assert_eq!(r_of(&fp, "/n/tick"), Some(2_600));
-    // `/lo`: 5 + 1 + 1 ms, and the chores of `/h`'s, `/n`'s and its own
-    // wake; `/n`'s at J + R = 2.6 ms lets a second into the window.
-    assert_eq!(r_of(&fp, "/lo/tick"), Some(7_800));
-    // `/h` slower: J + R = 3.4 ms for `/h`'s chores and 4.6 ms for `/n`'s
-    // each let a second into `/lo`'s window. On J alone it would be 9.6 ms.
+    // R(/h) = 1 ms + 0.2 blocked by a less urgent level's hold; its own
+    // wake's chores run after it.
+    assert_eq!(r_of(&fp, "/h/tick"), Some(1_200));
+    // R(/n) = 1 + 1 ms, `/h`'s wake and the hold it is blocked by.
+    assert_eq!(r_of(&fp, "/n/tick"), Some(2_400));
+    // `/lo`: 5 + 1 + 1 ms and the chores of `/h`'s and `/n`'s wakes.
+    assert_eq!(r_of(&fp, "/lo/tick"), Some(7_400));
     let fp = iterate(&chores(3_000)).expect("built");
     assert!(fp.settled, "{fp:?}");
-    assert!(
-        fp.rounds.len() > 1,
-        "R moved the chores: {}",
-        fp.rounds.len()
-    );
-    assert_eq!(r_of(&fp, "/h/tick"), Some(3_400));
-    assert_eq!(r_of(&fp, "/lo/tick"), Some(10_000));
+    assert_eq!(r_of(&fp, "/h/tick"), Some(3_200));
+    assert_eq!(r_of(&fp, "/lo/tick"), Some(9_400));
 }
 
 // GitHub #7174: a completion with no bound carried its verdict's reasons,
