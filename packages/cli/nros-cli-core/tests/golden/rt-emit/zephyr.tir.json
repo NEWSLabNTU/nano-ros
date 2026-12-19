@@ -434,6 +434,36 @@
           }
         ]
       }
+    ],
+    "writes": [
+      {
+        "path": {
+          "callback": "on_timer",
+          "node": "/mrm_comfortable_stop_operator"
+        },
+        "topic": "/system/mrm/comfortable_stop/status"
+      },
+      {
+        "path": {
+          "callback": "on_timer",
+          "node": "/mrm_emergency_stop_operator"
+        },
+        "topic": "/system/emergency/control_cmd"
+      },
+      {
+        "path": {
+          "callback": "on_timer",
+          "node": "/mrm_handler"
+        },
+        "topic": "/system/fail_safe/mrm_state"
+      },
+      {
+        "path": {
+          "callback": "on_timer",
+          "node": "/stop_mode_operator"
+        },
+        "topic": "/system/stop_mode/control"
+      }
     ]
   },
   "version": 5
