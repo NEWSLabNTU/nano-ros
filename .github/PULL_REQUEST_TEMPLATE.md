@@ -50,7 +50,11 @@ useful sentence, and it tells a reviewer exactly where to look.
 ## 3. Was this authored with AI assistance?
 
 <!--
-Yes / no / partly, and roughly which parts.
+Yes / no / partly, and roughly which parts. If yes, the commits carry a
+`Co-Authored-By:` trailer naming the model (see "AI use policy" in
+CONTRIBUTING.md). A person submits the change and answers for it. An outside
+contributor's DCO sign-off is theirs, never an agent's; the owner and
+collaborators do not sign off.
 
 **This is not a filter.** nano-ros is itself largely agent-built; the answer
 changes nothing about whether the change is accepted, and there is no bar that
@@ -71,7 +75,9 @@ settled. Answering honestly gets you a better review, not a slower one.
 <!--
 Before submitting:
 
-- [ ] `git commit -s` — DCO sign-off on every commit (see CONTRIBUTING.md).
+- [ ] Outside contributors: `git commit -s` — DCO sign-off on every commit
+      (see CONTRIBUTING.md). The owner and collaborators do not sign off.
+- [ ] AI help, if any, is disclosed above and in the commit trailers.
 - [ ] `just format` run, and the diff contains only paths you meant to change.
 - [ ] One issue per PR; incidental fixes split into their own PR.
 - [ ] If this touches `build.rs`, `justfile`, `just/**`, `.github/**` or any

@@ -2,6 +2,12 @@
 
 This chapter covers the development workflow for nano-ros.
 
+The rules for taking part live in the repository, not here:
+[CONTRIBUTING.md](https://github.com/NEWSLabNTU/nano-ros/blob/main/CONTRIBUTING.md)
+says what to verify, who can do what, and the AI use policy, and the
+[code of conduct](https://github.com/NEWSLabNTU/nano-ros/blob/main/CODE_OF_CONDUCT.md)
+covers how we treat each other. Read them before your first pull request.
+
 ## Development Setup
 
 This is the **contributor** setup: a checkout of the repository and the
@@ -249,10 +255,8 @@ Create temporary files in the project's `tmp/` directory (git-ignored), not in `
 
 ## PR Workflow
 
-1. Create a branch from `main`
-2. Make changes
-3. Run `just ci` -- all checks must pass
-4. Submit for review
+CONTRIBUTING.md has the flow: a branch from `main`, `just ci quick`, then a
+pull request that answers the template's three questions.
 
 ## Verification
 
