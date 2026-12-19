@@ -466,10 +466,13 @@ pub fn refresh_stale_sidecars(
         let opts = build_options(decl, nano_ros, &probe_root, &seeding);
         // GitHub #7127 -- a probe already run against these exact inputs, in
         // any workspace of this checkout, is this probe's answer.
-        let kept = key.as_deref().and_then(|k| probe_result_path(nano_ros, k));
-        let cached = kept
+        let kept = key
             .as_deref()
-            .and_then(|kept| reuse_probe_result(kept, &sidecar));
+            .and_then(|k| probe_result_key(k, decl, &opts))
+            .and_then(|k| Some((probe_result_path(nano_ros, &k)?, k)));
+        let cached = kept
+            .as_ref()
+            .and_then(|(path, k)| reuse_probe_result(path, k, &sidecar));
         if verbose {
             println!(
                 "sync: metadata {}::{} — sources changed, {}",
@@ -487,8 +490,8 @@ pub fn refresh_stale_sidecars(
             Some(staged) => Ok(staged),
             None => crate::orchestration::metadata_build::build_metadata_staged(&opts).inspect(
                 |staged| {
-                    if let Some(kept) = kept.as_deref() {
-                        keep_probe_result(kept, staged);
+                    if let Some((path, k)) = kept.as_ref() {
+                        keep_probe_result(path, k, staged);
                     }
                 },
             ),
@@ -1662,41 +1665,123 @@ fn probe_staging_path_of(sidecar: &Path, writer: u32) -> PathBuf {
 ///
 /// `None` where the probe has no checkout-wide directory (a read-only
 /// installed SDK): every probe then builds, as before.
+///
+/// `key` is [`probe_result_key`], not the freshness key alone.
 fn probe_result_path(nano_ros: &Path, key: &str) -> Option<PathBuf> {
     let dir =
         crate::orchestration::metadata_build::shared_probe_dir(nano_ros, "metadata-probe-results")?;
     Some(probe_result_file(&dir, key))
 }
 
+/// The key a kept result is filed under: the freshness key, plus the two
+/// inputs the probe reads that it leaves out, because within ONE workspace
+/// they rarely move while across a checkout's workspaces they may differ:
+///
+/// - the toolchain: `rustc -vV` as the probe resolves it (from the probe's own
+///   cwd, so a `rust-toolchain.toml` pin bump files new results);
+/// - every path dependency the component's manifest names outside the
+///   nano-ros checkout, digested by content (`source_digest`): the generated
+///   message crates, which come from the workspace's ament install, so a
+///   Humble workspace and a Jazzy one holding the same node source do not
+///   share a result.
+///
+/// `None` (so nothing is kept or reused) when either cannot be read.
+fn probe_result_key(
+    key: &str,
+    decl: &ComponentDeclaration,
+    opts: &crate::orchestration::metadata_build::MetadataBuildOptions,
+) -> Option<String> {
+    let rustc = crate::builder::handoff::build_tool_command("rustc")
+        .arg("-vV")
+        .current_dir(crate::orchestration::metadata_build::probe_cwd(opts))
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let mut out = format!(
+        "{key}\nrustc:{}",
+        String::from_utf8_lossy(&rustc.stdout).trim()
+    );
+    let manifest: toml::Table =
+        toml::from_str(&std::fs::read_to_string(decl.package_root.join("Cargo.toml")).ok()?)
+            .ok()?;
+    let nano_ros = opts.nano_ros_workspace.canonicalize().ok();
+    let mut deps = Vec::new();
+    for section in ["dependencies", "build-dependencies"] {
+        let Some(table) = manifest.get(section).and_then(toml::Value::as_table) else {
+            continue;
+        };
+        for (name, spec) in table {
+            let Some(path) = spec.get("path").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let dir = decl.package_root.join(path).canonicalize().ok()?;
+            if nano_ros.as_deref().is_some_and(|n| dir.starts_with(n)) {
+                continue; // in the probe closure, already keyed
+            }
+            deps.push(format!("{section}.{name}:{}", source_digest(&dir).ok()?));
+        }
+    }
+    deps.sort();
+    for d in deps {
+        out.push('\n');
+        out.push_str(&d);
+    }
+    Some(out)
+}
+
 /// The file under `dir` that holds `key`'s result.
 fn probe_result_file(dir: &Path, key: &str) -> PathBuf {
-    use sha2::Digest as _;
     dir.join(format!("{:x}.json", sha2::Sha256::digest(key.as_bytes())))
 }
 
-/// The result kept at `kept`, copied to `sidecar`'s staging path for
-/// [`stamp_probe`] to read, or `None` (none kept, or the copy failed: the probe
-/// then builds, so a damaged cache costs time, never an answer). A result this
-/// CLI cannot parse is not reused either.
-fn reuse_probe_result(kept: &Path, sidecar: &Path) -> Option<PathBuf> {
-    let raw = std::fs::read_to_string(kept).ok()?;
-    serde_json::from_str::<SourceMetadata>(&raw).ok()?;
+/// A kept result: the whole [`probe_result_key`] it answers, and the probe's
+/// output. The file NAME is a digest of the key; the key inside is what a
+/// reader checks, so a file that parses but answers other inputs (a
+/// collision, a hand copy, a write from an older layout) is never reused.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptProbeResult {
+    key: String,
+    metadata: serde_json::Value,
+}
+
+/// The result kept at `kept` for `key`, copied to `sidecar`'s staging path for
+/// [`stamp_probe`] to read, or `None`: none kept, a kept file recording another
+/// key, one whose metadata this CLI cannot parse, or a failed copy. The probe
+/// then builds, so a damaged or foreign file costs time, never an answer.
+fn reuse_probe_result(kept: &Path, key: &str, sidecar: &Path) -> Option<PathBuf> {
+    let kept: KeptProbeResult = serde_json::from_str(&std::fs::read_to_string(kept).ok()?).ok()?;
+    if kept.key != key {
+        return None;
+    }
+    serde_json::from_value::<SourceMetadata>(kept.metadata.clone()).ok()?;
+    let raw = serde_json::to_string_pretty(&kept.metadata).ok()?;
     let staged = probe_staging_path(sidecar);
     std::fs::create_dir_all(staged.parent()?).ok()?;
     crate::atomic_file::atomic_write(&staged, &raw).ok()?;
     Some(staged)
 }
 
-/// Keep a probe's `staged` result at `kept` (best effort: a failure to keep
-/// it only means the next workspace builds its own).
-fn keep_probe_result(kept: &Path, staged: &Path) {
-    let Ok(raw) = std::fs::read_to_string(staged) else {
+/// Keep a probe's `staged` result at `kept`, recording `key` beside it.
+/// Written whole through `atomic_write` (a temp file and a rename), so a
+/// reader sees the old file or the new one, never a part. Best effort: a
+/// failure to keep it only means the next workspace builds its own.
+fn keep_probe_result(kept: &Path, key: &str, staged: &Path) {
+    let Some(metadata) = std::fs::read_to_string(staged)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+    else {
+        return;
+    };
+    let Ok(body) = serde_json::to_string_pretty(&KeptProbeResult {
+        key: key.to_string(),
+        metadata,
+    }) else {
         return;
     };
     if let Some(dir) = kept.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = crate::atomic_file::atomic_write(kept, &raw);
+    let _ = crate::atomic_file::atomic_write(kept, &body);
 }
 
 /// [`stamp_provenance`], and the sidecar's `probe` object: the launch values a
@@ -4647,8 +4732,9 @@ mod tests {
 
     /// GitHub #7127 -- a probe result kept under one key is handed to another
     /// workspace's sidecar staging path under the same key, and stamped there
-    /// with that workspace's own provenance. Another key, an unparseable kept
-    /// file and a missing one all build instead (`None`).
+    /// with that workspace's own provenance. A missing file, one recording
+    /// another key, one whose metadata does not parse and one with no recorded
+    /// key all build instead (`None`).
     #[test]
     fn a_kept_probe_result_is_reused_only_under_its_key() {
         let dir = tmp("probe-results");
@@ -4662,12 +4748,12 @@ mod tests {
         let staged_a = probe_staging_path(&a.join("talker.json"));
         std::fs::write(&staged_a, sidecar_body("talker", false)).unwrap();
         let kept = probe_result_file(&results, "key-1");
-        keep_probe_result(&kept, &staged_a);
+        keep_probe_result(&kept, "key-1", &staged_a);
         assert!(kept.is_file(), "the result is kept");
 
         // Workspace b, same key: reused, then stamped with b's digest.
         let sidecar_b = b.join("talker.json");
-        let staged_b = reuse_probe_result(&kept, &sidecar_b).expect("reused");
+        let staged_b = reuse_probe_result(&kept, "key-1", &sidecar_b).expect("reused");
         assert_eq!(staged_b, probe_staging_path(&sidecar_b));
         stamp_probe(&sidecar_b, "key-1", None).unwrap();
         let body = std::fs::read_to_string(&sidecar_b).unwrap();
@@ -4677,11 +4763,24 @@ mod tests {
         // Another key names another file, which is not there.
         let other = probe_result_file(&results, "key-2");
         assert_ne!(other, kept);
-        assert!(reuse_probe_result(&other, &sidecar_b).is_none());
+        assert!(reuse_probe_result(&other, "key-2", &sidecar_b).is_none());
 
-        // A kept file this CLI cannot parse is not reused.
-        std::fs::write(&kept, "{\"version\": \"garbage\"}").unwrap();
-        assert!(reuse_probe_result(&kept, &sidecar_b).is_none());
+        // A valid kept file that records ANOTHER key is refused, even at this
+        // key's path (a collision, a copy, a hand edit).
+        std::fs::copy(&kept, &other).unwrap();
+        assert!(reuse_probe_result(&other, "key-2", &sidecar_b).is_none());
+        assert!(!probe_staging_path(&sidecar_b).exists());
+
+        // A kept file whose metadata this CLI cannot parse is not reused,
+        // and neither is a bare sidecar with no recorded key.
+        std::fs::write(
+            &kept,
+            r#"{"key": "key-1", "metadata": {"version": "garbage"}}"#,
+        )
+        .unwrap();
+        assert!(reuse_probe_result(&kept, "key-1", &sidecar_b).is_none());
+        std::fs::write(&kept, sidecar_body("talker", false)).unwrap();
+        assert!(reuse_probe_result(&kept, "key-1", &sidecar_b).is_none());
         assert!(!probe_staging_path(&sidecar_b).exists());
     }
 
