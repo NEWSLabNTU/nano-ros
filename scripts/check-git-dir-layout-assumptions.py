@@ -195,7 +195,14 @@ def without_prose(line: str) -> str:
 
 
 def rule_of(line: str) -> str | None:
-    """Which rule this line breaks, before exceptions. Pure."""
+    """Which rule this line breaks, before exceptions. Pure.
+
+    Both rules need `.git` in the line as written: R1's `.git/` (blanking
+    prose only removes text, so it cannot make one), and every R2 spelling.
+    A line without it is answered before the prose passes, which were
+    ~9 s of CPU over the ~1.2 M lines scanned."""
+    if ".git" not in line:
+        return None
     if R1.search(without_prose(line)):
         return "R1"
     return "R2" if R2.search(line) else None
@@ -213,11 +220,13 @@ def classify(rel: str, line: str) -> str | None:
 
 
 def offenders():
-    return [
-        (rel, n, line.strip(), rule)
-        for rel, n, line in tracked_lines()
-        if (rule := classify(rel, line))
-    ]
+    """(offending lines, number of lines scanned), from one pass over the tree."""
+    bad, scanned = [], 0
+    for rel, n, line in tracked_lines():
+        scanned += 1
+        if rule := classify(rel, line):
+            bad.append((rel, n, line.strip(), rule))
+    return bad, scanned
 
 
 def measure_both_checkout_shapes() -> list[str]:
@@ -398,7 +407,7 @@ def main() -> int:
     if "--self-test" in sys.argv:
         return 0
 
-    bad = offenders()
+    bad, n = offenders()
     if bad:
         print("check-git-dir-layout-assumptions: FAILED — git's layout is "
               "MODELLED here, not asked:", file=sys.stderr)
@@ -422,7 +431,6 @@ def main() -> int:
         )
         return 1
 
-    n = sum(1 for _ in tracked_lines())
     print("check-git-dir-layout-assumptions: OK "
           f"({n} tracked source line(s) scanned, {len(ALLOWED)} declared "
           "exception(s))")
