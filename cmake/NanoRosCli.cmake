@@ -230,6 +230,22 @@ function(nros_seed_cargo_lock dir)
     if(_SL_TOOL AND EXISTS "${_SL_TOOL}")
         # A configure-time emitter: a rebuilt `nros` must re-run it (issue 1018).
         nros_codegen_tool_reconfigure("${_SL_TOOL}")
+        # One configure at a time per root, held until this function returns.
+        # Two configures can reach the same generated root at once (the
+        # metadata probe project is shared by every image a parallel
+        # `nros build` configures; issue 2827). Unserialised, both saw no lock
+        # and both seeded; the first completed its lock and started its
+        # `--locked` build, and the second then wrote the raw pin set over it,
+        # so that build failed with "cannot update the lock file". Under the
+        # lock the second finds the first's completed lock on the pins and
+        # leaves it unwritten.
+        file(MAKE_DIRECTORY "${dir}")
+        file(LOCK "${dir}/.nros-lock-seed.lock" GUARD FUNCTION TIMEOUT 900
+             RESULT_VARIABLE _lock_rc)
+        if(NOT _lock_rc EQUAL 0)
+            message(FATAL_ERROR
+                "nano-ros: could not take the seed lock for ${dir}: ${_lock_rc}")
+        endif()
         # A lock already on the pins is left alone, unwritten: a generated root
         # can be shared between build dirs (the image crate's), and reseeding it
         # would put a raw, not yet completed lock under a sibling's `--locked`
