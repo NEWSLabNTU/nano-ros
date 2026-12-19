@@ -205,6 +205,7 @@ packages/rmw/xrce/nros-rmw-xrce/package.xml
 packages/rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml
 packages/rmw/zenoh/nros-rmw-zenoh/package.xml
 packages/rmw/zenoh/nros-zenoh-session-config/Cargo.toml
+packages/rmw/zenoh/nros-zenoh-session-config/router-overrides.txt
 packages/runners/nros-extension/Cargo.toml
 packages/tooling/nros-build-paths/Cargo.toml
 packages/tooling/nros-cargo-profile/Cargo.toml

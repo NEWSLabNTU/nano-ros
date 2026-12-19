@@ -1,0 +1,23 @@
+# Router config every router nano-ros starts runs with, one
+# `ZENOH_CONFIG_OVERRIDE` entry (`key=value`) per line. Read by `nros run`,
+# the test harness's router fixture, and `scripts/dev/zenohd.sh`
+# (`nros_router_exec`, `just zenohd`, and the line `nros_router_hint` prints).
+#
+# GitHub #7143 -- the drop deadline. A drop-mode message (a KEEP_LAST
+# publisher's) that cannot be queued toward a session within
+# `wait_before_drop` is dropped. With the 1 ms default, a burst under CPU load
+# drops one toward a zenoh-pico session, and that session's transmit pipeline
+# in the router then stops writing data for good: its keep-alives continue, so
+# the session stays open, but no sample reaches it again. Measured with
+# rmw_zenohd 0.1.9 and 0.1.11. A 200 ms deadline (in microseconds) kept every
+# such session delivering in every loaded run. It bounds how long a burst can
+# hold a sample, not a steady-state latency.
+#
+# A MITIGATION, not a fix. The cause is upstream eclipse-zenoh/zenoh#2842 (in
+# zenoh 1.0.4 through 1.10.2 and main): on a link without QoS, which every
+# zenoh-pico session is, the TX pipeline sets the congested bit by priority
+# (Data) and clears it by stage index (0), so after one drop it rejects every
+# later droppable message until the link reopens. The longer deadline only
+# makes the first drop rarer; a stall longer than 200 ms still latches.
+transport/link/tx/queue/congestion_control/drop/wait_before_drop=200000
+transport/link/tx/queue/congestion_control/drop/max_wait_before_drop_fragments=200000

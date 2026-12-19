@@ -168,6 +168,37 @@ image links zenoh, or the model was never configured. `nros router` is a
 command package (`nros_zenoh_tools`), not a built-in verb, so
 `nros help --all` lists it and `nros router config --help` prints its flags.
 
+## Keep the router delivering under load
+
+Start every `rmw_zenohd` that serves nano-ros images with a longer **drop
+deadline**:
+
+```console
+ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/0.0.0.0:7447"];scouting/multicast/enabled=false;transport/link/tx/queue/congestion_control/drop/wait_before_drop=200000;transport/link/tx/queue/congestion_control/drop/max_wait_before_drop_fragments=200000' ros2 run rmw_zenoh_cpp rmw_zenohd
+```
+
+A KEEP_LAST publisher's samples are dropped when the router cannot queue them
+toward a session within `wait_before_drop` (microseconds; the default is
+1 ms). When a burst arrives while the router's host is busy, one such drop
+toward a zenoh-pico session can leave that session receiving nothing for the
+rest of its life. Its keep-alives continue, so nothing reports a fault: the
+subscription simply goes silent. This was measured with the router of
+`rmw_zenoh_cpp` 0.1.9 and 0.1.11. The ROS 2 nodes on the same router keep
+receiving.
+
+This is a bug in zenoh itself, reported upstream in
+[a zenoh bug report](https://github.com/eclipse-zenoh/zenoh/issues/2842) and present up to zenoh 1.10.2: a
+session without QoS, which every zenoh-pico session is, never leaves the
+congested state once one sample is dropped. The longer deadline does not fix
+it. It makes the first drop much less likely: a 200 ms deadline kept every
+zenoh-pico subscriber receiving through the same bursts. A router stalled for
+longer than the deadline can still cut a subscriber off until its session
+reconnects.
+
+The value bounds how long the router may hold a sample during a burst, not
+the latency of steady traffic. The router `nros run` starts already carries
+it; for a router you start yourself, use the line above.
+
 ## Example
 
 A talker in QEMU and a ROS 2 listener on the host, sharing one router that
@@ -233,6 +264,11 @@ data: 'Hello World: 3'
   network; a board on a real network needs the router host's real address.
   Both sides must use the same `domain_id`, and `ros2 topic echo` needs
   `--qos-reliability best_effort` for a best-effort talker.
+- **A board's subscription goes silent for good after a burst, while ROS 2
+  nodes on the same router keep receiving.** The router dropped a sample
+  toward the board under load and stopped writing to it. Start the router
+  with the drop deadline in
+  [Keep the router delivering under load](#keep-the-router-delivering-under-load).
 - **A host image stops at start-up naming `NROS_LOCATOR`.** `ZENOH_LOCATOR`
   and `ZENOH_MODE` are retired names. Use `NROS_LOCATOR` and
   `NROS_SESSION_MODE`.

@@ -132,7 +132,24 @@ nros_zenohd_bin() {
 # ZENOH_CONFIG_OVERRIDE.
 nros_router_hint() {
     local locator="${1:-tcp/127.0.0.1:7447}"
-    printf "ZENOH_CONFIG_OVERRIDE='listen/endpoints=[\"%s\"];scouting/multicast/enabled=false' ros2 run rmw_zenoh_cpp rmw_zenohd\n" "$locator"
+    local extra
+    extra="$(nros_router_overrides)" || return 1
+    printf "ZENOH_CONFIG_OVERRIDE='listen/endpoints=[\"%s\"];scouting/multicast/enabled=false;%s' ros2 run rmw_zenoh_cpp rmw_zenohd\n" "$locator" "$extra"
+}
+
+# GitHub #7143 -- the config every router nano-ros starts runs with, as one
+# `;`-separated `ZENOH_CONFIG_OVERRIDE` fragment. The list is ONE file, which
+# `nros run` and the test harness's router fixture read too
+# (`nros_zenoh_session_config::router_overrides`); it says why each entry is
+# there.
+nros_router_overrides() {
+    local file
+    file="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/packages/rmw/zenoh/nros-zenoh-session-config/router-overrides.txt"
+    if [ ! -f "$file" ]; then
+        echo "error: the router config list is missing: $file" >&2
+        return 1
+    fi
+    grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$file" | paste -sd ';' -
 }
 
 # Warn when `$1` is not the router `rmw_zenoh_cpp` ships (issue 0653).
@@ -274,7 +291,9 @@ nros_router_exec() {
     local bin
     bin="$(nros_zenohd_bin)" || return 1
     nros_zenohd_warn_if_unpaired "$bin"
-    local override="listen/endpoints=[\"${locator}\"];scouting/multicast/enabled=false"
+    local extra
+    extra="$(nros_router_overrides)" || return 1
+    local override="listen/endpoints=[\"${locator}\"];scouting/multicast/enabled=false;${extra}"
     if [ -n "$model" ]; then
         local rule
         if ! rule="$(nros router config --model "$model")"; then

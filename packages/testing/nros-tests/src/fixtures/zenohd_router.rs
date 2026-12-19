@@ -253,6 +253,10 @@ fn router_command(overrides: &[String]) -> TestResult<std::process::Command> {
         }
     }
     let mut all: Vec<String> = vec!["scouting/multicast/enabled=false".to_string()];
+    // GitHub #7143 -- the config every router nano-ros starts runs with, so a
+    // test's router behaves as `nros run`'s and `just zenohd`'s do. The test's
+    // own entries come after and win on a shared key.
+    all.extend(nros_zenoh_session_config::router_overrides().map(str::to_string));
     all.extend_from_slice(overrides);
     cmd.env("ZENOH_CONFIG_OVERRIDE", all.join(";"));
     Ok(cmd)

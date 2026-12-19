@@ -377,7 +377,7 @@ test-rtic-main-e2e verbose="": _require-profile-dir build-rtic-main-e2e
     # a log here, so it uses the binary + override directly rather than
     # `nros_router_exec` (which execs) — through `nros_router_env_exec` in a
     # subshell, so it runs in its prefix's environment (issue 1695).
-    ( ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"tcp/127.0.0.1:${rtic_port}\"];scouting/multicast/enabled=false" \
+    ( ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"tcp/127.0.0.1:${rtic_port}\"];scouting/multicast/enabled=false;$(nros_router_overrides)" \
         nros_router_env_exec "$zenohd_bin" ) > "$zenoh_log" 2>&1 &
     zenoh_pid=$!
     trap 'kill "$zenoh_pid" 2>/dev/null || true; wait "$zenoh_pid" 2>/dev/null || true' EXIT
@@ -435,13 +435,14 @@ status-network:
 test-zenoh: build
     #!/usr/bin/env bash
     set -e
+    source scripts/dev/zenohd.sh
     echo "============================================"
     echo "  QEMU zenoh-pico Communication Test"
     echo "============================================"
     echo ""
     echo "Prerequisites:"
     echo "  1. TAP network: sudo ./scripts/qemu/setup-network.sh"
-    echo "  2. zenohd running: ZENOH_CONFIG_OVERRIDE='listen/endpoints=[\"tcp/0.0.0.0:7447\"];scouting/multicast/enabled=false' ros2 run rmw_zenoh_cpp rmw_zenohd"
+    echo "  2. zenohd running: $(nros_router_hint tcp/0.0.0.0:7447)"
     echo ""
     echo "This test requires QEMU 7.0+ for reliable TAP networking."
     echo "Ubuntu 22.04 ships QEMU 6.2.0 which has TAP issues."
@@ -450,7 +451,7 @@ test-zenoh: build
     "{{QEMU_BIN}}" --version | head -1
     echo ""
     echo "To run manually:"
-    echo "  Terminal 1: ZENOH_CONFIG_OVERRIDE='listen/endpoints=[\"tcp/0.0.0.0:7447\"];scouting/multicast/enabled=false' ros2 run rmw_zenoh_cpp rmw_zenohd"
+    echo "  Terminal 1: $(nros_router_hint tcp/0.0.0.0:7447)"
     echo "  Terminal 2: ./scripts/qemu/launch-mps2-an385.sh --tap tap-qemu0 --binary {{TALKER_FIXTURE}}"
     echo "  Terminal 3: ./scripts/qemu/launch-mps2-an385.sh --tap tap-qemu1 --binary {{LISTENER_FIXTURE}}"
     echo ""
