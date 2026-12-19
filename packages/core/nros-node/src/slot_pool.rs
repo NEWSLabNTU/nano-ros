@@ -169,7 +169,7 @@ impl<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: usize>
                 let bit = free.trailing_zeros();
                 // Acquire on success: the previous owner's writes to the slot,
                 // published by its Release in `release`, happen before ours.
-                match word.compare_exchange_weak(
+                match word.compare_exchange(
                     current,
                     current | (1u32 << bit),
                     Ordering::AcqRel,

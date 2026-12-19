@@ -2604,6 +2604,7 @@ allocates, and the class counts the refusal.
 
 [[knob]]
 key = "slot.large_slot_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 ladder = true
@@ -2650,6 +2651,7 @@ allocates, and the class counts the refusal.
 
 [[knob]]
 key = "slot.small_slot_bytes"
+unit = "bytes"
 scope = "image"
 class = "public"
 ladder = true

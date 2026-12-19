@@ -3256,6 +3256,126 @@
       "prompt": null
     },
     {
+      "id": "SLOT_LARGE_COUNT",
+      "name": "slot.large_count",
+      "table": "slot",
+      "field": "large_count",
+      "surface": "[image.<id>.knobs.slot] large_count",
+      "env": "NROS_SLOT_LARGE_COUNT",
+      "kconfig": "CONFIG_NROS_SLOT_LARGE_COUNT",
+      "cmake_override": "NROS_OVERRIDE_SLOT_LARGE_COUNT",
+      "board_key": "slot.large_count",
+      "type": "int",
+      "range": null,
+      "unit": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Slots in the `large` class."
+    },
+    {
+      "id": "SLOT_LARGE_SLOT_BYTES",
+      "name": "slot.large_slot_bytes",
+      "table": "slot",
+      "field": "large_slot_bytes",
+      "surface": "[image.<id>.knobs.slot] large_slot_bytes",
+      "env": "NROS_SLOT_LARGE_SLOT_BYTES",
+      "kconfig": "CONFIG_NROS_SLOT_LARGE_SLOT_BYTES",
+      "cmake_override": "NROS_OVERRIDE_SLOT_LARGE_SLOT_BYTES",
+      "board_key": "slot.large_slot_bytes",
+      "type": "int",
+      "range": null,
+      "unit": "bytes",
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "65536",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Bytes in each slot of the `large` class."
+    },
+    {
+      "id": "SLOT_SMALL_COUNT",
+      "name": "slot.small_count",
+      "table": "slot",
+      "field": "small_count",
+      "surface": "[image.<id>.knobs.slot] small_count",
+      "env": "NROS_SLOT_SMALL_COUNT",
+      "kconfig": "CONFIG_NROS_SLOT_SMALL_COUNT",
+      "cmake_override": "NROS_OVERRIDE_SLOT_SMALL_COUNT",
+      "board_key": "slot.small_count",
+      "type": "int",
+      "range": null,
+      "unit": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "0",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Slots in the `small` class."
+    },
+    {
+      "id": "SLOT_SMALL_SLOT_BYTES",
+      "name": "slot.small_slot_bytes",
+      "table": "slot",
+      "field": "small_slot_bytes",
+      "surface": "[image.<id>.knobs.slot] small_slot_bytes",
+      "env": "NROS_SLOT_SMALL_SLOT_BYTES",
+      "kconfig": "CONFIG_NROS_SLOT_SMALL_SLOT_BYTES",
+      "cmake_override": "NROS_OVERRIDE_SLOT_SMALL_SLOT_BYTES",
+      "board_key": "slot.small_slot_bytes",
+      "type": "int",
+      "range": null,
+      "unit": "bytes",
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "2048",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Bytes in each slot of the `small` class."
+    },
+    {
       "id": "SNTP_SERVER",
       "name": "sntp.server",
       "table": "sntp",
