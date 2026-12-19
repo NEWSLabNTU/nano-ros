@@ -127,6 +127,11 @@ out_dir="$(mktemp -d "${TMPDIR:-/tmp}/nros-gate-lane.XXXXXX")"
 # nested lane joins its parent's pool, so it keeps the parent's directory,
 # which is the one that pool's report reads.
 export NROS_GATE_TERMINATED_DIR="${NROS_GATE_TERMINATED_DIR:-$out_dir/terminated}"
+# GitHub #7130 -- one cache for this run's gates (`scripts/lib/nros_cli_json.py`
+# keeps each `nros ... --json` answer here, so sibling gates share one spawn).
+# It lives and dies with this run: a CLI answer depends on the tree, which the
+# next run may have edited. A nested lane keeps its parent's.
+export NROS_GATE_CACHE_DIR="${NROS_GATE_CACHE_DIR:-$out_dir/cache}"
 trap 'rm -rf "$out_dir" "${NROS_GATE_PRECONDITIONS:-}"' EXIT
 
 # Tracked: a content hash of each file that differs from HEAD, so an edit that

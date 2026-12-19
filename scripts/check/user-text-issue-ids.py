@@ -26,6 +26,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+from source_lex import rust_literals  # noqa: E402
 
 # What a user reads: the CLI's sources, every build script, and the libraries a
 # build script calls to print (their `cargo:warning`s are the build's output).
@@ -43,83 +45,8 @@ ISSUE_ID = re.compile(r"\bissues?\s+#?\d{3,4}\b", re.IGNORECASE)
 
 def literals(text: str):
     """Yield (line, literal body) for every string literal outside comments
-    and outside a `#[cfg(test)]` module."""
-    i, n, line = 0, len(text), 1
-    test_depth = None  # brace depth at which a cfg(test) module opened
-    depth = 0
-    pending_test = False
-    special = re.compile(r"""[\n/#{};'"br]""")
-    while i < n:
-        m = special.search(text, i)
-        if m is None:
-            break
-        i = m.start()
-        c = text[i]
-        if c == "\n":
-            line += 1
-            i += 1
-            continue
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-            continue
-        if text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            line += text.count("\n", i, j)
-            i = j
-            continue
-        if text.startswith("#[cfg(test)]", i):
-            pending_test = True
-            i += len("#[cfg(test)]")
-            continue
-        if c == "{":
-            depth += 1
-            if pending_test and test_depth is None:
-                test_depth = depth
-            pending_test = False
-            i += 1
-            continue
-        if c == "}":
-            if test_depth is not None and depth == test_depth:
-                test_depth = None
-            depth -= 1
-            i += 1
-            continue
-        if c == ";":
-            pending_test = False
-        # Character literal: skip so a '"' char is not a string start.
-        if c == "'":
-            m = re.match(r"'(\\.|[^\\'])'", text[i:])
-            if m:
-                i += m.end()
-                continue
-            i += 1
-            continue
-        raw = re.match(r'b?r(#*)"', text[i:])
-        if raw:
-            hashes = raw.group(1)
-            start = i + raw.end()
-            end = text.find('"' + hashes, start)
-            end = n if end < 0 else end
-            body = text[start:end]
-            if test_depth is None:
-                yield line, body
-            line += body.count("\n")
-            i = end + 1 + len(hashes)
-            continue
-        if c == '"' or text.startswith('b"', i):
-            start = i + (2 if c == "b" else 1)
-            j = start
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            body = text[start:j]
-            if test_depth is None:
-                yield line, body
-            line += body.count("\n")
-            i = j + 1
-            continue
-        i += 1
+    and outside a `#[cfg(test)]` item. The shared lexer (GitHub #7130)."""
+    return rust_literals(text, skip_cfg_test=True)
 
 
 COMMENT_LITERAL = re.compile(r"^(?:\\n|\s)*(?:#|//|/\*)")

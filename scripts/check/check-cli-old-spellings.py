@@ -117,9 +117,14 @@ def cli_path() -> Path | None:
 
 
 def load_rows(cli: Path) -> list[dict]:
-    out = subprocess.run([str(cli), "help", "--aliases", "--json"],
-                         capture_output=True, text=True, check=True).stdout
-    rows = json.loads(out)
+    # GitHub #7130 -- the shared cached call.
+    sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+    from nros_cli_json import CliJsonError, cli_json
+
+    try:
+        rows = cli_json(["help", "--aliases"], cli=cli)
+    except CliJsonError as e:
+        raise ValueError(str(e)) from None
     if not rows or not all({"old", "new", "tier"} <= set(r) for r in rows):
         raise ValueError(f"`{cli} help --aliases --json` printed no usable table")
     return rows

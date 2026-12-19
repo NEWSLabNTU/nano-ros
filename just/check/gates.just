@@ -62,6 +62,19 @@ gate-time-budget-ratchet:
 gate-selftests:
     @python3 scripts/check-gate-selftests.py
 
+# GitHub #7130: the two helpers check scripts share instead of hand-writing
+# their own. `source_lex` is the one Rust/CMake lexer (nested block comments,
+# raw strings with hashes, a lifetime vs a char literal, an identifier ending
+# in `r`/`b` before a quote, doc comments, CMake bracket forms), each trap a
+# seeded case. `nros_cli_json` asks a `nros ... --json` question once per run:
+# a fake CLI counts its spawns, and a cached answer never outlives its run.
+# Buildless, under a second.
+# guideline: none -- a helper's own self-test, not a code convention
+[group("hygiene")]
+script-lexer-and-cli-cache:
+    @python3 scripts/lib/source_lex.py --self-test
+    @python3 scripts/lib/nros_cli_json.py --self-test
+
 # Issue 3062: a committed script mutates a Python source only through
 # `scripts/mutant.py`, which disables bytecode and drops the module's .pyc,
 # so a stale .pyc cannot run a mutant after the restore. Refuses `sed -i` on

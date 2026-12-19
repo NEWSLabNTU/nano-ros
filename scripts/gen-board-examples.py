@@ -146,13 +146,15 @@ def language(cli: str, key: str) -> str:
     (else C). Asked of the CLI (`nros board show --json`'s `entries`), which
     answers with the one check `nros new` refuses with (issue 3040), so the
     generator can never write a pairing the scaffold would refuse."""
-    import json
+    # GitHub #7130 -- asked once per board per run (each role scaffolds the
+    # same board), through the shared cached call.
+    from nros_cli_json import CliJsonError, cli_json
 
-    r = subprocess.run([cli, "board", "show", key, "--json", "--workspace", str(ROOT)],
-                       capture_output=True, text=True, cwd=ROOT)
-    if r.returncode != 0:
-        sys.exit(f"gen-board-examples: `nros board show {key}` failed:\n{r.stderr}")
-    entries = json.loads(r.stdout)["item"].get("entries", [])
+    try:
+        doc = cli_json(["board", "show", key], cli=cli, workspace=ROOT, cwd=ROOT)
+    except CliJsonError as e:
+        sys.exit(f"gen-board-examples: `nros board show {key}` failed:\n{e.stderr}")
+    entries = doc["item"].get("entries", [])
     for lang in ("rust", "cpp", "c"):
         if lang in entries:
             return lang
