@@ -139,7 +139,7 @@ import 'check/workflows.just'
 [metadata("topic", "lane-verbs")]
 [metadata("issue", "docs-1219")]
 [metadata("guideline", "none", "lane verb, runs the fast and build tiers")]
-default: cli-fresh fast api-parity probe-workspace-caps cbindgen-headers declared-qos-registration build
+default: cli-fresh fast api-parity probe-workspace-caps cbindgen-headers declared-qos-registration cpp-capability-layout build
     #!/usr/bin/env bash
     set -e
     # issue 0650 — same reason as `fast`'s closing line: "All checks
