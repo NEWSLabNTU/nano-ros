@@ -367,9 +367,10 @@ pub enum TimingError {
     DriveIoIdleAboveFrame(String),
     /// An `rmw` key that is not a backend name (empty, or dotted).
     RmwBackend(String),
-    /// A task cost at `measured` evidence in a profile that names no `run`:
-    /// a measured number holds only under the run that measured it.
-    MeasuredTaskCostWithoutRun { backend: String, task: String },
+    /// A task cost at `measured` evidence in a profile with no run record
+    /// (`source = "measured"`, a `run`, hardware `conditions`): a measured
+    /// number holds only under the run that measured it.
+    MeasuredTaskCostWithoutRunRecord { backend: String, task: String },
     /// One task, or one part of a task, stated twice for one backend.
     DuplicateTaskCost { backend: String, what: String },
 }
@@ -424,12 +425,13 @@ impl std::fmt::Display for TimingError {
                 "`rmw` key `{key}` is not an RMW backend name; key each backend's facts by its \
                  name (`[timing.profiles.<p>.rmw.zenoh]`)"
             ),
-            Self::MeasuredTaskCostWithoutRun { backend, task } => write!(
+            Self::MeasuredTaskCostWithoutRunRecord { backend, task } => write!(
                 f,
                 "`rmw.{backend}` states the costs of backend task `{task}` at `measured` \
-                 evidence, but the profile names no `run`; a measured cost holds only under the \
-                 run that measured it, so name the run, or state the costs at `declared` \
-                 evidence"
+                 evidence, but the profile has no run record; a measured cost holds only under \
+                 the run that measured it, so give the profile `source = \"measured\"`, its \
+                 `run` and the `conditions` of a run on the board, or state the costs at \
+                 `declared` evidence"
             ),
             Self::DuplicateTaskCost { backend, what } => write!(
                 f,
@@ -491,8 +493,10 @@ impl TimingProfile {
                         what: format!("task `{}`", t.name),
                     });
                 }
-                if t.evidence == crate::evidence::Evidence::Measured && self.run.is_none() {
-                    errors.push(TimingError::MeasuredTaskCostWithoutRun {
+                if t.evidence == crate::evidence::Evidence::Measured
+                    && self.measured_run().is_none()
+                {
+                    errors.push(TimingError::MeasuredTaskCostWithoutRunRecord {
                         backend: backend.clone(),
                         task: t.name.clone(),
                     });
@@ -535,17 +539,31 @@ impl TimingProfile {
         })
     }
 
-    /// The evidence a term of this profile carries: measured only when a
-    /// hardware run measured it, stated otherwise.
-    fn term_evidence(&self) -> crate::rta::TermEvidence {
-        use crate::rta::TermEvidence;
+    /// The run a measured fact of this profile holds under: its run record
+    /// (`source = "measured"`, a `run`, and `conditions` from a hardware
+    /// runner). `None` when any part is missing: then nothing in the profile
+    /// counts as measured, its kernel terms and its backend task costs alike.
+    #[must_use]
+    pub fn measured_run(&self) -> Option<&str> {
         match (&self.source, &self.run, &self.conditions) {
             (TimingSource::Measured, Some(run), Some(c)) if c.runner == RunnerKind::Hardware => {
-                TermEvidence::Measured { run: run.clone() }
+                Some(run)
             }
+            _ => None,
+        }
+    }
+
+    /// The evidence a term of this profile carries: measured only under its
+    /// run record ([`Self::measured_run`]), stated otherwise.
+    fn term_evidence(&self) -> crate::rta::TermEvidence {
+        use crate::rta::TermEvidence;
+        match self.measured_run() {
+            Some(run) => TermEvidence::Measured {
+                run: run.to_string(),
+            },
             // A measured profile with no run, no conditions or an emulator
             // run does not validate; nothing measured is claimed for it.
-            _ => TermEvidence::Stated,
+            None => TermEvidence::Stated,
         }
     }
 
@@ -875,15 +893,34 @@ mod tests {
         assert_eq!(task.work[0].suspension, Some(crate::rta::Suspension::None));
         assert_eq!(task.work[1].suspension, None, "absent keeps the backend's");
         // RFC-0151 D9 (142's rule 7): a measured cost holds only under the
-        // run that measured it, so a profile that names none refuses it.
+        // profile's run record, the same predicate its kernel terms are
+        // measured under. No run, a declared profile that names a run, and a
+        // measured profile run on an emulator each refuse it.
+        let refused = [TimingError::MeasuredTaskCostWithoutRunRecord {
+            backend: "zenoh".into(),
+            task: "zpico_exec".into(),
+        }];
         let no_run = profile(&format!("{BOARD}{ZENOH_COSTS}")).unwrap();
-        assert_eq!(
-            no_run.validate(),
-            [TimingError::MeasuredTaskCostWithoutRun {
-                backend: "zenoh".into(),
-                task: "zpico_exec".into(),
-            }]
+        assert_eq!(no_run.validate(), refused);
+        let stated_with_run = profile(&format!(
+            "board = \"mps2-an385\"\nsource = \"stated\"\nrun = \"r1\"\n{ZENOH_COSTS}"
+        ))
+        .unwrap();
+        assert_eq!(stated_with_run.measured_run(), None);
+        assert_eq!(stated_with_run.validate(), refused);
+        let on_emulator = profile(&format!(
+            "board = \"mps2-an385\"\nsource = \"measured\"\nrun = \"r1\"\n\
+             [conditions]\nrunner = \"emulator\"\ncommit = \"c0ffee\"\n\
+             build = \"release\"\nload = \"the suite alone\"\n{ZENOH_COSTS}"
+        ))
+        .unwrap();
+        assert_eq!(on_emulator.measured_run(), None);
+        assert!(
+            on_emulator.validate().contains(&refused[0]),
+            "{:?}",
+            on_emulator.validate()
         );
+        assert_eq!(measured.measured_run(), Some("r1"));
     }
 
     // A release or a period is the backend's structure, never the board's;
