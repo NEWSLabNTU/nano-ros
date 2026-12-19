@@ -3472,9 +3472,9 @@ pub fn build_native_workspace_rust_chain_merges_reserved_entry() -> TestResult<&
 pub fn build_native_workspace_rust_bounded_chain_entry() -> TestResult<&'static Path> {
     NATIVE_WORKSPACE_RUST_BOUNDED_CHAIN_ENTRY_BINARY
         .get_or_try_init(|| {
-            build_workspace_rust_entry(
+            // Not under `examples/workspaces/`: resolved from its row alone.
+            build_workspace_rust_generated_entry(
                 "workspace-rust-native-bounded-chain",
-                "bounded-chain",
                 "zenoh_entry",
             )
         })
