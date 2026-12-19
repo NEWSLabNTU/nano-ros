@@ -98,8 +98,8 @@ def _files_under(root):
         yield os.path.join(root, rel)
 
 
-def callers_of(name, root):
-    """Files that name `name` on a line that is NOT a comment.
+def _code_text(path):
+    """A caller file's NON-COMMENT lines, joined: what may name a script.
 
     COMMENTS DO NOT COUNT, and that distinction is the whole gate. The first
     version of this file matched any mention, and its own mutation test proved
@@ -111,37 +111,36 @@ def callers_of(name, root):
     Line-based and deliberately crude: a `#`-leading line is a comment in every
     language in the caller roots (just, bash, YAML, Python). A trailing comment
     on a real command line still counts as a caller, which is correct -- the
-    command is there.
+    command is there. A script name holds no newline, so a name occurs in one
+    non-comment line exactly when it occurs in their join.
     """
-    hits = []
-    for path in _files_under(root):
-        try:
-            with open(path, encoding="utf8", errors="replace") as fh:
-                for line in fh:
-                    if name not in line:
-                        continue
-                    if line.lstrip().startswith("#"):
-                        continue
-                    hits.append(path)
-                    break
-        except OSError:
-            continue
-    return hits
+    try:
+        with open(path, encoding="utf8", errors="replace") as fh:
+            return "\n".join(line for line in fh if not line.lstrip().startswith("#"))
+    except OSError:
+        return ""
+
+
+def callers_of(name, root):
+    """Files that name `name` on a line that is NOT a comment."""
+    return [p for p in _files_under(root) if name in _code_text(p)]
 
 
 def scan(root):
-    """(stranded, checked) for `tests/*.sh` under `root`."""
+    """(stranded, checked) for `tests/*.sh` under `root`.
+
+    Every caller file is listed and read ONCE for all the scripts: asked per
+    script, the ~120 scripts each re-listed and re-read ~1,200 files, ~11 s of
+    CPU for an answer the one read gives in a fraction of a second."""
     tests_dir = os.path.join(root, "tests")
     if not os.path.isdir(tests_dir):
         return [], 0
-    stranded, checked = [], 0
-    for fn in sorted(os.listdir(tests_dir)):
-        if not fn.endswith(".sh"):
-            continue
-        checked += 1
-        if not callers_of(fn, root):
-            stranded.append(fn)
-    return stranded, checked
+    names = sorted(fn for fn in os.listdir(tests_dir) if fn.endswith(".sh"))
+    if not names:
+        return [], 0
+    texts = [_code_text(p) for p in _files_under(root)]
+    stranded = [fn for fn in names if not any(fn in t for t in texts)]
+    return stranded, len(names)
 
 
 def self_test(quiet=False):
