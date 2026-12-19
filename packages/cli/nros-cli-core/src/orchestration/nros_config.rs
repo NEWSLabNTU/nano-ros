@@ -48,6 +48,17 @@ pub enum NrosConfigError {
     )]
     NrosTomlNotSupported { path: PathBuf },
 
+    /// GitHub #7195 -- message field capacities (`[fields]`, `[defaults]`,
+    /// `[packages.*]`, `[types.*]`) written in `nros.toml`. No reader of that
+    /// file reads them, so every type they name stayed unbounded; they belong
+    /// in `nros-codegen.toml` beside it (RFC-0033).
+    #[error(
+        "{path:?} sets message field capacities ({tables}), which `nros.toml` does not \
+         carry, so they bound nothing; move them to `nros-codegen.toml` in the same \
+         directory"
+    )]
+    CodegenConfigInNrosToml { path: PathBuf, tables: String },
+
     /// `cargo metadata` failed (bad manifest, missing cargo, etc.). The
     /// underlying error is preserved.
     #[error("cargo metadata at {path:?}: {source}")]
@@ -217,6 +228,9 @@ impl NrosConfig {
         // phase-420 W6 to the files it was aimed at. See
         // `nros_toml_is_search_path_only`.
         let root_nros_toml = workspace_root.join("nros.toml");
+        if let Ok(text) = std::fs::read_to_string(&root_nros_toml) {
+            refuse_codegen_tables(&root_nros_toml, &text)?;
+        }
         if root_nros_toml.exists() && !nros_toml_is_search_path_only(&root_nros_toml)? {
             return Err(NrosConfigError::NrosTomlNotSupported {
                 path: root_nros_toml,
@@ -461,7 +475,34 @@ fn read_nros_toml_search_path(path: &Path) -> Result<Option<NrosTomlSearchPath>,
             path: path.to_path_buf(),
             source: Box::new(source),
         })?;
+    refuse_codegen_tables(path, &text)?;
     Ok(Some(parsed))
+}
+
+/// The top-level tables of `nros-codegen.toml` (RFC-0033).
+const CODEGEN_CONFIG_TABLES: [&str; 4] = ["fields", "defaults", "packages", "types"];
+
+/// GitHub #7195 -- refuse a `nros.toml` that carries `nros-codegen.toml`'s
+/// tables. Asked by both readers of the file, so a CMake workspace (which
+/// reads only the search path) and a cargo one (which checks the whole
+/// file) give the same answer, and give it before the cargo reader's older
+/// migration message, which is about a different file.
+fn refuse_codegen_tables(path: &Path, text: &str) -> Result<(), NrosConfigError> {
+    let Ok(table) = toml::from_str::<toml::Table>(text) else {
+        return Ok(());
+    };
+    let found: Vec<String> = CODEGEN_CONFIG_TABLES
+        .iter()
+        .filter(|k| table.contains_key(**k))
+        .map(|k| format!("[{k}]"))
+        .collect();
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(NrosConfigError::CodegenConfigInNrosToml {
+        path: path.to_path_buf(),
+        tables: found.join(", "),
+    })
 }
 
 /// Does this `nros.toml` carry ONLY the phase-420 W6 search-path surface?
@@ -999,6 +1040,40 @@ board = "linux"
             }
             other => panic!("expected NrosTomlParse, got {other:?}"),
         }
+    }
+
+    /// GitHub #7195 -- message field capacities written in `nros.toml` bounded
+    /// nothing: no reader of that file reads them, so the probe compiled the
+    /// type unbounded and refused it, far from the cause. Both readers now
+    /// refuse the file and name `nros-codegen.toml`.
+    #[test]
+    fn field_capacities_in_nros_toml_are_refused_naming_nros_codegen_toml() {
+        let dir = scratch_dir("field_capacities_in_nros_toml_are_refused");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("nros.toml"),
+            "[fields]\n\"std_msgs/String.data\" = { cap = 32, mode = \"inline\" }\n",
+        )
+        .unwrap();
+        let err = workspace_package_paths(&dir).expect_err("must not bound nothing silently");
+        let msg = err.to_string();
+        assert!(msg.contains("[fields]"), "{msg}");
+        assert!(msg.contains("nros-codegen.toml"), "{msg}");
+        let err = NrosConfig::from_cargo_metadata(&dir).expect_err("the cargo reader too");
+        assert!(
+            matches!(err, NrosConfigError::CodegenConfigInNrosToml { .. }),
+            "not the migration message: {err:?}"
+        );
+        // The search-path surface beside nothing else still reads.
+        fs::write(
+            dir.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"src\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            workspace_package_paths(&dir).unwrap(),
+            vec!["src".to_string()]
+        );
     }
 
     /// phase-420 W6 narrowed the Phase 212.I rejection instead of lifting it.

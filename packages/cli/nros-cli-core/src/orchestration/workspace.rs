@@ -153,6 +153,12 @@ pub struct CmakeNodeSummary {
     /// explicit value the convention `<pkg>/<Class>.hpp` applies (derived at
     /// the point of use, never guessed past an explicit declaration).
     pub header: Option<String>,
+    /// GitHub #7189 -- the class is constructed through the factory its own
+    /// translation unit defines (`RCLCPP_COMPONENTS_REGISTER_NODE`), not by
+    /// including a header: what upstream's `rclcpp_components_register_node`
+    /// states, and `nros_components_register_node(... FACTORY)`. Never set
+    /// together with `header`.
+    pub factory: bool,
     /// phase-308 W1 — `SHAPE rclcpp|configure`. Decides how the probe drives
     /// the declaration: call `configure(node)` directly, or go through the
     /// rclcpp-compat factory. Always stated: the call's own, else its verb's
@@ -406,6 +412,7 @@ impl Workspace {
                     crate_name: Some(config.linkage.resolved_crate_name(&config.package)),
                     deploy_bound: false,
                     header: None,
+                    factory: false,
                     shape: None,
                     library_target: None,
                     config,
@@ -426,6 +433,7 @@ impl Workspace {
                     crate_name: None,
                     deploy_bound: false,
                     header: summary.header.clone(),
+                    factory: summary.factory,
                     shape: summary.shape.clone(),
                     library_target: summary.library_target.clone(),
                     config: cmake_summary_to_component_config(summary),
@@ -450,6 +458,7 @@ impl Workspace {
                     crate_name: Some(summary.crate_name.clone()),
                     deploy_bound: summary.deploy_bound,
                     header: None,
+                    factory: false,
                     shape: None,
                     library_target: None,
                     config: cargo_summary_to_component_config(summary),
@@ -700,6 +709,9 @@ pub struct ComponentDeclaration {
     /// explicit `HEADER`; the convention fallback is derived at the point of
     /// use ([`ComponentDeclaration::probe_header`]).
     pub header: Option<String>,
+    /// GitHub #7189 -- construct the class through its own factory rather
+    /// than a header ([`CmakeNodeSummary::factory`]). `false` for Rust.
+    pub factory: bool,
     /// phase-308 W1 — `rclcpp` | `configure`: how the probe drives the
     /// declaration path. `None` for Rust.
     pub shape: Option<String>,
@@ -877,6 +889,15 @@ const VERB_ADD_NODE: &str = "nano_ros_add_node";
 /// `nros_components_register_node(<lib> PLUGIN … EXECUTABLE …)`: the split
 /// spelling, beside a `nano_ros_auto_add_library(<lib> …)` that builds `<lib>`.
 const VERB_REGISTER_NODE: &str = "nros_components_register_node";
+/// `rclcpp_components_register_node(<lib> PLUGIN … EXECUTABLE …)`: upstream's
+/// spelling, which nano-ros's ament surface defines
+/// (`cmake/NanoRosAmentSurface.cmake`) and records as a FACTORY component.
+const VERB_RCLCPP_REGISTER_NODE: &str = "rclcpp_components_register_node";
+/// `autoware_agnocast_wrapper_register_node(<lib> PLUGIN … EXECUTABLE …)`:
+/// Autoware's wrapper, whose nano-ros shim
+/// (`cmake/find/Findautoware_agnocast_wrapper.cmake`) forwards to
+/// [`VERB_RCLCPP_REGISTER_NODE`].
+const VERB_AGNOCAST_REGISTER_NODE: &str = "autoware_agnocast_wrapper_register_node";
 
 /// Every CMake call [`discover_cmake_node_metadata`] reads as declaring a node,
 /// and so the one list a reader that asks "does this CMakeLists declare a
@@ -884,7 +905,18 @@ const VERB_REGISTER_NODE: &str = "nros_components_register_node";
 /// cannot disagree on which spellings count.
 // Issue 2552 -- a second, hand-kept list missed the split spelling in 83
 // example packages.
-pub const CMAKE_NODE_VERBS: [&str; 3] = [VERB_NODE_REGISTER, VERB_ADD_NODE, VERB_REGISTER_NODE];
+// GitHub #7189 -- and a third time: upstream's `rclcpp_components_register_node`
+// (and Autoware's wrapper over it) built and registered the node, but the
+// scanner knew only the nano-ros spellings, so `nros sync` reported "no
+// producer" and every image whose configure seeds from the scan refused with
+// "entity inventory differs".
+pub const CMAKE_NODE_VERBS: [&str; 5] = [
+    VERB_NODE_REGISTER,
+    VERB_ADD_NODE,
+    VERB_REGISTER_NODE,
+    VERB_RCLCPP_REGISTER_NODE,
+    VERB_AGNOCAST_REGISTER_NODE,
+];
 
 fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<CmakeNodeSummary>> {
     let cmakelists = root.join("CMakeLists.txt");
@@ -916,6 +948,7 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
             language,
             deploy_targets: args.multi("DEPLOY"),
             header: args.single("HEADER"),
+            factory: args.has("FACTORY"),
             shape: stated_shape(args.single("SHAPE"), NODE_REGISTER_DEFAULT_SHAPE),
             // The library `nano_ros_node_register` builds is
             // `<PROJECT_NAME>_<NAME>_component` (NanoRosNodeRegister.cmake), NOT the
@@ -947,20 +980,55 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
     // auto_add_library call in the same file for language inference.
     let mut lib_sources: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
-    for call in extract_cmake_calls(&stripped, "nano_ros_auto_add_library") {
-        let toks = tokenize_cmake_body(&call);
-        let mut it = toks.into_iter().filter(|t| t != "STATIC" && t != "SHARED");
-        if let Some(lib) = it.next() {
-            lib_sources.insert(expand_project_name(&lib, &project), it.collect());
+    // GitHub #7189 -- an upstream package builds its component library with
+    // `ament_auto_add_library` (or a plain `add_library`), not the nano-ros
+    // verb, and its sources decide the language just the same.
+    for verb in [
+        "nano_ros_auto_add_library",
+        "ament_auto_add_library",
+        "add_library",
+    ] {
+        for call in extract_cmake_calls(&stripped, verb) {
+            let toks = tokenize_cmake_body(&call);
+            let mut it = toks.into_iter().filter(|t| {
+                !matches!(
+                    t.as_str(),
+                    "STATIC"
+                        | "SHARED"
+                        | "MODULE"
+                        | "OBJECT"
+                        | "INTERFACE"
+                        | "IMPORTED"
+                        | "ALIAS"
+                        | "GLOBAL"
+                        | "EXCLUDE_FROM_ALL"
+                )
+            });
+            if let Some(lib) = it.next() {
+                lib_sources
+                    .entry(expand_project_name(&lib, &project))
+                    .or_insert_with(|| it.collect());
+            }
         }
     }
-    for call in extract_cmake_calls(&stripped, VERB_REGISTER_NODE) {
-        let Some(summary) =
-            parse_register_node_call(&call, package_name, &project, &cmakelists, &lib_sources)
-        else {
-            continue;
-        };
-        out.push(summary);
+    for verb in [
+        VERB_REGISTER_NODE,
+        VERB_RCLCPP_REGISTER_NODE,
+        VERB_AGNOCAST_REGISTER_NODE,
+    ] {
+        for call in extract_cmake_calls(&stripped, verb) {
+            let Some(summary) = parse_register_node_call(
+                &call,
+                verb,
+                package_name,
+                &project,
+                &cmakelists,
+                &lib_sources,
+            ) else {
+                continue;
+            };
+            out.push(summary);
+        }
     }
     Ok(out)
 }
@@ -971,6 +1039,7 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
 /// sibling `nano_ros_auto_add_library` call via `lib_sources`.
 fn parse_register_node_call(
     body: &str,
+    verb: &str,
     package_name: &str,
     project: &str,
     cmakelists: &Path,
@@ -980,11 +1049,22 @@ fn parse_register_node_call(
         "PLUGIN",
         "EXECUTABLE",
         "TYPED",
+        "FACTORY",
         "DEPLOY",
         "HEADER",
         "SHAPE",
         "CALLBACK_GROUPS",
+        // GitHub #7189 -- the one-value keywords of upstream's
+        // `rclcpp_components_register_node` and Autoware's wrapper. Read and
+        // dropped: none changes what is built or how it is constructed.
+        "RESOURCE_INDEX",
+        "ROS2_EXECUTOR",
+        "AGNOCAST_EXECUTOR",
     ];
+    // The stock verbs name the class and nothing else, so nano-ros's ament
+    // surface constructs it through the factory its translation unit defines.
+    let stock = verb != VERB_REGISTER_NODE;
+    let mut factory = stock;
     let tokens = tokenize_cmake_body(body);
     let mut target: Option<String> = None;
     let mut plugin: Option<String> = None;
@@ -1004,6 +1084,11 @@ fn parse_register_node_call(
                 "HEADER" => Some("HEADER"),
                 "SHAPE" => Some("SHAPE"),
                 "CALLBACK_GROUPS" => Some("SKIPN"),
+                "RESOURCE_INDEX" | "ROS2_EXECUTOR" | "AGNOCAST_EXECUTOR" => Some("SKIP1"),
+                "FACTORY" => {
+                    factory = true;
+                    None
+                }
                 _ => None, // TYPED — bare flag
             };
             continue;
@@ -1026,6 +1111,7 @@ fn parse_register_node_call(
                 current = None;
             }
             Some("SKIPN") => {}
+            Some("SKIP1") => current = None,
             Some("DEPLOY") => deploy.push(tok),
             _ => {
                 if target.is_none() {
@@ -1043,8 +1129,14 @@ fn parse_register_node_call(
     let language = language_from_sources_or_class(
         sources,
         plugin.as_deref(),
-        &format!("{package_name}: nros_components_register_node(EXECUTABLE {executable})"),
+        &format!("{package_name}: {verb}(EXECUTABLE {executable})"),
     );
+    // A stock verb's HEADER or SHAPE is not upstream's keyword, and the ament
+    // surface ignores both, so the scanner must too.
+    if stock {
+        header = None;
+        shape = None;
+    }
     Some(CmakeNodeSummary {
         package: package_name.to_string(),
         component: executable.clone(),
@@ -1052,7 +1144,9 @@ fn parse_register_node_call(
         class: plugin,
         language,
         deploy_targets: deploy,
-        header,
+        // A FACTORY registration includes no header, however one was spelled.
+        header: if factory { None } else { header },
+        factory,
         shape: stated_shape(shape, REGISTER_NODE_DEFAULT_SHAPE),
         library_target: target,
         manifest_path: cmakelists.to_path_buf(),
@@ -1190,6 +1284,7 @@ fn parse_add_node_call(
         language,
         deploy_targets: deploy,
         header,
+        factory: false,
         shape: stated_shape(shape, NODE_REGISTER_DEFAULT_SHAPE),
         // `nano_ros_add_node(<name> …)` builds a target of that name.
         // Same naming as node_register: this verb forwards to it. Issue 0939.
@@ -1383,6 +1478,7 @@ fn parse_cmake_kwargs(body: &str) -> Option<CmakeKwargs> {
         "DOMAIN_ID",
         "LOCATOR",
         "TARGET",
+        "FACTORY",
     ];
     let tokens = tokenize_cmake_body(body);
     if tokens.is_empty() {
@@ -1454,6 +1550,10 @@ impl CmakeKwargs {
     }
     fn multi(&self, key: &str) -> Vec<String> {
         self.map.get(key).cloned().unwrap_or_default()
+    }
+    /// A bare flag (`FACTORY`): present or not.
+    fn has(&self, key: &str) -> bool {
+        self.map.contains_key(key)
     }
 }
 
@@ -2076,6 +2176,7 @@ mod probe_target_tests {
             crate_name: None,
             deploy_bound: false,
             header: header.map(ToString::to_string),
+            factory: false,
             shape: shape.map(ToString::to_string),
             library_target: None,
             config: ComponentConfig {
@@ -2213,6 +2314,96 @@ mod probe_target_tests {
             Some("autoware/si_placeholder_cpp/placeholder.hpp")
         );
         assert_eq!(found[0].shape.as_deref(), Some("configure"));
+    }
+
+    fn scanned(body: &str) -> Vec<CmakeNodeSummary> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("CMakeLists.txt"), body).unwrap();
+        discover_cmake_node_metadata(dir.path(), "repro_pkg").unwrap()
+    }
+
+    /// GitHub #7189 -- upstream's registration, as an Autoware package writes
+    /// it: an `ament_auto_add_library(${PROJECT_NAME} …)` target, no HEADER,
+    /// a `_node` executable. It is a node the scanner must find, constructed
+    /// through the factory its source defines, linked as the library the
+    /// call names, and C++ from that library's sources.
+    #[test]
+    fn upstream_rclcpp_components_register_node_declares_a_factory_node() {
+        let found = scanned(
+            "cmake_minimum_required(VERSION 3.8)\n\
+             project(repro_rclcpp_components)\n\
+             find_package(autoware_cmake REQUIRED)\n\
+             autoware_package()\n\
+             ament_auto_add_library(${PROJECT_NAME} SHARED src/node.cpp)\n\
+             rclcpp_components_register_node(${PROJECT_NAME}\n  \
+               PLUGIN \"repro::Node\"\n  \
+               EXECUTABLE repro_rclcpp_node\n\
+             )\n\
+             ament_auto_package()\n",
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        let n = &found[0];
+        assert_eq!(n.component, "repro_rclcpp_node");
+        assert_eq!(n.executable, "repro_rclcpp_node");
+        assert_eq!(n.class.as_deref(), Some("repro::Node"));
+        assert!(
+            n.factory,
+            "constructed through RCLCPP_COMPONENTS_REGISTER_NODE"
+        );
+        assert_eq!(n.header, None);
+        assert_eq!(n.shape.as_deref(), Some("rclcpp"));
+        assert_eq!(n.library_target.as_deref(), Some("repro_rclcpp_components"));
+        assert_eq!(n.language, ComponentLanguage::Cpp);
+    }
+
+    /// GitHub #7189 -- Autoware's agnocast wrapper, verbatim from the I3 port:
+    /// its executor keywords take a value that must not be read as the
+    /// target, the class or the executable.
+    #[test]
+    fn autoware_agnocast_wrapper_register_node_declares_a_factory_node() {
+        let found = scanned(
+            "project(repro_agnocast_wrapper)\n\
+             ament_auto_add_library(${PROJECT_NAME} SHARED src/node.cpp)\n\
+             autoware_agnocast_wrapper_register_node(${PROJECT_NAME}\n  \
+               PLUGIN \"repro::Node\"\n  \
+               EXECUTABLE \"repro_agnocast_node\"\n  \
+               AGNOCAST_EXECUTOR CallbackIsolatedAgnocastExecutor\n  \
+               ROS2_EXECUTOR MultiThreadedExecutor\n\
+             )\n",
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        let n = &found[0];
+        assert_eq!(n.executable, "repro_agnocast_node");
+        assert_eq!(n.class.as_deref(), Some("repro::Node"));
+        assert!(n.factory);
+        assert_eq!(n.library_target.as_deref(), Some("repro_agnocast_wrapper"));
+        assert_eq!(n.language, ComponentLanguage::Cpp);
+    }
+
+    /// GitHub #7189 -- the nano-ros spelling keeps its HEADER, and states
+    /// FACTORY only when it says so.
+    #[test]
+    fn nros_components_register_node_is_factory_only_when_it_says_so() {
+        let with_header = scanned(
+            "ament_auto_add_library(lib SHARED src/node.cpp)\n\
+             nros_components_register_node(lib PLUGIN repro::Node EXECUTABLE e HEADER node.hpp)\n",
+        );
+        assert!(!with_header[0].factory);
+        assert_eq!(with_header[0].header.as_deref(), Some("node.hpp"));
+        let factory =
+            scanned("nros_components_register_node(lib PLUGIN repro::Node EXECUTABLE e FACTORY)\n");
+        assert!(factory[0].factory);
+        assert_eq!(factory[0].header, None);
+        assert_eq!(factory[0].executable, "e");
+    }
+
+    /// GitHub #7189 -- every verb the scanner reads is in the one list a
+    /// "does this CMakeLists declare a node?" reader asks.
+    #[test]
+    fn the_stock_register_verbs_are_node_verbs() {
+        for verb in [VERB_RCLCPP_REGISTER_NODE, VERB_AGNOCAST_REGISTER_NODE] {
+            assert!(CMAKE_NODE_VERBS.contains(&verb), "{verb}");
+        }
     }
 
     /// The two defaults above are cmake's, read from the cmake source, so a

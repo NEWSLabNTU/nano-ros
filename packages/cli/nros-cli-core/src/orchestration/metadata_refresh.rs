@@ -822,8 +822,14 @@ fn cpp_probe_member(
     let Some(class) = decl.class.clone() else {
         return Err("no declared CLASS — nothing to construct".into());
     };
-    let Some(header) = decl.probe_header() else {
-        return Err("no declared HEADER and none derivable from CLASS".into());
+    // GitHub #7189 -- a FACTORY registration names no header and needs none.
+    let header = if decl.factory {
+        String::new()
+    } else {
+        let Some(header) = decl.probe_header() else {
+            return Err("no declared HEADER and none derivable from CLASS".into());
+        };
+        header
     };
     let Some(library_target) = decl.library_target.clone() else {
         return Err("no CMake library target to link".into());
@@ -870,6 +876,7 @@ fn cpp_probe_member(
                 .resolved_executable(&decl.config.component),
             class,
             header,
+            factory: decl.factory,
             language,
             shape: decl.probe_shape().to_string(),
             library_target,
@@ -2173,7 +2180,45 @@ pub fn probe_inputs_key(package_root: &Path, nano_ros: Option<&Path>) -> Option<
         return None;
     }
     let v = |i: usize| parts[i].1.as_deref().unwrap_or_default().to_string();
-    Some(format!("{}:{}:{}:{}{}", v(0), v(1), v(2), v(3), v(4)))
+    Some(format!(
+        "{}:{}:{}:{}{}{}",
+        v(0),
+        v(1),
+        v(2),
+        v(3),
+        v(4),
+        v(5)
+    ))
+}
+
+/// GitHub #7195 -- the `nros-codegen.toml` files whose `[fields]` /
+/// `[defaults]` decide the generated message types the probe compiles
+/// against: the same chain the probe's CMake generation discovers, from the
+/// package's own directory up (RFC-0033 "Config discovery"). The workspace's
+/// file sits OUTSIDE the package, so the package's source digest cannot see
+/// it, and a bound added there left a probe failure cached as current.
+///
+/// Empty when no file applies, so a key with no config is unchanged;
+/// otherwise `:bounds=<hex>`, colon-free after the label so a recorded key
+/// still splits ([`split_recorded_key`]).
+fn codegen_config_key(package_root: &Path) -> String {
+    let files = rosidl_codegen::CapacityResolver::discover_files(package_root, None);
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for b in bytes {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for f in &files {
+        mix(f.to_string_lossy().as_bytes());
+        // An unreadable file still names itself, so it cannot read as absent.
+        mix(&std::fs::read(f).unwrap_or_default());
+    }
+    format!(":bounds={hash:016x}")
 }
 
 /// The labelled inputs [`probe_inputs_key`] folds, in key order. An `Err`
@@ -2184,7 +2229,7 @@ pub fn probe_inputs_key(package_root: &Path, nano_ros: Option<&Path>) -> Option<
 fn probe_inputs_parts(
     package_root: &Path,
     nano_ros: Option<&Path>,
-) -> [(&'static str, Result<String, String>); 5] {
+) -> [(&'static str, Result<String, String>); 6] {
     let pkg = source_digest(package_root).map_err(|e| format!("{e}"));
     let closure = match nano_ros {
         None => Err("no nano-ros checkout resolved for the probe closure".to_string()),
@@ -2214,6 +2259,7 @@ fn probe_inputs_parts(
             Ok(super::metadata_probe_cmake::probe_knob_key()),
         ),
         ("workspace dependencies", deps),
+        ("message field bounds", Ok(codegen_config_key(package_root))),
     ]
 }
 
@@ -2282,10 +2328,10 @@ pub(crate) fn stale_key_attribution(
     }
 }
 
-/// The six fields of a recorded key: `fnv1a64:<h>`, planning stamp,
-/// `fnv1a64:<h>`, knobs, an optional `:deps=...` and an optional
-/// `:sha256:<h>` seeding suffix (issue 2640).
-fn split_recorded_key(recorded: &str) -> Option<[String; 6]> {
+/// The seven fields of a recorded key: `fnv1a64:<h>`, planning stamp,
+/// `fnv1a64:<h>`, knobs, an optional `:deps=...`, an optional `:bounds=<h>`
+/// (GitHub #7195) and an optional `:sha256:<h>` seeding suffix (issue 2640).
+fn split_recorded_key(recorded: &str) -> Option<[String; 7]> {
     let mut it = recorded.splitn(6, ':');
     let (a, b, plan, c, d, rest) = (
         it.next()?,
@@ -2299,6 +2345,10 @@ fn split_recorded_key(recorded: &str) -> Option<[String; 6]> {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, ""),
     };
+    let (rest, bounds) = match rest.rfind(":bounds=") {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
     let (knobs, deps) = match rest.find(":deps=") {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, ""),
@@ -2309,6 +2359,7 @@ fn split_recorded_key(recorded: &str) -> Option<[String; 6]> {
         format!("{c}:{d}"),
         knobs.to_string(),
         deps.to_string(),
+        bounds.to_string(),
         seed.to_string(),
     ])
 }
@@ -3134,6 +3185,7 @@ mod tests {
             crate_name: None,
             deploy_bound: false,
             header: None,
+            factory: false,
             shape: None,
             library_target: Some("demo_pkg".into()),
             config: ComponentConfig {
@@ -3275,6 +3327,44 @@ mod tests {
         );
     }
 
+    /// GitHub #7195 -- a workspace `nros-codegen.toml` decides the message
+    /// types the probe compiles, so adding or editing one moves the key, and
+    /// the stale reason names it. The workspace file sits outside the package,
+    /// where the package's source digest cannot see it: a bound added there
+    /// left a probe that had failed on the unbounded type cached as current.
+    #[test]
+    fn a_workspace_codegen_config_is_a_probe_input() {
+        let root = fake_nano_ros("bounds-root");
+        let ws = tmp("bounds-ws");
+        let dir = ws.join("src/pkg");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "// the component\n").unwrap();
+        let before = probe_inputs_key(&dir, Some(&root)).expect("keyed");
+        std::fs::write(
+            ws.join("nros-codegen.toml"),
+            "[fields]\n\"std_msgs/String.data\" = 32\n",
+        )
+        .unwrap();
+        let bounded = probe_inputs_key(&dir, Some(&root)).expect("keyed");
+        assert_ne!(before, bounded, "adding a bound must re-probe");
+        assert!(bounded.contains(":bounds="), "{bounded}");
+        std::fs::write(
+            ws.join("nros-codegen.toml"),
+            "[fields]\n\"std_msgs/String.data\" = 64\n",
+        )
+        .unwrap();
+        let edited = probe_inputs_key(&dir, Some(&root)).expect("keyed");
+        assert_ne!(bounded, edited, "editing a bound must re-probe");
+
+        let decl = probeable_decl(&dir, ComponentLanguage::C);
+        let sidecar = decl.source_metadata_path();
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        std::fs::write(&sidecar, sidecar_body("demo_pkg::talker", false)).unwrap();
+        stamp_provenance(&sidecar, &bounded).unwrap();
+        let why = stale_key_attribution(&sidecar, &dir, Some(&root), &Seeding::None);
+        assert!(why.starts_with("message field bounds: recorded"), "{why}");
+    }
+
     /// Issue 2435 -- a fresh sidecar is not a current probe when the probe's
     /// build is gone: the bound tables the message-bound seeds read live there,
     /// and `rm -rf build` removes them while the sidecar (in the source tree)
@@ -3297,12 +3387,19 @@ mod tests {
         for ((label, now), was) in parts.iter().zip(fields.iter()) {
             assert_eq!(now.as_deref().unwrap(), was, "{label}");
         }
-        assert_eq!(fields[5], "", "an unseeded key has no seeding field");
+        assert_eq!(fields[6], "", "an unseeded key has no seeding field");
+        assert_eq!(fields[5], "", "no nros-codegen.toml, no bounds field");
         // A seeded key splits too, the seed digest in its own field.
         let seeded_key = format!("{key}:sha256:00ff");
         let f = split_recorded_key(&seeded_key).expect("a seeded key splits");
-        assert_eq!(f[5], ":sha256:00ff");
+        assert_eq!(f[6], ":sha256:00ff");
         assert_eq!(f[4], fields[4], "deps unchanged by the seed suffix");
+        // GitHub #7195 -- and a key with message bounds, beside a seed.
+        let bounded = format!("{key}:bounds=00000000000000ff:sha256:00ff");
+        let f = split_recorded_key(&bounded).expect("a bounded key splits");
+        assert_eq!(f[5], ":bounds=00000000000000ff");
+        assert_eq!(f[6], ":sha256:00ff");
+        assert_eq!(f[4], fields[4], "deps unchanged by the bounds field");
 
         // The planning stamp the sidecar was written under is not this CLI's.
         let old = key.replacen(env!("NROS_CLI_PLANNING_STAMP"), "0123456789abcdef", 1);
