@@ -1283,6 +1283,93 @@ mod tests {
         assert!(block.stages[0].findings[0].contains("blocks the publisher"));
     }
 
+    // GitHub #7192 -- the three η callers here, each at a window of exactly
+    // k·T (RFC-0150's window rule).
+    fn every(period_us: u64) -> HopInput {
+        HopInput {
+            arrival: Arrival {
+                period_us,
+                jitter_us: 0,
+            },
+            ..input(10)
+        }
+    }
+
+    // #7: a link's FIFO busy period is a half-open window. At 1 byte a µs a
+    // 10-byte flow every 10 µs keeps it busy for exactly T, and the release
+    // at T opens the next period. Counting it (the closed count) would see a
+    // utilisation of 1 that never lets up.
+    #[test]
+    fn a_links_busy_period_of_exactly_one_period_closes() {
+        let flow = Arrival {
+            period_us: 10,
+            jitter_us: 0,
+        };
+        assert_eq!(busy_period_us(&[(10, flow)], 1_000_000), Some(10));
+    }
+
+    // #8: a queue in front of a task holds what arrives while the task
+    // serves. A message leaves at the task job's start, no later than its
+    // arrival + R − C, with C ≥ 1 µs (a zero cost is refused), so the
+    // messages a later arrival finds arrived in [a₀, a₀ + R − C]: the
+    // half-open η(R) holds them. At R = 5 ms, one every 1 ms: 5, so a depth
+    // of 5 loses nothing and 4 loses one.
+    #[test]
+    fn a_queue_before_a_task_holds_its_half_open_backlog() {
+        let task = Stage::ServerTask {
+            r_us: Some(5_000),
+            rmin_us: 0,
+        };
+        let loss = |depth| {
+            hop_bound(
+                &every(1_000),
+                &[
+                    Stage::Queue {
+                        on_full: OnFull::OverwriteOldest,
+                        depth,
+                    },
+                    task.clone(),
+                ],
+            )
+            .loss[0]
+                .clone()
+        };
+        assert_eq!(loss(5), Loss::None);
+        assert!(
+            matches!(loss(4), Loss::Lossy { messages: 1, .. }),
+            "{:?}",
+            loss(4)
+        );
+    }
+
+    // #9: one poll drains what arrived since the last read. With one order
+    // at an instant (an arrival and a read at the same instant: the arrival
+    // first, or the read first, the same at every read) and whole
+    // microseconds, those are the arrivals in a half-open window of P + R:
+    // a message at a read's own instant is read by it, or waits for the
+    // next and is not counted at the last. P + R = 11.5 ms, one every
+    // 5.75 ms: 2, so a drain of 2 holds and 1 does not.
+    #[test]
+    fn a_poll_drains_a_half_open_window_of_arrivals() {
+        let polled = |n| Stage::ServerPolled {
+            period_us: Some(10_000),
+            r_io_us: Some(1_500),
+            rmin_io_us: 500,
+            drain_per_poll: Some(n),
+        };
+        let findings = |n| {
+            hop_bound(&every(5_750), &[polled(n)]).stages[0]
+                .findings
+                .clone()
+        };
+        assert!(findings(2).is_empty(), "{:?}", findings(2));
+        assert!(
+            findings(1)[0].contains("assumption fails"),
+            "{:?}",
+            findings(1)
+        );
+    }
+
     // GitHub #6688: the input is released at J + R already.
     #[test]
     fn the_publishers_own_delivery_counts_in_the_delay_and_not_in_the_arrivals() {
