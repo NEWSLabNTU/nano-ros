@@ -256,11 +256,12 @@ jobs:
         run: scripts/ci/lane-disk-need.sh --record tier2
       # `just ci matrix`, NOT `just test tier2`. phase-411 W4 briefly used the
       # latter and that was a COVERAGE REGRESSION caught by
-      # check-tier-has-ci-owner: the tier recipe is `_lane-gate` + `check` +
+      # check-tier-has-ci-owner: the tier recipe is `_lane-gate` + `cli-fresh` +
       # `rust-rtos-link-check` + `test-all`, and `just test tier2` is only the
       # last of those. Provisioning by scope + running the TIER keeps the
       # transcript shape without quietly narrowing what runs.
-      # issue 1754 — `just ci matrix` runs the `check::default` preflight
+      # issue 1754 — `just ci matrix` runs a preflight (`check::cli-fresh`
+      # since GitHub #7179; it was `check::default`)
       # BEFORE any cell, so this step's outcome alone cannot say a cell ran
       # (run 37685900447: a `check fast` gate failed, 0 cells, and the stage
       # read `cells ran and FAILED`). The step runner appends its per-step

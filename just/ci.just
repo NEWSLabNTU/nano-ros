@@ -735,7 +735,20 @@ _matrix-run:
     # issue 1739 — `weak-symbols-image` nm's the prebuilt cross images, so it
     # needs the fixture build this lane just did and belongs AFTER it; it ran
     # nowhere before. A row it cannot find is a reported `nros_check_skip`.
-    steps=(check::default rust-rtos-link-check test-all check::weak-symbols-image check::size-markers-image check::max-frame)
+    # GitHub #7179 — `check::cli-fresh`, not `check::default`. Every way into
+    # this lane has already run the fast tier: CI's `just build tier2` step
+    # and a developer's `just build-test-fixtures lane=tier2` both reach it
+    # through `_check-fast-unless-green-gate`. The rest of `check::default` is
+    # owned elsewhere: the build tier by host-tests.yml's nightly `check build`
+    # (every build gate in this runner's scope is in that lane's scope too,
+    # `check-gate-lists.py --list tests --lane runner` against `--lane build`),
+    # and `api-parity` + `probe-workspace-caps` by gate.yml's
+    # `check-fast-compile`. Running it here again cost 66 min (tier 2, run
+    # 50238558315) and 48 min (tier 2 nightly) on the heavy runner, before any
+    # cell. Same removal issue 2141 made for tier 1. A CLI rebuilt after the
+    # fixture build would stale every workspace fixture, so its freshness is
+    # still asked, first.
+    steps=(check::cli-fresh rust-rtos-link-check test-all check::weak-symbols-image check::size-markers-image check::max-frame)
     bash scripts/ci/run-lane-steps.sh tier2 "${steps[@]}"
     echo "CI passed (tier 2 — 1-wise cover; pairwise interactions need \`just ci-matrix-nightly\`)!"
 
@@ -857,7 +870,20 @@ matrix-nightly:
     # one of them FAILS where ROS 2 is absent — never a skip that reads as a pass.
     unclaimed="$(nros_lane_unclaimed tier2-nightly)"
     export NROS_TEST_UNCLAIMED="$unclaimed"
-    steps=(check::default rust-rtos-link-check test-all test-ignored check::size-markers-image check::max-frame)
+    # GitHub #7179 — `check::cli-fresh`, not `check::default`. Every way into
+    # this lane has already run the fast tier: CI's `just build tier2-nightly` step
+    # and a developer's `just build-test-fixtures lane=tier2-nightly` both reach it
+    # through `_check-fast-unless-green-gate`. The rest of `check::default` is
+    # owned elsewhere: the build tier by host-tests.yml's nightly `check build`
+    # (every build gate in this runner's scope is in that lane's scope too,
+    # `check-gate-lists.py --list tests --lane runner` against `--lane build`),
+    # and `api-parity` + `probe-workspace-caps` by gate.yml's
+    # `check-fast-compile`. Running it here again cost 66 min (tier 2, run
+    # 50238558315) and 48 min (tier 2 nightly) on the heavy runner, before any
+    # cell. Same removal issue 2141 made for tier 1. A CLI rebuilt after the
+    # fixture build would stale every workspace fixture, so its freshness is
+    # still asked, first.
+    steps=(check::cli-fresh rust-rtos-link-check test-all test-ignored check::size-markers-image check::max-frame)
     bash scripts/ci/run-lane-steps.sh tier2-nightly "${steps[@]}"
     echo "CI passed (tier 2 nightly — pairwise cover)!"
 
