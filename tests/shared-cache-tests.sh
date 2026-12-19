@@ -47,6 +47,10 @@ mkdir -p "$t/cfg/nano-ros" "$t/a" "$t/b" "$t/c" "$t/d" "$t/remote"
 cat >"$t/sccache" <<STUB
 #!/usr/bin/env bash
 echo "\$*\${SCCACHE_DIR:+ dir=\$SCCACHE_DIR}\${SCCACHE_SERVER_PORT:+ port=\$SCCACHE_SERVER_PORT}" >>"$t/calls"
+# A server answers --show-stats with the dir it caches in, as sccache does.
+# Silent, every pull waited out its 5 x 1 s retry for an answer (~5 s each,
+# ~80 s of this gate's ~115 s wall).
+case "\$1" in --show-stats) printf 'Cache location                  Local disk: "%s"\n' "\$SCCACHE_DIR" ;; esac
 STUB
 chmod +x "$t/sccache"
 # Every agent session on a host shares one uid, so a real `pgrep` sees their
@@ -109,6 +113,7 @@ sc "$t/d" pull
 check "after seed, a new host pulls through the manifest" '[ -f "$t/d/9/e" ] && ! has "$t/err" "no manifests"'
 echo "NROS_SHARED_CACHE_REMOTE=$t/remote" >"$t/cfg/nano-ros/shared-cache.env"
 check "pull stops then restarts nano-ros's own server (its port, the dedicated dir) when idle" 'has "$t/calls" "--stop-server dir=$t/a port=4321" && has "$t/calls" "--start-server dir=$t/a port=4321"'
+check "pull confirms the server caches in the dedicated dir" 'has "$t/err" "caches in $t/d"'
 : >"$t/calls"; sc "$t/a" pull busy
 check "pull leaves the server alone while a compiler runs" '! has "$t/calls" -server'
 
