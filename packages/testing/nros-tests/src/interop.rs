@@ -583,6 +583,15 @@ pub const CELLS: &[InteropCell] = &[
        FreertosMps2Fixtures, RosEdition(Cyclonedds), RosToNano,
        "pubsub_freertos_an536_cyclone_ros2_interop_e2e"),
 
+    // GitHub #7143 -- a stock rclpy publisher bursts at the mps3-an536 Rust
+    // zenoh listener while every host CPU is busy; each cycle's steady phase
+    // must still reach it. With the router's default 1 ms drop deadline the
+    // router stopped writing to the guest's session for good after a burst.
+    ic("freertos-an536-pubsub-rust-zenoh-r2n-burst-load",
+       c(FreertosMps2, Rust, Zenoh, EntryPubsub, Interop, Runtime),
+       FreertosMps2Fixtures, RosEdition(Zenoh), RosToNano,
+       "pubsub_freertos_an536_zenoh_burst_load_e2e"),
+
     // phase-511 C — issue 1251's profile pair, measured through libslirp
     // itself: the Cyclone backend's C++ `ros2_pub` runs as a guest inside a
     // user + network namespace whose only way out is `slirp4netns`, and a
