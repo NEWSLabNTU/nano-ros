@@ -492,6 +492,11 @@ def self_test(quiet: bool = False) -> int:
            any("cpu   fast::check::a:" in x for x in one(burn, False, tight)))
     expect("a measured factor never drops below 1",
            host_factor({k: (w, c / 4) for k, (w, c) in measured.items()}, tight) == 1.0)
+    expect("a measured factor never rises above hosted_cpu_scale (a 3x host is clamped)",
+           host_factor({k: (w * 3, c * 3) for k, (w, c) in measured.items()}, tight)
+           == tight.hosted_cpu_scale)
+    expect("a partial run's factor is 1, however slow its gates ran",
+           host_factor({"fast::check::a": (90, 90)}, tight) == 1.0)
     expect("a file naming no scale judges a hosted run as written",
            parse_budgets(SAMPLE.replace("hosted_cpu_scale = 1.6\n", "")).hosted_cpu_scale == 1.0)
     try:
