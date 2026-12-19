@@ -129,11 +129,14 @@ fn self_test() -> ExitCode {
     );
     let mut bad = Vec::new();
     // GitHub #7184 -- a family rule's verdict file: only the exact shape reads.
-    if parse_verdict("ok\t12\t5\nfine\n") != Some((true, 12, 5, "fine\n")) {
+    if parse_verdict("ok\t12\t5\nfine\n") != Some((Verdict::Ok, 12, 5, "fine\n")) {
         bad.push("a passing family verdict did not read");
     }
-    if parse_verdict("fail\t1\t0\n").map(|v| v.0) != Some(false) {
+    if parse_verdict("fail\t1\t0\n").map(|v| v.0) != Some(Verdict::Fail) {
         bad.push("a failing family verdict did not read as a failure");
+    }
+    if parse_verdict("skip\t1\t0\nx: NOT VERIFIED\n").map(|v| v.0) != Some(Verdict::Skip) {
+        bad.push("a skipping family verdict did not read as a skip");
     }
     for junk in ["", "ok", "ok\t1", "pass\t1\t1\n", "ok\t1\t1\t1\n", "ok\tx\t1\n"] {
         if parse_verdict(junk).is_some() {
@@ -611,14 +614,23 @@ fn family_run_dir(root: &Path) -> Option<(PathBuf, bool)> {
 
 const FAMILY_RUNS: &str = "build/gates/family-runs";
 
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Ok,
+    Fail,
+    /// The rule recorded a skip (its ledger lines lead the body).
+    Skip,
+}
+
 /// A rule's verdict file, as `scripts/check/gate_family.py` writes it:
-/// `ok|fail<TAB>wall_ms<TAB>cpu_ms`, then the rule's output.
-fn parse_verdict(text: &str) -> Option<(bool, u128, u128, &str)> {
+/// `ok|fail|skip<TAB>wall_ms<TAB>cpu_ms`, then the rule's output.
+fn parse_verdict(text: &str) -> Option<(Verdict, u128, u128, &str)> {
     let (head, body) = text.split_once('\n').unwrap_or((text, ""));
     let mut f = head.split('\t');
     let ok = match f.next()? {
-        "ok" => true,
-        "fail" => false,
+        "ok" => Verdict::Ok,
+        "fail" => Verdict::Fail,
+        "skip" => Verdict::Skip,
         _ => return None,
     };
     let wall = f.next()?.parse().ok()?;
@@ -703,10 +715,18 @@ fn run_family_rule(root: &Path, name: &str, target: &str, family: &str, rule: &s
         }
         None => record_usage(name, wall, cpu),
     }
-    if ok {
-        ExitCode::SUCCESS
-    } else {
-        fail(format_args!("rule `{rule}` of the `{family}` family failed (output above)"))
+    match ok {
+        Verdict::Ok => ExitCode::SUCCESS,
+        Verdict::Fail => fail(format_args!(
+            "rule `{rule}` of the `{family}` family failed (output above)"
+        )),
+        // The message a recipe's skip gets in `run_with`: a skip is never a pass.
+        Verdict::Skip => fail(format_args!(
+            "[UNMET PRECONDITION] `{name}` skipped instead of running (ledger lines \
+             above). A skip is never a pass. Provision what it needs, or declare it \
+             on the family's recipe with `[group('needs:<cap>')]` so a lane that \
+             lacks it leaves the rule out of scope (.config/gate-lanes.toml)."
+        )),
     }
 }
 
