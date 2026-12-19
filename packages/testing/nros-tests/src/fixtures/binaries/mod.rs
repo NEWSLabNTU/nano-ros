@@ -242,6 +242,7 @@ static NATIVE_WORKSPACE_RUST_REALTIME_DERIVED_ENTRY_BINARY: OnceCell<PathBuf> = 
 static NATIVE_WORKSPACE_RUST_CHAIN_MERGES_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_RUST_CHAIN_MERGES_RESERVED_ENTRY_BINARY: OnceCell<PathBuf> =
     OnceCell::new();
+static NATIVE_WORKSPACE_RUST_BOUNDED_CHAIN_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// phase-263 A3 (Track D) — cached path to the managed (lifecycle) workspace Entry.
 static NATIVE_WORKSPACE_RUST_LIFECYCLE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -3460,6 +3461,21 @@ pub fn build_native_workspace_rust_chain_merges_reserved_entry() -> TestResult<&
                 "workspace-rust-native-chain-merges-reserved",
                 "chain-merges",
                 "linux_reserved_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// RFC-0154 D1 (GitHub #7155).
+/// The bounded-chain acceptance workspace's `bounded_bringup`, `[image.zenoh]`:
+/// built so its probe states the executors' facts the analysis reads.
+pub fn build_native_workspace_rust_bounded_chain_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_RUST_BOUNDED_CHAIN_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_rust_entry(
+                "workspace-rust-native-bounded-chain",
+                "bounded-chain",
+                "zenoh_entry",
             )
         })
         .map(|p| p.as_path())

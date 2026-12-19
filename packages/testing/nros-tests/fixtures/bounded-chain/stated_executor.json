@@ -1,0 +1,62 @@
+{
+  "whole_program": false,
+  "opened": false,
+  "semantics": "standard",
+  "trigger": "any",
+  "wake": {
+    "complete": true,
+    "sources": [
+      {
+        "name": "caller budget",
+        "on": "every",
+        "effect": "turn",
+        "period_us": 10000,
+        "call_site": "`Executor::spin_once`: a park bounded by `WakeSourceId::CallerBudget`"
+      },
+      {
+        "name": "session deadline",
+        "on": "boot",
+        "effect": "session_deadline",
+        "call_site": "`Executor::spin_once`: a park bounded by `WakeSourceId::Session`"
+      },
+      {
+        "name": "platform wake source",
+        "on": "boot",
+        "effect": "turn",
+        "call_site": "`Executor::register_wake_source`: a park bounded by `WakeSourceId::Platform`"
+      },
+      {
+        "name": "route deadline",
+        "on": "boot",
+        "effect": "turn",
+        "per_row": "route_deadline",
+        "call_site": "`Executor::spin_once`: a park bounded by `WakeSourceId::RouteDeadline`"
+      },
+      {
+        "name": "monitor window",
+        "on": "boot",
+        "effect": "turn",
+        "per_row": "monitor_window",
+        "call_site": "`Executor::spin_once`: a park bounded by `WakeSourceId::MonitorWindow`"
+      },
+      {
+        "name": "link traffic",
+        "on": "boot",
+        "effect": "link",
+        "call_site": "`Executor::spin_once`: a park ended by the session's link callback or handle"
+      },
+      {
+        "name": "unexplained park return",
+        "on": "every",
+        "effect": "turn",
+        "call_site": "port park returns early twice in a row"
+      },
+      {
+        "name": "Executor::wake",
+        "on": "boot",
+        "effect": "turn",
+        "call_site": "`Executor::wake`"
+      }
+    ]
+  }
+}
