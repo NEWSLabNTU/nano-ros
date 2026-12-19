@@ -22,12 +22,12 @@
 # failure is a defect with no entry; an entry missing evidence, expiry or issue
 # is refused. And `just flakes`'s per-week count on a scratch history.
 [private]
+[metadata("topic", "gate-meta")]
 flake-quarantine:
     @python3 scripts/test/quarantine.py --check
     @bash tests/flake-classify-tests.sh
     @python3 scripts/test/flake-count.py --self-test
 
-# guideline: GL-0111
 # #5204 follow-up (issue 3080) -- a gate's test run goes through
 # `scripts/test/gate-nextest.sh`, so the quarantine above can demote one of its
 # tests. A plain `cargo test` writes no junit and a quarantine entry for its
@@ -35,6 +35,9 @@ flake-quarantine:
 # nextest for doctests); a recipe kept on `cargo test` is named with its reason.
 # Static, buildless; the self-test runs first.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "#5204")]
+[metadata("guideline", "GL-0111")]
 gate-tests-nextest:
     @python3 scripts/check-gate-tests-nextest.py
 
@@ -48,6 +51,8 @@ gate-tests-nextest:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
 mem-report:
     @python3 scripts/nros-mem-report.py --selftest
 
@@ -78,6 +83,8 @@ mem-report:
 # excluded from the derived fast lane (`check-gate-lists.py`), and the
 # negative controls belong on every push.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1424")]
 heap-headroom:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -96,6 +103,7 @@ heap-headroom:
 # on one side cannot decode wrongly on the other. The board read is the
 # island's.
 [private]
+[metadata("topic", "ci-tooling")]
 violation-record:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -103,10 +111,10 @@ violation-record:
 
 # Check Python code: formatting + linting with ruff
 [private]
+[metadata("topic", "ci-tooling")]
 python:
     @echo "No in-tree Python package to check (nros-cli owns the colcon extension)."
 
-# guideline: GL-0117
 # Issue 0882 / the stale-`build.ninja` class -- a manifest error is raised at
 # LOAD, before any rule runs, so ninja can never re-run cmake to repair itself.
 # The dir is wedged and every ninja invocation in it reports the same error
@@ -126,6 +134,9 @@ python:
 # OK column for seventeen days and one of them killed the native fixture build.
 # A selftest made only of unparseable manifests would have left the gate there.
 [group('needs:cmake')]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-0882")]
+[metadata("guideline", "GL-0117")]
 reconfigure-stale:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -148,6 +159,8 @@ reconfigure-stale:
 # LC_ALL=C (and under the real en_US.UTF-8 where installed), with the pre-fix
 # function as the negative control. ~1 s, tmpdir git repos, no cargo.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1871")]
 launch-resolve-stamp-locale:
     @bash tests/launch-resolve-stamp-locale-tests.sh
 
@@ -221,10 +234,11 @@ stack-elf elf top="30":
 # image from a `check` lane would need a fixture (banned) or would skip when
 # absent, and a skip is exactly the silence this gate exists to end.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-1052")]
 stack-floor:
     @python3 scripts/check-stack-floor.py --claims
 
-# guideline: none -- the rule is RFC-0151 D9's (a measured fact comes from the board), not a guideline's
 # #6328 (RFC-0151 D9) -- the timing suite's writer turns a run's log into a
 # board's measured timing profile. Its refusals are the point: an emulator
 # run, a dead cycle counter, no clock rate or no measured term writes NOTHING,
@@ -234,6 +248,10 @@ stack-floor:
 # profile type's own test parses, so the writer and the reader cannot drift.
 # No board or log needed; ~0.1 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "#6328")]
+[metadata("guideline", "none", "the rule is RFC-0151 D9's (a measured fact comes from the board), not a guideline's")]
 timing-profile-writer:
     @python3 scripts/bench/timing-log-to-profile.py --self-test
 
@@ -253,6 +271,7 @@ timing-profile-writer:
 # worktree has no built CLI, and `check-fast` must stay green there.
 [private]
 [group('needs:cli')]
+[metadata("topic", "ci-tooling")]
 nros-installer:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -276,12 +295,14 @@ nros-installer:
     export NROS_CLI="$_cli"
     ./tests/nros-installer-tests.sh
 
-# guideline: GL-0036, GL-0041
 # Issue 0466 — report EVERY unmet tier precondition at once (CLI stamp, leaf
 # includes, build sources, fixtures for the lane) instead of one per ~40-minute
 # attempt. Run at the head of `ci`; callable directly to check a tree before
 # committing to a run.
-[metadata("tier", "exempt", "a PRECONDITION reporter; runs at the head of `just ci`")]
+[metadata("tier", "verb", "a PRECONDITION reporter; runs at the head of `just ci`")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-0466")]
+[metadata("guideline", "GL-0036, GL-0041")]
 tier-preconditions:
     @bash scripts/check-tier-preconditions.sh
 
@@ -295,6 +316,8 @@ tier-preconditions:
 # from `config/zephyr-ci-tools.toml` the same way, so this holds that file to
 # the index too.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2511")]
 ci-base-tools:
     @python3 scripts/lib/index_tool.py check-extract config/ci-base-tools.toml cargo-nextest ninja make
     @python3 scripts/lib/index_tool.py check-extract config/zephyr-ci-tools.toml zephyr-sdk zephyr-sdk-1-0-1
@@ -306,6 +329,7 @@ ci-base-tools:
 # path by hand, so a baked make was invisible to the fixture drivers.
 # Buildless; self-tests a refusal on the normal path.
 [private]
+[metadata("topic", "ci-tooling")]
 pinned-tool-one-lookup:
     @python3 scripts/check/check-pinned-tool-one-lookup.py
 
@@ -317,6 +341,8 @@ pinned-tool-one-lookup:
 # the main checkout and the worktree you are in; then that `just setup-worktree`
 # still marks and `just ci gate` still reminds. Buildless, ~0.5 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-2611")]
 worktree-prune:
     @python3 scripts/worktree-prune.py --gate
 
@@ -327,6 +353,8 @@ worktree-prune:
 # (packages/testing/, the notes pages, the book's navigation) and grouping a
 # PR's commits. Buildless, scratch repository, ~0.3 s.
 [private]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-2612")]
 changelog-audit:
     @python3 scripts/changelog-audit.py --gate
 
@@ -338,6 +366,8 @@ changelog-audit:
 # PR was already judged. Buildless, ~1 s.
 [private]
 [group('needs:git-history')]
+[metadata("topic", "docs")]
+[metadata("issue", "docs-2612")]
 changelog-required:
     @python3 scripts/changelog-audit.py --require
 
@@ -347,6 +377,7 @@ changelog-required:
 # CHANGELOG.md holds no issues link; one numbered fragment rendered with this
 # repo's config holds neither its number nor a link. Buildless, ~0.5 s.
 [private]
+[metadata("topic", "docs")]
 changelog-issue-links:
     @python3 scripts/check/check-changelog-issue-links.py --gate
 
@@ -359,6 +390,9 @@ changelog-issue-links:
 # under a newer red, no runs. Buildless, ~0.3 s. The release path's `gh`
 # calls retry a GitHub 5xx and never a 4xx (issue 3102); its cases run here.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-3102")]
 release-lanes-green:
     @python3 scripts/release/release-lanes-green.py --self-test
 
@@ -368,20 +402,23 @@ release-lanes-green:
 # holds automation.yml's deferred cron to the end of the window the lane crons
 # span. Buildless, ~0.1 s.
 [private]
+[metadata("topic", "gate-meta")]
 lane-fix-dispatch:
     @python3 scripts/ci/lane-fix-dispatch.py --gate
 
-# guideline: none -- RFC-0148 D9's PR release checks; no guideline states them yet
 # #5205 / RFC-0148 D9 — which touched rows a pull request's release checks
 # judge (pr-release-checks.yml): max-frame's 32-bit ARM rows, and whether the
 # identity budget runs (its row or its cmake/corrosion wiring touched, both
 # ways). Also holds IDENTITY_WIRING to files that exist and the budget's row
 # to one the manifest has, so a rename cannot narrow the scope. Buildless.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "#5205")]
+[metadata("guideline", "none", "RFC-0148 D9's PR release checks; no guideline states them yet")]
 pr-release-scope:
     @python3 scripts/ci/pr-release-scope.py --self-test
 
-# guideline: none -- RFC-0149 D3's /claim rules; no guideline states them yet
 # A `/claim` comment on an issue assigns the commenter only when the commenter
 # is a repository owner, member or collaborator, the issue is open, and it has
 # no assignee, none of the hold labels and no open linked pull request;
@@ -394,6 +431,8 @@ pr-release-scope:
 # and Release as a function of the issue (every row of RFC-0149 D3's Status
 # table), in board-status.py's self-test.
 [private]
+[metadata("topic", "docs")]
+[metadata("guideline", "none", "RFC-0149 D3's /claim rules; no guideline states them yet")]
 issue-claim:
     @python3 scripts/ci/issue-claim.py --gate
     @python3 scripts/ci/board-status.py --self-test
@@ -405,8 +444,9 @@ issue-claim:
 # draft, `no-auto-merge`, a merge-queue removal since the last push or
 # ready-for-review), the enqueue condition (CLEAN only, pinned to the judged
 # commit) and the GraphQL parsing. Buildless, offline, ~0.1 s.
-# guideline: none -- the merge automation's arming rules; no guideline states them yet
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("guideline", "none", "the merge automation's arming rules; no guideline states them yet")]
 arm-auto-merge:
     @python3 scripts/ci/arm-auto-merge.py --gate
 
@@ -418,8 +458,10 @@ arm-auto-merge:
 # (completed, not merge_group), the fail-closed queue read (GraphQL errors, no
 # queue, a full page) and the one-issue rule for a red sweep. Buildless,
 # offline, ~0.1 s.
-# guideline: none -- the merge automation's run hygiene; no guideline states it yet
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "docs-3106")]
+[metadata("guideline", "none", "the merge automation's run hygiene; no guideline states it yet")]
 cancel-orphan-merge-runs:
     @python3 scripts/ci/cancel-orphan-merge-runs.py --gate
 
@@ -436,11 +478,12 @@ cancel-orphan-merge-runs:
 # remote: dry run, off-main sha, branch + annotated tag pushed atomically,
 # re-cut and published version refused. ~0.6 s.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "tool-tests")]
 release-branch-frozen:
     @python3 scripts/release/release-branch-frozen.py --self-test
     @python3 scripts/release/cut-branch.py --self-test
 
-# guideline: none -- RFC-0149 D6's disk floor; no guideline states it yet
 # #5201 — the disk floor every build/gate entry point starts with refuses
 # below its floor and names what to clean. Negative controls, buildless.
 # (`disk-sweep` runs its own ownership self-test on every invocation.) Plus
@@ -459,6 +502,9 @@ release-branch-frozen:
 # And the runner job's lane check (scripts/ci/lane-disk-need.sh): a lane's
 # MEASURED need plus the guard's floor, refused before `just setup`.
 [private]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "#5201")]
+[metadata("guideline", "none", "RFC-0149 D6's disk floor; no guideline states it yet")]
 disk-floor:
     @bash tests/disk-floor-tests.sh
     @bash tests/lane-disk-need-tests.sh
@@ -468,7 +514,6 @@ disk-floor:
     @bash tests/disk-sweep-run-tests.sh
     @python3 scripts/maint/disk-incidents.py --self-test
 
-# guideline: none -- RFC-0149 D5's shared compiler cache; no guideline states it yet
 # #5202 — the shared compiler cache's sync: off unless configured, both
 # directions without overwriting an entry, the server restarted only when no
 # compiler runs, and an unreachable NAS a warning, never a failed build. A
@@ -477,5 +522,8 @@ disk-floor:
 # hosted `fast` and `build` lanes claim it (issue 3082).
 [private]
 [group('needs:rsync')]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "#5202")]
+[metadata("guideline", "none", "RFC-0149 D5's shared compiler cache; no guideline states it yet")]
 shared-cache:
     @bash tests/shared-cache-tests.sh

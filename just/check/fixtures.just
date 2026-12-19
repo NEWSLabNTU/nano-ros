@@ -31,7 +31,9 @@
 # from the fixture manifest, and examining nothing is a FAILURE.
 #
 # ~4 s on a fully built 100 GB dev tree: one `nm` per image, no compilation.
-[metadata("tier", "exempt", "reads BUILT IMAGES; `build-test-fixtures` runs it (phase-413 W7, issue 1001)")]
+[metadata("tier", "post-build", "reads BUILT IMAGES; `build-test-fixtures` runs it (phase-413 W7, issue 1001)")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-0900")]
 action-client-arena-budget:
     python3 scripts/check-action-client-arena-budget.py
 
@@ -59,6 +61,9 @@ action-client-arena-budget:
 # violated that. Formatting needs no dependency graph, so calling `rustfmt`
 # per file honours the tier and cannot regress this way again.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("family", "fmt")]
+[metadata("issue", "docs-2464")]
 example-fmt:
     NIGHTLY="{{NIGHTLY}}" bash scripts/build/rustfmt-tracked.sh examples --check
 
@@ -67,6 +72,8 @@ example-fmt:
 # The six threadx rust leaves ignored `build-cyclonedds` and not `build-zenoh`,
 # and their c/cpp siblings ignored both, so no single leaf looked wrong.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-0718")]
 example-leaf-build-dirs:
     @python3 scripts/check-example-leaf-build-dirs.py
 
@@ -76,6 +83,8 @@ example-leaf-build-dirs:
 # `check-message-crate-identity` failed after any codegen. Static: it asks
 # `git check-ignore` about every tracked workspace package.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-2470")]
 workspace-generated-ignored:
     @python3 scripts/check-workspace-generated-ignored.py
 
@@ -83,6 +92,7 @@ workspace-generated-ignored:
 # every failed leaf with its log's tail, and refuses a failed width or a bash
 # without `wait -n -p`, against a fake checkout (no census is built).
 [private]
+[metadata("topic", "knobs")]
 census-prepass-parallel:
     @./tests/census-prepass-parallel-tests.sh
 
@@ -90,6 +100,8 @@ census-prepass-parallel:
 # includes the Zephyr `west` rows, which every other listing keeps out, so a
 # Zephyr leaf counted by its census has it taken before its configure.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-2390")]
 census-leaves-west-rows:
     @./tests/census-leaves-west-rows-tests.sh
 
@@ -98,6 +110,8 @@ census-leaves-west-rows:
 # the west builder runs it on), so an owned entry sized by its census has the
 # census taken before its configure.
 [private]
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-2911")]
 census-images-compile-check-rows:
     @./tests/census-images-compile-check-rows-tests.sh
 
@@ -105,6 +119,8 @@ census-images-compile-check-rows:
 # `nros dev jobserver repair-makes` before its build runs a cached make older
 # than 4.4 (cmake-cache-guard.sh rule 5); checked against a stub CLI.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-2421")]
 cmake-guard-stale-make:
     @./tests/cmake-guard-stale-make-tests.sh
 
@@ -112,10 +128,11 @@ cmake-guard-stale-make:
 # against the real manifest. Its consumers read it through `< <(...)`, which
 # drops the exit status, so a crashing subcommand reads as an empty listing.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-2424")]
 fixtures-manifest-subcommands:
     @./tests/fixtures-manifest-subcommands-tests.sh
 
-# guideline: GL-0151
 # phase-340 P2 — nothing may write an `examples/**/target/` dir. That is the
 # invariant item 7 / P4 stands on (`examples/**/target-*/` is globally ignored;
 # a plain `target/` survives only through 391 per-leaf .gitignore files), and it
@@ -123,6 +140,8 @@ fixtures-manifest-subcommands:
 # coordinate, hence no shared cargo group. See the script's header for the
 # measurement. Self-tests its own classifier on every run.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("guideline", "GL-0151")]
 example-leaf-target-dirs:
     @python3 scripts/check-example-leaf-target-dirs.py
 
@@ -131,12 +150,15 @@ example-leaf-target-dirs:
 # is ignored — asked of git itself (`check-ignore --no-index`), so a leaf with
 # no per-leaf `.gitignore` cannot leave its build tree untracked again.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1866")]
 fixture-build-dirs-ignored:
     @python3 scripts/check-fixture-build-dirs-ignored.py
 
 # Phase 118.I.5 — keep collapsed examples from regrowing a retired RMW
 # directory axis without an explicit documented carve-out.
 [private]
+[metadata("topic", "fixtures")]
 example-matrix:
     @bash scripts/check-example-matrix.sh
 
@@ -180,6 +202,8 @@ example-matrix:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1108")]
 scaffold-builds:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -189,7 +213,6 @@ scaffold-builds:
     fi
     bash scripts/check-scaffold-builds.sh
 
-# guideline: GL-0157
 # issue 2239 — the rule both build gates above and below use for their scratch
 # trees outside the checkout (`scripts/build/gate-scratch.sh`). A passing tree
 # goes at once. A failing one is kept until the next run of the same gate and
@@ -197,6 +220,10 @@ scaffold-builds:
 # SIGKILL. Its negative controls need no CLI or compiler, so this runs on the
 # fast line.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-2239")]
+[metadata("guideline", "GL-0157")]
 gate-scratch:
     @bash scripts/build/gate-scratch.sh --self-test
 
@@ -204,16 +231,20 @@ gate-scratch:
 # reported in unit order with its status (`scripts/build/gate-units.sh`). Its
 # controls need no CLI or compiler, so this runs on the fast line too.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "tool-tests")]
 gate-units:
     @bash scripts/build/gate-units.sh --self-test
 
-# guideline: none -- a lane's pool reports the tokens it did not get back; no guideline states it yet
 # The count a gate lane prints at its end (`scripts/build/pool-token-leak.py`,
 # run by `nros_pool_own` inside its make recipe): tokens the pool did not get
 # back, next to the gates the harness stopped on a signal. Its controls are a
 # real FIFO counted without taking a byte, the record directory, and each
 # report shape. Buildless, so the fast line.
 [private]
+[metadata("topic", "knobs")]
+[metadata("family", "tool-tests")]
+[metadata("guideline", "none", "a lane's pool reports the tokens it did not get back; no guideline states it yet")]
 pool-token-leak:
     @python3 scripts/build/pool-token-leak.py --self-test
 
@@ -223,6 +254,9 @@ pool-token-leak:
 # indexing 0 FDEs, no header at all, and ld's line found in a log. Needs only
 # a host C compiler, so it runs on the fast line.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-2664")]
 unwind-table:
     @python3 scripts/build/check-unwind-table.py --self-test
 
@@ -232,6 +266,8 @@ unwind-table:
 # the fast line. `workspace-fixtures-build.sh <platform> --plan` prints the
 # partition over the real manifest.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("family", "tool-tests")]
 workspace-fixture-units:
     @python3 scripts/build/workspace-fixture-units.py --self-test
 
@@ -239,6 +275,8 @@ workspace-fixture-units:
 # per-dir manifest pass for many rows) gives each row the bytes its one-row
 # form gives it. Buildless, so the fast line.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("family", "tool-tests")]
 workspace-fixture-signature-batch:
     @bash scripts/build/workspace-fixture-signature.sh --self-test
 
@@ -246,10 +284,11 @@ workspace-fixture-signature-batch:
 # recipe's `workspace-fixtures-build.sh <platform> [lang]` call. A language
 # filter left the bare-metal C/C++ rows built by no lane. Buildless.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-2481")]
 workspace-fixture-lang-reach:
     @python3 scripts/check-workspace-fixture-lang-reach.py
 
-# guideline: GL-0044
 #
 # phase-489 W8 — `NROS_TEMPLATE_COPY_OUT_SHARD=<k>/<n>` builds one share of the
 # units (projects, scaffolds, the self-test). The n shards together build
@@ -268,6 +307,9 @@ workspace-fixture-lang-reach:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-2219")]
+[metadata("guideline", "GL-0044")]
 template-copy-out:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -298,6 +340,8 @@ template-copy-out:
 # foreign inherited root, and refuses a bare configure in a gate script.
 # FAST lane: no build, no SDK — a stub and a grep.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1925")]
 copy-out-cmake-root:
     @bash scripts/check-copy-out-cmake-root.sh
 
@@ -310,16 +354,20 @@ copy-out-cmake-root:
 # has one writer, and runs the real bodies against staged dirs.
 # FAST lane: no build — a grep and three staged dirs.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1926")]
 verdict-cli-refusal:
     @bash scripts/check-verdict-cli-refusal.sh
 
-# guideline: GL-0145
 # Issue 1025 -- a packer must not invent the row's cargo args or env. The shared
 # cargo group key is a function of (platform, args, env); a consumer supplying
 # two of the three gets a directory the build never wrote to, and only once that
 # row gains a variant. Silent until then, which is how every ESP32 QEMU flash
 # image stopped being packable without a single lane going red.
 [group("check")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1025")]
+[metadata("guideline", "GL-0145")]
 fixture-artifact-dir-inputs:
     @python3 scripts/check-fixture-artifact-dir-inputs.py
 
@@ -331,6 +379,8 @@ fixture-artifact-dir-inputs:
 # them beside a row env that looked like a bake and reached nothing. Buildless:
 # the manifest, the bringups, and a grep that VERIFIES the reads-env table.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1581")]
 image-locator-bake:
     @python3 scripts/check-image-locator-bake.py
 
@@ -339,10 +389,11 @@ image-locator-bake:
 # reads them (re-cut 6 -- the identity budget measured nothing for eight days).
 # The self-test builds both shapes and checks the prune keeps the right one.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("family", "tool-tests")]
 prune-keeps-kept-rows:
     @bash scripts/build/prune-cargo-intermediates.sh --self-test
 
-# guideline: GL-0053
 # The rows of examples/fixtures.toml include rows DERIVED from the board
 # packages (phase-577 W7) and derived fields (a generated cmake image's
 # `build_subdir`), so a reader that parses the file itself sees neither. Re-cut
@@ -350,6 +401,8 @@ prune-keeps-kept-rows:
 # goes through the manifest reader; an exemption names why its answer cannot
 # depend on a derived row. Buildless, self-testing.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("guideline", "GL-0053")]
 fixture-row-readers:
     @python3 scripts/check-fixture-row-readers.py
 
@@ -357,10 +410,13 @@ fixture-row-readers:
 # name no CMake target produces resolves to a missing path, which the test
 # reports as a `fixture missing` SKIP. So the failure mode is silence, not red.
 [private]
+[metadata("topic", "spellings")]
+[metadata("issue", "docs-0720")]
 fixture-binary-names:
     @python3 scripts/check-fixture-binary-names.py
 
 [private]
+[metadata("topic", "fixtures")]
 fixture-groups:
     @python3 scripts/check-fixture-groups.py
     @bash packages/testing/nros-tests/tests/fixture_group_collision_gate.sh
@@ -368,12 +424,16 @@ fixture-groups:
 # Issue 1707 — the Zephyr fixture lane's ninja path regenerates a retargeted
 # row's west application BEFORE ninja, and a configure that read an application
 # rewritten under it is refused. Buildless: stub `nros`/`ninja` plus `cmake -P`.
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-1707")]
 zephyr-app-regen:
     @bash packages/testing/nros-tests/tests/zephyr_fixture_app_regen.sh
 
 # Issue 0406 — a fixture builder narrowed to an id it cannot match must FAIL,
 # not exit 0 having built nothing. Buildless: exercises the shared guard and
 # one real builder invocation that stops before any compilation.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-0406")]
 fixture-id-guard:
     @bash scripts/check-fixture-id-guard.sh
 
@@ -383,6 +443,8 @@ fixture-id-guard:
 # instead of a hang. Runs the REAL watchdog against fake makes: a stalled one
 # must be caught (the negative control, every run) and a busy, failing, quick
 # or disabled one must pass through untouched. Buildless, ~10 s.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1403")]
 make-stall-watchdog:
     @python3 scripts/check-make-stall-watchdog.py
 
@@ -390,6 +452,8 @@ make-stall-watchdog:
 # / `--jobserver-style` / `make_args` invocation in justfile, just/ and
 # scripts/ must carry `make-stall-watchdog.py` in the same command; the sweep
 # that resolved 1403 found four that did not. Static, with a self-test.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1403")]
 jobserver-makes-watched:
     @python3 scripts/check-jobserver-makes-watched.py
 
@@ -398,6 +462,8 @@ jobserver-makes-watched:
 # self-test holds the parts that read as plausible when wrong: attribution by
 # this run's id (another worktree's lane of the same name is not this one),
 # the wait-channel classes, and the per-gate wait table. Pure, ~0.1 s.
+[metadata("topic", "fixtures")]
+[metadata("issue", "#5763")]
 load-sampler:
     @python3 scripts/build/run-load-sampler.py --self-test >/dev/null
 
@@ -406,6 +472,8 @@ load-sampler:
 # `gmake`/`make` by name (a cmake "Unix Makefiles" configure) joins the fifo
 # pool with the same make 4.4, not the system 4.3. Same detector as the gate
 # above; one helper, `nros_pinned_tool_path_prefix`. Static, with a self-test.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-2119")]
 pinned-make-path-exported:
     @python3 scripts/check-pinned-make-path-exported.py
 
@@ -415,6 +483,8 @@ pinned-make-path-exported:
 # does not exist". Buildless: sources the library and calls its functions
 # directly, once against a fake `python3` that dies the way a python3.10 host
 # with no tomllib/tomli does.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1264")]
 platform-rmws:
     @bash scripts/check-platform-rmws.sh
 
@@ -430,6 +500,8 @@ platform-rmws:
 # negative control: the pre-fix decision rules are re-applied to the same trees
 # and must FIRE.
 [group('needs:cli')]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-0835")]
 fixture-staleness-probes:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -459,6 +531,7 @@ fixture-staleness-probes:
 # row after a different leaf recompiled the core crates (~12.7 s a row, ~50
 # rows, on a re-run with no change). Stub CLI; no build needed.
 [private]
+[metadata("topic", "fixtures")]
 leaf-row-build-class:
     @./tests/leaf-row-build-class-tests.sh
 
@@ -474,10 +547,13 @@ leaf-row-build-class:
 # NAME is modelled, not whether two names share an input. Static: tracked
 # `system.toml`s + `fixtures-manifest.py west-leaves`, ~0.2 s, self-testing.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1582")]
 generated-output-collisions:
     @python3 scripts/check-generated-output-collisions.py
 
 [private]
+[metadata("topic", "fixtures")]
 fixture-stamp-honesty:
     @python3 scripts/check-fixture-stamp-honesty.py
 
@@ -496,6 +572,7 @@ fixture-stamp-honesty:
 # Buildless and source-free (path existence + regex over tracked files), ~0.1s
 # for all 112 rows, so it belongs in the per-push fast tier.
 [private]
+[metadata("topic", "fixtures")]
 fixtures-manifest:
     @python3 scripts/build/fixtures-manifest.py validate-workspaces
     @python3 scripts/build/fixtures-manifest.py validate-compile-checks
@@ -524,19 +601,21 @@ fixtures-manifest:
 # fixture exercising a (platform, lang, driver, shape, launch, entry) with it
 # while every test stays green. The floor may only grow.
 [private]
+[metadata("topic", "fixtures")]
 example-coverage-ratchet:
     @python3 scripts/check-example-coverage-ratchet.py
 
 # Phase-535 W1 — every `[image.*]`'s launch file exists, checked without a sync.
 [private]
+[metadata("topic", "fixtures")]
 image-launch-files:
     @python3 scripts/check-image-launch-files.py
 
 [private]
+[metadata("topic", "gate-meta")]
 lane-scope-consumers:
     @python3 scripts/check-lane-scope-consumers.py
 
-# guideline: GL-0036
 # Issue 1900 — a test of a platform the lane did not select DESELECTS
 # (`[SKIPPED:lane]`) whatever the host has: the scope check comes before any
 # probe (issue 1758). Runs every platform-token `nros-tests` test under the
@@ -550,10 +629,13 @@ lane-scope-consumers:
 # two the scope admits that need a fixture are listed, not failed. ~30 s of
 # run on top of the `nros-tests` test-binary build. Step of `just ci gate`.
 [group("ci")]
-[metadata("tier", "gate")]
+[metadata("tier", "compile")]
 [group('uses:root-target')]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-1900")]
+[metadata("guideline", "GL-0036")]
 out-of-lane-deselected:
     @python3 scripts/test/check-out-of-lane-deselected.py
 
@@ -565,6 +647,8 @@ out-of-lane-deselected:
 # which only shrinks. Buildless — parses `interop.rs`, reads the justfiles and
 # the workflows.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1127")]
 interop-cell-runners:
     @python3 scripts/check-interop-cell-runners.py
 
@@ -584,10 +668,11 @@ interop-cell-runners:
 # gate checks that map against the cases each binary actually runs, both ways.
 # Report: `just interop-verdicts`.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1127")]
 interop-verdict-ledger:
     @python3 scripts/check-interop-verdicts.py
 
-# guideline: GL-0115
 # Issue 0743 fallout — a `binary()` in .config/nextest.toml naming a deleted test
 # target makes nextest refuse to PARSE the config, which kills every nextest run
 # in the repo, not just that lane. It went unnoticed behind a green `just check`
@@ -595,35 +680,43 @@ interop-verdict-ledger:
 # `test()` names are deliberately NOT checked — they are rstest-generated case
 # names that appear nowhere in the sources (see the script's header).
 [group("ci")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-0743")]
+[metadata("guideline", "GL-0115")]
 nextest-binary-filters:
     @python3 scripts/check-nextest-binary-filters.py
 
-# guideline: none -- a build-variant-owned ignore is excluded from test-ignored; no guideline states it yet
 # Issue #5517 — `just test-ignored` runs every ignored test in the DEFAULT
 # build, so a test ignored on a build-script cfg (`cfg_attr(not(<cfg>),
 # ignore)`) runs where it cannot pass unless `[profile.ignored]` excludes it.
 # That exclusion is authored; this derives the set from the sources and
 # requires each name in it. Static, with a self-test negative control.
 [group("ci")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "#5517")]
+[metadata("guideline", "none", "a build-variant-owned ignore is excluded from test-ignored; no guideline states it yet")]
 ignored-build-variant-owned:
     @python3 scripts/check-ignored-build-variant-owned.py
 
-# guideline: GL-0111
 # Maintainer ruling 2026-11-02 — no `retries` anywhere in .config/nextest.toml.
 # A test that passes only on a second attempt has a start race; fix the edge or
 # narrow its test-group, never re-roll. 27 overrides carried one when the rule
 # landed, each justified by a race since removed or a decision "left for later".
 [group("ci")]
+[metadata("topic", "fixtures")]
+[metadata("guideline", "GL-0111")]
 nextest-no-retries:
     @python3 scripts/check/check-nextest-no-retries.py
 
-# guideline: GL-0111
 # Issue #6376 — each nros-rmw-cffi integration test binary shares process-global
 # state (a backend registered by name, file-level call counters) across its
 # tests, and plain `cargo test` runs them on parallel threads: a red that moves
 # between tests and passes alone, invisible to nextest. Every test opens with
 # the crate's one serial guard; this refuses one that does not.
 [group("ci")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "#6376")]
+[metadata("guideline", "GL-0111")]
 cffi-tests-serial:
     @python3 scripts/check/check-cffi-tests-serial.py
 
@@ -635,6 +728,8 @@ cffi-tests-serial:
 # also refuses `--success-output never` on any command line, which outranks the
 # override and kept the summaries out of every log after the first fix.
 [group("ci")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-2004")]
 matrix-summary-visible:
     @python3 scripts/check-matrix-summary-visible.py
 
@@ -642,6 +737,9 @@ matrix-summary-visible:
 # error line a failing fixture family shows is a consequence. The excerpt
 # printer counts kills and names them first; this runs its self-test.
 [group("ci")]
+[metadata("topic", "fixtures")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-1899")]
 log-first-errors:
     @bash scripts/build/log-first-errors.sh --selftest
 
@@ -652,12 +750,14 @@ log-first-errors:
 # sources. It needs the test binaries, so it runs from `test-all` rather than
 # `just check`, which builds none.
 [private]
-[metadata("tier", "exempt", "needs the test binaries (listing IS building, issue 1500); `test-all` (justfile) runs it first, which `just ci tier1 run` / `just ci matrix` (run-matrix.yml) reach (issue 1739)")]
+[metadata("tier", "post-build", "needs the test binaries (listing IS building, issue 1500); `test-all` (justfile) runs it first, which `just ci tier1 run` / `just ci matrix` (run-matrix.yml) reach (issue 1739)")]
+[metadata("topic", "fixtures")]
 nextest-test-filters:
     @python3 scripts/check-nextest-test-filters.py
 
-# guideline: GL-0106
 [private]
+[metadata("topic", "fixtures")]
+[metadata("guideline", "GL-0106")]
 no-tracked-models:
     @bash scripts/check-no-tracked-models.sh
 
@@ -668,6 +768,8 @@ no-tracked-models:
 # neither, so a self-pkg bringup declaring `[[component]]` without a
 # `package.xml` has no producer for its model and refuses at every bake.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1501")]
 self-pkg-package-xml:
     @python3 scripts/check-self-pkg-package-xml.py
 
@@ -680,10 +782,10 @@ self-pkg-package-xml:
 # `git add -A` re-added three, which `.gitignore` cannot prevent because it does
 # not apply to files git already tracks.
 [private]
+[metadata("topic", "fixtures")]
 no-tracked-workspace-roots:
     @python3 scripts/check-no-tracked-workspace-roots.py
 
-# guideline: GL-0035
 # Issue 0652 — a `required-features` target no recipe enables is invisible:
 # cargo does not report it as filtered, it simply never builds it, so it looks
 # like coverage while running nothing. phase-510 W1 (RFC-0051 §7b) made the
@@ -692,26 +794,33 @@ no-tracked-workspace-roots:
 # its gate. The feature-level check this replaced passed while four targets
 # behind reachable features ran nowhere.
 [group("main")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-0652")]
+[metadata("guideline", "GL-0035")]
 required-features-reachable:
     @python3 scripts/feature-lanes.py check
 
-# guideline: GL-0035
 # A test that can SKIP must be run by a runner that understands skips.
 # `nros_tests::lane_skip!` PANICS with a `[SKIPPED:lane]` marker (Rust's harness
 # has no native skip), and only `_nextest-tolerant` rewrites it before tallying —
 # so a bare runner turns an out-of-scope test into a red naming a test the
 # change never touched.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "skip-protocol")]
+[metadata("guideline", "GL-0035")]
 skippable-tests-tolerant:
     @python3 scripts/check-skippable-tests-tolerant.py
 
-# guideline: GL-0113
 # issue 0445 / 0442 — every freshness probe shares ONE exemption rule and ONE
 # verdict. A staleness verdict is absorbing: the fixture never launches, so the
 # runtime result it would have produced is replaced by a self-explaining
 # message. Issue 0444 hid behind 0442 (an exemption applied on one probe arm
 # and not its sibling) for exactly as long as those cells read STALE.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-0445")]
+[metadata("guideline", "GL-0113")]
 staleness-probe-exemptions:
     @bash scripts/check-staleness-probe-exemptions.sh
 
@@ -721,6 +830,8 @@ staleness-probe-exemptions:
 # replaces: `check-skip-budget` grepped `not prebuilt` and saw 4 of 61 sites,
 # because 57 said `not built`. A 62nd wording cannot reopen a rule that never
 # read the words.
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-1129")]
 fixture-require:
     @python3 scripts/check-fixture-require.py
 
@@ -732,13 +843,17 @@ fixture-require:
 # `cyclone_slirp_pair` named `just cyclonedds build-rmw`, which only
 # `check rmw-cyclonedds` ran, so `just test linux` failed it as a broken promise.
 # Sites, forwarding helpers, exclusions and the closure are all DERIVED.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1903")]
 prebuilt-artifact-producers:
     @python3 scripts/check-prebuilt-artifact-producers.py
 
-# guideline: GL-0032
 # Issue 0580 — a test must ASSIGN its ROS domain, never name one: a literal is a
 # shared bus, and two concurrent runs colliding on it presents as WRONG DATA
 # rather than as a collision.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-0580")]
+[metadata("guideline", "GL-0032")]
 test-domain-assignment:
     @bash scripts/check-test-domain-assignment.sh
 
@@ -771,10 +886,11 @@ test-domain-assignment:
 # noticing, which is not a control.
 #
 # Pure `git ls-files` + line scan, no build, ~0.2 s -- fast line.
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-0991")]
 test-scripts-have-callers:
     python3 scripts/check-test-scripts-have-callers.py
 
-# guideline: GL-0142
 # Issue 1137 — if the PEER's bus is pinned, OUR side's must be too.
 #
 # Issue 1009 confined every DDS interop peer to loopback, and measured that
@@ -795,6 +911,9 @@ test-scripts-have-callers:
 # bug rather than fix it.
 #
 # Pure `git ls-files` + line scan, no build, no ROS — fast line.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1137")]
+[metadata("guideline", "GL-0142")]
 dds-isolation-symmetry:
     python3 scripts/check-dds-isolation-symmetry.py
 
@@ -804,6 +923,8 @@ dds-isolation-symmetry:
 # both shared builders route every row through `nros_fixture_row`. Negative
 # controls run on the normal path.
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1671")]
 fixture-row-keep-going:
     @bash scripts/check-fixture-row-keep-going.sh
 
@@ -815,6 +936,7 @@ fixture-row-keep-going:
 # (live-peer's pack set is derived from the fixtures manifest; its coverage
 # check runs inside `live-peer-host-fixtures.sh paths`, on the normal path.)
 [private]
+[metadata("topic", "gate-meta")]
 fixture-shards:
     @bash scripts/ci/fixture-shards.sh self-test
 
@@ -823,6 +945,8 @@ fixture-shards:
 # examples/workspaces/<ws>, examples/templates/<t>), never on a path list; the
 # manifest is read through fixtures-manifest.py's own loaders. ~0.1 s, tracked
 # files only; ratcheted reasons in `.config/example-build-coverage-baseline.txt`.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1650")]
 example-build-coverage:
     @python3 scripts/check-example-build-coverage.py
 
@@ -830,6 +954,8 @@ example-build-coverage:
 # gitignored. An unignored one is a `nros_source_manifest` input, so each entry
 # build re-staled its sibling workspace fixtures. Asks git per workspace and
 # project directory, and self-tests the old root-only rule on a throwaway repo.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1845")]
 sdk-lock-ignored:
     @bash scripts/check-sdk-lock-ignored.sh
 
@@ -840,6 +966,8 @@ sdk-lock-ignored:
 # known so far. This one is about what a build actually writes. The gate runs
 # the helper's selftest: a new write is refused, while an ignored write and a
 # file present before the build are not.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1862")]
 unignored-build-writes:
     @bash scripts/build/unignored-writes.sh selftest
 
@@ -848,6 +976,8 @@ unignored-build-writes:
 # fixture stage does. The emitter read only NROS_ZEPHYR_FIXTURE_FILTER, so the
 # refusal hint's own spelling built the whole family. Records mode, buildless.
 [group("checks")]
+[metadata("topic", "zephyr")]
+[metadata("issue", "docs-2835")]
 zephyr-fixture-id:
     @bash tests/zephyr-fixture-id-tests.sh
 
@@ -856,6 +986,8 @@ zephyr-fixture-id:
 # (`scripts/lib/fixture-filter.sh`). A joined haystack let the checkout's own
 # path and cross-field `.*` select every leaf, silently and at build cost. The
 # gate runs the real leaf emitter from a checkout path named `448-xrce`.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-1325")]
 fixture-filter-fields:
     @bash scripts/check-fixture-filter-fields.sh
 
@@ -867,10 +999,11 @@ fixture-filter-fields:
 # `annotate-snippets … --offline was specified`). File-level, buildless;
 # self-tests a refusal on the normal path.
 [group("check")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-2444")]
 offline-build-warmed:
     @python3 scripts/check/check-offline-build-warmed.py
 
-# guideline: GL-0053
 # Issue 3075 -- a `[[fixture]]` row's coordinate names the backend its build
 # links. `rmw` defaults to zenoh in `row_coord()`, and the coordinate is what a
 # lane-scoped fixture build selects on, so three rows linking XRCE with no
@@ -878,6 +1011,9 @@ offline-build-warmed:
 # the build reads (the leaf's dependency edges into `packages/rmw/<backend>/`,
 # its `system.toml` image `rmw`, a west leaf's `CONFIG_NROS_RMW_*`), never the
 # row's name; NOT VERIFIED where it cannot read them. Buildless, under a second.
+[metadata("topic", "fixtures")]
+[metadata("issue", "docs-3075")]
+[metadata("guideline", "GL-0053")]
 fixture-row-rmw:
     @python3 scripts/check/check-fixture-row-rmw.py
 
@@ -889,8 +1025,10 @@ fixture-row-rmw:
 # language); its self-test runs first. Then the scaffold step's own self-test:
 # eight processes write one row at once and no unlocked reader sees a torn
 # file (issue 3162). Buildless, ~0.6 s.
-# guideline: none -- every stock-template scaffold is built or refused; no guideline states it yet
 [private]
+[metadata("topic", "fixtures")]
+[metadata("issue", "#5769")]
+[metadata("guideline", "none", "every stock-template scaffold is built or refused; no guideline states it yet")]
 template-scaffolds:
     @python3 scripts/lib/template_scaffolds.py --check
     @python3 scripts/build/scaffold-fixtures.py --self-test
@@ -900,7 +1038,9 @@ template-scaffolds:
 # sources for a row that is not a PX4 compile check), and
 # workspace-fixtures-build.sh refuses every Zephyr row up front, since all of
 # them are west rows. ~2 s, no build.
-# guideline: none -- regression tests for two fixture-build scoping defects (#6914, #6915), not a general rule
 [group("checks")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "#6914")]
+[metadata("guideline", "none", "regression tests for two fixture-build scoping defects (#6914, #6915), not a general rule")]
 fixture-build-scope:
     @bash tests/fixture-build-scope-tests.sh

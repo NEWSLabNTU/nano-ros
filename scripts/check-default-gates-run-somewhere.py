@@ -124,14 +124,14 @@ EVENTS = ("pull_request", "merge_group", "push", "schedule", "workflow_dispatch"
 # quietly narrowing the scope above.
 #
 # NOT the place for "it is not really a gate": that classification already has a
-# home in the recipe's `[metadata("tier", "exempt", ...)]`, which decides lane
+# home in the recipe's laneless tier (`post-build`, `live`, `manual`, `verb`), which decides lane
 # MEMBERSHIP. This
 # file only ever asks whether something already in a lane is heard.
 # ---------------------------------------------------------------------------
 NO_PLACEMENT_NEEDED: "dict[str, str]" = {}
 
 # ---------------------------------------------------------------------------
-# R4 — a gate in NO lane (`[metadata("tier", "exempt", ...)]`) still runs
+# R4 — a gate in NO lane (a laneless tier: post-build, live, manual, verb) still runs
 # somewhere. The exempt tier decides lane MEMBERSHIP, so R1 never asked about
 # these, and phase-565 W4 found `zephyr-kconfig-stamp` declared "in no lane and
 # no caller found" for six weeks while every placement gate was green.
@@ -205,14 +205,15 @@ EXEMPT_ORPHAN_BASELINE: "frozenset[str]" = frozenset()
 
 
 def exempt_gates():
-    """`{name: reason}` for every gate in no lane, from the one derivation."""
+    """`{name: "<tier>: <reason>"}` for every recipe in no lane (the four
+    laneless tiers, GitHub #7182), from the one derivation."""
     out = subprocess.run(
-        [sys.executable, str(GATE_LISTS), "--list", "exempt"],
+        [sys.executable, str(GATE_LISTS), "--list", "laneless"],
         capture_output=True, text=True, cwd=str(ROOT),
     )
     if out.returncode != 0:
         raise SystemExit(
-            "check-default-gates-run-somewhere: `check-gate-lists.py --list exempt` "
+            "check-default-gates-run-somewhere: `check-gate-lists.py --list laneless` "
             f"failed:\n{out.stderr.strip()}")
     rows = {}
     for line in out.stdout.splitlines():
@@ -245,7 +246,7 @@ def exempt_errors(exempt, place, table, baseline, read=None):
             continue
         if not placed:
             errs.append(
-                f"`just check {name}` is in NO lane (tier exempt: {exempt[name] or 'no reason'})\n"
+                f"`just check {name}` is in NO lane (tier {exempt[name] or 'with no reason'})\n"
                 "      and no workflow runs it, so its reds are never reported. Run it in\n"
                 "      a workflow job whose host provides what it needs, or excuse it in\n"
                 "      EXEMPT_NO_PLACEMENT (a lane verb, a checked caller, or by-hand).")

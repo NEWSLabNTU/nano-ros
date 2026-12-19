@@ -142,7 +142,6 @@ flavour-lanes
 format-macro-scope
 freertos-config-single-carrier
 gate-cache-keys-agree
-gate-lists
 gate-selftests
 gate-visibility
 generated-cmake-keywords

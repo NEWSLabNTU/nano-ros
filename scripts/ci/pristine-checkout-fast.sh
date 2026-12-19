@@ -32,7 +32,7 @@
 # gate needs on its recipe. Never fix it by provisioning the clone.
 #
 # Not a fast gate (it RUNS the fast tier, so the tier would recurse). Its recipe
-# is `tier` exempt, and `just ci gate` runs it after `check::fast`.
+# is tier `compile`, and `just ci gate` runs it after `check::fast`.
 #
 # Usage: scripts/ci/pristine-checkout-fast.sh [--keep | --self-test]
 

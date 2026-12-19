@@ -45,7 +45,9 @@
 #
 # Verify the user API still corresponds to rclc / rclcpp / rclrs.
 [group("check")]
-[metadata("tier", "gate")]
+[metadata("tier", "compile")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-1091")]
 api-parity:
     @python3 scripts/api-parity.py --edition all --check --require-disposition
 
@@ -57,6 +59,8 @@ api-parity:
 [private]
 [metadata("tier", "build")]
 [metadata("cpu-basis", "light", "median peak 1 over 9 build-tier runs on host 139 (max 6)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0423")]
 borrowed-e2e:
     #!/usr/bin/env bash
     set -e
@@ -86,7 +90,9 @@ borrowed-e2e:
 # job runs it by name on every event, unconditionally (never path-filtered,
 # never excused as docs-only), and `ci-ok` fails on a skip of it.
 [private]
-[metadata("tier", "exempt", "a host C link: gate.yml's `check-c-link-smoke` job runs it by name on push, pull_request, merge_group and workflow_dispatch with no path filter; locally `check c` (build tier) depends on it, which `just ci gate` reaches (issue 2685)")]
+[metadata("tier", "post-build", "a host C link: gate.yml's `check-c-link-smoke` job runs it by name on push, pull_request, merge_group and workflow_dispatch with no path filter; locally `check c` (build tier) depends on it, which `just ci gate` reaches (issue 2685)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2685")]
 c-link-smoke:
     #!/usr/bin/env bash
     set -e
@@ -187,6 +193,8 @@ c-link-smoke:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0083")]
 c: c-fmt c-link-smoke
     #!/usr/bin/env bash
     set -e
@@ -1418,7 +1426,9 @@ c: c-fmt c-link-smoke
 #   * `--locked` sits BEFORE `--`: after `--` it would reach clippy-driver
 #     ("Unrecognized option: 'locked'", issue 0384).
 [private]
-[metadata("tier", "exempt", "called by `check-cli-fmt`'s body, not run standalone")]
+[metadata("tier", "verb", "called by `check-cli-fmt`'s body, not run standalone")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0379")]
 cli-clippy:
     #!/usr/bin/env bash
     set -e
@@ -1434,7 +1444,6 @@ cli-clippy:
         --locked -- -D warnings
     echo "CLI clippy passed!"
 
-# guideline: none -- a compile check of one workspace for one more target; no guideline names cross-host ABI checks
 # GitHub #6682 -- the CLI on an arm64 Linux host. Every other gate compiles the
 # CLI for x86_64 only, so a type that follows the host's C ABI could merge
 # broken for arm64: `c_char` is `i8` on x86_64 Linux and `u8` on aarch64, and
@@ -1449,7 +1458,10 @@ cli-clippy:
 # pyo3 cannot configure a cross build without the target's interpreter.
 # Measured on host 118: 28 s cold (rust-std download included), 13 s warm.
 [private]
-[metadata("tier", "exempt", "called by `check-test-targets`'s body, not run standalone")]
+[metadata("tier", "verb", "called by `check-test-targets`'s body, not run standalone")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#6682")]
+[metadata("guideline", "none", "a compile check of one workspace for one more target; no guideline names cross-host ABI checks")]
 cli-aarch64:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1486,6 +1498,8 @@ cli-aarch64:
 # lane runs this same predicate before its own dep-chain step.
 [private]
 [group('needs:cli')]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0363")]
 cli-fresh:
     @bash scripts/check-cli-fresh.sh
 
@@ -1498,7 +1512,8 @@ cli-fresh:
 # `ci gate`, right after `cli-fresh`.
 [private]
 [group('needs:cli')]
-[metadata("tier", "exempt", "needs the CLI BUILT: a step of `ci gate`, right after `cli-fresh`, which is where a built CLI is guaranteed")]
+[metadata("tier", "post-build", "needs the CLI BUILT: a step of `ci gate`, right after `cli-fresh`, which is where a built CLI is guaranteed")]
+[metadata("topic", "compile-lanes")]
 cli-noop-build:
     @bash scripts/check/check-cli-noop-build.sh
 
@@ -1511,7 +1526,9 @@ cli-noop-build:
 # 0409's sync refusal — correct, load-bearing, and unable to name the recipe
 # that fixes it. `check-tier-preconditions` knew, but only WARNS, and `ci gate`
 # does not run it. Buildless; SKIPs when no resolver has been built yet.
-[metadata("tier", "exempt", "needs the resolver BUILT: a step of `ci gate`, and gate.yml runs it right after `just setup-launch-resolve` on every event that builds it (issue 1739)")]
+[metadata("tier", "post-build", "needs the resolver BUILT: a step of `ci gate`, and gate.yml runs it right after `just setup-launch-resolve` on every event that builds it (issue 1739)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-1487")]
 launch-resolve-fresh:
     @bash scripts/check-launch-resolve-fresh.sh
 
@@ -1522,6 +1539,8 @@ launch-resolve-fresh:
 # PATH entry must dirty it (the control); pinned by scripts/build/pyo3-python.sh,
 # it must stay Fresh. A cold pyo3-build-config compile: ~40 s at load 140.
 [group('needs:submodules')]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2660")]
 pyo3-path-stable:
     @bash scripts/check-pyo3-path-stable.sh
 
@@ -1553,6 +1572,8 @@ pyo3-path-stable:
 [group('needs:submodules')]
 [group('cpu:4')]
 [metadata("cpu-basis", "knee", "idle 20-core host: test run 530 s at nproc threads, 523 s at 4, 596 s at 2 (issue 2683)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-1552")]
 cli-tests:
     #!/usr/bin/env bash
     set -e
@@ -1648,7 +1669,8 @@ cli-tests:
 # appears under `--no-default-features` survives this and is caught in the
 # queue. It is a smoke test, and the name says so.
 [private]
-[metadata("tier", "exempt", "gate.yml runs it by name on pull_request; needs a compile")]
+[metadata("tier", "post-build", "gate.yml runs it by name on pull_request; needs a compile")]
+[metadata("topic", "compile-lanes")]
 compile-smoke:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1801,6 +1823,8 @@ compile-smoke:
 [group('needs:arm-gcc')]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2413")]
 cpp-heap-free-image-link:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -1840,7 +1864,9 @@ cpp-heap-free-image-link:
 #
 # `just check cpp` still runs everything, in order.
 [private]
-[metadata("tier", "exempt", "lane verb: cpp-fmt and the four C++ build gates, each its own gate test")]
+[metadata("tier", "verb", "lane verb: cpp-fmt and the four C++ build gates, each its own gate test")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#5763")]
 cpp: cpp-fmt cpp-runtime cpp-runtime-scoped cpp-headers cpp-clippy
     @echo "All C++ checks passed!"
 
@@ -1851,6 +1877,8 @@ cpp: cpp-fmt cpp-runtime cpp-runtime-scoped cpp-headers cpp-clippy
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#5763")]
 cpp-runtime:
     #!/usr/bin/env bash
     set -e
@@ -3238,6 +3266,8 @@ cpp-runtime:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#5763")]
 cpp-runtime-scoped:
     #!/usr/bin/env bash
     set -e
@@ -3591,6 +3621,8 @@ cpp-runtime-scoped:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#5763")]
 cpp-headers:
     #!/usr/bin/env bash
     set -e
@@ -4834,6 +4866,8 @@ cpp-headers:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0730")]
 cpp-clippy:
     #!/usr/bin/env bash
     set -e
@@ -4935,6 +4969,8 @@ cpp-clippy:
 # the script asserts now, and it is ON this lane instead of advisory in a
 # workflow step no merge-gating event ran.
 [group("check")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-1219")]
 decoupling:
     @bash scripts/check-decoupling.sh
 
@@ -4945,7 +4981,8 @@ decoupling:
 # everywhere (CI sources ROS).
 [private]
 [group('needs:ros2')]
-[metadata("tier", "exempt", "post-submit.yml runs it by name; needs codegen output")]
+[metadata("tier", "post-build", "post-submit.yml runs it by name; needs codegen output")]
+[metadata("topic", "compile-lanes")]
 dep-chain:
     #!/usr/bin/env bash
     set -e
@@ -4979,6 +5016,7 @@ dep-chain:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
 embedded-feature-unification:
     #!/usr/bin/env bash
     set -e
@@ -5019,6 +5057,8 @@ embedded-feature-unification:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0560")]
 launch-resolve-builds:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -5050,6 +5090,8 @@ launch-resolve-builds:
 # cyclone leaf (`operator new` in four TUs), so it waits on a fix or an
 # `--allow` carrying a tracked issue id.
 [private]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0816")]
 no-alloc-image:
     @python3 scripts/check-no-alloc-image.py --claims
 
@@ -5057,7 +5099,8 @@ no-alloc-image:
 # schedule/dispatch (`just check no-std`, .github/workflows/gate.yml:982). Bare
 # portable crates only — no SDKs, no link.
 [group("ci")]
-[metadata("tier", "exempt", "gate.yml + `just ci` run it by name; cross-compiles riscv32")]
+[metadata("tier", "post-build", "gate.yml + `just ci` run it by name; cross-compiles riscv32")]
+[metadata("topic", "compile-lanes")]
 no-std:
     #!/usr/bin/env bash
     set -e
@@ -5222,7 +5265,9 @@ no-std:
 # EXEMPT because it needs the pinned nightly's `miri` component, which the
 # merge-gating images do not carry; host-tests.yml's daily `miri` job installs
 # it and runs this by name.
-[metadata("tier", "exempt", "needs the pinned nightly's `miri` component; host-tests.yml's daily `miri` job installs it and runs this by name (phase-573 W2)")]
+[metadata("tier", "live", "needs the pinned nightly's `miri` component; host-tests.yml's daily `miri` job installs it and runs this by name (phase-573 W2)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0514")]
 miri-executor-reentry:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -5292,7 +5337,9 @@ miri-executor-reentry:
 #
 # EXEMPT because `-Zsanitizer` needs the pinned NIGHTLY, which no merge-gating
 # lane builds with; host-tests.yml's daily `asan` job runs this by name.
-[metadata("tier", "exempt", "needs the pinned nightly for `-Zsanitizer=address`; host-tests.yml's daily `asan` job runs this by name (phase-573 W5e)")]
+[metadata("tier", "live", "needs the pinned nightly for `-Zsanitizer=address`; host-tests.yml's daily `asan` job runs this by name (phase-573 W5e)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2728")]
 address-sanitizer:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -5319,6 +5366,7 @@ address-sanitizer:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
 node-std-tests:
     #!/usr/bin/env bash
     set -e
@@ -5693,6 +5741,7 @@ node-std-tests:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
 nros-log-riscv32:
     @echo "Checking nros-log for riscv32imc..."
     cargo check -p nros-log --target riscv32imc-unknown-none-elf --no-default-features
@@ -5728,6 +5777,8 @@ nros-log-riscv32:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0652")]
 required-features-tests:
     #!/usr/bin/env bash
     set -e
@@ -5754,6 +5805,8 @@ required-features-tests:
 [private]
 [metadata("tier", "build")]
 [metadata("cpu-basis", "light", "median peak 1 over 9 build-tier runs on host 139")]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0319")]
 rmw-cyclonedds:
     #!/usr/bin/env bash
     set -e
@@ -5770,6 +5823,7 @@ rmw-cyclonedds:
 # zenoh liveliness documented as a no-op while wired) — generated, not
 # transcribed, same reasoning as check-pool-inventory.
 [private]
+[metadata("topic", "rmw")]
 rmw-feature-matrix:
     @python3 scripts/gen-rmw-feature-matrix.py --check
 
@@ -5778,12 +5832,14 @@ rmw-feature-matrix:
 # plus `nros-rmw.toml`), the same root the CLI's provider scan reads (RFC-0071
 # D14, phase-545 W4). A typed list named four backends in three places.
 [private]
+[metadata("topic", "rmw")]
 rmw-backend-list:
     @python3 scripts/gen-rmw-backend-list.py --check
 
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "rmw")]
 rmw-uorb:
     #!/usr/bin/env bash
     set -e
@@ -5814,6 +5870,8 @@ rmw-uorb:
 [metadata("tier", "build")]
 [group('needs:submodules')]
 [metadata("cpu-basis", "light", "peak 1 in every one of 9 build-tier runs on host 139")]
+[metadata("topic", "rmw")]
+[metadata("issue", "docs-0787")]
 rmw-xrce:
     #!/usr/bin/env bash
     set -e
@@ -5860,6 +5918,8 @@ rmw-xrce:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0260")]
 sched-dim-arms:
     @bash scripts/check-sched-dim-arms-compile.sh
 
@@ -5877,6 +5937,8 @@ sched-dim-arms:
 [group('needs:arm-gcc-any')]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-3034")]
 freertos-layout-link:
     @bash scripts/check-freertos-layout-link.sh
 
@@ -5890,12 +5952,14 @@ freertos-layout-link:
 # which no lane claims, so gate.yml runs it by name in the job that provisions
 # them, on merge_group and workflow_dispatch only. A narrowing that leaves the
 # row unbuilt is a failure here, never a quiet pass.
-# guideline: none -- a build-and-link check of one image at two profiles
 [group('needs:cc')]
 [group('needs:freertos-kernel')]
 [group('needs:arm-gcc-any')]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#6948")]
+[metadata("guideline", "none", "a build-and-link check of one image at two profiles")]
 freertos-rust-link:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -5922,6 +5986,7 @@ freertos-rust-link:
 # this drifted three ways at once (scheduling-models said EDF unused while
 # spin.rs dispatches it). Same reasoning as check-rmw-feature-matrix.
 [private]
+[metadata("topic", "compile-lanes")]
 sched-matrix:
     @python3 scripts/gen-sched-matrix.py --check
 
@@ -5935,6 +6000,7 @@ sched-matrix:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
 source-gates:
     #!/usr/bin/env bash
     set -e
@@ -5994,6 +6060,7 @@ source-gates:
 [group('uses:root-target')]
 [metadata("tier", "build")]
 [metadata("cpu-basis", "light", "median peak 1 over 9 build-tier runs on host 139 (max 9, once)")]
+[metadata("topic", "compile-lanes")]
 staticlib-symbols:
     #!/usr/bin/env bash
     set -e
@@ -6040,6 +6107,8 @@ staticlib-symbols:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0392")]
 test-targets:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -6113,7 +6182,9 @@ feature-sweep *args:
 # all: 20 errors in nros-node's own test target and a `needless_borrow` in
 # nros-tests reached main. `workspace-all` now calls `test-targets` directly.
 [private]
-[metadata("tier", "exempt", "aggregate: depends on `workspace-fmt`, echoes where its jobs went")]
+[metadata("tier", "verb", "aggregate: depends on `workspace-fmt`, echoes where its jobs went")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-0466")]
 workspace: workspace-fmt
     @echo "check-workspace: fmt only; host clippy is check-test-targets."
 
@@ -6128,6 +6199,7 @@ workspace: workspace-fmt
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
 workspace-all:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -6174,16 +6246,19 @@ workspace-all:
 # fix. Needs the FreeRTOS cross toolchain and sources (gate.yml provisions
 # them for `check-workspace-all`).
 [private]
-[metadata("tier", "exempt", "builds a census image and a FreeRTOS board image; minutes")]
+[metadata("tier", "post-build", "builds a census image and a FreeRTOS board image; minutes")]
+[metadata("topic", "compile-lanes")]
 island-shaped-workspace:
     ./tests/island-shaped-workspace-tests.sh
 
 # GitHub #6805 -- a launch that gains a node makes the census stale, and
 # `nros configure --census` takes it again; nothing changed, or a contract edit
 # alone, keeps it. Builds one host census image, twice; no board toolchain.
-# guideline: none -- one command's behaviour, not a rule a contributor follows
 [private]
-[metadata("tier", "exempt", "builds a host census image twice; minutes")]
+[metadata("tier", "post-build", "builds a host census image twice; minutes")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#6805")]
+[metadata("guideline", "none", "one command's behaviour, not a rule a contributor follows")]
 census-launch-change:
     ./tests/census-launch-change-tests.sh
 
@@ -6193,7 +6268,8 @@ census-launch-change:
 # DAILY (nightly.yml): the merge queue has no west workspace (user ruling
 # 2026-11-13).
 [private]
-[metadata("tier", "exempt", "builds a Zephyr image; needs a west workspace")]
+[metadata("tier", "live", "builds a Zephyr image; needs a west workspace")]
+[metadata("topic", "compile-lanes")]
 island-shaped-zephyr:
     ./tests/island-shaped-zephyr-tests.sh
 
@@ -6206,6 +6282,8 @@ island-shaped-zephyr:
 # origin/main; passes on merge_group and push. Buildless, ~1 s.
 [private]
 [group('needs:git-history')]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2957")]
 island-snapshot-inputs:
     @python3 scripts/check/check-island-snapshot-inputs.py
 
@@ -6213,7 +6291,8 @@ island-snapshot-inputs:
 # island-shaped Zephyr image. Run it when `island-shaped-zephyr` reports the
 # snapshot stale, and commit the result.
 [private]
-[metadata("tier", "exempt", "builds a Zephyr image; rewrites a tracked fixture")]
+[metadata("tier", "manual", "builds a Zephyr image; rewrites a tracked fixture")]
+[metadata("topic", "compile-lanes")]
 island-shaped-zephyr-regen:
     ./tests/island-shaped-zephyr-tests.sh --regen
 
@@ -6222,9 +6301,11 @@ island-shaped-zephyr-regen:
 # stand-in sysroot: one probed with a host stub, one recorded un-probeable by
 # the vendor function its constructor calls, and both un-probeable with no
 # sysroot. Builds the probe project; minutes.
-# guideline: none -- a live check of one fixture workspace
 [private]
-[metadata("tier", "exempt", "builds the metadata probe project; minutes")]
+[metadata("tier", "post-build", "builds the metadata probe project; minutes")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#5785")]
+[metadata("guideline", "none", "a live check of one fixture workspace")]
 device-libs-probe:
     ./tests/device-libs-probe-tests.sh
 
@@ -6238,7 +6319,8 @@ device-libs-probe:
 # thumbv7 artifacts never share cargo's per-target-dir build lock with the
 # host clippy — letting `check-workspace-all` run the two concurrently.
 [private]
-[metadata("tier", "exempt", "cross-compiles the workspace for thumbv7; minutes")]
+[metadata("tier", "post-build", "cross-compiles the workspace for thumbv7; minutes")]
+[metadata("topic", "compile-lanes")]
 workspace-embedded:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -6306,6 +6388,8 @@ workspace-embedded:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-1882")]
 linux-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -6323,10 +6407,11 @@ linux-check:
 # busy silent gate and kills an idle one; the wall limit scales with nproc.
 # Buildless, ~60 s.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-2602")]
 gate-host-lock:
     @bash tests/gate-host-lock-tests.sh
 
-# guideline: none -- a self-test of one CI tool's verdict, not a general rule
 # `just ci rebase-replay`: a head whose intermediate commit conflicts with the
 # base is CONFLICT even though a one-step merge of it applies (the control), a
 # commit already on the base is DUPLICATE where a plain rebase drops it (the
@@ -6334,6 +6419,8 @@ gate-host-lock:
 # repository, and no argument or an unknown ref is a setup failure, never a
 # verdict. Throwaway repo, ~1 s.
 [private]
+[metadata("topic", "compile-lanes")]
+[metadata("guideline", "none", "a self-test of one CI tool's verdict, not a general rule")]
 queue-rebase-replay:
     @bash tests/queue-rebase-replay-tests.sh
 
@@ -6343,6 +6430,8 @@ queue-rebase-replay:
 # unit to take it fails here, on every PR, not after it has hidden one. The
 # self-test's negative control is that shape. Buildless.
 [private]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2595")]
 example-lint-units:
     @python3 scripts/lib/example_lint_units.py list >/dev/null
     @echo "example-lint-units: OK (every tracked example package is in a lint unit or a named exclusion)"
@@ -6353,6 +6442,7 @@ example-lint-units:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
 workspace-features:
     @echo "Checking feature combinations..."
     # Phase 128.C.3 — `nros/rmw-zenoh-cffi` feature deleted; the
@@ -6456,6 +6546,8 @@ workspace-features:
 [private]
 [metadata("tier", "build")]
 [metadata("cpu-basis", "light", "median peak 1 over 9 build-tier runs on host 139 (max 4)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-1472")]
 excluded-crate-tests:
     @bash scripts/run-excluded-crate-tests.sh
 
@@ -6467,6 +6559,8 @@ excluded-crate-tests:
 [private]
 [metadata("tier", "build")]
 [metadata("cpu-basis", "light", "peak 1 runnable in every one of 9 build-tier runs on host 139, cold ones included")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2116")]
 board-transport-variants:
     @python3 scripts/check/check-board-transport-variants.py
 
@@ -6486,6 +6580,8 @@ board-transport-variants:
 [private]
 [metadata("tier", "build")]
 [metadata("cpu-basis", "light", "median peak 1 over 9 build-tier runs on host 139 (max 2)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2843")]
 cpp-ffi-tests:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -6501,9 +6597,11 @@ cpp-ffi-tests:
 # of 456 gates and misses both of the gates the issue was filed about.
 # ~55 s (it IS the fast tier, in a `--local --shared` clone). Not a fast gate,
 # because the tier would recurse; `just ci gate` runs it after `check::fast`.
-[metadata("tier", "gate")]
+[metadata("tier", "compile")]
 [group('cpu:16')]
 [metadata("cpu-basis", "knee", "NROS_GATE_JOBS against solo wall on host 142 (80 CPUs, load under 10): 200 s at 80, 228 s at 32, 282 s at 16, 396 s at 8, 625 s at 4, ~2,400 CPU-s each (phase-584 W4)")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-1373")]
 pristine-checkout:
     @bash scripts/ci/pristine-checkout-fast.sh
 
@@ -6513,6 +6611,8 @@ pristine-checkout:
 # ran a `Platform__ThreadxRiscv64` cell. Platforms derived from `Platform`'s
 # `Display` arms, modules from `check_just_sources`; ~0.1 s.
 [private]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-1355")]
 platform-lane-cells:
     @python3 scripts/check-platform-lane-cells.py
 
@@ -6526,6 +6626,8 @@ platform-lane-cells:
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "docs-2722")]
 built-feature-sets-clippy:
     #!/usr/bin/env bash
     set -euo pipefail

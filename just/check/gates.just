@@ -13,7 +13,6 @@
 # `just/check.just` became the worst conflict surface in the tree at 48 of
 # 300 commits.
 
-# guideline: GL-0057
 # issue 1040 — `check-api-parity` sat in `just check`'s DEFAULT list and ran in
 # NO workflow at all: not pull_request, not merge_group, not nightly, not
 # dispatch. Its reds were therefore invisible between local full-tier runs, and
@@ -22,6 +21,10 @@
 # The bar is a DAILY signal, not a blocking one — `check-build` is
 # schedule/dispatch-only for good reason and must stay that way.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "docs-1040")]
+[metadata("guideline", "GL-0057")]
 default-gates-run-somewhere:
     @python3 scripts/check-default-gates-run-somewhere.py
 
@@ -30,21 +33,34 @@ default-gates-run-somewhere:
 # scope pull_request/merge_group can read — a drifted key means the warm job
 # succeeds, uploads, and warms nothing, with no error anywhere.
 [group("checks")]
+[metadata("topic", "gate-meta")]
 gate-cache-keys-agree:
     @python3 scripts/check-gate-cache-keys-agree.py
 
-# The gate REGISTRIES hold one name per line, sorted — phase-400 follow-up to
-# issues 0883/0884.
-#
-# `fast-serial` and `build` are the two lists every gate-adding PR must append
-# to, and they used to pack up to fifteen names per line with new gates going
-# on the tail. 22 of the last 31 commits touching this file edited such a line,
-# so unrelated gates collided and the merge queue ejected them. 0884's union
-# merge is not available for an authored file; one name per line, sorted, is
-# the fix that needs no merge driver.
+# GitHub #7182 -- every gate's record is on its recipe, and this holds all of
+# it in one gate (the former `gate-lists` and `gate-needs`, whose scripts run
+# here under their own names, so a red still names the rule):
+#   * check-gate-lists: the tier classification (fast unless a `tier` says
+#     build, compile or a laneless tier with a reason), the deletion ratchet
+#     (issue 1071), each build gate's weight basis. The registries hold one
+#     name per line (issues 0883/0884): a shared authored list is the merge
+#     conflict, and no merge driver reaches GitHub's server-side rebase.
+#   * check-gate-needs (phase-543 W3): a `needs:` names a capability
+#     `.config/gate-lanes.toml` lists, a capability no lane claims is named,
+#     and a recipe that can skip declares a `needs:`
+#     (`.config/gate-needs-baseline.txt`).
+#   * gate-catalog --check: every gate has a topic from the vocabulary, a
+#     known tier, and a well-formed family, issue, guideline and budget.
+# `just check list` prints the same records. Buildless.
 [group("hygiene")]
-gate-lists:
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "#7182")]
+[metadata("guideline", "none", "a meta-gate over the gates' own records")]
+gate-metadata:
     @python3 scripts/check/check-gate-lists.py
+    @python3 scripts/check/check-gate-needs.py
+    @python3 scripts/check/gate-catalog.py --check
 
 # GitHub #7128 -- a fast-line gate's time budget is a ratchet: against the
 # branch's base, an entry in .config/gate-time-budgets.toml may be removed or
@@ -52,13 +68,16 @@ gate-lists:
 # (`Gate-Budget: <gate> <why>`). The budget itself is judged by
 # `nextest-gates` from each gate's measured CPU. Both modes run the
 # script's self-test first.
-# guideline: GL-0162
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "#7128")]
+[metadata("guideline", "GL-0162")]
 gate-time-budget-ratchet:
     @python3 scripts/check/check-gate-time-budget.py --ratchet
 
-# guideline: GL-0057
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("guideline", "GL-0057")]
 gate-selftests:
     @python3 scripts/check-gate-selftests.py
 
@@ -69,8 +88,10 @@ gate-selftests:
 # seeded case. `nros_cli_json` asks a `nros ... --json` question once per run:
 # a fake CLI counts its spawns, and a cached answer never outlives its run.
 # Buildless, under a second.
-# guideline: none -- a helper's own self-test, not a code convention
 [group("hygiene")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "#7130")]
+[metadata("guideline", "none", "a helper's own self-test, not a code convention")]
 script-lexer-and-cli-cache:
     @python3 scripts/lib/source_lex.py --self-test
     @python3 scripts/lib/nros_cli_json.py --self-test
@@ -83,8 +104,10 @@ script-lexer-and-cli-cache:
 # offenders are rows in `.config/script-antipatterns-baseline.toml` with a
 # reason; a new one is refused, and so is a row that allows more than is left.
 # Each rule's controls run first. Buildless, about a second.
-# guideline: none -- a speed rule over the gates' own scripts
 [group("hygiene")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "#7129")]
+[metadata("guideline", "none", "a speed rule over the gates' own scripts")]
 script-antipatterns:
     @python3 scripts/lib/lint_rules.py --self-test
     @python3 scripts/check/check-script-antipatterns.py
@@ -94,8 +117,10 @@ script-antipatterns:
 # so a stale .pyc cannot run a mutant after the restore. Refuses `sed -i` on
 # a .py, a backup copy of one and shutil.copy of one; runs the tool's
 # stale-bytecode control. Buildless, under a second.
-# guideline: GL-0155
 [group("hygiene")]
+[metadata("topic", "test-source")]
+[metadata("issue", "docs-3062")]
+[metadata("guideline", "GL-0155")]
 mutation-via-helper:
     @python3 scripts/check/check-mutation-via-helper.py
 
@@ -105,6 +130,8 @@ mutation-via-helper:
 # fail everywhere; a baseline whose writer declares `BASELINE_HEADER` must
 # carry exactly that header. Buildless, milliseconds, self-testing.
 [group("hygiene")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-1241")]
 baseline-shape:
     @python3 scripts/check-baseline-shape.py
 
@@ -124,6 +151,9 @@ baseline-shape:
 # that with no build artifacts and moved to this line; the nineteen that remain
 # each fail it for a stated reason.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "docs-0993")]
 gate-visibility:
     @python3 scripts/check-gate-visibility.py
 
@@ -134,6 +164,8 @@ gate-visibility:
 # Also: every recipe a workflow runs under `NROS_CHECK_CXX` binds `_cxx`.
 # Self-testing.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-3016")]
 cpp-lane-compiler:
     @python3 scripts/check-cpp-lane-compiler.py
 
@@ -142,6 +174,8 @@ cpp-lane-compiler:
 # and its one helper registers the CLI's stated inputs (self-test: a real cmake
 # + ninja configure, moving each kind of input).
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-3019")]
 locate-configure-inputs:
     @python3 scripts/check/check-locate-configure-inputs.py
 
@@ -149,8 +183,10 @@ locate-configure-inputs:
 # user's exported NROS_INTERFACE_SEARCH_PATH, once: never the exported value
 # instead of the roots (self-test: real cmake configures with a stand-in CLI
 # that records the environment it ran with, and the ament witness's record).
-# guideline: GL-0053
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-3146")]
+[metadata("guideline", "GL-0053")]
 codegen-search-path:
     @python3 scripts/check/check-codegen-search-path.py
 
@@ -158,6 +194,9 @@ codegen-search-path:
 # Ratchet: no NEW `grep -q` conditional that reads a tool error as a
 # non-match (issue 0726). Existing sites are baselined per file.
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("family", "shell-lint")]
+[metadata("issue", "docs-0726")]
 grep-q-error-conflation:
     @python3 scripts/check-grep-q-error-conflation.py
 
@@ -166,15 +205,18 @@ grep-q-error-conflation:
 # SUCCESS on runs where the tier-2 matrix — every fixture build and every E2E
 # cell in that lane — had not executed at all.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
 interlock-visibility:
     @python3 scripts/check-interlock-visibility.py
 
-# guideline: GL-0036, GL-0057
 # A tier's affordability claim must be TRUE. `ci-l1` says "NO FIXTURES"; it
 # reached a fixture-resolving test for as long as anyone had written the claim
 # down, and nothing noticed until that lane became a REQUIRED status check and
 # CI went permanently red.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("guideline", "GL-0036, GL-0057")]
 lane-contracts:
     @python3 scripts/check-lane-contracts.py
 
@@ -186,6 +228,8 @@ lane-contracts:
 # the reach cannot narrow again silently — which is the only failure mode a gate
 # of this shape has.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-1253")]
 provisioned-root-guard-reach:
     @python3 scripts/check-provisioned-root-guard-reach.py
 
@@ -196,6 +240,8 @@ provisioned-root-guard-reach:
 # day the self-hosted runner stopped being root: an honest skip failed L3 and
 # stalled the merge queue for every PR in the repo.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "skip-protocol")]
 lane-skip-interpreters:
     @python3 scripts/check-lane-skip-interpreters.py
 
@@ -203,6 +249,9 @@ lane-skip-interpreters:
 # read as `capability` (issue 1758 removed it; `lane_skip!` is the only skip), so a fixture the lane deliberately did not build gets counted as
 # a missing capability and the sweep summary lies about which gap a run has.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "skip-protocol")]
+[metadata("issue", "docs-0584")]
 lane-skip-class:
     @python3 scripts/check-lane-skip-class.py
 
@@ -211,6 +260,9 @@ lane-skip-class:
 # false OK is how six diverged riscv64 examples reached main: every host without
 # the toolchain reported the lane green. Self-tests its own classifier.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "skip-protocol")]
+[metadata("issue", "docs-0650")]
 lane-skip-protocol:
     @python3 scripts/check-lane-skip-protocol.py
 
@@ -221,6 +273,8 @@ lane-skip-protocol:
 # directions on every invocation — a named skip regressing to a pass is
 # invisible to a grep, so the gate makes the call instead of reading it.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "skip-protocol")]
 named-lane-fails:
     @python3 scripts/check-named-lane-fails.py
 
@@ -229,28 +283,34 @@ named-lane-fails:
 # `push_str(&String::from_utf8_lossy(&buf[..n]))` grew a test process to 91 GB
 # when a Zephyr guest flooded its console (issue 1696).
 [group("ci")]
+[metadata("topic", "test-source")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-1697")]
 test-capture-bounded:
     @python3 scripts/check-test-capture-bounded.py
 
-# guideline: GL-0026, GL-0036
 # A test whose body only PRINTS cannot fail, so it reports PASS on exactly the
 # host it was supposed to warn about. The 2026-08-21 cleanup removed 17 of these
 # (10 files, 2 of them literal cross-file duplicates); this keeps the shape from
 # growing back. Self-testing: `--self-test` covers the delegating-helper and
 # multi-line-print cases that a naive "has no assert!" rule gets wrong.
 [group("ci")]
+[metadata("topic", "test-source")]
+[metadata("family", "rust-test-lint")]
+[metadata("guideline", "GL-0026, GL-0036")]
 no-vacuous-tests:
     @python3 scripts/check-no-vacuous-tests.py
 
-# guideline: GL-0028
 # An `#[ignore]` in nros-tests names the issue that decides its fate. Nothing
 # runs those tests (`test-ignored` leaves nros-tests out: fixtures), so the
 # reason string is the only tracker. Four had none and could no longer pass.
 [group("ci")]
+[metadata("topic", "test-source")]
+[metadata("family", "rust-test-lint")]
+[metadata("guideline", "GL-0028")]
 nros-tests-ignore-reasons:
     @python3 scripts/check-nros-tests-ignore-reasons.py
 
-# guideline: GL-0036
 # Issue 1135 — the sibling of `no-vacuous-tests`, one level up. That gate reads a
 # test BODY ("it only prints"); this one reads a test-local GUARD's SIGNATURE. A
 # `require_*`/`ensure_*`/`need_*`/`maybe_*` helper that hands back a `bool` (or an
@@ -268,6 +328,10 @@ nros-tests-ignore-reasons:
 # the map shape CLAUDE.md already records drifting. Self-tests its classifier on
 # every run, not only behind `--self-test`.
 [private]
+[metadata("topic", "test-source")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-1135")]
+[metadata("guideline", "GL-0036")]
 test-precondition-guards:
     @python3 scripts/check-test-precondition-guards.py
 
@@ -298,6 +362,9 @@ test-precondition-guards:
 # corpus live in plain helper fns. Buildless, self-testing on the normal path,
 # every test target. `--sweep` re-runs the measurement.
 [private]
+[metadata("topic", "test-source")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-1430")]
 test-generated-dir-guards:
     @python3 scripts/check-test-generated-dir-guards.py
 
@@ -311,6 +378,8 @@ test-generated-dir-guards:
 # `scoped_target_dir` values in `.config/feature-lanes.toml` (#5565: a lane's
 # `target-zpico-matched-only/` was in neither).
 [private]
+[metadata("topic", "shell-hygiene")]
+[metadata("issue", "docs-1491")]
 scoped-target-dirs-ignored:
     @python3 scripts/check-scoped-target-dirs-ignored.py
 
@@ -320,6 +389,9 @@ scoped-target-dirs-ignored:
 # Also rejects a required job gated on `vars.`/`secrets.`, which can be switched
 # off in Settings with nothing in any diff to show it.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "docs-0975")]
 required-contexts-reportable:
     @python3 scripts/check-required-contexts-reportable.py
 
@@ -332,6 +404,9 @@ required-contexts-reportable:
 # Python helper's NESTED-marker reading, which must look inside the failure's
 # own message, never at a matrix test's printed `[SKIPPED:lane]` summary.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "skip-protocol")]
+[metadata("issue", "docs-0658")]
 skip-marker-matching:
     @python3 scripts/check-skip-marker-matching.py
 
@@ -341,6 +416,9 @@ skip-marker-matching:
 # preflight at 60 s; it was the sixth private spelling of "is this build
 # output". Self-tests against that pre-fix walker on every run.
 [private]
+[metadata("topic", "test-source")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-2422")]
 test-tree-walkers:
     @python3 scripts/check-test-tree-walkers.py
 
@@ -350,6 +428,9 @@ test-tree-walkers:
 # roll-call). Buildless: it reads tracked test sources, so it belongs on the
 # fast line beside the other source gates.
 [private]
+[metadata("topic", "test-source")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-0702")]
 tests-can-fail:
     @python3 scripts/check-tests-can-fail.py
 
@@ -371,6 +452,9 @@ tests-can-fail:
 #
 # 87 sites are baselined as a SHRINKING backlog; what this buys today is that an
 # eighty-eighth cannot arrive silently.
+[metadata("topic", "test-source")]
+[metadata("family", "rust-test-lint")]
+[metadata("issue", "docs-0670")]
 wait-evidence-discarded:
     @python3 scripts/check-wait-evidence-discarded.py
 
@@ -387,6 +471,8 @@ wait-evidence-discarded:
 # non-canonical value at configure time), and every reader of a
 # canonical-lowercase language variable compares a lowercase literal.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-1523")]
 component-lang-vocabulary:
     @python3 scripts/check-component-lang-vocabulary.py
 
@@ -396,7 +482,7 @@ component-lang-vocabulary:
 # wrappers on it. The pinned cargo-nextest comes from the index's store path
 # (`index_tool.py`), never PATH, and it needs no CLI and no submodule.
 #   just check nextest-gates -E 'test(/^fast::/)'
-#   just check nextest-gates --ignore-default-filter -E 'test(=exempt::check::deny)'
+#   just check nextest-gates --ignore-default-filter -E 'test(=manual::check::deny)'
 [private]
 [positional-arguments]
 nextest-gates *args:
@@ -513,6 +599,8 @@ gate-order tier="fast":
 # helper; its negative control is a second reader. Buildless; self-tests on
 # its normal path.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
 lane-provisioning-single-source:
     @python3 scripts/check/check-lane-provisioning-single-source.py
 
@@ -523,6 +611,8 @@ lane-provisioning-single-source:
 # NROS_GATE_SCOPE names a declared lane. Buildless; self-tests on its normal
 # path.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
 gate-lane-jobs:
     @python3 scripts/check/check-gate-lane-jobs.py
 
@@ -534,6 +624,8 @@ gate-lane-jobs:
 # implementation or missing from `[provision] order`, and either caller no
 # longer running the library. Buildless; self-tests on its normal path.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
 lane-claims-provisioned:
     @python3 scripts/lib/lane_provision.py --check
 
@@ -541,6 +633,8 @@ lane-claims-provisioned:
 # `.config/gate-lanes.toml`, and every lane claims only listed ones. Asks no
 # host state; self-tests on its normal path.
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
 gate-lane-preflight:
     @python3 scripts/check/gate-lane-preflight.py --check
 
@@ -549,17 +643,11 @@ gate-lane-preflight:
 # (submodules, git-history, zephyr-tree) runs `scripts/ci/provision-gate-lane.sh
 # <lane>` before it. Without it the lane's preflight refuses and no gate runs
 # (the build lane, three nights). Buildless; self-tests on its normal path.
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "docs-2382")]
 gate-lane-provisioned:
     @python3 scripts/check/gate-lane-provisioned.py
-
-# phase-543 W3 — every gate's scope is declared and every capability has a
-# home: a `needs:` names a capability `.config/gate-lanes.toml` lists, a
-# capability no lane claims is listed on every run (its gates run nowhere),
-# and a recipe that can skip declares a `needs:` (ratchet:
-# `.config/gate-needs-baseline.txt`). Buildless; self-tests on its normal path.
-[private]
-gate-needs:
-    @python3 scripts/check/check-gate-needs.py
 
 # phase-543 W4 — the worktree cache trim (`scripts/build/trim-caches.py`,
 # run at the end of `just ci gate`). Report only; the script runs its own
@@ -570,6 +658,8 @@ gate-needs:
 # spare that profile and name its lock (a hand-taken flock cannot show which
 # lock cargo takes, or in which mode).
 [private]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "#6849")]
 cache-trim:
     @python3 scripts/build/trim-caches.py
     @bash tests/trim-caches-live-cargo-tests.sh
@@ -580,8 +670,10 @@ cache-trim:
 # `required` pin refuses, an `opt-in` one warns, a pinned store is silent),
 # then reports this host. `ci gate` reaches the same report through
 # `_require-worktree-provisioning`. Buildless, under a second.
-# guideline: none -- a host provisioning report, not a source-tree rule
 [group("hygiene")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-3123")]
+[metadata("guideline", "none", "a host provisioning report, not a source-tree rule")]
 store-pins:
     @bash scripts/check/check-store-pins.sh
 
@@ -591,8 +683,10 @@ store-pins:
 # sccache`, so a gate from a shell that never sourced activate.sh compiled
 # everything uncached. Negative control over a fake store/index/PATH, then the
 # justfile's own NROS_SCCACHE_REAL with no sccache on PATH. Buildless, ~1 s.
-# guideline: none -- a host provisioning resolver, not a source-tree rule
 [group("hygiene")]
+[metadata("topic", "gate-meta")]
+[metadata("issue", "docs-3133")]
+[metadata("guideline", "none", "a host provisioning resolver, not a source-tree rule")]
 sccache-resolve:
     @bash scripts/check/check-sccache-resolve.sh
 
@@ -602,7 +696,10 @@ sccache-resolve:
 # command only, and a refusal only under NROS_GATE_MAX_LOAD. This runs the
 # sizing's negative controls: an inherited size is never shrunk by the gate's
 # own lanes, an explicit choice is never overridden. Buildless, under a second.
-# guideline: none -- a host-sizing self-test, not a source-tree rule
 [group("hygiene")]
+[metadata("topic", "gate-meta")]
+[metadata("family", "tool-tests")]
+[metadata("issue", "docs-3124")]
+[metadata("guideline", "none", "a host-sizing self-test, not a source-tree rule")]
 gate-host-share:
     @python3 scripts/build/gate-host-share.py --self-test

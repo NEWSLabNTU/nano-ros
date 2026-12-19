@@ -224,9 +224,12 @@ first file written.
      archived, or a quoted GitHub issue `"#N"` (RFC-0149 D3; the gate is
      buildless, so a GitHub number is checked for shape only).
 2. **`guideline-gate-links`, the gate-to-rule direction.**
-   - Every check recipe's doc comment carries a line
-     `# guideline: GL-0012[, GL-0031]`, or `# guideline: none -- <reason>` for
-     plumbing such as aggregators (`fast`, `all`).
+   - Every check recipe carries an attribute
+     `[metadata("guideline", "GL-0012[, GL-0031]")]`, or
+     `[metadata("guideline", "none", "<reason>")]` for plumbing such as
+     aggregators (`fast`, `all`). (Until 2026-12-19 this was a
+     `# guideline:` comment line; GitHub #7182 moved it beside the recipe's
+     other metadata, and the comment is refused.)
    - Each named guideline must list that recipe back in its `gate:`.
    - About 776 recipes exist today, so the recipes not yet linked sit in
      `config/guideline-gate-baseline.txt`. That baseline may only shrink, as
@@ -336,6 +339,9 @@ both numbers, so nobody reads a moved line as a deleted one.
 
 ## Changelog
 
+- 2026-12-19 — a recipe's guideline link is a `[metadata("guideline", …)]`
+  attribute instead of a `# guideline:` comment line, beside the recipe's
+  other metadata (GitHub #7182). Same rule, same gate.
 - 2026-12 — created (phase-594 W0). Form, scope and gating as ruled by the
   user on 2026-12-01.
 - 2026-12 — W0 approved, so the status is now Accepted. Questions 1 and 3
