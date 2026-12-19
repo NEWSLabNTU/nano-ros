@@ -2482,9 +2482,9 @@ config NROS_RMW_MATCHED_ONLY_WIRE
       subscriber outside the image is matched. A topic that nothing off the
       image listens to then costs no wire traffic.
 
-      zenoh: each publisher is declared for remote destinations only, so
-      zenoh-pico's write filter skips the send while no remote subscriber
-      matches, and the shim delivers to same-image subscribers itself.
+      zenoh: while a publisher's only matches are subscribers in the same
+      image, zenoh-pico delivers to them alone and skips the wire send; with
+      a remote match a publish costs the same as with the knob off.
       XRCE refuses it: the agent owns matching, so the client cannot tell.
 
       The cost is a behaviour change for a topic a host tool reads: the

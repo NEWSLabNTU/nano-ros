@@ -69,10 +69,10 @@ pub struct ShimConfig {
     pub point_to_point_peer: bool,
     // RFC-0125 D2 (phase-563 W2).
     /// Matched-only wire publish (`ZPICO_MATCHED_ONLY_WIRE`, the
-    /// `rmw.matched_only_wire` knob): every publisher is declared for remote
-    /// destinations only, so zenoh-pico's write filter skips the wire while
-    /// no remote subscriber matches, and the shim delivers to same-image
-    /// subscribers itself.
+    /// `rmw.matched_only_wire` knob): while a publisher's only matches are
+    /// same-image subscribers, zenoh-pico writes session-local and skips the
+    /// wire. The same value writes `Z_FEATURE_MATCHED_ONLY_WIRE` into the
+    /// generated zenoh config, so the shim and the library cannot disagree.
     pub matched_only_wire: bool,
     pub max_pending_gets: usize,
     /// Size of the C shim's session pool
@@ -428,6 +428,7 @@ pub fn config_header(
     unstable_api: bool,
     tx_batch: bool,
     tx_split_lock: bool,
+    matched_only_wire: bool,
 ) -> String {
     let mut header = String::new();
     writeln!(header, "/**").unwrap();
@@ -693,6 +694,17 @@ pub fn config_header(
         header,
         "#define Z_FEATURE_LOCAL_QUERYABLE {}",
         local_loopback
+    )
+    .unwrap();
+    // #7108 (RFC-0125 D2) -- the `rmw.matched_only_wire` knob. The fork's
+    // publisher put writes session-local only while no remote subscriber
+    // matches. It changes no struct layout, but the shim refuses to build
+    // without it (`zpico.c`), so it is stated here, in the header both TUs
+    // read, rather than as a shim-only define.
+    writeln!(
+        header,
+        "#define Z_FEATURE_MATCHED_ONLY_WIRE {}",
+        u8::from(matched_only_wire)
     )
     .unwrap();
     writeln!(header, "#define Z_FEATURE_SESSION_CHECK 1").unwrap();
@@ -1614,7 +1626,7 @@ int32_t zpico_init(void);\n";
             let l = link(ivc, rpmsg);
             let on = ivc || rpmsg;
             assert_eq!(point_to_point_peer_derived(&l), on);
-            let header = config_header(&l, &buf, false, false, false);
+            let header = config_header(&l, &buf, false, false, false, false);
             let want = format!("#define Z_FEATURE_UNICAST_PEER {}", u8::from(on));
             assert!(
                 header.contains(&want),
@@ -1647,7 +1659,7 @@ int32_t zpico_init(void);\n";
             rx_task_budget: None,
         };
 
-        let header = config_header(&link, &buf, true, false, false);
+        let header = config_header(&link, &buf, true, false, false, false);
 
         assert!(header.contains("#define Z_FRAG_MAX_SIZE 4096"));
         // NuttX takes the same receive timeout as every other port (issue 2094).
@@ -1667,7 +1679,7 @@ int32_t zpico_init(void);\n";
         // Issue 3107 -- on in every build, unstable API or not.
         assert!(header.contains("#define Z_FEATURE_SOURCE_INFO_OPTIONS"));
         assert!(
-            config_header(&link, &buf, false, false, false)
+            config_header(&link, &buf, false, false, false, false)
                 .contains("#define Z_FEATURE_SOURCE_INFO_OPTIONS")
         );
         // phase-337 W7.b — both were 0 only under the ~~`orin_spe`~~ flag this
@@ -1707,10 +1719,15 @@ int32_t zpico_init(void);\n";
             rx_task_budget: None,
         };
 
-        let header = config_header(&link, &buf, false, false, false);
+        let header = config_header(&link, &buf, false, false, false, false);
 
         assert!(header.contains("#define Z_FEATURE_LOCAL_SUBSCRIBER 1"));
         assert!(header.contains("#define Z_FEATURE_LOCAL_QUERYABLE 1"));
+        // #7108: the matched-only knob reaches zenoh-pico through this
+        // header, stated either way (the shim refuses a disagreement).
+        assert!(header.contains("#define Z_FEATURE_MATCHED_ONLY_WIRE 0"));
+        let on = config_header(&link, &buf, false, false, false, true);
+        assert!(on.contains("#define Z_FEATURE_MATCHED_ONLY_WIRE 1"), "{on}");
     }
 
     /// RFC-0074 / phase-462 W6a — the read-task budget reaches zenoh-pico only
@@ -1736,11 +1753,11 @@ int32_t zpico_init(void);\n";
             batch_multicast_size: 1024,
             rx_task_budget: None,
         };
-        let unstated = config_header(&link, &buf, false, false, false);
+        let unstated = config_header(&link, &buf, false, false, false, false);
         assert!(!unstated.contains("Z_RX_TASK_BUDGET"), "{unstated}");
 
         buf.rx_task_budget = RxTaskBudget::from_knobs(Some(8), 1000).unwrap();
-        let stated = config_header(&link, &buf, false, false, false);
+        let stated = config_header(&link, &buf, false, false, false, false);
         assert!(
             stated.contains("#define Z_RX_TASK_BUDGET_FRAMES 8"),
             "{stated}"
