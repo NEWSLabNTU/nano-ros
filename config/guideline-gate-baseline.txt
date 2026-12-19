@@ -230,7 +230,6 @@ example-platform-not-shadowed
 excluded-crate-tests
 executable-stub-writes
 executor-stack-floor
-export-f-closure
 eyre-context-alias
 feature-sweep
 ffi-executor-derive
@@ -272,10 +271,8 @@ generated-output-collisions
 generated-root-profiles
 generated-schema-coverage
 generator-output-glob
-git-grep-status
 goal-cdr-stripped
 green-gate-run
-grep-q-error-conflation
 hand-written-image-facts
 harness-qemu-literals
 heap-headroom
@@ -403,7 +400,6 @@ phase-item-status
 pin-drift
 pinned-make-path-exported
 pinned-tool-one-lookup
-pipefail-sigpipe-assertions
 platform-lane-cells
 platform-name-answered
 platform-port-arms
@@ -427,7 +423,6 @@ probe-size-neutral-features
 probe-source-dirs
 probe-workspace-caps
 process-deadline
-process-substitution-status
 project-name-matches-package
 promise-unseeded
 prose-issue-refs
@@ -435,7 +430,6 @@ provider-announcements
 provider-index
 provisioned-root-guard-reach
 prune-keeps-kept-rows
-ps-zombie-blind
 px4-archive-header-pairing
 px4-thread-stacks
 px4-uorb-nuttx-compile

@@ -241,7 +241,6 @@
 2141	fast::check::executable-stub-writes
 1490	fast::check::executor-backing-arena-pairing
 1362	fast::check::executor-stack-floor
-5410	fast::check::export-f-closure
 8843	fast::check::eyre-context-alias
 9519	fast::check::feature-contract
 2419	fast::check::feature-set-ssot
@@ -296,10 +295,8 @@
 1514	fast::check::generated-schema-coverage
 1436	fast::check::generator-output-glob
 7582	fast::check::git-dir-layout-assumptions
-2440	fast::check::git-grep-status
 1336	fast::check::goal-cdr-stripped
 1616	fast::check::green-gate-run
-2094	fast::check::grep-q-error-conflation
 1890	fast::check::guideline-gate-links
 1538	fast::check::guideline-index
 3646	fast::check::guideline-restated
@@ -308,7 +305,6 @@
 1514	fast::check::hand-written-image-facts
 1412	fast::check::harness-qemu-literals
 1210	fast::check::heap-headroom
-5816	fast::check::history-object-reads
 131973	fast::check::hook-repo-side-effects
 16680	fast::check::host-platform-vocabulary
 1690	fast::check::host-send-nosignal
@@ -445,7 +441,6 @@
 1712	fast::check::pinned-make-path-exported
 1564	fast::check::pinned-root-reconfigure
 1564	fast::check::pinned-tool-one-lookup
-4697	fast::check::pipefail-sigpipe-assertions
 3520	fast::check::platform-abi-mirror
 1465	fast::check::platformio-codegen-anchor
 1414	fast::check::platform-lane-cells
@@ -473,7 +468,6 @@
 14390	fast::check::probe-shared-types
 1943	fast::check::probe-source-dirs
 5582	fast::check::process-deadline
-1664	fast::check::process-substitution-status
 1466	fast::check::project-name-matches-package
 1462	fast::check::promise-unseeded
 7990	fast::check::prose-issue-refs
@@ -482,7 +476,6 @@
 1768	fast::check::provisioned-root-guard-reach
 1892	fast::check::pr-release-scope
 1338	fast::check::prune-keeps-kept-rows
-12198	fast::check::ps-zombie-blind
 1814	fast::check::px4-archive-header-pairing
 1842	fast::check::px4-thread-stacks
 2016	fast::check::px4-uorb-nuttx-compile
@@ -500,7 +493,6 @@
 1364	fast::check::quiet-run-diagnostics
 2844	fast::check::r5f-hard-float-abi
 1338	fast::check::rclcpp-examples-table
-1563	fast::check::read-array-substitution
 1439	fast::check::readiness-marker-literals
 2340	fast::check::reconfigure-stale
 3322	fast::check::record-interfaces
@@ -599,12 +591,20 @@
 1362	fast::check::self-pkg-package-xml
 3271	fast::check::semihosting-traps
 1414	fast::check::serdes-descriptors
-1914	fast::check::set-e-bare-assignment
 35945	fast::check::shared-build-dir
 119612	fast::check::shared-cache
 2446	fast::check::shared-cargo-dir-witness
 2699	fast::check::shared-class-premise
 4211	fast::check::shared-image-crate-race
+5410	fast::check::shell-lint#export-f-closure
+2440	fast::check::shell-lint#git-grep-status
+2094	fast::check::shell-lint#grep-q-error-conflation
+5816	fast::check::shell-lint#history-object-reads
+4697	fast::check::shell-lint#pipefail-sigpipe-assertions
+1664	fast::check::shell-lint#process-substitution-status
+12198	fast::check::shell-lint#ps-zombie-blind
+1563	fast::check::shell-lint#read-array-substitution
+1914	fast::check::shell-lint#set-e-bare-assignment
 3625	fast::check::shim-codegen-target
 1240	fast::check::sidecar-endpoint-keys
 1864	fast::check::single-rust-staticlib

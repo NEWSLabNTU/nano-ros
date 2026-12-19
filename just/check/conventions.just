@@ -39,6 +39,56 @@ atomic-sync-writes:
 component-entity-bounds:
     @python3 scripts/check-component-entity-bounds.py
 
+# GitHub #7184 -- the gates that read shell (`.sh`, `just` recipes, workflow
+# `run:` blocks), as ONE process: each old gate is a rule of this family
+# (scripts/check/families/shell-lint.py, run by scripts/check/gate_family.py),
+# with its own verdict and nextest id `fast::check::shell-lint#<rule>`. One
+# rule alone: `NROS_GATE_UNIT=<rule> just check shell-lint`. Each rule's own
+# rationale follows, under its name.
+#
+# Rule `set-e-bare-assignment`:
+# Issue 1249 — a command substitution whose non-zero exit is meant to be
+# INSPECTED, written as a bare `var="$(cmd)"` under `set -e`, so the inspection
+# never runs and the script dies with no message of its own. Two independent
+# instances landed in guard/build infrastructure on ONE DAY (PR #780's
+# `workspace-fixtures-build.sh` find, PR #798's `pre-push` `rc=$?`), which is a
+# fact about the idiom rather than about either site. Keys on the author's own
+# evidence of intent — a `$?` read, or an emptiness test after a command that
+# spells "nothing found" as a non-zero exit — never on a bare assignment alone,
+# because one whose failure SHOULD abort is correct as written. Buildless,
+# source-only, ~0.3 s; self-tests both real cases in both shapes on every run.
+#
+# Rule `pipefail-sigpipe-assertions`:
+# Issue 1077 — under `pipefail`, `… | grep -q X` reports a MATCH as a MISS
+# whenever the reader exits before the writer is done: builtin `printf`
+# flushes per LINE, `grep -q` stops at the first hit, and the writer's next
+# write takes SIGPIPE, whose 141 pipefail then makes the pipeline's status.
+# Measured at 2% per call on a 3-line haystack on an IDLE host — which is four
+# `check-fast` gates flaking, each wearing a considered assertion message that
+# pointed at real code. Fix is `nros_grep_q PAT <<<"$text"` — the 0726 helper
+# for the status contract, a HERE-STRING so there is no writer to kill.
+# Sibling of `grep-q-error-conflation`, which is about the status and skips any
+# line naming `nros_grep_q`; piping INTO the helper has the identical race.
+#
+# Rule `process-substitution-status`:
+# Issue 2424 -- the sibling one construct over: `done < <(producer)` and
+# `mapfile -t x < <(producer)` drop the producer's exit status, which neither
+# `set -e` nor `pipefail` sees, so a crashing producer reads as an empty
+# stream. `fixtures-manifest.py west-overrides` raised for a day that way and
+# every Zephyr row built with no overrides. The remedy is `wait $!` as the next
+# statement. A RATCHET (`.config/process-substitution-status-baseline.txt`,
+# per-file counts that may only fall), not a rewrite: 174 sites when it landed,
+# the 9 `python3` producers fixed with it. Buildless, ~0.3 s, self-tests first.
+#
+# Rule `read-array-substitution`:
+# Issue 3092 -- the third sibling: `read -a X <<<"$(producer)"` keeps only the
+# producer's FIRST line, so a producer printing one flag per line hands the
+# array its first flag. `just ci quick` ran `nextest --cargo-profile` with no
+# value that way. Refuses a command substitution written straight into a
+# `read -a` here-string unless a `read-a-one-line:` comment states the
+# producer's one-line contract. Buildless, ~0.3 s, self-tests first.
+#
+# Rule `export-f-closure`:
 # Issues 0400/0706/0712 — EVERY `export -f` list (scripts/**, the justfile and
 # just/**, since issue 1656; each site's own helpers followed too) must close
 # over its call graph, or a helper added to an exported function dies
@@ -46,12 +96,52 @@ component-entity-bounds:
 # now. Supersedes the #0717 gate, which checked one entry point on the reasoning
 # that build_root_derivation.sh covered the other — true, but that scenario
 # EXECUTES one call path, so a helper on a branch not taken is invisible to it.
-[private]
+#
+# Rule `grep-q-error-conflation`:
+# Forbid `find` scans for git-tracked files (7m36s -> 0.8s, measured).
+# Ratchet: no NEW `grep -q` conditional that reads a tool error as a
+# non-match (issue 0726). Existing sites are baselined per file.
+#
+# Rule `git-grep-status`:
+# Issue 1816 — `git grep` exits 1 for "matched nothing" and 128 for "could not
+# search" (not a repository; a regex git rejects), and prints nothing on stdout
+# for either. 13 of the 14 Python call sites read 128 as "no match", so outside
+# a checkout a gate that FORBIDS a spelling searched nothing and said OK
+# (`check-deprecated-cmake-names`, now `check-retired-cmake-names`, over a
+# `git archive` export). One helper,
+# `scripts/lib/git_grep.py`, raises on any other status, and its shell twin
+# `nros_git_grep` (`scripts/lib/grep-q.sh`) exits; this keeps a raw
+# `["git", …, "grep", …]` literal, or a shell `git grep` in command position,
+# from reappearing. Buildless (an AST walk over tracked `.py`, a line scan over
+# tracked shell/just/workflow files), ~0.5 s; every run self-tests its own
+# patterns AND the helper's two failure modes (outside a repository; a regex
+# git rejects).
+#
+# Rule `history-object-reads`:
+# Issue 2442 — CI's history is `--filter=tree:0 --unshallow`: not shallow (so
+# the rule above lets it through), but every old tree and blob is on the
+# promisor remote, and any git command that reads one fetches it lazily, one
+# object per round trip. `toolchain-paths-persist`'s history walk ran past the
+# 40-minute nextest cap that way. A git read of OLD trees or blobs (a path
+# walk, `--name-status`/`-p` over history, `ls-tree`/`show`/`diff` of a
+# non-HEAD revision, `cat-file -p`, `blame`) must go through the bounded
+# helper (`scripts/lib/git_history.py` / `git-history.sh`), or be EXEMPT with a
+# reason. Reads Python through `ast`, shell in command position only.
+# Buildless, ~2 s; self-tests 26 cases plus both helpers' full / shallow /
+# partial-clone negative controls on every run.
+#
+# Rule `ps-zombie-blind`:
+# A `ps` scan enumerating process-GROUP membership must exclude zombies — a
+# corpse keeps its pgid and, under a PID 1 that never reaps (a GitHub Actions
+# container job: `tail -f /dev/null`), never leaves `ps`. Issue 0853: three
+# sites had the idiom and all three were wrong.
+[group('units')]
 [metadata("topic", "shell-hygiene")]
 [metadata("family", "shell-lint")]
-[metadata("issue", "docs-0400")]
-export-f-closure:
-    @bash scripts/check-export-f-closure.sh
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0083, GL-0124")]
+shell-lint:
+    @python3 scripts/check/gate_family.py shell-lint
 
 # eyre's `Context` alias is behind `#[cfg(feature = "anyhow")]` from 0.6.13, so
 # code using it compiles only against a graph that resolves 0.6.12.
@@ -115,23 +205,6 @@ readiness-marker-literals:
 string-conventions:
     @scripts/ci/string-conventions-check.sh
 
-# Issue 1077 — under `pipefail`, `… | grep -q X` reports a MATCH as a MISS
-# whenever the reader exits before the writer is done: builtin `printf`
-# flushes per LINE, `grep -q` stops at the first hit, and the writer's next
-# write takes SIGPIPE, whose 141 pipefail then makes the pipeline's status.
-# Measured at 2% per call on a 3-line haystack on an IDLE host — which is four
-# `check-fast` gates flaking, each wearing a considered assertion message that
-# pointed at real code. Fix is `nros_grep_q PAT <<<"$text"` — the 0726 helper
-# for the status contract, a HERE-STRING so there is no writer to kill.
-# Sibling of `grep-q-error-conflation`, which is about the status and skips any
-# line naming `nros_grep_q`; piping INTO the helper has the identical race.
-[private]
-[metadata("topic", "shell-hygiene")]
-[metadata("family", "shell-lint")]
-[metadata("issue", "docs-1077")]
-pipefail-sigpipe-assertions:
-    @python3 scripts/check-pipefail-sigpipe-assertions.py
-
 # Issue 1097 — every LITERAL in-repo path a recipe names must exist, and carry
 # the manifest its tool needs.
 #
@@ -153,53 +226,6 @@ pipefail-sigpipe-assertions:
 [metadata("issue", "docs-1097")]
 just-recipe-paths:
     @python3 scripts/check-just-recipe-paths.py
-
-# Issue 1249 — a command substitution whose non-zero exit is meant to be
-# INSPECTED, written as a bare `var="$(cmd)"` under `set -e`, so the inspection
-# never runs and the script dies with no message of its own. Two independent
-# instances landed in guard/build infrastructure on ONE DAY (PR #780's
-# `workspace-fixtures-build.sh` find, PR #798's `pre-push` `rc=$?`), which is a
-# fact about the idiom rather than about either site. Keys on the author's own
-# evidence of intent — a `$?` read, or an emptiness test after a command that
-# spells "nothing found" as a non-zero exit — never on a bare assignment alone,
-# because one whose failure SHOULD abort is correct as written. Buildless,
-# source-only, ~0.3 s; self-tests both real cases in both shapes on every run.
-[private]
-[metadata("topic", "shell-hygiene")]
-[metadata("family", "shell-lint")]
-[metadata("issue", "docs-1249")]
-[metadata("guideline", "GL-0124")]
-set-e-bare-assignment:
-    @python3 scripts/check-set-e-bare-assignment.py
-
-# Issue 2424 -- the sibling one construct over: `done < <(producer)` and
-# `mapfile -t x < <(producer)` drop the producer's exit status, which neither
-# `set -e` nor `pipefail` sees, so a crashing producer reads as an empty
-# stream. `fixtures-manifest.py west-overrides` raised for a day that way and
-# every Zephyr row built with no overrides. The remedy is `wait $!` as the next
-# statement. A RATCHET (`.config/process-substitution-status-baseline.txt`,
-# per-file counts that may only fall), not a rewrite: 174 sites when it landed,
-# the 9 `python3` producers fixed with it. Buildless, ~0.3 s, self-tests first.
-[private]
-[metadata("topic", "shell-hygiene")]
-[metadata("family", "shell-lint")]
-[metadata("issue", "docs-2424")]
-process-substitution-status:
-    @python3 scripts/check-process-substitution-status.py
-
-# Issue 3092 -- the third sibling: `read -a X <<<"$(producer)"` keeps only the
-# producer's FIRST line, so a producer printing one flag per line hands the
-# array its first flag. `just ci quick` ran `nextest --cargo-profile` with no
-# value that way. Refuses a command substitution written straight into a
-# `read -a` here-string unless a `read-a-one-line:` comment states the
-# producer's one-line contract. Buildless, ~0.3 s, self-tests first.
-[private]
-[metadata("topic", "shell-hygiene")]
-[metadata("family", "shell-lint")]
-[metadata("issue", "docs-3092")]
-[metadata("guideline", "none", "a command substitution into `read -a` keeps one line; no guideline states it yet")]
-read-array-substitution:
-    @python3 scripts/check-read-array-substitution.py
 
 # Issue 1476 — `git merge-base --is-ancestor` answers NO both when it walked
 # the history and found nothing, and when there is no history here to walk. A
@@ -223,45 +249,6 @@ read-array-substitution:
 [metadata("guideline", "GL-0083")]
 ancestry-truncation:
     @python3 scripts/check/check-ancestry-truncation.py
-
-# Issue 2442 — CI's history is `--filter=tree:0 --unshallow`: not shallow (so
-# the rule above lets it through), but every old tree and blob is on the
-# promisor remote, and any git command that reads one fetches it lazily, one
-# object per round trip. `toolchain-paths-persist`'s history walk ran past the
-# 40-minute nextest cap that way. A git read of OLD trees or blobs (a path
-# walk, `--name-status`/`-p` over history, `ls-tree`/`show`/`diff` of a
-# non-HEAD revision, `cat-file -p`, `blame`) must go through the bounded
-# helper (`scripts/lib/git_history.py` / `git-history.sh`), or be EXEMPT with a
-# reason. Reads Python through `ast`, shell in command position only.
-# Buildless, ~2 s; self-tests 26 cases plus both helpers' full / shallow /
-# partial-clone negative controls on every run.
-[private]
-[metadata("topic", "shell-hygiene")]
-[metadata("family", "shell-lint")]
-[metadata("issue", "docs-2442")]
-[metadata("guideline", "GL-0083")]
-history-object-reads:
-    @python3 scripts/check/check-history-object-reads.py
-
-# Issue 1816 — `git grep` exits 1 for "matched nothing" and 128 for "could not
-# search" (not a repository; a regex git rejects), and prints nothing on stdout
-# for either. 13 of the 14 Python call sites read 128 as "no match", so outside
-# a checkout a gate that FORBIDS a spelling searched nothing and said OK
-# (`check-deprecated-cmake-names`, now `check-retired-cmake-names`, over a
-# `git archive` export). One helper,
-# `scripts/lib/git_grep.py`, raises on any other status, and its shell twin
-# `nros_git_grep` (`scripts/lib/grep-q.sh`) exits; this keeps a raw
-# `["git", …, "grep", …]` literal, or a shell `git grep` in command position,
-# from reappearing. Buildless (an AST walk over tracked `.py`, a line scan over
-# tracked shell/just/workflow files), ~0.5 s; every run self-tests its own
-# patterns AND the helper's two failure modes (outside a repository; a regex
-# git rejects).
-[private]
-[metadata("topic", "shell-hygiene")]
-[metadata("family", "shell-lint")]
-[metadata("issue", "docs-1816")]
-git-grep-status:
-    @python3 scripts/check/check-git-grep-status.py
 
 # phase-492 W1 — the C API's `nros_` names, counted down to zero (RFC-0089,
 # amended 2026-10-12). Every `nros_`/`NROS_` name a public `nros-c` header

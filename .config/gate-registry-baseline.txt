@@ -121,7 +121,6 @@ example-platform-not-shadowed
 example-workspace-members
 excluded-fmt
 executor-backing-arena-pairing
-export-f-closure
 eyre-context-alias
 feature-contract
 feature-set-ssot
@@ -150,7 +149,6 @@ generated-output-collisions
 generated-schema-coverage
 generator-output-glob
 goal-cdr-stripped
-grep-q-error-conflation
 hook-repo-side-effects
 host-platform-vocabulary
 host-triple-literals
@@ -225,7 +223,6 @@ path-env-fingerprints
 payload-class-ceiling
 peer-sweep-lanes
 phase-item-status
-pipefail-sigpipe-assertions
 platform-abi-mirror
 platform-port-arms
 platform-provider-features
@@ -239,7 +236,6 @@ prereq-roles
 prose-issue-refs
 provider-announcements
 provider-index
-ps-zombie-blind
 px4-archive-header-pairing
 python
 qos-profile-ssot
@@ -294,7 +290,6 @@ scope-namespace
 sdk-guard-can-fire
 sdk-store-not-enumerated
 serdes-descriptors
-set-e-bare-assignment
 shared-cargo-dir-witness
 shared-class-premise
 single-rust-staticlib
