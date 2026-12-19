@@ -15,6 +15,13 @@ does not depend on what else the host ran at the same time. Wall time does,
 by up to 3x on the hosted runners (measured over six merge-group runs), so
 wall time is judged loosely and only where it was measured.
 
+The same work costs a GitHub-hosted runner more CPU than the machine the
+budgets were measured on (#7162's first hosted run: 3134 s over 762 gates
+against 2041 s over 756 here, 1.54x; and the slowest of six other hosted
+runs took 1.29x that run's summed gate time). So on a hosted runner every CPU budget
+below, the total included, is multiplied by `hosted_cpu_scale`; elsewhere it
+is used as written.
+
 Rules, for the fast tier (`fast::...` test names):
 
   cpu    a gate's CPU over max(2 x budget, budget + 10 s). The budget is
@@ -35,7 +42,7 @@ subprocesses) is visible even while it passes.
 The budgets file is a ratchet (`--ratchet`, a fast-line gate of its own):
 against the branch's base, an entry may be removed or lowered, never added
 or raised, unless a commit that changes files carries
-`Gate-Budget: <gate> <why>` (or `Gate-Budget: default|total|cap <why>`).
+`Gate-Budget: <gate> <why>` (or `Gate-Budget: default|total|cap|scale <why>`).
 
 Usage:
   check-gate-time-budget.py --records <dir>        judge one run
@@ -77,7 +84,8 @@ TIER = "fast::"
 CPU_FACTOR, CPU_SLACK_S = 2.0, 10.0
 TOTAL_FACTOR, TOTAL_COVERAGE = 1.25, 0.9
 WALL_FACTOR, WALL_SLACK_S = 3.0, 30.0
-SCALARS = ("default_cpu_s", "total_cpu_s", "wall_cap_s")
+SCALARS = ("default_cpu_s", "total_cpu_s", "wall_cap_s", "hosted_cpu_scale")
+SCALAR_KEYS = ("default", "total", "cap", "scale")
 
 
 @dataclass
@@ -86,6 +94,9 @@ class Budgets:
     total_cpu_s: float
     total_gates: int
     wall_cap_s: float
+    # CPU budgets on a GitHub-hosted runner are these times larger; 1 (the
+    # value when the file names none) means a host like the one measured.
+    hosted_cpu_scale: float = 1.0
     gates: dict[str, float] = field(default_factory=dict)  # name -> cpu_s
     reasons: dict[str, str] = field(default_factory=dict)
 
@@ -94,7 +105,10 @@ def parse_budgets(text: str) -> Budgets:
     doc = tomllib.loads(text)
     fast = doc["fast"]
     b = Budgets(float(fast["default_cpu_s"]), float(fast["total_cpu_s"]),
-                int(fast["total_gates"]), float(fast["wall_cap_s"]))
+                int(fast["total_gates"]), float(fast["wall_cap_s"]),
+                float(fast.get("hosted_cpu_scale", 1.0)))
+    if b.hosted_cpu_scale < 1:
+        raise ValueError("hosted_cpu_scale is below 1")
     for g in doc.get("gate", []):
         name = g["name"]
         if name in b.gates:
@@ -142,8 +156,9 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool) -> tuple[list[str],
     """(refusals, report lines) for one run's fast-tier records."""
     fast = {n: v for n, v in records.items() if n.startswith(TIER)}
     bad, report = [], []
+    scale = b.hosted_cpu_scale if on_hosted else 1.0
     for name, (wall, cpu) in sorted(fast.items()):
-        budget = b.gates.get(name, b.default_cpu_s)
+        budget = b.gates.get(name, b.default_cpu_s) * scale
         if cpu > cpu_limit(budget):
             bad.append("  cpu   %s: %.1f s of CPU, budget %.1f s (refused above %.1f s); "
                        "wall %.1f s" % (name, cpu, budget, cpu_limit(budget), wall))
@@ -156,17 +171,20 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool) -> tuple[list[str],
                        "(refused above %.1f s); cpu %.1f s" % (name, wall, med, wall_limit(med), cpu))
     total = sum(cpu for _, cpu in fast.values())
     covered = len(fast) >= TOTAL_COVERAGE * b.total_gates
-    if covered and total > TOTAL_FACTOR * b.total_cpu_s:
+    base = b.total_cpu_s * scale
+    if covered and total > TOTAL_FACTOR * base:
         bad.append("  total the fast tier used %.0f s of CPU over %d gates, against a baseline "
                    "of %.0f s (refused above %.0f s)"
-                   % (total, len(fast), b.total_cpu_s, TOTAL_FACTOR * b.total_cpu_s))
+                   % (total, len(fast), base, TOTAL_FACTOR * base))
     waits = sorted(((w - c, n, w, c) for n, (w, c) in fast.items()), reverse=True)[:10]
     report.append("%s: %d fast gate(s), %.0f s of CPU in all%s; the longest waits "
                   "(wall minus CPU):" % (NAME, len(fast), total,
                                           "" if covered else " (a partial run: no total judged)"))
     report += ["  %6.1f s waiting  %s (wall %.1f s, cpu %.1f s)" % (d, n, w, c)
                for d, n, w, c in waits]
-    if not on_hosted:
+    if on_hosted:
+        report.append("  a GitHub-hosted runner: CPU budgets x %g (hosted_cpu_scale)." % scale)
+    else:
         report.append("  wall times are judged against the hosted medians only on a "
                       "GitHub-hosted runner; here they are reported.")
     return bad, report
@@ -211,7 +229,7 @@ def raised(old: Budgets | None, new: Budgets) -> list[str]:
     if old is None:
         return []
     keys = []
-    for k, short in zip(SCALARS, ("default", "total", "cap")):
+    for k, short in zip(SCALARS, SCALAR_KEYS):
         if getattr(new, k) > getattr(old, k):
             keys.append(short)
     for name, cpu in new.gates.items():
@@ -316,7 +334,8 @@ def write_medians(files: list[str]) -> int:
     return 0
 
 
-def write_budgets(d: Path, default_cpu_s: float = 10.0, wall_cap_s: float = 900.0) -> int:
+def write_budgets(d: Path, default_cpu_s: float = 10.0, wall_cap_s: float = 900.0,
+                  hosted_cpu_scale: float = 2.0) -> int:
     """Seed the budgets from one measured run: every fast gate over the default
     gets its measured CPU, rounded up to the next second, as its budget. Run
     once when the budget lands; afterwards the file only moves by hand, under
@@ -336,7 +355,15 @@ def write_budgets(d: Path, default_cpu_s: float = 10.0, wall_cap_s: float = 900.
            "total_cpu_s = %d" % math.ceil(total),
            "total_gates = %d" % len(fast),
            "# Any one fast gate's wall time, on any host.",
-           "wall_cap_s = %g" % wall_cap_s]
+           "wall_cap_s = %g" % wall_cap_s,
+           "# Every CPU budget, the total included, is this many times larger on a",
+           "# GitHub-hosted runner, which spends more CPU on the same work than the",
+           "# host these were measured on. #7162's first hosted run: 3134 s over 762",
+           "# gates against 2041 s over 756 here, 1.54x. Hosted runners also differ",
+           "# from each other: over that run and six merge-group runs, the slowest",
+           "# took 1.29x that run's summed gate time, so a slow runner may spend about",
+           "# 1.98x. 2.0 keeps such a runner inside the total's 1.25 margin.",
+           "hosted_cpu_scale = %g" % hosted_cpu_scale]
     for name, (_, cpu) in sorted(fast.items()):
         if cpu > default_cpu_s:
             out += ["", "[[gate]]", 'name = "%s"' % name, "cpu_s = %d" % math.ceil(cpu),
@@ -355,6 +382,7 @@ default_cpu_s = 10
 total_cpu_s = 100
 total_gates = 4
 wall_cap_s = 600
+hosted_cpu_scale = 1.6
 
 [[gate]]
 name = "fast::check::big"
@@ -378,7 +406,7 @@ def self_test(quiet: bool = False) -> int:
     bad, _ = judge_run(ok, b, med, True)
     expect("a run inside every budget passes", not bad)
 
-    def one(records, hosted_=True, budgets=b):
+    def one(records, hosted_=False, budgets=b):
         bad, _ = judge_run(records, budgets, med, hosted_)
         return bad
 
@@ -392,13 +420,33 @@ def self_test(quiet: bool = False) -> int:
            any("fast::check::big" in x for x in one(r)))
     r = dict(ok, **{"fast::check::a": (40, 3)})
     expect("a hosted wall time over 3x the median + 30 s is refused",
-           any(x.startswith("  wall  fast::check::a") for x in one(r)))
-    expect("the same wall time elsewhere is only reported", not one(r, hosted_=False))
+           any(x.startswith("  wall  fast::check::a") for x in one(r, hosted_=True)))
+    expect("the same wall time elsewhere is only reported", not one(r))
     r = dict(ok, **{"fast::check::c": (700, 1)})
     expect("the wall cap holds on every host",
            any(x.startswith("  cap") for x in one(r, hosted_=False)))
     r = {k: (v[0], v[1] + 20) for k, v in ok.items()}
-    expect("a total over 1.25x the baseline is refused", any("total" in x for x in one(r)))
+    expect("a total over 1.25x the baseline is refused", any("total" in x for x in one(r, False)))
+    # #7162: the first hosted run of an unchanged tree spent 1.54x the CPU of
+    # the run the budgets were measured from, gate for gate. It must pass on
+    # a hosted runner, and the same records must still be refused elsewhere,
+    # or the scale is doing nothing.
+    measured = {"fast::check::a": (3, 3), "fast::check::b": (8, 8),
+                "fast::check::big": (40, 40), "fast::check::c": (9, 9)}
+    tight = parse_budgets(SAMPLE.replace("total_cpu_s = 100", "total_cpu_s = 60"))
+    expect("the measured run passes where it was measured", not one(measured, False, tight))
+    hosted_run = {k: (w * 1.54, c * 1.54) for k, (w, c) in measured.items()}
+    expect("the first hosted run of an unchanged tree passes on a hosted runner",
+           not one(hosted_run, True, tight))
+    expect("and the same CPU on the measured host is refused (the total)",
+           any("total" in x for x in one(hosted_run, False, tight)))
+    expect("a file naming no scale judges a hosted run as written",
+           parse_budgets(SAMPLE.replace("hosted_cpu_scale = 1.6\n", "")).hosted_cpu_scale == 1.0)
+    try:
+        parse_budgets(SAMPLE.replace("hosted_cpu_scale = 1.6", "hosted_cpu_scale = 0.5"))
+        expect("a scale below 1 is refused", False)
+    except ValueError:
+        pass
     r = {"fast::check::a": (9, 9)}
     expect("a partial run judges no total", not any("total" in x for x in one(
         r, budgets=parse_budgets(SAMPLE.replace("total_cpu_s = 100", "total_cpu_s = 1")))))
