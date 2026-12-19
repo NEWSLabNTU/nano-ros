@@ -219,6 +219,86 @@ pub struct RmwBoardFacts {
     /// or a period is the backend's, not the board's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<TaskCost>,
+    // GitHub #6767.
+    /// What a write under the backend's socket-writing lock does on this
+    /// board (`[timing.profiles.<p>.rmw.<backend>.write]`). Stated in full,
+    /// it bounds the lock's section; otherwise the lock stays one whose
+    /// section rests on the network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write: Option<WriteSemantics>,
+}
+
+// GitHub #6767.
+/// A write under the backend's socket-writing lock, as one board states it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriteSemantics {
+    /// Whether a write can wait on the socket. Only `false` bounds the
+    /// section.
+    pub blocks: bool,
+    /// What a write does when the socket's buffer is full.
+    pub full_buffer: FullBuffer,
+    /// The longest section a write holds the lock for, in microseconds.
+    pub c_us: u64,
+    /// How `c_us` was obtained; `measured` holds only under the profile's
+    /// run record.
+    pub evidence: crate::evidence::Evidence,
+    /// With `deferred`: how long a deferred write waits before it is sent,
+    /// in microseconds. A stated assumption about the link, which no
+    /// measurement on the node can back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferral_us: Option<u64>,
+    /// With `deferred`: how many writes the deferral queue holds. A write
+    /// that finds it full is dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<u32>,
+    /// With `deferred`: the backend task that sends a deferred write, which
+    /// takes the lock again for another section of `c_us`, or `"none"`
+    /// when the retry never takes the lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_holder: Option<String>,
+}
+
+/// What a write does when the socket's buffer is full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FullBuffer {
+    /// The message is lost: a transport loss.
+    Dropped,
+    /// The message waits in a bounded queue and is sent later.
+    Deferred,
+}
+
+impl WriteSemantics {
+    /// Why the statement does not bound the section, `None` when it does:
+    /// a blocking write, or a `deferred` one missing its deferral, its queue
+    /// or its retry holder, or a `dropped` one stating any of them.
+    #[must_use]
+    pub fn incomplete(&self) -> Option<String> {
+        if self.blocks {
+            return Some("`blocks = true`: a write can wait on the socket".into());
+        }
+        let deferred_keys = [
+            ("deferral_us", self.deferral_us.is_some()),
+            ("queue", self.queue.is_some()),
+            ("retry_holder", self.retry_holder.is_some()),
+        ];
+        match self.full_buffer {
+            FullBuffer::Dropped => deferred_keys
+                .iter()
+                .find(|(_, set)| *set)
+                .map(|(k, _)| format!("`{k}` is set, but a `dropped` write defers nothing")),
+            FullBuffer::Deferred => {
+                if let Some((k, _)) = deferred_keys.iter().find(|(_, set)| !*set) {
+                    return Some(format!("a `deferred` write states no `{k}`"));
+                }
+                if self.queue == Some(0) {
+                    return Some("`queue = 0` defers nothing".into());
+                }
+                None
+            }
+        }
+    }
 }
 
 /// A backend task's costs on one board.
@@ -373,6 +453,10 @@ pub enum TimingError {
     MeasuredTaskCostWithoutRunRecord { backend: String, task: String },
     /// One task, or one part of a task, stated twice for one backend.
     DuplicateTaskCost { backend: String, what: String },
+    /// A `write` table that does not bound the lock's section.
+    WriteIncomplete { backend: String, why: String },
+    /// A `write` cost at `measured` evidence in a profile with no run record.
+    MeasuredWriteWithoutRunRecord { backend: String },
 }
 
 impl std::fmt::Display for TimingError {
@@ -433,6 +517,19 @@ impl std::fmt::Display for TimingError {
                  `run` and the `conditions` of a run on the board, or state the costs at \
                  `declared` evidence"
             ),
+            Self::WriteIncomplete { backend, why } => write!(
+                f,
+                "`rmw.{backend}.write` does not bound a write's section: {why}; state \
+                 `blocks = false`, `full_buffer` and `c_us`, and for `deferred` also \
+                 `deferral_us`, `queue` and `retry_holder`, or leave the table out"
+            ),
+            Self::MeasuredWriteWithoutRunRecord { backend } => write!(
+                f,
+                "`rmw.{backend}.write` states its `c_us` at `measured` evidence, but the \
+                 profile has no run record; give the profile `source = \"measured\"`, its \
+                 `run` and the `conditions` of a run on the board, or state it at `declared` \
+                 evidence"
+            ),
             Self::DuplicateTaskCost { backend, what } => write!(
                 f,
                 "`rmw.{backend}` states {what} twice; give each task, and each of its parts, \
@@ -484,6 +581,22 @@ impl TimingProfile {
         for (backend, facts) in self.rmw.iter().flatten() {
             if backend.is_empty() || backend.contains('.') {
                 errors.push(TimingError::RmwBackend(backend.clone()));
+            }
+            // GitHub #6767.
+            if let Some(w) = &facts.write {
+                if let Some(why) = w.incomplete() {
+                    errors.push(TimingError::WriteIncomplete {
+                        backend: backend.clone(),
+                        why,
+                    });
+                }
+                if w.evidence == crate::evidence::Evidence::Measured
+                    && self.measured_run().is_none()
+                {
+                    errors.push(TimingError::MeasuredWriteWithoutRunRecord {
+                        backend: backend.clone(),
+                    });
+                }
             }
             let mut tasks = std::collections::BTreeSet::new();
             for t in &facts.tasks {
@@ -921,6 +1034,50 @@ mod tests {
             on_emulator.validate()
         );
         assert_eq!(measured.measured_run(), Some("r1"));
+    }
+
+    // GitHub #6767 -- a write table bounds the lock only when complete.
+    #[test]
+    fn a_write_table_is_refused_unless_it_bounds_the_section() {
+        let write = |body: &str| {
+            profile(&format!(
+                "board = \"mps2-an385\"\nsource = \"measured\"\nrun = \"r1\"\n\
+                 {ON_HARDWARE}[rmw.zenoh.write]\n{body}"
+            ))
+            .unwrap()
+            .validate()
+        };
+        let dropped =
+            "blocks = false\nfull_buffer = \"dropped\"\nc_us = 4\nevidence = \"measured\"\n";
+        assert_eq!(write(dropped), []);
+        let deferred = "blocks = false\nfull_buffer = \"deferred\"\nc_us = 4\n\
+                        evidence = \"measured\"\ndeferral_us = 500\nqueue = 2\n\
+                        retry_holder = \"zpico_flush\"\n";
+        assert_eq!(write(deferred), []);
+        let why = |body: &str| match write(body).as_slice() {
+            [TimingError::WriteIncomplete { why, .. }] => why.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!(why(&dropped.replace("false", "true")).contains("`blocks = true`"));
+        assert!(why(&format!("{dropped}queue = 2\n")).contains("`queue` is set"));
+        assert!(why(&deferred.replace("queue = 2\n", "")).contains("no `queue`"));
+        assert!(why(&deferred.replace("queue = 2", "queue = 0")).contains("`queue = 0`"));
+        // A key it does not read, and a missing cost, do not parse.
+        assert!(
+            profile(&format!(
+                "{BOARD}[rmw.zenoh.write]\n{dropped}lossy = true\n"
+            ))
+            .is_err()
+        );
+        assert!(profile(&format!("{BOARD}[rmw.zenoh.write]\nblocks = false\nfull_buffer = \"dropped\"\nevidence = \"declared\"\n")).is_err());
+        // A measured cost needs the run record.
+        let unrun = profile(&format!("{BOARD}[rmw.zenoh.write]\n{dropped}")).unwrap();
+        assert_eq!(
+            unrun.validate(),
+            [TimingError::MeasuredWriteWithoutRunRecord {
+                backend: "zenoh".into()
+            }]
+        );
     }
 
     // A release or a period is the backend's structure, never the board's;

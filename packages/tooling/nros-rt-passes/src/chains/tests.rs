@@ -1332,3 +1332,164 @@ fn one_refused_publisher_refuses_the_source_over_another_ones_missing_gap() {
     };
     assert!(r.construct.contains("on `/a/sub_s`"), "{r:?}");
 }
+
+// GitHub #6767 -- RFC-0151 D18: what a write under the RMW's socket-writing
+// lock does on the board reaches every hop this image writes.
+fn written(
+    ir: Ir,
+    full: nros_orchestration_ir::timing_profile::FullBuffer,
+    queue: u32,
+    retry: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
+) -> Ir {
+    use nros_orchestration_ir::timing_profile::{FullBuffer, WriteSemantics};
+    let deferred = full == FullBuffer::Deferred;
+    let write = WriteSemantics {
+        blocks: false,
+        full_buffer: full,
+        c_us: 4,
+        evidence: Evidence::Measured,
+        deferral_us: deferred.then_some(500),
+        queue: deferred.then_some(queue),
+        retry_holder: deferred.then(|| "flush".to_string()),
+    };
+    let mut ir = ir;
+    let rir = ir.rir.take().expect("a realized level");
+    ir.rir = Some(rir.with_rmw_write(Some(write)).with_rmw_tasks(retry));
+    ir
+}
+
+/// `flush`: one 200 µs send every 50 ms, which never waits mid-run.
+fn flush_task() -> Vec<nros_orchestration_ir::rta::BackendTaskFact> {
+    use nros_orchestration_ir::rta::{BackendTaskFact, BackendWork, Suspension, WorkRelease};
+    vec![BackendTaskFact {
+        name: "flush".into(),
+        evidence: Evidence::Measured,
+        work: vec![BackendWork {
+            name: "flush".into(),
+            release: WorkRelease::Periodic { period_us: 50_000 },
+            c_us: Some(200),
+            suspension: Some(Suspension::None),
+            evidence: None,
+            run: None,
+        }],
+    }]
+}
+
+fn refused_rule(r: &RouteVerdict) -> (&str, &str) {
+    match &r.verdict {
+        Verdict::Unanalysable(Refusal { construct, rule }) => (construct, rule),
+        v => panic!("{v:?}"),
+    }
+}
+
+// 142's ruling (b): a dropped write is a transport loss, so the route goes
+// through S7.R9's clause, which no transport-loss bound discharges yet.
+#[test]
+fn a_hop_written_with_dropped_writes_refuses_the_route_through_the_loss_clause() {
+    use nros_orchestration_ir::timing_profile::FullBuffer;
+    let ir = written(chain(None), FullBuffer::Dropped, 0, None);
+    let (_, routes) = composed(&ir);
+    let (construct, rule) = refused_rule(&routes[0]);
+    assert!(construct.contains("`/y` from `/b/p`"), "{construct}");
+    assert!(
+        construct.contains("full_buffer = \"dropped\""),
+        "{construct}"
+    );
+    assert_eq!(rule, DROPPED_RULE);
+    // The hop into the first step comes from outside the route's steps: only
+    // a hop this image writes is refused.
+    assert!(!construct.contains("`/x`"), "{construct}");
+}
+
+// 142's correction 1: a deferred message waits `deferral_us` and then its
+// retry holder's response, and that residence is the hop's term.
+#[test]
+fn a_deferred_write_adds_its_residence_to_the_hop_it_writes() {
+    use nros_orchestration_ir::timing_profile::FullBuffer;
+    let ir = written(chain(None), FullBuffer::Deferred, 8, Some(flush_task()));
+    let (fp, routes) = composed(&ir);
+    let r = &routes[0];
+    assert!(r.bound().is_some(), "{r:?}");
+    assert_eq!(names(r)[1], ["deferral", "response"]);
+    let flush = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.backend)
+        .find(|v| v.callback == "flush")
+        .map(|v| match v.outcome {
+            Outcome::Meets { r_us } => r_us,
+            ref o => panic!("{o:?}"),
+        })
+        .expect("the retry holder's verdict");
+    let deferral = r.segments[1]
+        .terms
+        .iter()
+        .find(|t| t.name == "deferral")
+        .and_then(|t| t.value.as_ref().ok())
+        .map(|p| p.us);
+    assert_eq!(deferral, Some(500 + flush));
+}
+
+// Correction 1 and the queue bound: every write the session's publishers
+// make within the residence must fit the queue, else one finds it full and
+// is dropped.
+#[test]
+fn a_deferral_queue_its_session_can_fill_refuses_the_route() {
+    use nros_orchestration_ir::timing_profile::FullBuffer;
+    let ir = written(chain(None), FullBuffer::Deferred, 1, Some(flush_task()));
+    let (_, routes) = composed(&ir);
+    let (construct, rule) = refused_rule(&routes[0]);
+    assert!(
+        construct.contains("deferral queue full") && construct.contains("`queue = 1`"),
+        "{construct}"
+    );
+    assert_eq!(rule, DROPPED_RULE);
+}
+
+// A retry holder with no bound leaves the residence with none.
+#[test]
+fn a_deferred_write_whose_retry_holder_has_no_bound_is_not_bounded() {
+    use nros_orchestration_ir::timing_profile::FullBuffer;
+    let ir = written(chain(None), FullBuffer::Deferred, 8, None);
+    let (_, routes) = composed(&ir);
+    assert!(routes[0].bound().is_none(), "{:?}", routes[0]);
+    let text = format!("{:?}", routes[0]);
+    assert!(text.contains("retry holder `flush`"), "{text}");
+}
+
+// 142's ruling: the next hop's jitter widens by the residence, so the
+// reader's release (and every load and queue judged on it) carries it.
+#[test]
+fn a_deferred_write_widens_the_next_hops_jitter_by_its_residence() {
+    use nros_orchestration_ir::timing_profile::FullBuffer;
+    let jitter = |ir: &Ir| {
+        let fp = iterate(ir).expect("both levels built");
+        match fp.release_of(&path("/c", "q")) {
+            Some(nros_rt_ir::merge::Released::Model { release, .. }) => {
+                release.jitter_us.expect("a periodic release").us
+            }
+            r => panic!("{r:?}"),
+        }
+    };
+    let plain = written(chain(None), FullBuffer::Dropped, 0, Some(flush_task()));
+    let deferred = written(chain(None), FullBuffer::Deferred, 8, Some(flush_task()));
+    let fp = iterate(&deferred).expect("both levels built");
+    let flush = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.backend)
+        .find(|v| v.callback == "flush")
+        .and_then(|v| match v.outcome {
+            Outcome::Meets { r_us } => Some(r_us),
+            _ => None,
+        })
+        .expect("the retry holder's verdict");
+    // The publisher's own response can differ between the two images (the
+    // retry adds no load to it here), so compare against the residence.
+    assert!(
+        jitter(&deferred) >= jitter(&plain) + 500 + flush,
+        "{} vs {} + 500 + {flush}",
+        jitter(&deferred),
+        jitter(&plain)
+    );
+}

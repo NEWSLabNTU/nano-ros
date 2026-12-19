@@ -86,6 +86,8 @@ set(_NROS_DIAG_CODE_RtLateCreation "NROS-0043")
 set(_NROS_DIAG_REMEDY_RtLateCreation "create every timer and guard condition before the first spin; the report lists this as an unchecked assumption, for a reviewer to confirm in the code")
 set(_NROS_DIAG_CODE_InterfacePackageUnreadable "NROS-0044")
 set(_NROS_DIAG_REMEDY_InterfacePackageUnreadable "the reason names what to change: for a package that is not found, source the underlay that provides it or add its directory to `[workspace] package_paths` in nros.toml; `nros ws interface-paths` prints the list that was searched")
+set(_NROS_DIAG_CODE_RtLinkAssumption "NROS-0046")
+set(_NROS_DIAG_REMEDY_RtLinkAssumption "confirm the board's `deferral_us` against the network the image runs on; the report lists it as an assumption. A safety image accepts it explicitly with `[lints] rt-link-assumption = \"warn\"`")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})

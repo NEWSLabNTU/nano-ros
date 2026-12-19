@@ -75,7 +75,7 @@ fn passed(
 
 fn compiled(schedule: DerivedSchedule, safety: bool) -> Compilation {
     let (ir, results, findings) = passed(&schedule);
-    let diagnostics = diagnostics_of(&schedule, &findings, safety, &Options::default());
+    let diagnostics = diagnostics_of(&schedule, &findings, safety, None, &Options::default());
     Compilation {
         schedule,
         safety,
@@ -175,6 +175,76 @@ fn a_safety_image_builds_on_a_stated_unchecked_assumption() {
     assert_eq!(
         plain.emit_json(Emit::Report)["report"]["assumptions"],
         json!([])
+    );
+}
+
+// GitHub #6767 -- 142's ruling (c): a deferred write's drain time is a
+// stated claim about the link. A safety image stops on it until it accepts
+// it explicitly, and every report lists it as an assumption.
+fn linked(safety: bool, lints: &[(&str, &str)]) -> Compilation {
+    use nros_orchestration_ir::timing_profile::{FullBuffer, WriteSemantics};
+    let mut c = with_table(DerivedSchedule::default(), safety, lints);
+    let rir = c.ir.rir.take().unwrap_or_default();
+    c.ir.rir = Some(rir.with_rmw_write(Some(WriteSemantics {
+        blocks: false,
+        full_buffer: FullBuffer::Deferred,
+        c_us: 4,
+        evidence: nros_orchestration_ir::evidence::Evidence::Measured,
+        deferral_us: Some(500),
+        queue: Some(8),
+        retry_holder: Some("flush".into()),
+    })));
+    let (_, _, findings) = passed(&c.schedule);
+    let raw: BTreeMap<String, String> = lints
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let opts = Options {
+        lints: lint_table(&raw, "system.toml").expect("a valid table"),
+        ..Default::default()
+    };
+    c.diagnostics = diagnostics_of(
+        &c.schedule,
+        &findings,
+        safety,
+        super::link_assumption(&c.ir),
+        &opts,
+    );
+    c
+}
+
+#[test]
+fn a_safety_image_stops_on_a_link_assumption_until_it_accepts_it() {
+    let text = "the link drains the socket's buffer within 500 µs (`deferral_us`)";
+    let stopped = linked(true, &[]);
+    let r = stopped.report("road");
+    let err = r.error.expect("a safety image stops on it");
+    assert!(err.contains("NROS-0046") && err.contains(text), "{err}");
+    assert!(err.contains("rt-link-assumption = \"warn\""), "{err}");
+    let listed = stopped.emit_json(Emit::Report)["report"]["assumptions"].clone();
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .contains(&json!({"text": text, "checked": false, "issue": null})),
+        "{listed}"
+    );
+
+    let accepted = linked(true, &[("rt-link-assumption", "warn")]);
+    let r = accepted.report("road");
+    assert_eq!(r.error, None, "accepted, it no longer stops the build");
+    assert!(
+        r.lines.iter().any(|l| l.contains("warning[NROS-0046]")),
+        "{:?}",
+        r.lines
+    );
+
+    // A plain image warns, and still lists it.
+    let plain = linked(false, &[]);
+    assert_eq!(plain.report("road").error, None);
+    assert_eq!(
+        plain.emit_json(Emit::Report)["report"]["assumptions"],
+        json!([{"text": text, "checked": false, "issue": null}])
     );
 }
 
@@ -292,7 +362,7 @@ fn with_table(schedule: DerivedSchedule, safety: bool, lints: &[(&str, &str)]) -
         ..Default::default()
     };
     let (ir, results, findings) = passed(&schedule);
-    let diagnostics = diagnostics_of(&schedule, &findings, safety, &opts);
+    let diagnostics = diagnostics_of(&schedule, &findings, safety, None, &opts);
     Compilation {
         schedule,
         safety,
@@ -421,7 +491,7 @@ fn a_silenced_gap_is_still_in_the_result() {
             lints: lint_table(&raw, "system.toml").expect("a valid table"),
             ..Default::default()
         };
-        diagnostics_of(&schedule, &findings, false, &opts)
+        diagnostics_of(&schedule, &findings, false, None, &opts)
     };
     let warned = level_of(&[]);
     assert_eq!(warned.len(), 1, "{warned:#?}");
@@ -484,7 +554,7 @@ fn every_level() -> Compilation {
     );
     let (results, findings) =
         nros_rt_passes::run(nros_rt_passes::registry(), &ir).expect("the passes have an order");
-    let diagnostics = diagnostics_of(&schedule, &findings, false, &Options::default());
+    let diagnostics = diagnostics_of(&schedule, &findings, false, None, &Options::default());
     Compilation {
         schedule,
         safety: false,

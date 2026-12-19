@@ -507,6 +507,12 @@ pub struct Rir {
     /// The RMW backend's own tasks and their work, as it states them; `None`
     /// when nobody states them (a gap).
     pub rmw_tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
+    // GitHub #6767.
+    /// What a write under the RMW's socket-writing lock does on the board,
+    /// already applied to `rmw_locks` and `rmw_tasks`; the routes read it.
+    /// `None` when the board states none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rmw_write: Option<nros_orchestration_ir::timing_profile::WriteSemantics>,
     // GitHub #6852.
     /// Who reads the image's RMW sessions; `None` when nobody states it,
     /// which the analysis takes as the executor's boot worker (the sound
@@ -553,6 +559,7 @@ impl Rir {
             arrival_waits_a_pass: None,
             rmw_locks: None,
             rmw_tasks: None,
+            rmw_write: None,
             session_drive: None,
             executors: None,
             overheads: Overheads::default(),
@@ -592,6 +599,17 @@ impl Rir {
         rmw_tasks: Option<Vec<nros_orchestration_ir::rta::BackendTaskFact>>,
     ) -> Self {
         self.rmw_tasks = rmw_tasks;
+        self
+    }
+
+    /// The same level, with what a write under the RMW's socket-writing lock
+    /// does on the board.
+    #[must_use]
+    pub fn with_rmw_write(
+        mut self,
+        rmw_write: Option<nros_orchestration_ir::timing_profile::WriteSemantics>,
+    ) -> Self {
+        self.rmw_write = rmw_write;
         self
     }
 

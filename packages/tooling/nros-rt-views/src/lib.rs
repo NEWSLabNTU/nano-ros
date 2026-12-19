@@ -53,7 +53,7 @@ pub use html::report_html;
 pub const VIEWS_VERSION: u32 = 2;
 
 /// The level-file format these views read.
-pub const LEVELS_VERSION: u64 = 4;
+pub const LEVELS_VERSION: u64 = 5;
 
 /// Why the blocking column has no value yet. The analysis charges blocking
 /// from levels and the RMW's locks inside R, but does not record the term on
@@ -935,11 +935,12 @@ fn assumptions(levels: &Levels) -> Vec<String> {
         .map_or(&[][..], Vec::as_slice)
         .iter()
         .map(|a| {
-            format!(
-                "{} (unchecked, #{})",
-                a["text"].as_str().unwrap_or(""),
-                a["issue"]
-            )
+            let text = a["text"].as_str().unwrap_or("");
+            // GitHub #6767: a stated assumption has no issue to replace it.
+            match a["issue"].as_u64() {
+                Some(n) => format!("{text} (unchecked, #{n})"),
+                None => format!("{text} (stated by the board, unchecked)"),
+            }
         })
         .collect()
 }

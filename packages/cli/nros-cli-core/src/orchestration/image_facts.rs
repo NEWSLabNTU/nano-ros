@@ -85,6 +85,38 @@ pub fn image_facts(
         ),
         (tasks, None) => tasks,
     };
+    // GitHub #6767 -- and what a write under its socket-writing lock does on
+    // the board, applied to both. It needs the backend's locks and tasks to
+    // apply to: stated without them, it bounds nothing and stops the build.
+    let rmw_write = rmw
+        .zip(timing)
+        .and_then(|(name, t)| t.rmw.as_ref()?.get(name))
+        .and_then(|f| f.write.clone());
+    let (rmw_locks, rmw_tasks) = match (&rmw_write, rmw_locks, rmw_tasks) {
+        (Some(w), Some(locks), Some(tasks)) => {
+            let (l, t) = nros_orchestration_ir::rta::BackendTaskFact::with_board_write(
+                &locks,
+                &tasks,
+                w,
+                timing.and_then(TimingProfile::measured_run),
+            )
+            .map_err(|e| {
+                eyre::eyre!(
+                    "timing profile of board `{}`, `rmw.{}.write`: {e}",
+                    timing.map_or("", |t| t.board.as_str()),
+                    rmw.unwrap_or_default()
+                )
+            })?;
+            (Some(l), Some(t))
+        }
+        (Some(_), _, _) => eyre::bail!(
+            "timing profile of board `{}` states `rmw.{}.write`, but the backend does not \
+             state both its locks and its tasks, so the write has nothing to bound",
+            timing.map_or("", |t| t.board.as_str()),
+            rmw.unwrap_or_default()
+        ),
+        (None, locks, tasks) => (locks, tasks),
+    };
     Ok(ImageFacts {
         timing: timing.cloned(),
         wcet: wcet.map(|(_, p)| p.clone()),
@@ -92,6 +124,7 @@ pub fn image_facts(
         clocks,
         rmw_locks,
         rmw_tasks,
+        rmw_write,
         startup: nros_orchestration_ir::horizons::StartupFacts {
             session_us,
             discovery_us,
@@ -866,6 +899,7 @@ pub fn image_facts_with(
         // image's platform and knobs this constructor is not handed.
         transport: None,
         executors: None,
+        rmw_write: None,
     }
 }
 
@@ -1232,6 +1266,61 @@ mod tests {
                 .rmw_locks,
             None
         );
+    }
+
+    // GitHub #6767 -- a board's write table bounds zenoh's `zp.tx`, and a
+    // deferred one charges its retry holder.
+    #[test]
+    fn a_boards_write_table_bounds_zenohs_tx_lock_and_charges_the_retry_holder() {
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let profile = |write: &str| -> TimingProfile {
+            toml::from_str(&format!(
+                "board = \"mps2-an385\"\nsource = \"stated\"\n[rmw.zenoh.write]\n\
+                 blocks = false\nc_us = 40\nevidence = \"declared\"\n{write}"
+            ))
+            .unwrap()
+        };
+        let facts = |p: &TimingProfile| {
+            image_facts(&idx, Some("zenoh"), Some(p), None, Default::default(), None).unwrap()
+        };
+        let host = image_facts(&idx, Some("zenoh"), None, None, Default::default(), None).unwrap();
+        let tx = |f: &ImageFacts| {
+            f.rmw_locks
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|l| l.name == "zp.tx")
+                .cloned()
+                .expect("zenoh states zp.tx")
+        };
+        assert!(tx(&host).io, "zenoh's own facts: a socket write under it");
+
+        let dropped = facts(&profile("full_buffer = \"dropped\"\n"));
+        assert!(!tx(&dropped).io);
+        assert!(tx(&dropped).users.iter().all(|u| u.cs_us == 40));
+        assert_eq!(dropped.rmw_tasks, host.rmw_tasks);
+        assert!(dropped.rmw_write.is_some());
+
+        let deferred = facts(&profile(
+            "full_buffer = \"deferred\"\ndeferral_us = 500\nqueue = 4\nretry_holder = \"zpico_flush\"\n",
+        ));
+        let flush = |f: &ImageFacts| {
+            f.rmw_tasks
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|t| t.name == "zpico_flush")
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(
+            flush(&deferred).work[0].c_us,
+            flush(&host).work[0].c_us.map(|c| c + 4 * 40)
+        );
+        assert!(tx(&deferred).users.iter().any(|u| u.holder
+            == nros_orchestration_ir::rta::Holder::Task {
+                name: "zpico_flush".into()
+            }));
     }
 
     // GitHub #6761 -- the board's measured costs replace zenoh's host ones

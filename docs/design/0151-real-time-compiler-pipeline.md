@@ -716,6 +716,32 @@ stated delay. nano-ros controls its RMW's threading, so both modes are kept and 
   verdict comes from a backend task, the `execution-time-evidence` gap names the task and part, and points
   at this table.
 
+  Fact 4 is a board fact too when the lock is held across a socket write: whether the write waits depends
+  on the target's network stack. A board states it beside the task costs (#6767):
+
+  ```toml
+  [timing.profiles.an385.rmw.zenoh.write]
+  blocks = false
+  full_buffer = "deferred"   # or "dropped"
+  c_us = 40
+  evidence = "measured"
+  deferral_us = 500          # deferred only: how soon the link drains the buffer
+  queue = 4                  # deferred only: how many writes wait
+  retry_holder = "zpico_flush"  # deferred only: the backend task that sends them
+  ```
+
+  Stated in full, the lock's section is `c_us` and its holders lose `rmw-lock-io` (RFC-0150 S7.R1-lock).
+  Anything less keeps the refusal. A `dropped` write is a transport loss, so every route through a hop the
+  image writes goes through S7.R9's clause; with no transport-loss bound stated yet, such a route is
+  refused. A `deferred` write delays the message by `deferral_us` plus the retry holder's response, which
+  widens the next hop's jitter, adds a term to the route, and must fit the session's queue. The retry
+  holder's C grows by `queue` × `c_us`, not one `c_us`: one of its jobs can drain the whole queue, and each
+  send it makes is its own cost. On the lock it is one more section of `c_us`, because blocking is charged
+  by a section's length, not by how many sections there are. `deferral_us`
+  is a claim about the network that no measurement on the node can back, so every report lists it as an
+  assumption (`rt-link-assumption`, NROS-0046), and a safety image stops until it accepts it with
+  `[lints] rt-link-assumption = "warn"`.
+
 Which mode a board class should use is measured, not assumed: latency, throughput, CPU, RAM and the callback
 length that starves the lease, in both modes on one board (#6456). The descriptor already states each mode's
 receive stage (`[rmw.realtime.rx]`, `drive = "executor-polled"` or `drive = "task"`), so the analysis reads the

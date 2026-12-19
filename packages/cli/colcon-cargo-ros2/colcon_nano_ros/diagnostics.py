@@ -47,6 +47,7 @@ CODES = {
     "RtChainMisses": ("NROS-0039", "an event chain's end-to-end bound exceeds its `max_latency`", "the reason gives each segment's terms; shorten the largest (a reader's period, a synchroniser's window, a response time), or relax `max_latency`"),
     "RtLateCreation": ("NROS-0043", "nothing checks that no timer or guard condition is created after the first spin", "create every timer and guard condition before the first spin; the report lists this as an unchecked assumption, for a reviewer to confirm in the code"),
     "InterfacePackageUnreadable": ("NROS-0044", "an interface package the image needs cannot be read", "the reason names what to change: for a package that is not found, source the underlay that provides it or add its directory to `[workspace] package_paths` in nros.toml; `nros ws interface-paths` prints the list that was searched"),
+    "RtLinkAssumption": ("NROS-0046", "a bound rests on a stated assumption about how soon the link drains", "confirm the board's `deferral_us` against the network the image runs on; the report lists it as an assumption. A safety image accepts it explicitly with `[lints] rt-link-assumption = \"warn\"`"),
 }
 
 

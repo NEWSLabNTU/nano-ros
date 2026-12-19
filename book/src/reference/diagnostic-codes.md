@@ -54,6 +54,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0039](#NROS-0039) | an event chain's end-to-end bound exceeds its `max_latency` |
 | [NROS-0043](#NROS-0043) | nothing checks that no timer or guard condition is created after the first spin |
 | [NROS-0044](#NROS-0044) | an interface package the image needs cannot be read |
+| [NROS-0046](#NROS-0046) | a bound rests on a stated assumption about how soon the link drains |
 
 <a id="NROS-0001"></a>
 
@@ -1295,5 +1296,42 @@ or break the cycle.
 The refusal's `help` line, unless the site gives a more specific one:
 
 > the reason names what to change: for a package that is not found, source the underlay that provides it or add its directory to `[workspace] package_paths` in nros.toml; `nros ws interface-paths` prints the list that was searched
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0046"></a>
+
+## NROS-0046: a bound rests on a stated assumption about how soon the link drains
+
+The board's timing profile says that when the socket's buffer is full, the
+RMW keeps a write in a bounded queue and sends it later
+(`[timing.profiles.<p>.rmw.<backend>.write] full_buffer = "deferred"`). The
+analysis then bounds a message's delay by how long the link takes to drain
+the buffer (`deferral_us`) plus the response time of the task that resends it.
+
+The response time is analysed. The drain time is not: it is a claim about the
+network, and nothing measured on the node can confirm it. So every bound that
+crosses such a write rests on an assumption, and the report says so: it lists
+the assumption under "Unchecked assumptions", and the machine-readable report
+has it in `assumptions` with `"checked": false`.
+
+### What to do
+
+Confirm `deferral_us` against the network the image runs on: its load, its
+other senders, and the link's rate.
+
+A safety image (one that supervises a deadline) stops on this finding until
+it accepts the assumption explicitly:
+
+```toml
+[lints]
+rt-link-assumption = "warn"   # or "allow"
+```
+
+`allow` hides the warning. The assumption stays in the report.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> confirm the board's `deferral_us` against the network the image runs on; the report lists it as an assumption. A safety image accepts it explicitly with `[lints] rt-link-assumption = "warn"`
 
 [Back to the list of codes](#diagnostic-codes)

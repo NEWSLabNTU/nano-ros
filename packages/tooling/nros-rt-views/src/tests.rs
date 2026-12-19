@@ -241,6 +241,20 @@ fn the_report_lists_what_it_assumes_unchecked() {
     );
 }
 
+// GitHub #6767: an assumption the board states has no issue to replace it,
+// and the page never prints a `null` as an issue number.
+#[test]
+fn a_stated_assumption_is_listed_without_an_issue() {
+    let mut l = levels();
+    l.report["assumptions"] = json!([{"text": "the link drains", "checked": false, "issue": null}]);
+    let html = report_html(&l);
+    assert!(
+        html.contains("<li>the link drains (stated by the board, unchecked)</li>"),
+        "{html}"
+    );
+    assert!(!html.contains("#null"), "{html}");
+}
+
 /// The views of a real bake: the derived-sched-tasks fixture's levels, as
 /// the bake test records them.
 #[test]

@@ -27,6 +27,7 @@ use nros_orchestration_ir::{
     callback_record::{CallbackRecord, ReleaseKind},
     evidence::Evidence,
     rta::{CoreVerdicts, Gap as RtaGap, Outcome, Overheads, Verdict as RtaVerdict},
+    timing_profile::{FullBuffer, WriteSemantics},
 };
 use nros_rt_ir::{
     Ir,
@@ -52,6 +53,9 @@ struct Facts<'a> {
     verdicts: BTreeMap<&'a str, &'a RtaVerdict>,
     /// The kernel facts a timer's release is rounded by.
     overheads: Overheads,
+    // GitHub #6767.
+    /// What a write under the RMW's socket-writing lock does on the board.
+    write: Option<&'a WriteSemantics>,
 }
 
 impl<'a> Facts<'a> {
@@ -85,6 +89,7 @@ impl<'a> Facts<'a> {
                 .flat_map(|c: &CoreVerdicts| &c.verdicts)
                 .map(|v| (v.callback.as_str(), v))
                 .collect(),
+            write: ir.rir.as_ref().and_then(|r| r.rmw_write.as_ref()),
         }
     }
 
@@ -555,32 +560,9 @@ fn queue_term(f: &Facts<'_>, step: &CallbackRef, topic: &str) -> Option<Result<T
         }
     }
     for p in &input.publishers {
-        let release = match f.release(p) {
-            Ok(Released::Model { release, .. }) => release,
-            // A publisher with no bounded release is reported on its own
-            // segment, or as the source.
-            _ => return None,
-        };
-        let Ok(rp) = f.response(p) else {
-            return None;
-        };
-        let arrivals = match (release.period_us, release.jitter_us) {
-            (Some(t), Some(j)) => EventModel::periodic(
-                topic,
-                t,
-                Premised::new(j.us.saturating_add(rp.us), j.evidence),
-            ),
-            _ => EventModel {
-                d_min_us: match &release.d_min_us {
-                    Fact::Known(d) => {
-                        Fact::Known(Premised::new(d.us.saturating_sub(rp.us), d.evidence))
-                    }
-                    // No minimum distance stays none: absent or refused.
-                    other @ (Fact::Absent(_) | Fact::Refused { .. }) => other.clone(),
-                },
-                ..release.clone()
-            },
-        };
+        // A publisher with no bounded release or response is reported on its
+        // own segment, or as the source.
+        let arrivals = publications(f, p, topic)?;
         match eta(&arrivals, r) {
             Ok(n) => backlog = backlog.saturating_add(n),
             Err(e) => return stop(e),
@@ -599,6 +581,109 @@ fn queue_term(f: &Facts<'_>, step: &CallbackRef, topic: &str) -> Option<Result<T
             },
         ))
     })
+}
+
+/// The messages `p` publishes on `topic`: its settled release moved by its
+/// response time. `None` when either has no bound.
+fn publications(f: &Facts<'_>, p: &CallbackRef, topic: &str) -> Option<EventModel> {
+    let release = match f.release(p) {
+        Ok(Released::Model { release, .. }) => release,
+        _ => return None,
+    };
+    let rp = f.response(p).ok()?;
+    Some(match (release.period_us, release.jitter_us) {
+        (Some(t), Some(j)) => EventModel::periodic(
+            topic,
+            t,
+            Premised::new(j.us.saturating_add(rp.us), j.evidence),
+        ),
+        _ => EventModel {
+            d_min_us: match &release.d_min_us {
+                Fact::Known(d) => {
+                    Fact::Known(Premised::new(d.us.saturating_sub(rp.us), d.evidence))
+                }
+                // No minimum distance stays none: absent or refused.
+                other @ (Fact::Absent(_) | Fact::Refused { .. }) => other.clone(),
+            },
+            ..release.clone()
+        },
+    })
+}
+
+// GitHub #6767 -- RFC-0151 D18, RFC-0150 S7.R9.
+const DROPPED_RULE: &str = "a drop requirement holds only when the backend bounds transport \
+     loss within it; no transport-loss bound is stated, and a route states no drop requirement";
+
+/// The hop out of `from` is written under the RMW's socket-writing lock.
+/// With a `dropped` write it can lose the message: refused. With a
+/// `deferred` one, the message waits in the session's deferral queue until
+/// the link drains (`deferral_us`, a stated assumption) and the retry
+/// holder sends it: the hop's term is that residence,
+/// `deferral_us + R(retry holder)`. The queue must hold every write the
+/// session's publishers make within it, else a write finds it full and is
+/// dropped: refused too. `None` when the board states no write.
+fn write_term(f: &Facts<'_>, from: &CallbackRef, topic: &str) -> Option<Result<Term, Refusal>> {
+    let w = f.write?;
+    let dropped = |why: String| {
+        Some(Err(Refusal {
+            construct: format!("the message on `{topic}` from `{}` {why}", key(from)),
+            rule: DROPPED_RULE.to_string(),
+        }))
+    };
+    if w.full_buffer == FullBuffer::Dropped {
+        return dropped(
+            "is lost when the socket's buffer is full (`full_buffer = \"dropped\"`)".to_string(),
+        );
+    }
+    let (Some(deferral), Some(queue), Some(holder)) = (w.deferral_us, w.queue, &w.retry_holder)
+    else {
+        return None;
+    };
+    let residence = match crate::fixed_point::deferral(Some(w), &f.fp.verdicts) {
+        Some(Ok(d)) => d.us,
+        _ => {
+            return dropped(format!(
+                "waits in the deferral queue for its retry holder `{holder}`, whose response \
+                 has no bound, so the queue's residence has none"
+            ));
+        }
+    };
+    let retry = residence - deferral;
+    // One deferral queue serves one session. Every publisher in this image
+    // writes through the backend's one session today; a second session
+    // would need the fact that says which publisher uses which.
+    let mut writes: u64 = 0;
+    for m in f.merges.values() {
+        if f.runners(&m.callback).is_empty() {
+            continue;
+        }
+        let Some(arrivals) = publications(f, &m.callback, topic) else {
+            return dropped(format!(
+                "shares the deferral queue with `{}`, whose writes have no bound",
+                key(&m.callback)
+            ));
+        };
+        match eta(&arrivals, residence) {
+            Ok(n) => writes = writes.saturating_add(n),
+            Err(_) => {
+                return dropped(format!(
+                    "shares the deferral queue with `{}`, whose writes have no least spacing",
+                    key(&m.callback)
+                ));
+            }
+        }
+    }
+    if writes > u64::from(queue) {
+        return dropped(format!(
+            "can find the session's deferral queue full: up to {writes} write(s) within its \
+             residence of {residence} µs (`deferral_us` {deferral} + the retry holder \
+             `{holder}`'s {retry}) against `queue = {queue}`"
+        ));
+    }
+    Some(Ok(Term::known(
+        "deferral",
+        Premised::new(residence, w.evidence.min(Evidence::Declared)),
+    )))
 }
 
 /// Every route of `ir`'s timing level, bounded on `fp`, in route order.
@@ -640,6 +725,18 @@ fn compose_route(f: &Facts<'_>, route: &Route) -> RouteVerdict {
             match source_terms(f, route) {
                 Ok(t) => terms.extend(t),
                 Err(r) => refuse(r),
+            }
+        }
+        // GitHub #6767 -- a hop written in this image passes the RMW's
+        // socket write.
+        if i > 0 {
+            let from = &route.steps[i - 1];
+            if !f.runners(from).is_empty() || f.merges.contains_key(&key(from)) {
+                match write_term(f, from, &hop.topic) {
+                    Some(Ok(t)) => terms.push(t),
+                    Some(Err(r)) => refuse(r),
+                    None => {}
+                }
             }
         }
         if hop.kind == InputKind::Triggering {
