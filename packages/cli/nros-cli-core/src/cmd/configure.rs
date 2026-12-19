@@ -604,6 +604,8 @@ fn configure_project(
     let offline = sync.offline;
     // The source roots C1 scanned are the ones C2-C6 plan over (issue 3121).
     let base_paths = sync.sources.base_paths.clone();
+    // #7190 — the inputs as this configure finds them, before it reads one.
+    let inputs_at_start = configure_stamp::inputs_at_start(project, &flags)?;
     // Ruling R9/R14: which image holds a leaf's shared output (`generated/`),
     // recorded before C1 writes the first byte, so `nros build <other>`
     // moves it too.
@@ -612,6 +614,7 @@ fn configure_project(
     {
         configure_stamp::record_leaf_selection(project, &t.key)?;
     }
+    write_points::reach("leaf-selection", project)?;
     // Issue 2478 — what C1-C6 read outside the project is recorded from here.
     configure_stamp::begin_external_reads();
     let syncs_before = ws::sync_runs();
@@ -625,6 +628,7 @@ fn configure_project(
         sync.nano_ros_root.as_deref(),
     )?;
     ws::run_sync(sync)?;
+    write_points::reach("sync", project)?;
 
     // ---- C2-C6: `nros build` stages 1-4, one image at a time ----------
     let mut out = Outcome::default();
@@ -675,9 +679,18 @@ fn configure_project(
         }
     }
 
+    write_points::reach("plan", project)?;
+
     // ---- the stamps: inputs as they are AFTER this configure wrote -----
     {
-        let stamp = configure_stamp::stamp_now(project, &flags)?;
+        let (stamp, moved) =
+            configure_stamp::stamp_now(project, &flags)?.unless_inputs_moved(&inputs_at_start);
+        if moved {
+            eprintln!(
+                "nros {verb}: note: an input changed while this configure ran; \
+                 the next configure runs again"
+            );
+        }
         let project_wide = targets
             .is_empty()
             .then(|| configure_stamp::PROJECT_KEY.to_string());
@@ -719,6 +732,7 @@ fn configure_project(
             configure_stamp::record(project, key, &skip)?;
         }
     }
+    write_points::reach("stamped", project)?;
     out.sync_passes = ws::sync_runs() - syncs_before;
     // phase-569 W4b (RFC-0133 D7) — the names completion offers for this
     // project. Best effort: completion without a cache offers no workspace
@@ -727,6 +741,36 @@ fn configure_project(
         eprintln!("nros {verb}: note: completion cache not written: {e:#}");
     }
     Ok(out)
+}
+
+/// #7190 — a test seam at each point a configure has written something a
+/// later configure reads. A test installs a hook for its own thread (the
+/// configure tests run in-process, one configure per test thread), which
+/// either edits an input there or returns `Err`, which ends the configure at
+/// that point as an interrupt would. With no hook installed it does nothing.
+#[doc(hidden)]
+pub mod write_points {
+    use std::{cell::RefCell, path::Path};
+
+    /// The points, in the order a configure reaches them.
+    pub const POINTS: &[&str] = &["leaf-selection", "sync", "plan", "stamped"];
+
+    /// Called with the point's name and the project.
+    pub type Hook = Box<dyn Fn(&str, &Path) -> eyre::Result<()>>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    /// Install (or with `None`, remove) this thread's hook.
+    pub fn set(hook: Option<Hook>) {
+        HOOK.with_borrow_mut(|h| *h = hook);
+    }
+
+    pub(crate) fn reach(point: &str, project: &Path) -> eyre::Result<()> {
+        debug_assert!(POINTS.contains(&point), "unlisted write point `{point}`");
+        HOOK.with_borrow(|h| h.as_ref().map_or(Ok(()), |f| f(point, project)))
+    }
 }
 
 /// A leaf's `[image.<id>]` ids, as its `system.toml` declares them.

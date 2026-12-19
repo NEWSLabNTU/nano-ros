@@ -1372,6 +1372,37 @@ pub(crate) fn current_launch_resolver() -> Option<PathBuf> {
     crate::orchestration::model_location::launch_resolver_bin_for_exe(&exe, None)
 }
 
+/// #7190 — the recorded digest of a configure whose inputs moved WHILE it
+/// ran. It never equals a real digest, so the stamp reads stale.
+const MOVED_DURING_RUN: &str = "moved-during-configure";
+
+/// #7190 — the project's input digest as a configure STARTS, before it reads
+/// a file. [`stamp_now`] digests the inputs at the END (after the configure's
+/// own writes), so an edit made while a configure runs — an agent that gave
+/// up waiting on one and kept editing — was recorded as if the configure had
+/// read it, and the next configure answered "up to date" over output planned
+/// from the old file. [`Stamp::unless_inputs_moved`] compares the two.
+/// (Reads outside the project need no such check: [`read_external`] records
+/// the bytes it read.)
+pub(crate) fn inputs_at_start(project: &Path, flags: &OutputFlags) -> Result<String> {
+    input_digest_with(project, &project_env(project, flags), flags)
+}
+
+impl Stamp {
+    /// #7190 — this stamp, unless the inputs moved since `at_start`
+    /// ([`inputs_at_start`]): then a stamp that reads stale, so the next
+    /// configure runs again. Returns whether they moved. A configure that
+    /// writes one of its own inputs moves them too; the next run, which
+    /// writes nothing new, records a stamp that holds.
+    pub(crate) fn unless_inputs_moved(mut self, at_start: &str) -> (Self, bool) {
+        if self.digest == at_start {
+            return (self, false);
+        }
+        self.digest = format!("{MOVED_DURING_RUN}:{}", self.digest);
+        (self, true)
+    }
+}
+
 /// The stamp a configure that just finished records: the digest of the
 /// inputs as they are NOW (after it wrote), and the environment it ran in.
 pub(crate) fn stamp_now(project: &Path, flags: &OutputFlags) -> Result<Stamp> {
@@ -1507,6 +1538,11 @@ pub(crate) fn currency(
         return Ok(Currency::Stale(format!(
             "leaf output holds image `{holder}`"
         )));
+    }
+    if stamp.digest.starts_with(MOVED_DURING_RUN) {
+        return Ok(Currency::Stale(
+            "an input changed while the configure that recorded this stamp ran".into(),
+        ));
     }
     let now = input_digest_with(project, env, flags)?;
     if stamp.digest != now {
@@ -2026,6 +2062,38 @@ mod tests {
             is_current(&p, "img", false, &OutputFlags::defaults()).unwrap(),
             Currency::Current
         );
+    }
+
+    /// #7190 — a stamp whose inputs moved while its configure ran reads
+    /// stale with the reason, though its digest is the inputs' current one;
+    /// one whose inputs held is current.
+    #[test]
+    fn a_stamp_whose_inputs_moved_during_its_run_reads_stale() {
+        let p = tmp("moved-during-run");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        let flags = OutputFlags::defaults();
+        let at_start = inputs_at_start(&p, &flags).unwrap();
+        let (held, moved) = stamp_now(&p, &flags)
+            .unwrap()
+            .unless_inputs_moved(&at_start);
+        assert!(!moved);
+        record(&p, "img", &held).unwrap();
+        assert_eq!(
+            is_current(&p, "img", false, &flags).unwrap(),
+            Currency::Current
+        );
+
+        let at_start = inputs_at_start(&p, &flags).unwrap();
+        std::fs::write(p.join("CMakeLists.txt"), "# edited mid-run\n").unwrap();
+        let (stamp, moved) = stamp_now(&p, &flags)
+            .unwrap()
+            .unless_inputs_moved(&at_start);
+        assert!(moved);
+        record(&p, "img", &stamp).unwrap();
+        let Currency::Stale(why) = is_current(&p, "img", false, &flags).unwrap() else {
+            panic!("an edit the configure never read reads current");
+        };
+        assert!(why.contains("changed while the configure"), "{why}");
     }
 
     /// The gate's `cargo test` runs configures of DIFFERENT projects on

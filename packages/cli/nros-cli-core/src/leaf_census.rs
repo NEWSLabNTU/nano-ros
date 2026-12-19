@@ -97,7 +97,8 @@ pub fn is_cmake_leaf(dir: &Path) -> bool {
 /// Comments do not count; command names match case-insensitively, as CMake's
 /// do, and a call may span lines.
 pub fn has_program(dir: &Path) -> bool {
-    let Ok(raw) = std::fs::read_to_string(dir.join("CMakeLists.txt")) else {
+    // #7190 — recorded, so a leaf outside the project stales the stamp too.
+    let Ok(raw) = crate::configure_stamp::read_external(&dir.join("CMakeLists.txt")) else {
         return false;
     };
     cmake_calls(&raw)

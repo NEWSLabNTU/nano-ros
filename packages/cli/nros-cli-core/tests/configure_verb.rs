@@ -928,3 +928,60 @@ fn base_paths_parent_resolves_a_sibling_entry() {
     );
     cleanup(&ws);
 }
+
+/// #7190 — a configure interrupted at any write point, or one whose input is
+/// edited while it runs, never leaves a stamp that answers "up to date" over
+/// that edit. Reported from a configure an agent's tool stopped waiting on:
+/// the process ran on, the agent edited `CMakeLists.txt`, and the stamp the
+/// configure wrote at its end digested the edited file it never read.
+#[test]
+fn a_configure_interrupted_or_edited_at_any_write_point_never_reads_up_to_date() {
+    setup();
+    for point in configure::write_points::POINTS {
+        for interrupt in [true, false] {
+            let what = if interrupt { "interrupted" } else { "edited" };
+            let leaf = scratch_leaf(&format!("race-{point}-{what}"));
+            let cmake = leaf.join("extra/CMakeLists.txt");
+            fs::create_dir_all(cmake.parent().unwrap()).unwrap();
+            fs::write(&cmake, "# v1\n").unwrap();
+            let arg = leaf.to_str().unwrap().to_string();
+            assert!(
+                !configure_outcome(&[&arg]).up_to_date,
+                "{point}/{what}: first run"
+            );
+            // An edit, so the next configure runs and reaches the point.
+            fs::write(&cmake, "# v2\n").unwrap();
+            let (at, file) = (point.to_string(), cmake.clone());
+            configure::write_points::set(Some(Box::new(move |p, _| {
+                if p != at {
+                    return Ok(());
+                }
+                if interrupt {
+                    eyre::bail!("interrupted at `{p}`");
+                }
+                fs::write(&file, "# v3, written while the configure ran\n")?;
+                Ok(())
+            })));
+            let Cmd::Configure(args) = parse(&offline(&["configure", &arg])) else {
+                unreachable!()
+            };
+            let run = configure::configure(args);
+            configure::write_points::set(None);
+            assert_eq!(run.is_err(), interrupt, "{point}/{what}: {run:?}");
+            if interrupt {
+                // The edit made after the interrupted run.
+                fs::write(&cmake, "# v3, written after the interrupt\n").unwrap();
+            }
+            let next = configure_outcome(&[&arg]);
+            assert!(
+                !next.up_to_date,
+                "{point}/{what}: the edit was never read, yet the stamp said up to date"
+            );
+            assert!(
+                configure_outcome(&[&arg]).up_to_date,
+                "{point}/{what}: with nothing edited since, a configure settles"
+            );
+            cleanup(&leaf);
+        }
+    }
+}
