@@ -1365,6 +1365,9 @@ def main() -> int:
                     help="print a run's measured free-space floor (default: gate)")
     ap.add_argument("--guard", action="store_true",
                     help="print this host's during-run guard (GiB)")
+    ap.add_argument("--self-test", action="store_true",
+                    help="run the negative controls over a synthetic tree and stop: "
+                         "no area of this host is read (the fast-tier gate)")
     ap.add_argument("--start-free", metavar="RUN",
                     help="print the free GiB a host needs to start RUN: its floor plus "
                          "the host's during-run guard")
@@ -1375,6 +1378,9 @@ def main() -> int:
     if args.start_free:
         return start_free(args.start_free)
     self_test()
+    if args.self_test:
+        print("trim-caches: self-test OK")
+        return 0
     if args.arm:
         return arm_areas()
     if args.floor:

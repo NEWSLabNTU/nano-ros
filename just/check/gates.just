@@ -562,16 +562,19 @@ gate-needs:
     @python3 scripts/check/check-gate-needs.py
 
 # phase-543 W4 — the worktree cache trim (`scripts/build/trim-caches.py`,
-# run at the end of `just ci gate`). Report only; the script runs its own
-# negative controls first (unit boundaries, least-recently-used order, the
-# budget winning over recency with only an in-use unit spared, and that its own
-# scan does not refresh the access times it reads). GitHub #6849: then a real
+# run at the end of `just ci gate`). `--self-test` runs the script's negative
+# controls over a synthetic tree (unit boundaries, least-recently-used order,
+# the budget winning over recency with only an in-use unit spared, and that its
+# own scan does not refresh the access times it reads) and reads none of this
+# host's caches: the report over the real areas cost what the host held, 24 s
+# of CPU on a host with ~10k units, so a gate's cost scaled with the host
+# rather than the code. `just trim-caches` is that report. GitHub #6849: then a real
 # `cargo build` holds a scratch target dir while the report runs, which must
 # spare that profile and name its lock (a hand-taken flock cannot show which
 # lock cargo takes, or in which mode).
 [private]
 cache-trim:
-    @python3 scripts/build/trim-caches.py
+    @python3 scripts/build/trim-caches.py --self-test
     @bash tests/trim-caches-live-cargo-tests.sh
 
 # Issue 3123: a store tool held at a version other than this checkout's pin
