@@ -708,8 +708,9 @@ stated delay. nano-ros controls its RMW's threading, so both modes are kept and 
   A row replaces the cost of the parts it names, their suspension when stated, and their evidence; a part
   it leaves out keeps the backend's. A row never states a release or a period, which are the backend's
   structure, and a task or part the backend does not state stops the build. A `measured` row holds only
-  under the profile's `run`, as every measured term of D9 does, so a profile that names none is refused,
-  and a verdict that charges it names that run. A task's evidence is the weakest over EVERY part it
+  under the profile's run record (`source = "measured"`, a `run`, and the `conditions` of a run on the
+  board), by the same predicate as every measured term of D9, so a profile without one is refused, and a
+  verdict that charges it names that run. A task's evidence is the weakest over EVERY part it
   charges, a part the board states and one it leaves to the backend alike, so measuring the message path
   alone leaves a task with a host-measured keep-alive at `declared`. When the weakest evidence of a
   verdict comes from a backend task, the `execution-time-evidence` gap names the task and part, and points

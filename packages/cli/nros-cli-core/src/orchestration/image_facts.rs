@@ -67,7 +67,7 @@ pub fn image_facts(
             nros_orchestration_ir::rta::BackendTaskFact::with_board_costs(
                 &tasks,
                 costs,
-                timing.and_then(|t| t.run.as_deref()),
+                timing.and_then(TimingProfile::measured_run),
             )
             .map_err(|e| {
                 eyre::eyre!(
