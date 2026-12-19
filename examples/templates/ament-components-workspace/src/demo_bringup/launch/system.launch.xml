@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- Each exec is the EXECUTABLE its package's register call names. -->
+<launch>
+  <node pkg="stock_talker" exec="stock_talker_node" name="stock_talker"/>
+  <node pkg="agnocast_talker" exec="agnocast_talker_node" name="agnocast_talker"/>
+  <node pkg="typed_listener" exec="listener" name="listener"/>
+</launch>

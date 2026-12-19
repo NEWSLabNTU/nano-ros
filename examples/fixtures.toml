@@ -6389,6 +6389,18 @@ builder = "cmake-configure"
 dir = "examples/templates/pure-c-workspace"
 output = "build/posix-zenoh-linux-demo_bringup-linux/cmake/linux_entry"
 
+# GitHub #7189 -- components registered the upstream ways
+# (`rclcpp_components_register_node`, Autoware's agnocast wrapper) beside a
+# typed `nano_ros_add_node` package that subscribes a String bounded in the
+# workspace's `nros-codegen.toml` (#7195). Before the fix the scan found no
+# producer for the stock packages and the typed package's configure refused
+# the image with "entity inventory differs".
+[[compile_check_fixture]]
+id = "ament_components_workspace"
+builder = "cmake-configure"
+dir = "examples/templates/ament-components-workspace"
+output = "build/posix-zenoh-linux-demo_bringup-linux/cmake/linux_entry"
+
 # issue 1650 (phase-477 D3) — the two RUST workspace templates, which no lane
 # compiled (`native.just`'s example sweep excludes both by name). Same staged
 # `nros configure` + `nros build` road as the C/C++ templates above.

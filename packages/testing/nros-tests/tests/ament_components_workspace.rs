@@ -1,0 +1,90 @@
+//! Components registered the upstream ways build into an image beside a typed
+//! nano-ros component (GitHub #7189, #7195).
+//!
+//! `examples/templates/ament-components-workspace/` holds one package that
+//! calls upstream's `rclcpp_components_register_node`, one that calls
+//! Autoware's `autoware_agnocast_wrapper_register_node`, and a typed
+//! `nano_ros_add_node` package subscribing `std_msgs/String`, whose `data` the
+//! workspace bounds in `nros-codegen.toml`. The `ament_components_workspace`
+//! cmake fixture (`compile-check-fixtures.sh`, run by `build-test-fixtures`)
+//! builds it the way a user does, `nros configure` + `nros build`, in a staged
+//! copy. These tests inspect that prebuilt copy; nothing compiles here.
+//!
+//! Before #7189 the workspace scan found no producer for either stock
+//! package, so the typed package's configure, which seeds from that scan,
+//! refused the image with "entity inventory differs".
+
+use std::path::{Path, PathBuf};
+
+/// The staged workspace the fixture built: `<ws>/build/<coord>/cmake/linux_entry`.
+fn workspace_of(exe: &Path) -> PathBuf {
+    exe.ancestors()
+        .nth(4)
+        .expect("the entry sits four levels under its workspace")
+        .to_path_buf()
+}
+
+#[test]
+fn upstream_registered_components_build_beside_a_typed_component() -> nros_tests::TestResult<()> {
+    let exe = nros_tests::fixtures::require_cmake_fixture_output("ament_components_workspace")?;
+    assert!(exe.is_file(), "missing entry at {}", exe.display());
+
+    let gen_tu = exe.with_file_name("linux_entry_nros_main_generated.cpp");
+    let body = std::fs::read_to_string(&gen_tu)
+        .unwrap_or_else(|e| panic!("read {}: {e}", gen_tu.display()));
+    // A class registered by name alone is constructed through the factory its
+    // own source defines, never by including a header it does not name.
+    for class in ["stock_talker::Talker", "agnocast_talker::Talker"] {
+        let call = format!("::nros_ament_component_detail::construct_static< ::{class}>(__h,");
+        assert!(
+            body.contains(&call),
+            "{class} not constructed through its factory:\n{body}"
+        );
+    }
+    assert!(
+        body.contains("#include \"typed_listener/listener.hpp\""),
+        "the typed component is included by its header:\n{body}"
+    );
+    Ok(())
+}
+
+/// Each component was found by the workspace scan and probed: a stock
+/// registration reported "no producer" and had no sidecar before #7189, and
+/// the typed listener's probe compiles only if the workspace's `String` bound
+/// reached it (#7195).
+#[test]
+fn every_component_has_a_probed_sidecar() -> nros_tests::TestResult<()> {
+    let exe = nros_tests::fixtures::require_cmake_fixture_output("ament_components_workspace")?;
+    let ws = workspace_of(&exe);
+    for (pkg, executable) in [
+        ("stock_talker", "stock_talker_node"),
+        ("agnocast_talker", "agnocast_talker_node"),
+        ("typed_listener", "listener"),
+    ] {
+        let sidecar = ws
+            .join("src")
+            .join(pkg)
+            .join("metadata")
+            .join(format!("{executable}.json"));
+        let raw = std::fs::read_to_string(&sidecar)
+            .unwrap_or_else(|e| panic!("{pkg}: no probed sidecar at {}: {e}", sidecar.display()));
+        let doc: serde_json::Value = serde_json::from_str(&raw).expect("sidecar is JSON");
+        let nodes = doc["nodes"].as_array().expect("sidecar lists its nodes");
+        assert!(
+            !nodes.is_empty(),
+            "{pkg}: the probe recorded no node: {raw}"
+        );
+        let failed = sidecar.with_extension("json.unprobeable");
+        assert!(
+            !failed.exists(),
+            "{pkg}: its probe failed: {}",
+            std::fs::read_to_string(&failed).unwrap_or_default()
+        );
+    }
+    let listener = std::fs::read_to_string(ws.join("src/typed_listener/metadata/listener.json"))?;
+    assert!(
+        listener.contains("\"name\": \"msg/String\""),
+        "the listener's String subscription was recorded: {listener}"
+    );
+    Ok(())
+}

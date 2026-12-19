@@ -1,0 +1,28 @@
+# Two components registered the upstream ways, and one typed nano-ros
+# component, in one image.
+
+[system]
+name = "demo"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "system.launch.xml"
+
+[[component]]
+pkg = "stock_talker"
+class = "stock_talker::Talker"
+name = "stock_talker"
+
+[[component]]
+pkg = "agnocast_talker"
+class = "agnocast_talker::Talker"
+name = "agnocast_talker"
+
+[[component]]
+pkg = "typed_listener"
+class = "typed_listener::Listener"
+name = "listener"
+
+[host.native]
+
+[image.linux]
+board = "linux"
