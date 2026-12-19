@@ -82,30 +82,6 @@ in its publish or was never released. Re-decide on the next red or at expiry;
 the expiry spans about 35 daily runs, against one red in the previous 25."""
 
 [[quarantined]]
-test = "concurrent_loggers_and_an_interrupt_lose_no_record"
-binary = "nros-tests::log_stress"
-issue = "#7078"
-added = "2026-12-18"
-expires = "2027-01-01"
-evidence = """
-First red: run-matrix / tier 2 (1-wise matrix),
-https://github.com/NEWSLabNTU/nano-ros/actions/runs/50238558315 (main
-acccbced15), after 6.2 s, at the missing `log-stress: start` line; passed solo
-(--test-threads=1) in 6.4 s, against the lane's 60 s budget (about 9x). That
-failure was the marker evicted by the timer ISR, #7065, fixed in the same
-change that re-points this entry. Loaded repro on 118 (24 copies in parallel x
-5 rounds, distro qemu-system-aarch64 6.2): main lost the marker in 13 of 120
-runs, the fix in 0 of 120. Both images failed 2 of 120 runs the other way: the
-console was missing exactly one record more than Zephyr reported dropped
-(78/77, 80/79 on main; 82/81, 77/76 with the fix), at about 75 Zephyr drops a
-run against about 3 in CI."""
-reason = """
-2026-12-18: the start-marker loss is fixed (#7065); what remains is the
-one-record gap between the console and Zephyr's drop notices, seen only under
-about 25 times CI's drop pressure. Its cause is not settled: the kept console
-logs hold only their last 256 KiB. #7078 repros with full logs."""
-
-[[quarantined]]
 test = "realtime_sched_tasks"
 binary = "nros-tests::realtime_sched_tasks_e2e"
 issue = "#7100"
