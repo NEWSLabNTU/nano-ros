@@ -528,6 +528,12 @@ static int freertos_spawn_next_sched_task(void* session_handle, uint8_t domain_i
                                     unsigned char* storage, size_t storage_stride,
                                     const nros_sched_task_memory_t* task_memory) {
     if (n_remaining == 0u) {
+        /* GitHub #7236 -- the chain's end: every sched task's setup returned
+         * 0 (a failed one halts the chain before here), so every node has
+         * registered. The Rust board's line, so a test reads one marker
+         * whichever language built the image. */
+        nros_board_freertos_console_write(
+            "nros: Multi-sched-task setup complete — entering boot-sched-task spin loop.\n");
         return 0;
     }
     const nros_sched_task_spec_t* t = &remaining[0];
@@ -1141,6 +1147,12 @@ static int freertos_spawn_next_level(void* scheduler, const nros_sched_task_spec
         /* The chain's end: every level is up, so the image's task set is
          * complete. Print it for the priority plan (`task census`). */
         nros_board_freertos_report_task_census();
+        /* GitHub #7236 -- every level opened and its setup returned 0 (a
+         * failure fails the boot before here), so every node has
+         * registered: the Rust board's setup line, which a test reads
+         * whichever language built the image. */
+        nros_board_freertos_console_write(
+            "nros: Multi-sched-task setup complete — entering boot-sched-task spin loop.\n");
         return 0;
     }
     const nros_sched_task_spec_t* t = &remaining[0];

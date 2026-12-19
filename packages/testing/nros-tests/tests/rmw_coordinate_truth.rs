@@ -1212,12 +1212,12 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
             || matches!(row.coord.1.as_str(), "c" | "cpp" | "mixed");
         // An image with a BAKED locator reads no runtime env either, so
         // `NROS_ENTRY_SPIN_MS` cannot end it: its board spins forever after
-        // setup. Its verdict is the setup line, which a Rust board prints only
-        // once `setup` -- where the nodes register -- returned Ok, and the
-        // kill at its budget is expected. (A C/C++ image has no such line and
-        // still reads as HUNG here; none is in a lane that runs this today.)
+        // setup. Its verdict is the setup line, which a board prints only once
+        // `setup` -- where the nodes register -- returned Ok, and the kill at
+        // its budget is expected. GitHub #7236: the FreeRTOS C/C++ funnels
+        // print the Rust board's line too, at the end of their level chain, so
+        // a C/C++ baked image is judged on the same line, not read as HUNG.
         let baked_setup_ok = baked.is_some()
-            && row.coord.1 == "rust"
             && text.contains(nros_tests::output::ENTRY_SETUP_COMPLETE_MARKER)
             && !text.contains(nros_tests::output::ENTRY_NODE_REGISTER_ERROR);
         let registered_ok =
