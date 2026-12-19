@@ -490,8 +490,19 @@ const BOUNDED: &str = "packages/testing/nros-tests/fixtures/bounded-chain/src/bo
 /// The executors' pass facts are stated here, not probed: the probe watches
 /// a component's registration, which means building it, and a test never
 /// compiles. They state what a generated entry opens: the standard
-/// semantics and the any-trigger, on every component.
+/// semantics and the any-trigger, on every component. They state no wake
+/// sources; [`bounded_facts_waking`] adds some.
 fn bounded_facts(image: &str, sys: &str) -> ImageFacts {
+    bounded_facts_waking(image, sys, None)
+}
+
+/// [`bounded_facts`], with the executor's sources of wakes that release no
+/// member stated as `pass_wake`.
+fn bounded_facts_waking(
+    image: &str,
+    sys: &str,
+    pass_wake: Option<nros_orchestration_ir::rta::PassWake>,
+) -> ImageFacts {
     use nros_cli_core::orchestration::{
         cargo_metadata_schema::SystemToml, image_facts as road, rmw_index,
     };
@@ -515,7 +526,10 @@ fn bounded_facts(image: &str, sys: &str) -> ImageFacts {
         None,
     )
     .expect("the image's facts read");
-    let generated = nros_orchestration_ir::rta::ExecutorPass::default();
+    let generated = nros_orchestration_ir::rta::ExecutorPass {
+        pass_wake,
+        ..Default::default()
+    };
     facts.executors = Some(
         [("bounded_pkg/bounded".to_string(), generated)]
             .into_iter()
@@ -645,6 +659,58 @@ fn a_request_counts_ahead_of_the_job_when_it_is_released_by_its_start() {
     // A second request to each of 11: 11 × (80 + 9 of overhead + 31 of its
     // wake's pass work), and one more tick of 3 µs.
     assert_eq!(at("1650us"), Some(3_188 + 11 * (80 + 9 + 31) + 3));
+}
+
+// GitHub #7161 -- the wake-source effect, by hand. The executor's caller
+// budget (`nros-node` `wake_sources::CALLER_BUDGET`: every level, a turn,
+// every 10 ms) runs a pass that releases nothing, so on the image's one
+// non-preemptive level it is one more job ahead of `on_sample` for each of its
+// releases by the job's start. Without it, `on_sample` starts at s = 1 676 µs
+// (see `the_fully_stated_image_bounds_its_chain`). One release (at 0) is by
+// then, as ⌊1 676 / 10 000⌋ + 1 = 1. Its cost is the level's pass with
+// nothing released: 6 chores + 11 × 2 idle polls of the service servers + 3
+// for the monitor check (level 0 is the boot level) = 31, plus the job's
+// overhead 4 + 2 + 3 = 9: 40 µs. The start moves to s = 1 716, still below
+// the next 1 ms tick at 2 000 and the next release at 10 000, so no further
+// term moves: the response is 3 188 + 40 = 3 228 and the route
+// 75 188 + 40 = 75 228. The executor's other sources charge nothing here, or
+// name a gap (GitHub #7161), so this states the caller budget alone.
+#[test]
+fn the_callers_budget_adds_one_pass_of_its_level_ahead_of_the_job() {
+    use nros_orchestration_ir::rta::{PassWake, WakeEffect, WakeLevel, WakeSource};
+    let route = |pass_wake: Option<PassWake>| {
+        let model = resolve(BOUNDED, "bounded-wake");
+        let c = compile_placed_with(
+            &model,
+            &bounded_facts_waking("stub", &bounded_system_toml(), pass_wake),
+        );
+        let r = route_verdict(&c, "tick.out");
+        assert_eq!(r["verdict"]["kind"], "bounded", "{r:#}");
+        assert_eq!(r["segments"][0]["terms"][2]["name"], "response", "{r:#}");
+        (
+            r["verdict"]["bound"]["us"].as_u64(),
+            r["segments"][0]["terms"][2]["value"]["known"]["us"].as_u64(),
+        )
+    };
+    let caller_budget = PassWake {
+        complete: true,
+        unattributed: Vec::new(),
+        sources: vec![WakeSource {
+            name: "caller budget".into(),
+            on: WakeLevel::Every,
+            effect: WakeEffect::Turn,
+            period_us: Some(10_000),
+            call_site: None,
+            per_row: None,
+            trigger: None,
+        }],
+    };
+    assert_eq!(
+        route(Some(caller_budget)),
+        (Some(75_188 + 40), Some(3_188 + 40))
+    );
+    // The control: the same image with no wake source stated.
+    assert_eq!(route(None), (Some(75_188), Some(3_188)));
 }
 
 // GitHub #6820: a pass runs a built-in service's callback once per
