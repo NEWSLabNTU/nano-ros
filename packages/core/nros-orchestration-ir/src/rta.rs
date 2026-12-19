@@ -1010,8 +1010,8 @@ pub enum Outcome {
 
 impl Outcome {
     /// Why there is no bound, naming each missing fact by its dimension and
-    /// never by its reason: the form a fixed point carries from one round to
-    /// the next. A reason can quote another callback's verdict, so carrying
+    /// never by its reason, and a refusal by its rule and its construct: the
+    /// form a fixed point carries from one round to the next. A reason can quote another callback's verdict, so carrying
     /// reasons would quote the round before's on every round, compounding
     /// across callbacks that load each other, and would never compare equal
     /// to it, so the fixed point would run out its rounds instead of
@@ -1030,15 +1030,22 @@ impl Outcome {
                 "it has no bound until these are stated: {}",
                 dims(missing)
             )),
+            // A construct is built from names (a callback, a lock, an
+            // operation), never from another verdict's reason, so it is the
+            // same in every round and is carried (142's ruling on #7174).
             Outcome::Refused {
-                rule, also_missing, ..
-            } if also_missing.is_empty() => {
-                Some(format!("the analysis has no rule for it: {rule}"))
-            }
+                construct,
+                rule,
+                also_missing,
+            } if also_missing.is_empty() => Some(format!(
+                "the analysis has no rule for it: {rule} ({construct})"
+            )),
             Outcome::Refused {
-                rule, also_missing, ..
+                construct,
+                rule,
+                also_missing,
             } => Some(format!(
-                "the analysis has no rule for it: {rule}; also missing: {}",
+                "the analysis has no rule for it: {rule} ({construct}); also missing: {}",
                 dims(also_missing)
             )),
             o => o.no_bound(),

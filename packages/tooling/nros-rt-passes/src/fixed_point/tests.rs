@@ -1909,40 +1909,45 @@ fn a_pass_work_is_part_of_its_callbacks_job_and_never_delays_that_job() {
     assert_eq!(r_of(&fp, "/lo/tick"), Some(9_400));
 }
 
-// GitHub #7174: a completion with no bound carried its verdict's reasons,
-// each round's quoted the round before's, and the fixed point never settled.
-/// [`chores`] with no execution time stated for `/h`: it has no bound, and
-/// neither has any level its pass work loads, each of which releases pass
-/// work of its own. The fixed point still settles, and no reason grows with
-/// the rounds it took.
+// GitHub #7174: a cause carried into the next round's arrivals names the
+// missing facts, and a refusal's rule and construct, never another
+// verdict's reasons, so it is the same in every round (142's ruling). `/a`
+// can wait mid-run with no bound, so it is refused, and `/b/p`'s release
+// carries that cause through every round of the chain.
 #[test]
-fn unbounded_completions_that_load_each_other_settle_with_reasons_that_do_not_grow() {
-    let mut ir = chores(1_000);
-    ir.tir.callback_records[0].exec_us = None;
+fn a_refused_publishers_carried_cause_is_the_same_in_every_round() {
+    let mut ir = chain();
+    ir.tir.callback_records[0].suspension = Some(rta::Suspension::Unbounded);
     let fp = iterate(&ir).expect("built");
-    assert!(fp.settled, "rounds: {}", fp.rounds.len());
-    assert!(fp.rounds.len() <= 4, "rounds: {}", fp.rounds.len());
-    let reasons: Vec<&str> = fp
-        .verdicts
+    let causes: Vec<String> = fp
+        .rounds
         .iter()
-        .flat_map(|c| &c.verdicts)
-        .flat_map(|v| {
-            let missing = match &v.outcome {
-                nros_orchestration_ir::rta::Outcome::Unbounded { missing } => missing.as_slice(),
-                _ => &[],
-            };
-            v.gaps.iter().chain(missing)
+        .filter_map(|r| {
+            r.releases
+                .iter()
+                .find(|(c, _)| *c == path("/b", "p"))
+                .and_then(|(_, rel)| match rel {
+                    Released::Missing { facts } => facts
+                        .iter()
+                        .find_map(|a| a.cause.as_ref().map(|c| c.reason.clone())),
+                    _ => None,
+                })
         })
-        .map(|g| g.reason.as_str())
         .collect();
     assert!(
-        reasons
-            .iter()
-            .any(|r| r.contains("its response time has no bound")),
-        "a completion with no bound reached a gap: {reasons:#?}"
+        causes.len() > 1,
+        "a cause in more than one round: {causes:#?}"
     );
-    let longest = reasons.iter().map(|r| r.len()).max().unwrap_or(0);
-    assert!(longest < 2_000, "a reason of {longest} bytes");
+    assert!(
+        causes.iter().all(|c| *c == causes[0]),
+        "the cause moved between rounds: {causes:#?}"
+    );
+    assert!(
+        causes[0].starts_with("the analysis has no rule for it: ")
+            && causes[0].contains("(`/a/tick` waits mid-run with no bound on the wait)"),
+        "{}",
+        causes[0]
+    );
 }
 
 // GitHub #7174: a cause is carried into the next round's arrivals, so it
