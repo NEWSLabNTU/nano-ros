@@ -10,6 +10,10 @@ RFC-0104 D2 / phase-485 W1. `nros-sdk-index.toml` names the pin set
     or a disagreement);
   * every locked root's registry entries are IN the pin set at that version,
     so `heapless` cannot be 0.8.1 in the repo root and 0.8.0 in the examples;
+  * every pin's dependency edges are some locked root's edges for that
+    version, exactly as `nros update --pins` writes them -- else the next
+    `--pins` run rewrites them, and that hunk lands in somebody else's bump
+    (GitHub #7199);
   * a `Cargo.lock` is tracked IFF its directory is a locked root (phase-485
     W2) -- every other cargo root is a leaf, seeded from the pins on its first
     build by `nros build` / `nros dev lock seed`, never committed.
@@ -38,6 +42,10 @@ def _pkg(name, version):
     return {"name": name, "version": version, "source": REG}
 
 
+def _dep(name, version, deps):
+    return {**_pkg(name, version), "dependencies": deps}
+
+
 def self_test():
     pins = {"package": [_pkg("heapless", "0.8.0"), _pkg("serde", "1.0.200")]}
     good = {"package": [_pkg("heapless", "0.8.0"), {"name": "local", "version": "0.0.0"}]}
@@ -59,6 +67,16 @@ def self_test():
     assert stale == [], stale
     _, stale = cp.unclaimed_pins(left, [root], {("nom", "7"): "", ("quick-xml", "0.41"): ""})
     assert stale == [("quick-xml", "0.41")], f"keep entry for a root-used range missed: {stale}"
+    # GitHub #7199 -- a pin's edges must be one root's, exactly.
+    ra = {"package": [_dep("errno", "0.3.14", ["libc", "windows-sys 0.61.2"])]}
+    rb = {"package": [_dep("errno", "0.3.14", ["libc", "windows-sys 0.59.0"])]}
+    for edges in (["libc", "windows-sys 0.61.2"], ["libc", "windows-sys 0.59.0"]):
+        ok = {"package": [_dep("errno", "0.3.14", edges)]}
+        assert cp.edge_violations(ok, [ra, rb]) == [], f"a root's edges were reported: {edges}"
+    gone = {"package": [_dep("errno", "0.3.14", ["libc", "windows-sys 0.52.0"])]}
+    assert cp.edge_violations(gone, [ra, rb]) == [
+        ("errno", "0.3.14", ["libc", "windows-sys 0.52.0"])], "edges no root holds were missed"
+    assert cp.edge_violations(gone, [{"package": []}]) == [], "a pin no root holds was judged"
 
 
 def main():
@@ -107,6 +125,12 @@ def main():
     root_locks = [cp.load_lock(os.path.join(ROOT, cp.lock_path(r)))
                   for r in roots if cp.lock_path(r) in tracked]
     orphans, stale = cp.unclaimed_pins(pins, root_locks, cp.leaf_only_pins(ROOT))
+    for name, version, edges in cp.edge_violations(pins, root_locks):
+        print(f"check-cargo-registry-pins: {pins_rel} gives {name} {version} the dependencies "
+              f"{edges}, which no locked root holds for that version -- the next "
+              "`nros update --pins` rewrites them. Run it now and commit the result.",
+              file=sys.stderr)
+        failed = True
     for name, rng, version in orphans:
         print(f"check-cargo-registry-pins: {pins_rel} pins {name} {version} ({rng}.x), which no "
               f"locked root resolves. If a bump left it behind, retire it with "

@@ -95,6 +95,30 @@ def subset_violations(pins, lock):
     return bad
 
 
+def edge_violations(pins, root_locks):
+    """Pins whose dependency edges no locked root holds for that version.
+
+    Two roots that agree on a version can still hold different edges (each
+    resolves a requirement such as `windows-sys >=0.59, <0.62` on its own), so
+    a pin's edges must be ONE root's, exactly as spelled there. This is the
+    rule `nros update --pins` writes by (`registry_pins::regenerate`): it keeps
+    the previous pin's edges while a root holds them, else takes the first
+    root's. A pin no root holds at that version is not judged here.
+
+    Returns `[(name, version, pinned edges)]`. GitHub #7199."""
+    held = {}
+    for lock in root_locks:
+        for p in registry_packages(lock):
+            held.setdefault((p["name"], p["version"]), []).append(list(p.get("dependencies", [])))
+    bad = []
+    for p in registry_packages(pins):
+        edges = held.get((p["name"], p["version"]))
+        mine = list(p.get("dependencies", []))
+        if edges is not None and mine not in edges:
+            bad.append((p["name"], p["version"], mine))
+    return sorted(bad)
+
+
 def one_per_range_violations(pins):
     """`[(name, range, [versions])]` where the pin set holds more than one."""
     seen = {}

@@ -929,6 +929,64 @@ fn rewrite_west_revision(text: &str, module: &str, rev: &str) -> Option<String> 
 mod tests {
     use super::*;
 
+    /// GitHub #7199 -- `nros update --pins` on a tree whose roots did not move
+    /// leaves the pin file byte-identical, run after run, even where two roots
+    /// hold one version with different dependency edges.
+    #[test]
+    fn pins_twice_on_an_unchanged_tree_leaves_the_file_byte_identical() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let reg = "registry+https://github.com/rust-lang/crates.io-index";
+        let lock = |deps: &str, extra: &str| {
+            format!(
+                "version = 4\n\n[[package]]\nname = \"errno\"\nversion = \"0.3.14\"\nsource = \"{reg}\"\n\
+                 dependencies = [\n \"libc\",\n \"{deps}\",\n]\n\n[[package]]\nname = \"libc\"\n\
+                 version = \"0.2.180\"\nsource = \"{reg}\"\n{extra}"
+            )
+        };
+        let ws = |v: &str| {
+            format!(
+                "\n[[package]]\nname = \"windows-sys\"\nversion = \"{v}\"\nsource = \"{reg}\"\n"
+            )
+        };
+        for (dir, v) in [("a", "0.61.2"), ("b", "0.59.0")] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(
+                root.join(dir).join("Cargo.lock"),
+                lock(&format!("windows-sys {v}"), &(ws(v) + &ws("0.48.0"))),
+            )
+            .unwrap();
+        }
+        let index = SdkIndex {
+            rust: crate::orchestration::sdk_index::RustSection {
+                registry_pins: Some("locks/pins.lock".into()),
+                locked_roots: vec!["a".into(), "b".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        std::fs::create_dir_all(root.join("locks")).unwrap();
+        let pins = root.join("locks/pins.lock");
+        // A pin file that holds root b's edges -- valid, though not root a's.
+        let first = {
+            let roots = vec![
+                ("b".to_string(), read_lock(&root.join("b")).unwrap()),
+                ("a".to_string(), read_lock(&root.join("a")).unwrap()),
+            ];
+            render(&regenerate(&roots, &[]).unwrap())
+        };
+        assert!(first.contains("\"windows-sys 0.59.0\""), "{first}");
+        std::fs::write(&pins, &first).unwrap();
+        for run in 1..=2 {
+            update_pins(root, &index, false).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&pins).unwrap(),
+                first,
+                "`--pins` run {run} rewrote a pin file its roots still agree with"
+            );
+        }
+    }
+
     #[test]
     fn a_row_key_is_rewritten_in_its_own_row_only() {
         let t = tempfile::tempdir().unwrap();
