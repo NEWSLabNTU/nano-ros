@@ -1743,6 +1743,19 @@ typedef uint32_t nros_cpp_shutdown_callback_handle_t;
 #define NROS_CPP_RET_UNSUPPORTED -16
 
 /**
+ * `nros::Slot::claim`: the class has no free slot, the sizing signal. The
+ * same value as C's `RCLC_RET_SLOT_EXHAUSTED`.
+ */
+#define NROS_CPP_RET_SLOT_EXHAUSTED -21
+
+/**
+ * `nros::Slot::claim`: a slot was free, and every attempt to take it lost a
+ * race; the caller may retry. The same value as C's
+ * `RCLC_RET_SLOT_CONTENDED`.
+ */
+#define NROS_CPP_RET_SLOT_CONTENDED -22
+
+/**
  * Transport / connection error (C++-space extension; rcl_ret_t stops at -16).
  */
 #define NROS_CPP_RET_TRANSPORT_ERROR -100
@@ -3926,6 +3939,52 @@ uint64_t nros_cpp_time_ns(void);
  * `sched_task` and `node` are NULL or NUL-terminated strings.
  */
 void nros_cpp_report_setup_failure(const char *sched_task, const char *node, int32_t rc);
+
+/**
+ * Claim a slot of class `cls` (0 small, 1 large); its index goes to
+ * `*out_index`. From thread context only.
+ *
+ * # Safety
+ * `out_index` must be null or point to writable storage.
+ */
+nros_cpp_ret_t nros_cpp_slot_claim(uint32_t cls, uint32_t *out_index);
+
+/**
+ * Release slot `index` of class `cls`. Safe from an interrupt handler. A
+ * slot that is not claimed is counted as a misuse (and asserts in a debug
+ * build).
+ */
+void nros_cpp_slot_release(uint32_t cls, uint32_t index);
+
+/**
+ * Count a release through an empty `nros::Slot` (a use after move).
+ */
+void nros_cpp_slot_released_empty(void);
+
+/**
+ * The bytes of slot `index` of class `cls`; null for an unknown class.
+ */
+void *nros_cpp_slot_data(uint32_t cls, uint32_t index);
+
+/**
+ * The slot size of class `cls`; 0 for an unknown class.
+ */
+size_t nros_cpp_slot_size(uint32_t cls);
+
+/**
+ * Claims of `cls` refused because it had no free slot.
+ */
+uint32_t nros_cpp_slot_refusals(uint32_t cls);
+
+/**
+ * Claims of `cls` refused because every attempt lost a race.
+ */
+uint32_t nros_cpp_slot_contended(uint32_t cls);
+
+/**
+ * Releases of something not held, over both classes.
+ */
+uint32_t nros_cpp_slot_misuses(void);
 
 /**
  * The C API executor inside the C++ executor `executor_handle`, for the

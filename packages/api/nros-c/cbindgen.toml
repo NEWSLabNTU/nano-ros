@@ -83,6 +83,23 @@ usize_is_size_t = true
 # values from the non-cffi cfg branch, which produces redefinition
 # warnings and wrong fallback storage sizes.
 exclude = [
+    # GitHub #5980 -- owned slots are declared by hand in `<nros/slot.h>`, the
+    # extension surface (as the device hook is), never in the rclc header.
+    # The return codes stay here: every C return code is in one table.
+    "nros_slot_class_t",
+    "NROS_SLOT_CLASS_SMALL",
+    "NROS_SLOT_CLASS_LARGE",
+    "nros_slot_t",
+    "NROS_SLOT_NONE",
+    "nros_slot_claim",
+    "nros_slot_release",
+    "nros_slot_move",
+    "nros_slot_is_none",
+    "nros_slot_data",
+    "nros_slot_size",
+    "nros_slot_refusals",
+    "nros_slot_contended",
+    "nros_slot_misuses",
     # Hand-written in `rclc/detail/wall_clock_state.h` under the guard the
     # platform header shares.
     "nros_wall_clock_state_t",

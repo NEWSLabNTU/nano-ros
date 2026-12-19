@@ -1,0 +1,5 @@
+{
+  "key": "rust:refusals",
+  "verdict": "extension",
+  "why": "`nros::slot::refusals(class)`: claims of a class refused because it had no free slot, the sizing signal. A nano-ros device-port diagnostic (RFC-0038 D5): no counterpart."
+}

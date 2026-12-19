@@ -1,0 +1,5 @@
+{
+  "key": "rust:ClaimRefused",
+  "verdict": "extension",
+  "why": "Why a claim from the core slot pool was refused: Exhausted (the class had no free slot, the sizing signal) or Contended (a free slot was seen and every bounded attempt lost a race). The pool is a nano-ros device-port facility (RFC-0038 D5, RFC-0139 D6): no rclrs or rclcpp counterpart."
+}

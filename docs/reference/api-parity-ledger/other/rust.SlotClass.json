@@ -1,0 +1,5 @@
+{
+  "key": "rust:SlotClass",
+  "verdict": "extension",
+  "why": "The core slot pool's two size classes, small and large, each sized by build knobs. A nano-ros device-port facility (RFC-0038 D5): no rclrs or rclcpp counterpart."
+}

@@ -81,6 +81,14 @@ pub const RCL_RET_ACTION_GOAL_REJECTED: rcl_ret_t = -19;
 /// `rclc_action_send_result` when the goal is not executing or canceling yet.
 pub const RCLC_RET_ACTION_WAIT_RESULT_REQUEST: rcl_ret_t = -20;
 
+/// `nros_slot_claim`: the class has no free slot. Counted as a refusal, the
+/// sizing signal: the image reserves too few slots of that class.
+pub const RCLC_RET_SLOT_EXHAUSTED: rcl_ret_t = -21;
+
+/// `nros_slot_claim`: a slot was free, and every attempt to take it lost a
+/// race to another claim or release. The caller may retry.
+pub const RCLC_RET_SLOT_CONTENDED: rcl_ret_t = -22;
+
 /// Service call failed
 pub const RCLC_RET_SERVICE_FAILED: rcl_ret_t = -9;
 

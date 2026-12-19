@@ -1,0 +1,5 @@
+{
+  "key": "rust:contended",
+  "verdict": "extension",
+  "why": "`nros::slot::contended(class)`: claims of a class refused because every bounded attempt lost a race. A nano-ros device-port diagnostic (RFC-0038 D5): no counterpart."
+}
