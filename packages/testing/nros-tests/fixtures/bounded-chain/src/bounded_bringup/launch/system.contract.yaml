@@ -27,6 +27,23 @@ nodes:
     pub:
       tick: {}
       out: {}
+    # The node's built-in parameter and lifecycle services. Their only
+    # clients are operator tooling (`ros2 param`, `ros2 lifecycle`, a
+    # dashboard polling state), which a person drives: at most one request
+    # per 100 ms to each service. Each request runs its service's callback in
+    # the node's pass, so without a least spacing the pass has no rate.
+    srv:
+      describe_parameters: { arrival_curve: { min_interarrival: 100ms } }
+      get_parameter_types: { arrival_curve: { min_interarrival: 100ms } }
+      get_parameters: { arrival_curve: { min_interarrival: 100ms } }
+      list_parameters: { arrival_curve: { min_interarrival: 100ms } }
+      set_parameters: { arrival_curve: { min_interarrival: 100ms } }
+      set_parameters_atomically: { arrival_curve: { min_interarrival: 100ms } }
+      change_state: { arrival_curve: { min_interarrival: 100ms } }
+      get_available_states: { arrival_curve: { min_interarrival: 100ms } }
+      get_available_transitions: { arrival_curve: { min_interarrival: 100ms } }
+      get_state: { arrival_curve: { min_interarrival: 100ms } }
+      get_transition_graph: { arrival_curve: { min_interarrival: 100ms } }
 
 topics:
   /bounded/tick:
