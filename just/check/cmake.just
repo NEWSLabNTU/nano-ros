@@ -414,8 +414,16 @@ c-subscription-bound-supplied:
 # (`check-gate-lists.py --weight`, issue 2683): it ran all ten under weight 1,
 # 8 `cc1plus` on a 4-token push lane. Measured on 118 (20 CPUs, idle): 24 s at
 # one arm at a time, 16 s at 2, 13 s at 4, 10 s at all ten. 2 is the knee.
+# Tier `gate`, not fast: it is 40 compiles (ten arms in three include
+# configurations, plus the self-test's), ~32 s of CPU, and the fast tier is the
+# source-only lane. It runs as a named step of gate.yml's `check-fast-compile`
+# (every event) and of `warm-cache`, and in `default:`, as `declared-qos-
+# registration` and `cbindgen-headers` do. One TU cannot carry the arms: the
+# headers are include-guarded and define one `rclcpp::Node`, and each arm is a
+# different layout of it.
 [private]
 [group('cpu:2')]
+[metadata("tier", "gate")]
 cpp-capability-layout:
     @python3 scripts/check-cpp-capability-layout.py
 

@@ -125,7 +125,7 @@ import 'check/workflows.just'
 # them exactly once.
 [group("main")]
 [metadata("tier", "exempt", "lane verb: `cli-fresh` + `fast` + `build` + the `gate`-tier compile gates")]
-default: cli-fresh fast api-parity probe-workspace-caps cbindgen-headers declared-qos-registration build
+default: cli-fresh fast api-parity probe-workspace-caps cbindgen-headers declared-qos-registration cpp-capability-layout build
     #!/usr/bin/env bash
     set -e
     # issue 0650 — same reason as `fast`'s closing line: "All checks

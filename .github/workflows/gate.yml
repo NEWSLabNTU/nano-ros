@@ -990,6 +990,12 @@ jobs:
         run: |
           source ./activate.sh
           just check declared-qos-registration
+      # 40 compiles (~32 s of CPU): compile work, so it left the source-only fast tier.
+      - name: just check cpp-capability-layout
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check cpp-capability-layout
 
       # None of these gates may skip here: a recorded skip (no CLI, no cmake, no store Corrosion) is a
       # missing input this job must provide, never a pass.
@@ -3339,6 +3345,11 @@ jobs:
         run: |
           source ./activate.sh
           just check declared-qos-registration
+      - name: just check cpp-capability-layout (warms `check-fast-compile`)
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check cpp-capability-layout
 
       # GitHub #7131 -- the two compile tiers no warm step covered. On the
       # merge group that prompted this, workspace-all hit 31.75 % and
