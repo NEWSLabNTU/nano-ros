@@ -1,0 +1,1 @@
+A Rust package's metadata probe now reports what its code sets on its executors (semantics, trigger, an executor of its own, a wake source). The watch was compiled out of every probe build, so the timing analysis treated each Rust package's executor facts as unstated.

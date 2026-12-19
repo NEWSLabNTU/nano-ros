@@ -3714,16 +3714,55 @@ pub fn record_node_metadata_seeded_watching_prose<C: Component>(
     // executor. The harness opened that executor itself, so the watch starts
     // after it and states nothing about an open; the image's own entry is
     // never run here.
-    #[cfg(feature = "metadata-mode")]
-    crate::metadata_mode::restart_executor_watch();
+    //
+    // GitHub #7220: watched through the registration observer the harness
+    // already has, as the parameter watch is, so the sidecar states it on
+    // the probe's own road. Gated on `metadata-mode` alone, it was compiled
+    // out of every probe harness, and the sidecar never said anything.
+    #[cfg(feature = "probe-param-watch")]
+    static OPENED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    #[cfg(feature = "probe-param-watch")]
+    static LET: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    #[cfg(feature = "probe-param-watch")]
+    static NARROW: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    #[cfg(feature = "probe-param-watch")]
+    static WAKE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    #[cfg(feature = "probe-param-watch")]
+    {
+        use nros_node::executor::registration_observer::{
+            ObservedExecutorSetting as S, set_executor_setting_observer,
+        };
+        for flag in [&OPENED, &LET, &NARROW, &WAKE] {
+            flag.store(false, Ordering::Relaxed);
+        }
+        set_executor_setting_observer(|setting| match setting {
+            S::Opened => OPENED.store(true, Ordering::Relaxed),
+            S::Semantics {
+                logical_execution_time,
+            } => {
+                LET.fetch_or(logical_execution_time, Ordering::Relaxed);
+            }
+            S::Trigger { any } => {
+                NARROW.fetch_or(!any, Ordering::Relaxed);
+            }
+            S::WakeSource => WAKE.store(true, Ordering::Relaxed),
+        });
+    }
     let result = register_node_seeded::<C>(recorder, executor, seeds);
     // An open seen here is the component's own (the watch started after the
     // harness's): the sidecar says so, and the build then attributes none of
     // the component's executor settings, since the watch is the worst over
     // every executor it saw.
-    #[cfg(feature = "metadata-mode")]
-    if let Some(seen) = crate::metadata_mode::executor_settings_seen() {
-        recorder.absorb_executor_watch(seen);
+    #[cfg(feature = "probe-param-watch")]
+    {
+        nros_node::executor::registration_observer::clear_executor_setting_observer();
+        recorder.absorb_executor_watch(crate::ExecutorWatch {
+            whole_program: false,
+            opened: OPENED.load(Ordering::Relaxed),
+            logical_execution_time: LET.load(Ordering::Relaxed),
+            narrow_trigger: NARROW.load(Ordering::Relaxed),
+            registers_wake_source: WAKE.load(Ordering::Relaxed),
+        });
     }
     #[cfg(feature = "probe-param-watch")]
     {
