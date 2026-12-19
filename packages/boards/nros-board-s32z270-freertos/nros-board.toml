@@ -58,11 +58,12 @@ FREERTOS_CONFIG_DIR = { value = "${workspace}/packages/boards/nros-board-s32z270
 # same Cortex-R52, kernel port and C++ entry), with an Autoware controller in a
 # closed loop with Autoware's planning simulator, 2026-12-17: heap peak
 # 688,872 B, past the family's 640 KiB DDS default. So this board's DDS heap is
-# 1 MiB (config/FreeRTOSConfig.h, 1.52x the peak), and lwIP takes the AN536
-# board's sizing for ~13 KiB trajectory bursts and a real peer's discovery
-# (cmake/board/nano-ros-board-s32z270-freertos.cmake, issue 0836). Together
-# about 800 KiB more than the defaults; a Cyclone controller image linked at
-# about 1.2 MB of this RAM before them.
+# 1 MiB (config/FreeRTOSConfig.h, 1.52x the peak), and a Cyclone DDS image's
+# lwIP takes the AN536 board's sizing for ~13 KiB trajectory bursts and a real
+# peer's discovery (cmake/board/nano-ros-board-s32z270-freertos.cmake, issue
+# 0836): about 800 KiB more than the defaults; a Cyclone controller image
+# linked at about 1.2 MB of this RAM before them. Other RMWs keep lwIP's
+# family defaults (GitHub #7188).
 [board.memory]
 flash = 3145728
 ram = 4194304
