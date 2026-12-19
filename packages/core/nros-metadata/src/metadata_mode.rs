@@ -603,20 +603,6 @@ fn listen_for_executor_settings() {
     });
 }
 
-/// Start the executor watch afresh over the components' registration: what
-/// the probe's own setup opened before it is not the code's.
-pub fn restart_executor_watch() {
-    state().with(|st| {
-        st.recorder.clear_executor_watch();
-        st.recorder.arm_executor_watch(false);
-    });
-}
-
-/// What the executor watch saw, or `None` when nothing watched.
-pub fn executor_settings_seen() -> Option<crate::node_metadata::ExecutorWatch> {
-    state().with(|st| st.recorder.executor_watch())
-}
-
 /// This run executes the image's own program (a census), not only its
 /// components' registration: the executors the sidecar reports are the
 /// image's. Called by each census funnel before the program opens one.
