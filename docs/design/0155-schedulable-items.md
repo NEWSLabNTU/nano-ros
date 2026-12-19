@@ -1451,7 +1451,7 @@ fold it into the roadmap with a decision point". Each decision below holds until
 
 ## Changelog
 
-- 2026-12-19: feedback loops, from the rlm design note `docs/design/feedback-loops.md` (rlm cdb5c7d,
+- 2026-12-19: feedback loops, from rlm's design note on feedback loops (rlm cdb5c7d,
   implemented in rlm v0.3.52):
   - D9's cycles bullet: a feedback loop is a chain with equal single-topic ends, routed once through a split
     of the topic's publisher, with the immediate-forward latency reading. "A feedback loop that crosses
