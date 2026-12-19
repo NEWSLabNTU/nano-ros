@@ -7,7 +7,7 @@ legacy:
 status: active
 source: []
 gate:
-- no-vacuous-tests
+- rust-test-lint
 nets: []
 incidents:
 - 1758

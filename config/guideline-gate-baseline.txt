@@ -563,12 +563,8 @@ system-include
 system-toml-in-bringup
 system-toml-keys
 system-toml-one-reader
-test-capture-bounded
-test-generated-dir-guards
 test-scripts-have-callers
 test-targets
-test-tree-walkers
-tests-can-fail
 threadx-app-config-per-image
 tiarmclang-image
 toolchain-change-reconfigure
@@ -583,7 +579,6 @@ vendor-fetch-pinned
 verdict-cli-refusal
 version-lockstep
 violation-record
-wait-evidence-discarded
 wall-clock-readers
 weak-symbols
 weak-symbols-image
