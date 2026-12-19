@@ -5537,6 +5537,16 @@ impl EntityInventory {
                 out.unresolved_bridges.push(b.clone());
             }
         }
+        // #7209 -- the launch pairing travels with the contract rows it
+        // pairs, so a composition of an already-composed contract side (the
+        // model roads floor the contract by the recorded sidecars first) can
+        // still pair a registered executable with its launch node.
+        out.node_launch = self.node_launch.clone();
+        for l in &model.node_launch {
+            if !out.node_launch.contains(l) {
+                out.node_launch.push(l.clone());
+            }
+        }
         out.ambiguous_launch = self.ambiguous_launch.clone();
         for a in &model.ambiguous_launch {
             if !out.ambiguous_launch.contains(a) {
@@ -15359,6 +15369,28 @@ contracts:
         let d = merged.derive();
         let k = d.knobs().unwrap_or_else(|| panic!("derives: {d:?}"));
         assert_eq!(k.max_nodes, 1, "only the launched talker: {k:?}");
+    }
+
+    #[test]
+    fn the_launch_pairing_survives_a_composed_contract_side() {
+        // Every model road composes the contract with the recorded sidecars
+        // first (`floor_by_recorded`), and the configure-time producer then
+        // composes the registered components with THAT result. The pairing of
+        // a registered executable to its launch node has to reach the second
+        // composition too, or a renamed component stays undescribed there.
+        let m = renamed_model(&[("stop_mode_operator", "op_pkg", "stop_mode_operator_node")]);
+        let contract = EntityInventory::from_model(
+            "contract",
+            &nros_orchestration_ir::overlay::LoadedModel::bare(m),
+        )
+        .expect("a contract");
+        let floored = EntityInventory::new("recorded").merged_per_kind_max(&contract);
+        let merged = registered("op_pkg", "stop_mode_operator_node").merged_per_kind_max(&floored);
+        assert!(
+            merged.derive().knobs().is_some(),
+            "the composed contract still describes the node this component runs as: {:?}",
+            merged.derive()
+        );
     }
 
     #[test]
