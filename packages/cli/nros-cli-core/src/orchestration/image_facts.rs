@@ -36,7 +36,7 @@ pub fn image_facts(
     wcet: Option<SelectedWcet<'_>>,
     clocks: nros_orchestration_ir::clock_offset::ClockFacts,
     lifecycle_activation_us: Option<u64>,
-) -> ImageFacts {
+) -> eyre::Result<ImageFacts> {
     // #6309 -- the backend's start-up bounds, and the image's activation.
     let (session_us, discovery_us) = rmw
         .filter(|r| !r.is_empty())
@@ -53,7 +53,39 @@ pub fn image_facts(
         .filter(|r| !r.is_empty())
         .and_then(|name| rmws.resolve(name).ok())
         .and_then(|r| r.task_facts().map(<[_]>::to_vec));
-    ImageFacts {
+    // GitHub #6761 -- with the costs the image's board measured for them
+    // (`[timing.profiles.<p>.rmw.<backend>] tasks`) in place of the
+    // backend's own. A board cost for a task or part the backend does not
+    // state stops the build: it would read as covering work that exists.
+    let board_costs = rmw
+        .zip(timing)
+        .and_then(|(name, t)| t.rmw.as_ref()?.get(name))
+        .map(|f| f.tasks.as_slice())
+        .filter(|c| !c.is_empty());
+    let rmw_tasks = match (rmw_tasks, board_costs) {
+        (Some(tasks), Some(costs)) => Some(
+            nros_orchestration_ir::rta::BackendTaskFact::with_board_costs(
+                &tasks,
+                costs,
+                timing.and_then(|t| t.run.as_deref()),
+            )
+            .map_err(|e| {
+                eyre::eyre!(
+                    "timing profile of board `{}`, `rmw.{}`: {e}",
+                    timing.map_or("", |t| t.board.as_str()),
+                    rmw.unwrap_or_default()
+                )
+            })?,
+        ),
+        (None, Some(_)) => eyre::bail!(
+            "timing profile of board `{}` states costs for the tasks of RMW backend `{}`, \
+             which states no tasks of its own",
+            timing.map_or("", |t| t.board.as_str()),
+            rmw.unwrap_or_default()
+        ),
+        (tasks, None) => tasks,
+    };
+    Ok(ImageFacts {
         timing: timing.cloned(),
         wcet: wcet.map(|(_, p)| p.clone()),
         wcet_profile: wcet.map(|(name, _)| name.to_string()),
@@ -68,7 +100,7 @@ pub fn image_facts(
         ..image_facts_with(rmw, |name| {
             rmws.resolve(name).ok()?.states_fact(ARRIVAL_WAITS_A_PASS)
         })
-    }
+    })
 }
 
 /// #6305 -- the timing profile `image` on `board` selects in `sys`, or
@@ -966,6 +998,7 @@ mod tests {
         let tick = |image, board| {
             timing_profile(&sys, image, board).map(|p| {
                 image_facts(&idx, Some("zenoh"), p, None, Default::default(), None)
+                    .unwrap()
                     .timing
                     .and_then(|t| t.tick_us)
             })
@@ -1003,7 +1036,8 @@ mod tests {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let wcet = |image, platform| {
             wcet_profile(&sys, image, platform).map(|p| {
-                let f = image_facts(&idx, Some("zenoh"), None, p, Default::default(), None);
+                let f =
+                    image_facts(&idx, Some("zenoh"), None, p, Default::default(), None).unwrap();
                 f.wcet.map(|w| w.cpu).zip(f.wcet_profile)
             })
         };
@@ -1041,7 +1075,8 @@ mod tests {
             wcet_profile(&sys, Some("talker"), Some("zephyr")).unwrap(),
             Default::default(),
             None,
-        );
+        )
+        .unwrap();
         let p = facts.wcet.expect("selected");
         assert_eq!(p.bound_cycles("/talker/tick"), Some(40));
         assert_eq!(
@@ -1056,7 +1091,9 @@ mod tests {
     fn the_in_tree_backends_state_the_fact() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
         let fact = |rmw| {
-            image_facts(&idx, Some(rmw), None, None, Default::default(), None).arrival_waits_a_pass
+            image_facts(&idx, Some(rmw), None, None, Default::default(), None)
+                .unwrap()
+                .arrival_waits_a_pass
         };
         assert_eq!(fact("xrce"), Some(true));
         assert_eq!(fact("uorb"), Some(true));
@@ -1133,7 +1170,7 @@ mod tests {
         // No in-tree backend states its start-up yet, so the horizon is a gap
         // for every image until one does.
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), Some(1));
+        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), Some(1)).unwrap();
         assert_eq!(
             (
                 f.startup.session_us,
@@ -1151,7 +1188,7 @@ mod tests {
     #[test]
     fn the_zenoh_backends_stated_locks_reach_the_image_facts() {
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), None);
+        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), None).unwrap();
         let locks = f.rmw_locks.expect("zenoh states its locks");
         let tx = locks
             .iter()
@@ -1164,8 +1201,69 @@ mod tests {
                 .all(|l| l.protocol == Some(nros_orchestration_ir::rta::LockProtocol::Inheritance))
         );
         assert_eq!(
-            image_facts(&idx, None, None, None, Default::default(), None).rmw_locks,
+            image_facts(&idx, None, None, None, Default::default(), None)
+                .unwrap()
+                .rmw_locks,
             None
+        );
+    }
+
+    // GitHub #6761 -- the board's measured costs replace zenoh's host ones
+    // for the parts it names, and a part zenoh does not state stops the
+    // build.
+    #[test]
+    fn a_boards_measured_task_costs_replace_the_backends_and_unknown_work_is_refused() {
+        use nros_orchestration_ir::evidence::Evidence;
+        let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
+        let profile = |work: &str| -> TimingProfile {
+            toml::from_str(&format!(
+                "board = \"mps2-an385\"\nsource = \"measured\"\nrun = \"r1\"\n\
+                 [conditions]\nrunner = \"hardware\"\ncommit = \"c0ffee\"\n\
+                 build = \"release\"\nload = \"the suite alone\"\n\
+                 [[rmw.zenoh.tasks]]\nname = \"zpico_exec\"\nevidence = \"measured\"\n\
+                 work = [{work}]\n"
+            ))
+            .unwrap()
+        };
+        let p = profile("{ name = \"message\", c_us = 35 }");
+        let f = image_facts(
+            &idx,
+            Some("zenoh"),
+            Some(&p),
+            None,
+            Default::default(),
+            None,
+        )
+        .unwrap();
+        let tasks = f.rmw_tasks.expect("zenoh states its tasks");
+        let exec = tasks.iter().find(|t| t.name == "zpico_exec").unwrap();
+        let message = exec.work.iter().find(|w| w.name == "message").unwrap();
+        assert_eq!(
+            (message.c_us, message.evidence, message.run.as_deref()),
+            (Some(35), Some(Evidence::Measured), Some("r1"))
+        );
+        // Its other parts are zenoh's own, so the task stays `declared`.
+        assert_eq!(exec.charged_evidence(), Evidence::Declared);
+        // `zpico_flush` is untouched.
+        let flush = tasks.iter().find(|t| t.name == "zpico_flush").unwrap();
+        assert_eq!(flush.work[0].evidence, None);
+
+        let unknown = profile("{ name = \"rx\", c_us = 35 }");
+        let err = image_facts(
+            &idx,
+            Some("zenoh"),
+            Some(&unknown),
+            None,
+            Default::default(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("board `mps2-an385`")
+                && err.contains("`rmw.zenoh`")
+                && err.contains("`rx` work of backend task `zpico_exec`"),
+            "{err}"
         );
     }
 
@@ -1177,7 +1275,7 @@ mod tests {
     fn the_zenoh_backends_stated_tasks_reach_the_image_facts() {
         use nros_orchestration_ir::rta::WorkRelease;
         let idx = cargo_nano_ros::rmw_resolver::test_support::in_tree_index();
-        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), None);
+        let f = image_facts(&idx, Some("zenoh"), None, None, Default::default(), None).unwrap();
         let tasks = f.rmw_tasks.expect("zenoh states its tasks");
         let exec = tasks
             .iter()
@@ -1191,7 +1289,9 @@ mod tests {
         let err = nros_orchestration_ir::rta::backend_rows(&tasks, &[]).unwrap_err();
         assert!(err.contains("`zpico_exec`"), "{err}");
         assert_eq!(
-            image_facts(&idx, None, None, None, Default::default(), None).rmw_tasks,
+            image_facts(&idx, None, None, None, Default::default(), None)
+                .unwrap()
+                .rmw_tasks,
             None
         );
     }

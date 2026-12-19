@@ -454,15 +454,30 @@ pub const PREMISES: Pass = Pass {
             if matches!(v.outcome, Outcome::Meets { .. })
                 && v.evidence < nros_orchestration_ir::evidence::Evidence::Measured
             {
-                add(
-                    &mut gaps,
-                    "execution-time-evidence",
-                    format!(
+                // GitHub #6761 -- named by what it came from, so the remedy
+                // points at the fact to strengthen.
+                let reason = match &v.weakest {
+                    None => format!(
                         "`{}`'s bound uses an execution time at `{}` evidence, stated by hand \
                          rather than measured on the target or bounded by a tool",
                         v.callback, v.evidence
                     ),
-                );
+                    Some(from @ nros_orchestration_ir::rta::Weakest::BackendTask { .. }) => {
+                        format!(
+                            "`{}`'s bound charges {from} at `{}` evidence, the backend's own \
+                         host figure; state its cost measured on this board in the timing \
+                         profile the image selects (`[timing.profiles.<p>.rmw.<backend>] \
+                         tasks`)",
+                            v.callback, v.evidence
+                        )
+                    }
+                    Some(from) => format!(
+                        "`{}`'s bound charges {from} at `{}` evidence, stated by hand rather \
+                         than measured on the target or bounded by a tool",
+                        v.callback, v.evidence
+                    ),
+                };
+                add(&mut gaps, "execution-time-evidence", reason);
             }
             if floating {
                 add(

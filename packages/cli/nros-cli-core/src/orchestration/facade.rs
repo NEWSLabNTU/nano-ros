@@ -777,7 +777,7 @@ impl AdapterSite<'_> {
                     // #6308 -- the networks' clock facts.
                     crate::orchestration::image_facts::image_clocks(sys, bringup_dir, image_id),
                     crate::orchestration::image_facts::lifecycle_activation_us(sys, image_id),
-                )
+                )?
             },
         })
     }
@@ -2452,7 +2452,8 @@ mod tests {
                     .unwrap(),
                 crate::orchestration::image_facts::image_clocks(&sys, &bringup, Some("linux")),
                 crate::orchestration::image_facts::lifecycle_activation_us(&sys, Some("linux")),
-            );
+            )
+            .unwrap();
             assert_eq!(system_road.arrival_waits_a_pass, expected, "{rmw}");
             // GitHub #6852 -- who reads the sessions, resolved by the road
             // from the image's board platform (POSIX) and its knobs: zenoh's

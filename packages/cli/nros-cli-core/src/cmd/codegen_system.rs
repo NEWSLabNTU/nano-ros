@@ -814,7 +814,7 @@ pub fn run(args: Args) -> Result<()> {
                     &bringup.system,
                     target.as_deref(),
                 ),
-            );
+            )?;
             // GitHub #6713 -- this bake generates the entry, so what each
             // node's executor runs is what its component's code set, which
             // the workspace's fresh probe sidecars state.

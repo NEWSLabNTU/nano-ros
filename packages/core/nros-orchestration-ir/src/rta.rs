@@ -323,6 +323,12 @@ pub struct BackendTask {
     pub level: usize,
     pub c_us: u64,
     pub evidence: Evidence,
+    // GitHub #6761.
+    /// The measuring run a `measured` board cost of it holds under.
+    pub run: Option<String>,
+    /// The task and part, as a verdict names them when this is its weakest
+    /// evidence.
+    pub source: Weakest,
     pub arrival: Arrival,
 }
 
@@ -1128,6 +1134,40 @@ pub struct Verdict {
     /// overhead holds only under the conditions its run measured it in.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<String>,
+    // GitHub #6761.
+    /// What the weakest evidence came from, when it is not the callback's
+    /// own execution time: a backend task's part, an interferer, an
+    /// interrupt handler, a lock. A reader names it in the weak-evidence
+    /// premise, so the remedy points at the fact to strengthen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weakest: Option<Weakest>,
+}
+
+// GitHub #6761.
+/// What a verdict's weakest evidence came from.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Weakest {
+    /// One part of a backend task's work: a board can state its measured
+    /// cost in place of the backend's.
+    BackendTask { task: String, part: String },
+    /// Another charged term, as a reader names it.
+    Term { what: String },
+    /// Nothing named it (a test row).
+    #[default]
+    Unnamed,
+}
+
+impl std::fmt::Display for Weakest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BackendTask { task, part } => {
+                write!(f, "backend task `{task}` (its `{part}` work)")
+            }
+            Self::Term { what } => f.write_str(what),
+            Self::Unnamed => f.write_str("an unnamed term"),
+        }
+    }
 }
 
 // GitHub #6689 -- the backend's own tasks: their facts, the interference
@@ -2821,6 +2861,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         gaps,
         findings: Vec::new(),
         runs: Vec::new(),
+        weakest: None,
     };
     let refused = |r: Refusal, rule: &'static str, gaps: Vec<Gap>| {
         verdict(
@@ -2878,6 +2919,15 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
 
     // Every other callback's load, by its relation to `me`.
     let mut evidence = me.evidence;
+    // GitHub #6761 -- and what the weakest of it came from; the callback's
+    // own C is `None`.
+    let mut weakest: Option<Weakest> = None;
+    let mut weaken = |evidence: &mut Evidence, e: Evidence, from: &dyn Fn() -> Weakest| {
+        if e < *evidence {
+            *evidence = e;
+            weakest = Some(from());
+        }
+    };
     let mut before = Vec::new(); // interferes before `me` starts
     let mut preempt = Vec::new(); // and after it starts
     let mut blocking = 0u64;
@@ -2914,7 +2964,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             }
             Err(Stop::Refused(r)) => return refused(r, "S7.R5", gaps),
         };
-        evidence = evidence.min(o.evidence);
+        weaken(&mut evidence, o.evidence, &|| Weakest::Term {
+            what: shown_callback(&o.name),
+        });
         if blocks {
             // One started job, of at most its full C (a served one too).
             blocking = blocking.max(oc + charge);
@@ -2925,6 +2977,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             }
         }
     }
+    let mut backend_runs: Vec<String> = Vec::new();
     for b in backend.iter().filter(|b| b.level <= me.level) {
         if b.arrival.period_us == 0 {
             return refused(
@@ -2936,7 +2989,10 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 gaps,
             );
         }
-        evidence = evidence.min(b.evidence);
+        weaken(&mut evidence, b.evidence, &|| b.source.clone());
+        if let Some(run) = &b.run {
+            backend_runs.push(run.clone());
+        }
         let load = Load {
             c: b.c_us + os + preemption + own_handoffs(core, &b.name, b.level),
             arrival: b.arrival,
@@ -2973,7 +3029,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 continue;
             }
         };
-        evidence = evidence.min(i.evidence);
+        weaken(&mut evidence, i.evidence, &|| Weakest::Term {
+            what: format!("interrupt `{}`", i.name),
+        });
         let load = Load {
             c: i.c_us + entry_exit,
             arrival,
@@ -3072,7 +3130,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         Ok(None) => {}
         Ok(Some(charge)) => {
             if let Some(e) = charge.evidence {
-                evidence = evidence.min(e);
+                weaken(&mut evidence, e, &|| Weakest::Term {
+                    what: "a less urgent level's pass tail".to_string(),
+                });
             }
             if charge.added {
                 blocking += charge.us;
@@ -3106,7 +3166,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     match rmw_lock_blocking(core, me) {
         Ok((b, lock_evidence)) => {
             if let Some(e) = lock_evidence {
-                evidence = evidence.min(e);
+                weaken(&mut evidence, e, &|| Weakest::Term {
+                    what: "an RMW lock's critical section".to_string(),
+                });
             }
             blocking += b;
         }
@@ -3221,6 +3283,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     let mut runs = ov.runs();
     runs.extend(tail_runs);
     runs.extend(wake_runs);
+    runs.extend(backend_runs);
     runs.sort();
     runs.dedup();
     Verdict {
@@ -3231,6 +3294,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         gaps,
         findings: Vec::new(),
         runs,
+        weakest,
     }
 }
 
@@ -4656,6 +4720,8 @@ mod tests {
                 period_us: 100,
                 jitter_us: 0,
             },
+            run: None,
+            source: Weakest::Unnamed,
         }]);
         c.rmw_locks = Some(vec![lock(
             "session",
@@ -5034,6 +5100,8 @@ mod tests {
                 period_us: 100,
                 jitter_us: 0,
             },
+            run: None,
+            source: Weakest::Unnamed,
         }]);
         assert_eq!(
             holders(&c),
@@ -5540,6 +5608,8 @@ mod tests {
                 period_us: 5,
                 jitter_us: 0,
             },
+            run: None,
+            source: Weakest::Unnamed,
         }]);
         // A: 2 + 1 overhead; the read task 1 + 1 per release.
         // R = 3 + 2 = 5 → ⌈5/5⌉ = 1 → 5.
