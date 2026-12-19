@@ -851,20 +851,6 @@ kconfig-number-defaults:
 config-names:
     @python3 scripts/check/check-config-names.py
 
-# phase-484 W8 (RFC-0103 D2b) — the 32 `legacy` spellings in `knobs.toml` are
-# RETIRED: every reader refuses one that is set. This keeps any ENV reader or
-# writer (a Rust literal / `knob()` / `rerun-if-env-changed`, a cargo `[env]` or
-# `[image] env` row, cmake `ENV{}` / `_nros_knob_env(`, a shell `export` or
-# `X=` prefix, a workflow `env:` row, Python `os.environ`, a documented command)
-# from naming one. The same words stay legal as the shim's C MACRO names, which
-# is why the rule is about env USE and not about the word. Buildless, ~1 s;
-# self-tests every shape both ways on each run.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-retired-knob-spellings:
-    @python3 scripts/check/check-retired-knob-spellings.py
-
 # phase-484 W5a (RFC-0103 D2b) — the module `zephyr/Kconfig`'s knob section is
 # RENDERED from the same registry (`type`/`prompt`/`kconfig_if`/`kconfig_attrs`/
 # `help` on each row), so a knob's Kconfig definition has one home. This holds
@@ -1606,18 +1592,6 @@ px4-archive-header-pairing:
 [metadata("issue", "docs-2398")]
 px4-thread-stacks:
     @bash scripts/check-px4-thread-stacks.sh
-
-# Issue 0555 — `nros_platform_clock_{ms,us}` are `static inline` wrappers in
-# `nros/platform.h` now (RFC-0073), so the header IS the definition. The rename
-# broke four consumers in a row, each visible only after the previous cleared
-# (#541, upstream 5dc2fa869, #547, #548), and #548 asked for this gate by name.
-# Two arms: a use with the header out of scope, and a hand-written `extern`
-# declaration — which compiles and then fails at link. Buildless.
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-[metadata("issue", "docs-0555")]
-retired-platform-clock-symbols:
-    @python3 scripts/check-retired-platform-clock-symbols.py
 
 # Issue 2760 -- a duration never reads the WALL clock. Elapsed time, timeouts
 # and deadlines read `nros_platform_clock_ns`; the wall clock is 0 on a port

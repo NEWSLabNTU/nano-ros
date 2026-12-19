@@ -2202,7 +2202,7 @@ _require-fixture-disk-floor lane="all":
 # asked "is the TREE in a state where building is MEANINGFUL?", so a defect a
 # static gate already names was discovered by a multi-hour multi-platform
 # compile instead: #0532 item 5 retired the wall-clock pair, `nros-c` kept
-# calling it, and `check::retired-platform-clock-symbols` — which names both
+# calling it, and `check::retired-spellings#retired-platform-clock-symbols` — which names both
 # symbols and was already failing — sat in a lane nothing on this path ran.
 # The link error surfaced two fixture rebuilds later.
 #

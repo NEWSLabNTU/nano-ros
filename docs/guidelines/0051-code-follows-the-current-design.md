@@ -6,7 +6,8 @@ legacy:
 - I2
 status: active
 source: []
-gate: convention
+gate:
+- retired-spellings
 nets: []
 incidents: []
 since: 2026-12

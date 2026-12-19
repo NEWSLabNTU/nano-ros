@@ -245,9 +245,6 @@ required-features-reachable
 required-features-tests
 resolved-seed
 ret-code-citations
-retired-cmake-keywords
-retired-platform-clock-symbols
-retired-submodule-refs
 rfc-phase-tracking
 rmw-abi-shape
 rmw-alloc-sites

@@ -156,11 +156,11 @@ and `nros dev codegen entry`, exactly as every other CMake road does. What the
 user tier never has is a dev verb typed or told (RFC-0124 D8, amended).
 Evidence:
 
-- `scripts/check-user-text-dev-verbs.py` (`just check user-text-dev-verbs`,
-  fast line) refuses advice-shaped cmake `message()` text and CLI strings, and
-  every dev verb in user-tree READMEs, templates and Kconfig help. A message
-  naming the dev call that FAILED is a diagnosis and stays. Its self-test is
-  mutation-tested (20 mutants, all killed).
+- `scripts/check-user-text-dev-verbs.py` (rule `user-text-dev-verbs` of
+  `just check retired-spellings`, fast line) refuses advice-shaped cmake
+  `message()` text and CLI strings, and every dev verb in user-tree READMEs,
+  templates and Kconfig help. A message naming the dev call that FAILED is a
+  diagnosis and stays. Its self-test is mutation-tested (20 mutants, all killed).
 - Brought to zero: the shared leaf root block's FATAL_ERROR (13 copies, plus
   the two PX4 example variants) now says `nros locate nano-ros` prints the
   root; the PX4 and PlatformIO READMEs and the component skeleton's Kconfig

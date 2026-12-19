@@ -957,12 +957,6 @@ repo-dir-readers:
 third-party-is-submodules:
     @bash scripts/check-third-party-is-submodules.sh
 
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-retired-submodule-refs:
-    @bash scripts/check-retired-submodule-refs.sh
-
 # Issue 2676 -- the metadata probe's equal workspaces share one generated image
 # root, at a path named by its content (`NROS_SHARED_IMAGE_CRATE_ROOT`), and
 # several probes generate it at once. Eight parallel script-mode generations of

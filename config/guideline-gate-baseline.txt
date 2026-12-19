@@ -42,7 +42,6 @@ book-no-checkout
 book-no-just
 book-pinned-example
 book-probe-tracks
-book-retired-names
 boot-report-layout
 borrowed-e2e
 bounds-fragment-configure
@@ -444,13 +443,6 @@ required-contexts-reportable
 required-features-tests
 resolved-seed
 ret-code-citations
-retired-cmake-keywords
-retired-cmake-names
-retired-knob-spellings
-retired-platform-clock-symbols
-retired-runtime-aliases
-retired-store-vars
-retired-submodule-refs
 rfc-phase-tracking
 rmw-agnostic
 rmw-api-comparison
@@ -550,7 +542,6 @@ unignored-build-writes
 upstream-edition
 user-surface
 user-surface-ids
-user-text-dev-verbs
 vendor-fetch-pinned
 verdict-cli-refusal
 version-lockstep
