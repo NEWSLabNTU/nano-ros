@@ -78,6 +78,37 @@ g -C sub checkout -q "$pin"
 # Behind: pin the superproject to c3, leave the checkout at c2.
 g -C sub checkout -q main; g add sub; g commit -qm bump; g -C sub checkout -q "$pin"
 expect "behind the pin (left un-updated)" "behind no"
+
+# GitHub #7252 -- a behind checkout may be moved to its pin when that loses
+# nothing: HEAD is an ancestor of the pin (that is what `behind` means), so
+# only the working tree is at stake. Any change in it keeps the checkout.
+clean_case() {
+    local what="$1" want="$2" got=no
+    nros_submodule_behind_is_clean sub && got=yes
+    if [ "$got" != "$want" ]; then
+        echo "[FAIL] behind, $what: clean=$got, want $want"
+        fails=$((fails + 1))
+    else
+        echo "  ok    behind, $what: clean=$got"
+    fi
+}
+echo modified >sub/f1
+clean_case "a modified file" no
+g -C sub add f1
+clean_case "a staged change" no
+g -C sub reset -q; g -C sub checkout -q -- f1
+echo new >sub/untracked
+clean_case "an untracked file" no
+rm sub/untracked
+mkdir -p sub/deep/er && echo new >sub/deep/er/file
+clean_case "an untracked file in a new directory" no
+rm -r sub/deep
+clean_case "a clean tree" yes
+# The update `claim_submodules` then runs reaches the pin.
+g submodule -q update -- sub
+expect "the clean behind checkout, after the update" "ok no"
+g -C sub checkout -q "$pin"
+expect "put back behind" "behind no"
 g -C sub checkout -q main
 
 # Issue 3009 -- checkouts that cannot prove themselves. Each made every probe
