@@ -777,13 +777,13 @@ fn the_same_image_on_zenoh_is_refused_only_for_its_socket_write_under_zp_tx() {
             v.gaps
         );
         // The backend task reaches it through its `message` work, whose
-        // release follows `on_tick`'s refusal: named by its dimension, as a
-        // cause carried between rounds is (GitHub #7174); the construct is
-        // the verdict's own, above.
+        // release follows `on_tick`'s refusal: the cause it carries names
+        // that refusal's construct, as a refusal carried between rounds
+        // does (GitHub #7174).
         assert!(
             v.gaps.iter().any(|g| g.dim == "rmw-backend"
                 && g.reason.contains("`zpico_exec`")
-                && g.reason.contains("(rmw-lock-io)")),
+                && g.reason.contains(under_zp_tx)),
             "{cb}: {:?}",
             v.gaps
         );
