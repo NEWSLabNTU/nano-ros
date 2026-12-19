@@ -1274,6 +1274,8 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
             "Linux/Rust/Zenoh/Action/Example — answered by linux_example_reqresp_e2e",
         ),
     ),
+    // GitHub #7189 -- upstream component registration beside a typed package.
+    ("ament_components_workspace", NonCell::CompileCheck),
     ("board_agnostic_run_plan", NonCell::CompileCheck),
     ("board_import", NonCell::CompileCheck),
     // Issue 2754 -- the generated root a real `nros build` wrote.

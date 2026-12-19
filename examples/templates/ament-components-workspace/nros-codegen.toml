@@ -1,0 +1,5 @@
+# Message field capacities for every package in this workspace (RFC-0033):
+# std_msgs/String.data is unbounded in its .msg, and an embedded image needs a
+# bound to size it. This file, not nros.toml, is where a capacity goes.
+[fields]
+"std_msgs/String.data" = { cap = 64, mode = "inline" }
