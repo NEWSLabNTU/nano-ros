@@ -1,0 +1,20 @@
+[package]
+name = "bounded_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg of the bounded-chain acceptance image. A 50 Hz timer publishes /bounded/tick; a 20 Hz timer samples its latest value and publishes /bounded/out."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "bounded_pkg::Bounded"
+name = "bounded"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

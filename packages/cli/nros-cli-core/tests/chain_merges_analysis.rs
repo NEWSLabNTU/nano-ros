@@ -491,7 +491,8 @@ const BOUNDED: &str = "packages/testing/nros-tests/fixtures/bounded-chain/src/bo
 /// a component's registration, which means building it, and a test never
 /// compiles. They state what a generated entry opens: the standard
 /// semantics and the any-trigger, on every component. They state no wake
-/// sources; [`bounded_facts_waking`] adds some.
+/// sources; [`bounded_facts_waking`] adds some, and [`bounded_probed_facts`]
+/// states what the built image's probe reports instead.
 fn bounded_facts(image: &str, sys: &str) -> ImageFacts {
     bounded_facts_waking(image, sys, None)
 }
@@ -502,6 +503,40 @@ fn bounded_facts_waking(
     image: &str,
     sys: &str,
     pass_wake: Option<nros_orchestration_ir::rta::PassWake>,
+) -> ImageFacts {
+    bounded_facts_on(
+        image,
+        sys,
+        nros_orchestration_ir::rta::ExecutorPass {
+            pass_wake,
+            ..Default::default()
+        },
+    )
+}
+
+// GitHub #7155.
+/// [`bounded_facts`] on the executor facts the built image's probe reports:
+/// `stated_executor.json` beside the workspace, in the sidecar's own
+/// `executor` shape and through the road's own conversion. `nros-tests`'
+/// `bounded_chain_probe` compares that file, fact by fact, with the sidecar
+/// the built fixture row's probe left, so what is stated is what the code
+/// registers.
+fn bounded_probed_facts(image: &str, sys: &str) -> ImageFacts {
+    let stated = repo().join(BOUNDED).join("../../stated_executor.json");
+    let seen: nros_cli_core::orchestration::source_metadata::ExecutorSettings =
+        serde_json::from_str(&fs::read_to_string(&stated).expect("read stated_executor.json"))
+            .expect("stated_executor.json is a sidecar's `executor`");
+    bounded_facts_on(
+        image,
+        sys,
+        nros_cli_core::orchestration::image_facts::executor_pass(&seen),
+    )
+}
+
+fn bounded_facts_on(
+    image: &str,
+    sys: &str,
+    generated: nros_orchestration_ir::rta::ExecutorPass,
 ) -> ImageFacts {
     use nros_cli_core::orchestration::{
         cargo_metadata_schema::SystemToml, image_facts as road, rmw_index,
@@ -526,10 +561,6 @@ fn bounded_facts_waking(
         None,
     )
     .expect("the image's facts read");
-    let generated = nros_orchestration_ir::rta::ExecutorPass {
-        pass_wake,
-        ..Default::default()
-    };
     facts.executors = Some(
         [("bounded_pkg/bounded".to_string(), generated)]
             .into_iter()
@@ -613,6 +644,57 @@ fn the_fully_stated_image_bounds_its_chain() {
         "{r:#}"
     );
     assert!(chain_findings(&c, "tick.out").is_empty());
+}
+
+/// RFC-0154 D1 acceptance, on the executor facts the built image's probe
+/// reports ([`bounded_probed_facts`]). Every descriptor and profile fact is
+/// stated, and the route is still not bounded: the executor states three
+/// wake sources that run a pass at no stated rate (`Executor::wake`, the
+/// platform wake source, and the port's unexplained park return), so the
+/// sampling step's response has no bound, and the subscription the chain
+/// samples has no release that settles. The bound above, with those sources
+/// left out, omits their load; D1's `Bounded` on the probed facts comes back
+/// when a source is charged only where the code reaches it and the port
+/// bounds its early returns.
+///
+/// The two tests pin different things. The hand-stated one pins the
+/// analysis arithmetic against inputs the test controls; this one pins what
+/// a real generated image gets today. When the wake sources are rated, this
+/// is the test that flips to `Bounded`, with its bound derived by hand, and
+/// that flip is the acceptance of the fix.
+// GitHub #7161: this test's flip to Bounded is that issue's acceptance.
+#[test]
+fn the_fully_stated_image_on_its_probed_executor_names_the_unrated_wake_sources() {
+    let model = resolve(BOUNDED, "bounded-probed");
+    let c = compile_placed_with(
+        &model,
+        &bounded_probed_facts("stub", &bounded_system_toml()),
+    );
+    let r = route_verdict(&c, "tick.out");
+    assert_eq!(r["verdict"]["kind"], "unbounded", "{r:#}");
+    let bounds: Vec<&str> = r["verdict"]["gaps"]
+        .as_array()
+        .expect("gaps")
+        .iter()
+        .map(|g| g[1]["bounds"].as_str().expect("a gap says what it bounds"))
+        .collect();
+    for source in [
+        "wake source `Executor::wake`",
+        "wake source `platform wake source`",
+        "wake source `unexplained park return`",
+    ] {
+        assert!(
+            bounds
+                .iter()
+                .any(|b| b.contains(source) && b.contains("states no rate")),
+            "{source}: {bounds:#?}"
+        );
+    }
+    let found = chain_findings(&c, "tick.out");
+    assert!(
+        !found.is_empty() && found.iter().all(|f| f.diag == Diag::RtChainUnbounded),
+        "{found:?}"
+    );
 }
 
 /// RFC-0154 D1 fire test: the same image with `crpd_us` removed from its
