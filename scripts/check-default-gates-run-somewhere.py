@@ -98,6 +98,7 @@ Usage::
     check-default-gates-run-somewhere.py --survey   # gate -> events, never fails
 """
 
+import functools
 import re
 import subprocess
 import sys
@@ -264,6 +265,14 @@ SHADOWED_PLACEMENT_OK: "dict[str, str]" = {}
 
 def lane_members(lane):
     """Gate names in `lane`, from the ONE derivation that owns them."""
+    return list(_lane_members(lane))
+
+
+# The self-test and the check each ask for the same lists, and a listing is
+# a subprocess (`--lane-steps ci` lists every gate's units: ~4 s). One run
+# asks each once; callers get a fresh list, so none can alter another's.
+@functools.lru_cache(maxsize=None)
+def _lane_members(lane):
     out = subprocess.run(
         [sys.executable, str(GATE_LISTS), "--list", lane],
         capture_output=True, text=True, cwd=str(ROOT),
@@ -274,7 +283,7 @@ def lane_members(lane):
             f"failed — membership has exactly one home and it did not answer:\n"
             f"{out.stderr.strip()}"
         )
-    return [n.strip() for n in out.stdout.split() if n.strip()]
+    return tuple(n.strip() for n in out.stdout.split() if n.strip())
 
 
 def default_list():
@@ -453,13 +462,18 @@ def ci_gate_steps():
 
 def lane_steps(lane):
     """The `just` addresses gate lane `lane` runs (phase-584 W2)."""
+    return list(_lane_steps(lane))
+
+
+@functools.lru_cache(maxsize=None)
+def _lane_steps(lane):
     tool = ROOT / "scripts" / "check" / "check-gate-lists.py"
     r = subprocess.run([sys.executable, str(tool), "--lane-steps", lane],
                        capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write(r.stderr)
-        return []
-    return [s for s in r.stdout.split() if s]
+        return ()
+    return tuple(s for s in r.stdout.split() if s)
 
 
 def ci_gate_check_gates(steps, fast, build, default):
