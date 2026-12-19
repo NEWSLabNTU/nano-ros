@@ -11,7 +11,6 @@ api-parity
 arch-profile-resolution
 archive-lang-items
 artifact-identity-budget
-artifact-path-literals
 atomic-sync-writes
 backend-dispatch-declared
 bare-metal-wall-clock
@@ -52,7 +51,6 @@ build-root
 build-rs-rerun-paths
 build-script-path-resolution
 build-tool-verbs-exempt
-build-type-spelling
 build-wiring-classified
 build-wiring-roads
 built-feature-sets-clippy
@@ -120,7 +118,6 @@ clock-epoch-store
 clock-resolve
 clock-selection-parity
 cmake-ament-surface
-cmake-build-dir-literals
 cmake-bundled-interfaces
 cmake-cli-rows
 cmake-entry-agreement
@@ -268,13 +265,10 @@ generator-output-glob
 goal-cdr-stripped
 green-gate-run
 hand-written-image-facts
-harness-qemu-literals
 heap-headroom
 host-libc-symbols
 host-platform-vocabulary
 host-send-nosignal
-host-tool-path-literals
-host-triple-literals
 hosted-cxx-opt-in
 image-knob-readers
 image-launch-files
@@ -465,7 +459,6 @@ road-dispatch-platform-family
 roadmap-claims
 roadmap-commit-refs
 roadmap-status
-ros-env-spelling
 router-alive-probe
 rtos-feature-set-excludes-analysis
 rtos-service-heap
@@ -558,7 +551,6 @@ workflow-matrix-expansion
 workflow-pin-baseline
 workflow-repo-env
 workflow-runner-isolation
-workflow-setup-spelling
 workspace
 workspace-all
 workspace-build-output

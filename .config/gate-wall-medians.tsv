@@ -12,7 +12,7 @@
 2318	fast::check::archived-issue-status
 1338	fast::check::arch-profile-resolution
 1318	fast::check::arm-auto-merge
-2142	fast::check::artifact-path-literals
+2142	fast::check::retired-spellings#artifact-path-literals
 1541	fast::check::atomic-sync-writes
 7664	fast::check::audit-nets
 1412	fast::check::backend-dispatch-declared
@@ -54,7 +54,7 @@
 1594	fast::check::build-rs-rerun-paths
 5008	fast::check::build-script-path-resolution
 1947	fast::check::build-tool-verbs-exempt
-1794	fast::check::build-type-spelling
+1794	fast::check::retired-spellings#build-type-spelling
 4276	fast::check::build-wiring-classified
 1562	fast::check::build-wiring-roads
 2318	fast::check::built-feature-sets-linted
@@ -122,7 +122,7 @@
 9056	fast::check::clock-resolve
 3404	fast::check::clock-selection-parity
 10535	fast::check::cmake-ament-surface
-1664	fast::check::cmake-build-dir-literals
+1664	fast::check::retired-spellings#cmake-build-dir-literals
 5766	fast::check::cmake-bundled-interfaces
 1541	fast::check::cmake-cli-rows
 1642	fast::check::cmake-entry-agreement
@@ -302,13 +302,13 @@
 6483	fast::check::guideline-schema
 1688	fast::check::hand-kept-config-lists
 1514	fast::check::hand-written-image-facts
-1412	fast::check::harness-qemu-literals
+1412	fast::check::retired-spellings#harness-qemu-literals
 1210	fast::check::heap-headroom
 131973	fast::check::hook-repo-side-effects
 16680	fast::check::host-platform-vocabulary
 1690	fast::check::host-send-nosignal
-2680	fast::check::host-tool-path-literals
-2023	fast::check::host-triple-literals
+2680	fast::check::retired-spellings#host-tool-path-literals
+2023	fast::check::retired-spellings#host-triple-literals
 1688	fast::check::ignored-build-variant-owned
 1614	fast::check::image-knob-readers
 1591	fast::check::image-launch-files
@@ -492,7 +492,7 @@
 1364	fast::check::quiet-run-diagnostics
 2844	fast::check::r5f-hard-float-abi
 1338	fast::check::rclcpp-examples-table
-1439	fast::check::readiness-marker-literals
+1439	fast::check::retired-spellings#readiness-marker-literals
 2340	fast::check::reconfigure-stale
 3322	fast::check::record-interfaces
 2319	fast::check::record-jitter-through-helper
@@ -545,7 +545,7 @@
 1390	fast::check::roadmap-status
 2014	fast::check::ros2-daemon-queries
 1764	fast::check::rosdep-snapshot
-6833	fast::check::ros-env-spelling
+6833	fast::check::retired-spellings#ros-env-spelling
 17307	fast::check::router-alive-probe
 1464	fast::check::router-sourced-twins
 1390	fast::check::router-zenohc-pairing
@@ -678,7 +678,7 @@
 2266	fast::check::workflow-repo-env
 1887	fast::check::workflow-runner-isolation
 1968	fast::check::workflow-self-hosted-cancel
-1462	fast::check::workflow-setup-spelling
+1462	fast::check::retired-spellings#workflow-setup-spelling
 2240	fast::check::workflow-sparse-imports
 2220	fast::check::workflow-steps-run-on-job-events
 1339	fast::check::workspace-build-output

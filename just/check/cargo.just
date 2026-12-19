@@ -49,33 +49,16 @@ build-profile-literals:
 build-root:
     @bash packages/testing/nros-tests/tests/build_root_derivation.sh
 
-[private]
-[metadata("topic", "cargo-workspace")]
-build-rs-rerun-paths:
-    @python3 scripts/check-build-rs-rerun-paths.py
-
 # issue 0490 — a `cargo:rerun-if-changed` naming a path that does not exist makes
 # cargo treat the unit as permanently dirty, so the build script and everything
 # above it recompile on every invocation, silently and forever. Found in
 # `packages/rmw/cffi/build.rs`, which sits under every image. Self-tests its own
 # checker on every run.
-# RFC-0087 D2 / phase-420 W2 — the `<build_type>` vocabulary AND the class
-# boundary it exists for: a provider, board, entry or bringup may not claim an
-# ament build type (a stock colcon would try to install firmware into a prefix),
-# and an interface package may not claim a nano-ros one (a ROS 2 node consumes
-# its output). Classification is from EVIDENCE — provisions, a sibling
-# system.toml, an nros dep, an image-building cmake verb — never a hand list.
-#
-# A ratchet over scripts/build-type-spelling-baseline.json, because the tree is
-# not migrated yet: 301 rows today, which phase-420 W3 empties. A NEW package
-# binds immediately, and swapping one violating spelling for another is a new
-# violation rather than a grandfathered one. Buildless, ~0.2 s.
 [private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
+[metadata("topic", "cargo-workspace")]
 [metadata("issue", "docs-0490")]
-build-type-spelling:
-    @python3 scripts/check-build-type-spelling.py
+build-rs-rerun-paths:
+    @python3 scripts/check-build-rs-rerun-paths.py
 
 # RFC-0094 D3 / phase-439 W0 — the routing diff, written BEFORE the feature.
 #
@@ -601,18 +584,6 @@ feature-set-ssot:
 [metadata("topic", "cargo-workspace")]
 flavour-lanes:
     @python3 scripts/check-flavour-lanes.py
-
-# Issue 0582 — a place meaning "the host" spelled as a literal triple. Nine
-# sites wore this bug; five failed SILENTLY, because `NO_DEFAULT_PATH` turns a
-# wrong path into an empty result, a skipped block and a much later failure that
-# names neither. Invisible on x86, which is why it survived a year after being
-# written down.
-[group("main")]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-[metadata("issue", "docs-0582")]
-host-triple-literals:
-    @python3 scripts/check-host-triple-literals.py
 
 # Issue 0660 — every `just <recipe>` inside a recipe body must name a real one.
 #

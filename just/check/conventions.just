@@ -188,16 +188,6 @@ semihosting-traps:
 hold-user-calls:
     @python3 scripts/check/check-hold-user-calls.py
 
-# Issue 0481 — a readiness grep naming an AMBIGUOUS literal waits out its whole
-# timeout in silence and still passes. Buildless: reads sources only.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-[metadata("issue", "docs-0481")]
-[metadata("guideline", "GL-0031")]
-readiness-marker-literals:
-    @bash scripts/check-readiness-marker-literals.sh
-
 # String-convention guards (forbidden org / retired-tool refs in user surfaces).
 # The `check.yml` step (SSoT).
 [private]
@@ -323,10 +313,10 @@ user-surface:
 node-ref-fresh-mint:
     @python3 scripts/check-node-ref-fresh-mint.py
 
-# GitHub #7184 -- the gates that refuse a retired name in the tracked tree, as
-# ONE process: each old gate is a rule of this family
-# (scripts/check/families/retired-spellings.py, run by
-# scripts/check/gate_family.py), with its own verdict and nextest id
+# GitHub #7184 -- the gates that refuse a retired name, or a hand-written
+# literal that has one owner, in the tracked tree, as ONE process: each old
+# gate is a rule of this family (scripts/check/families/retired-spellings.py,
+# run by scripts/check/gate_family.py), with its own verdict and nextest id
 # `fast::check::retired-spellings#<rule>`. One rule alone:
 # `NROS_GATE_UNIT=<rule> just check retired-spellings`. `cli-old-spellings`
 # stays its own recipe (it needs the CLI; see the family module). Each rule's
@@ -413,11 +403,80 @@ node-ref-fresh-mint:
 # READMEs, templates and Kconfig help. A gap with no user-tier verb yet carries
 # `dev-verb-advice-ok: issue NNNN`, which needs a tracked OPEN issue.
 # Buildless; self-tests on each run.
+#
+# Rule `ros-env-spelling`:
+# Issue 0763 — a test's ROS 2 environment is spelled in ONE place
+# (`nros_tests::ros_env::RosEnv` + `Middleware`, RFC-0058 / phase-309, over the
+# `ros2::ros2_env_setup_*` helpers). A hand-rolled `source /opt/ros/<distro>/
+# setup.bash && export ...` elsewhere is a second place, and every second place
+# has drifted invisibly: one dropped the peer's ROS_DOMAIN_ID (the first segment
+# of an rmw_zenoh keyexpr, and the key ros2cli's daemon is singleton on),
+# another opened with a `ros2 daemon stop` that killed the daemon a parallel
+# test was mid-query against, another hardcoded `humble` so every guarded test
+# SKIPPED forever on a jazzy host. The gate does not forbid the exception — it
+# makes adding one a reviewable line in a diff. Buildless: greps tracked source.
+#
+# Rule `workflow-setup-spelling`:
+# (no comment on the old recipe)
+#
+# Rule `build-type-spelling`:
+# RFC-0087 D2 / phase-420 W2 — the `<build_type>` vocabulary AND the class
+# boundary it exists for: a provider, board, entry or bringup may not claim an
+# ament build type (a stock colcon would try to install firmware into a prefix),
+# and an interface package may not claim a nano-ros one (a ROS 2 node consumes
+# its output). Classification is from EVIDENCE — provisions, a sibling
+# system.toml, an nros dep, an image-building cmake verb — never a hand list.
+#
+# A ratchet over scripts/build-type-spelling-baseline.json, because the tree is
+# not migrated yet: 301 rows today, which phase-420 W3 empties. A NEW package
+# binds immediately, and swapping one violating spelling for another is a new
+# violation rather than a grandfathered one. Buildless, ~0.2 s.
+#
+# Rule `host-triple-literals`:
+# Issue 0582 — a place meaning "the host" spelled as a literal triple. Nine
+# sites wore this bug; five failed SILENTLY, because `NO_DEFAULT_PATH` turns a
+# wrong path into an empty result, a skipped block and a much later failure that
+# names neither. Invisible on x86, which is why it survived a year after being
+# written down.
+#
+# Rule `readiness-marker-literals`:
+# Issue 0481 — a readiness grep naming an AMBIGUOUS literal waits out its whole
+# timeout in silence and still passes. Buildless: reads sources only.
+#
+# Rule `artifact-path-literals`:
+# phase-484 W6b (RFC-0103 D7) — where a cargo-built artifact lands
+# (`libnros_{c,cpp}.a`, the per-build `nros-{c,cpp}-generated/` headers) is ONE
+# function, `nros_build_paths::artifact`, joined with cargo's own target dir;
+# cmake / shell / make ask `nros locate artifact`. A `<root>/target/...`
+# spelling is right only until something sets CARGO_TARGET_DIR. This refuses a
+# new one in code (comments are prose) and reports a stale allowlist entry.
+# Buildless, ~0.2 s; self-tests its matcher on each run.
+#
+# Rule `cmake-build-dir-literals`:
+# Issue 2702 — where `nros build` puts a cmake configure is ONE function,
+# `cmake_coordinate`; a fixture row states the result once and a test asks the
+# row. When the coordinate gained the image, the copies spelled by hand kept
+# the old layout and failed as "not built". This refuses a literal
+# `build/<platform>-…/cmake` in code outside the function, the rows and the
+# tests that assert the layout itself. Buildless; self-tests its matcher.
+#
+# Rule `harness-qemu-literals`:
+# (no comment on the old recipe)
+#
+# Rule `host-tool-path-literals`:
+# issue 1850 (RFC-0103 D4) — the in-tree `nros` and `nros-launch-resolve` are
+# each found by ONE resolver: `nros_cli_bin` (`--checkout-only` for a gate
+# precondition: this checkout's CLI or nothing, never PATH/store — issue 1280's
+# class) and `nros locate tool nros-launch-resolve` behind
+# `nros_launch_resolve_bin`. This refuses the binary's path spelled in code
+# under just/, scripts/, tests/ (comments are prose; the definitions carry a
+# `host-tool-path-ok:` marker) and reports a stale allowlist entry. Buildless,
+# ~0.2 s; self-tests its matcher (a re-added literal must fail) on each run.
 [group('units')]
 [metadata("topic", "spellings")]
 [metadata("family", "retired-spellings")]
 [metadata("issue", "#7184")]
-[metadata("guideline", "GL-0051")]
+[metadata("guideline", "GL-0031, GL-0051")]
 retired-spellings:
     @python3 scripts/check/gate_family.py retired-spellings
 
@@ -454,32 +513,6 @@ cargo-registry-pins:
 [metadata("topic", "spellings")]
 store-source-readers:
     @python3 scripts/check/check-store-source-readers.py
-
-# phase-484 W6b (RFC-0103 D7) — where a cargo-built artifact lands
-# (`libnros_{c,cpp}.a`, the per-build `nros-{c,cpp}-generated/` headers) is ONE
-# function, `nros_build_paths::artifact`, joined with cargo's own target dir;
-# cmake / shell / make ask `nros locate artifact`. A `<root>/target/...`
-# spelling is right only until something sets CARGO_TARGET_DIR. This refuses a
-# new one in code (comments are prose) and reports a stale allowlist entry.
-# Buildless, ~0.2 s; self-tests its matcher on each run.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-artifact-path-literals:
-    @python3 scripts/check/check-artifact-path-literals.py
-
-# Issue 2702 — where `nros build` puts a cmake configure is ONE function,
-# `cmake_coordinate`; a fixture row states the result once and a test asks the
-# row. When the coordinate gained the image, the copies spelled by hand kept
-# the old layout and failed as "not built". This refuses a literal
-# `build/<platform>-…/cmake` in code outside the function, the rows and the
-# tests that assert the layout itself. Buildless; self-tests its matcher.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-[metadata("issue", "docs-2702")]
-cmake-build-dir-literals:
-    @python3 scripts/check/check-cmake-build-dir-literals.py
 
 # Issue 1851 — which QEMU binary runs is ONE ladder (QEMU_SYSTEM_<ARCH>,
 # build/qemu, the pinned store copy, PATH): `nros_qemu_bin` in
@@ -527,27 +560,6 @@ project-name-matches-package:
 [metadata("issue", "docs-2463")]
 workspace-fixture-road:
     @python3 scripts/check/check-workspace-fixture-road.py
-
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-harness-qemu-literals:
-    @python3 scripts/check/check-harness-qemu-literals.py
-
-# issue 1850 (RFC-0103 D4) — the in-tree `nros` and `nros-launch-resolve` are
-# each found by ONE resolver: `nros_cli_bin` (`--checkout-only` for a gate
-# precondition: this checkout's CLI or nothing, never PATH/store — issue 1280's
-# class) and `nros locate tool nros-launch-resolve` behind
-# `nros_launch_resolve_bin`. This refuses the binary's path spelled in code
-# under just/, scripts/, tests/ (comments are prose; the definitions carry a
-# `host-tool-path-ok:` marker) and reports a stale allowlist entry. Buildless,
-# ~0.2 s; self-tests its matcher (a re-added literal must fail) on each run.
-[private]
-[metadata("topic", "spellings")]
-[metadata("family", "retired-spellings")]
-[metadata("issue", "docs-1850")]
-host-tool-path-literals:
-    @python3 scripts/check/check-host-tool-path-literals.py
 
 # issue 2468 — what builds beside the in-tree CLI (the runner and command
 # packages) is ONE list, scripts/lib/cli-companion-packages.txt, read by
