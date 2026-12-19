@@ -544,12 +544,14 @@ fn cause_of_verdict(v: &Verdict) -> Option<Cause> {
             let gaps = carrying(&reason);
             (reason, gaps)
         }
+        // GitHub #7174: a cause is carried into the next round's arrivals,
+        // so it names the missing facts and never quotes their reasons.
         o @ Outcome::Unbounded { missing } => (
-            o.no_bound().unwrap_or_default(),
+            o.no_bound_facts().unwrap_or_default(),
             missing.iter().map(|g| g.dim.to_string()).collect(),
         ),
         o @ Outcome::Refused { construct, .. } => {
-            (o.no_bound().unwrap_or_default(), carrying(construct))
+            (o.no_bound_facts().unwrap_or_default(), carrying(construct))
         }
     };
     gaps.sort();

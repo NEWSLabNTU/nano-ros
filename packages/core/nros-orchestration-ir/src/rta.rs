@@ -670,44 +670,11 @@ pub fn completions(
                 Completion::Within(*r_us)
             }
             Outcome::Misses { why, .. } => Completion::Unbounded(format!("it misses: {why}")),
-            o => Completion::Unbounded(completion_unbounded(o)),
+            o => Completion::Unbounded(o.no_bound_facts().unwrap_or_default()),
         };
         out.insert(r.callback.clone(), c);
     }
     out
-}
-
-/// Why a completion has no bound, for an outcome that states none: the
-/// missing facts by name, never by their reasons. A reason can quote the
-/// completion of another callback, and the next round's completion would
-/// quote that reason again, so a completion that carried its reasons would
-/// grow every round, compounding over a level whose callbacks release each
-/// other's work, and would never compare equal to the round before: the
-/// fixed point would run out its rounds instead of settling. The verdict
-/// itself still lists every gap with its reason.
-// GitHub #7174: the text multiplied about N-fold a round and reached 477 MB.
-fn completion_unbounded(o: &Outcome) -> String {
-    let dims = |gaps: &[Gap]| {
-        let mut d: Vec<&str> = gaps.iter().map(|g| g.dim).collect();
-        d.sort_unstable();
-        d.dedup();
-        d.join(", ")
-    };
-    match o {
-        Outcome::Unbounded { missing } => {
-            format!("it has no bound until these are stated: {}", dims(missing))
-        }
-        Outcome::Refused {
-            rule, also_missing, ..
-        } if also_missing.is_empty() => format!("the analysis has no rule for it: {rule}"),
-        Outcome::Refused {
-            rule, also_missing, ..
-        } => format!(
-            "the analysis has no rule for it: {rule}; also missing: {}",
-            dims(also_missing)
-        ),
-        o => o.no_bound().unwrap_or_default(),
-    }
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -1115,6 +1082,42 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// Why there is no bound, naming each missing fact by its dimension and
+    /// never by its reason: the form a fixed point carries from one round to
+    /// the next. A reason can quote another callback's verdict, so carrying
+    /// reasons would quote the round before's on every round, compounding
+    /// across callbacks that load each other, and would never compare equal
+    /// to it, so the fixed point would run out its rounds instead of
+    /// settling. [`Outcome::no_bound`] is the full text, for a report.
+    // GitHub #7174: the text multiplied about N-fold a round and reached 477 MB.
+    #[must_use]
+    pub fn no_bound_facts(&self) -> Option<String> {
+        let dims = |gaps: &[Gap]| {
+            let mut d: Vec<&str> = gaps.iter().map(|g| g.dim).collect();
+            d.sort_unstable();
+            d.dedup();
+            d.join(", ")
+        };
+        match self {
+            Outcome::Unbounded { missing } => Some(format!(
+                "it has no bound until these are stated: {}",
+                dims(missing)
+            )),
+            Outcome::Refused {
+                rule, also_missing, ..
+            } if also_missing.is_empty() => {
+                Some(format!("the analysis has no rule for it: {rule}"))
+            }
+            Outcome::Refused {
+                rule, also_missing, ..
+            } => Some(format!(
+                "the analysis has no rule for it: {rule}; also missing: {}",
+                dims(also_missing)
+            )),
+            o => o.no_bound(),
+        }
+    }
+
     /// Why it gives no bound, rendered from its fields, for a reader that
     /// shows a sentence; `None` when it gives one.
     #[must_use]

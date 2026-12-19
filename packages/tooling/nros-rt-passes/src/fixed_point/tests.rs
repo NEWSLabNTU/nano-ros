@@ -1950,3 +1950,36 @@ fn unbounded_completions_that_load_each_other_settle_with_reasons_that_do_not_gr
     let longest = reasons.iter().map(|r| r.len()).max().unwrap_or(0);
     assert!(longest < 2_000, "a reason of {longest} bytes");
 }
+
+// GitHub #7174: a cause is carried into the next round's arrivals, so it
+// names the facts that stopped the verdict and never quotes their reasons.
+#[test]
+fn a_root_cause_names_its_missing_facts_and_never_quotes_their_reasons() {
+    let long = "x".repeat(100_000);
+    let fp = iterate(&chain()).expect("built");
+    let mut v = fp
+        .verdicts
+        .iter()
+        .flat_map(|c| &c.verdicts)
+        .find(|v| v.callback == "/a/tick")
+        .expect("a verdict")
+        .clone();
+    v.outcome = Outcome::Unbounded {
+        missing: vec![
+            rta::Gap {
+                dim: "release",
+                reason: long.clone(),
+            },
+            rta::Gap {
+                dim: "execution-time",
+                reason: long,
+            },
+        ],
+    };
+    let cause = cause_of_verdict(&v).expect("unbounded");
+    assert_eq!(
+        cause.reason,
+        "it has no bound until these are stated: execution-time, release"
+    );
+    assert_eq!(cause.gaps, ["execution-time", "release"]);
+}
