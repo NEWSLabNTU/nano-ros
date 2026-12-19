@@ -100,7 +100,19 @@ def strip_comments(text: str) -> str:
     return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
 
 
+# Every pattern above holds one of these literally: `compile(` (`.compile(`,
+# `.try_compile(`, `pub fn compile(`), `compile_commands::compile` (which may
+# take whitespace before its paren), `track_`/`emit_header_deps`. Stripping
+# comments only removes text, so a file with none of them has nothing to
+# count. Most of the ~2,000 Rust sources are such files (a bare `compile`
+# would admit ~740, mostly `compile_error!`), and stripping and matching each
+# of them twice was nearly all of this gate's ~5 s.
+NEEDLES = ("compile(", "compile_commands::compile", "_header_deps")
+
+
 def counts(text: str):
+    if not any(n in text for n in NEEDLES):
+        return (0, 0, 0, False)
     code = strip_comments(text)
     return (
         len(COMPILES.findall(code)),
@@ -154,7 +166,38 @@ def classify(text: str, rel: str = "<snippet>", exempt=None):
     return out
 
 
+def needles_cover(patterns=None) -> list[str]:
+    """Top-level alternatives of the patterns that hold no NEEDLES entry (as
+    written, escapes dropped): what `counts`' prefilter could skip wrongly."""
+    out = []
+    for pat in patterns or (COMPILES, TRACK, EMIT, DEFINITION):
+        alts, cur, depth, escaped = [], "", 0, False
+        for ch in pat.pattern:  # split on `|` outside any group
+            if escaped:  # `\(` and `\|` are literal characters, not syntax
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == "|" and depth == 0:
+                alts.append(cur)
+                cur = ""
+                continue
+            else:
+                depth += {"(": 1, ")": -1}.get(ch, 0)
+            cur += ch
+        alts.append(cur)
+        for alt in alts:
+            # `\s*` may be whitespace in the text, so no needle may span it
+            # (`\x00` breaks the literal); any other escape is its own char.
+            plain = re.sub(r"\\(.)", r"\1", alt.replace(r"\s*", "\x00"))
+            if not any(n in plain for n in NEEDLES):
+                out.append(alt)
+    return out
+
+
 def self_test():
+    # The prefilter in `counts` is exact only while every pattern needs a needle.
+    assert needles_cover() == [], f"a pattern needs no NEEDLES entry: {needles_cover()}"
+    assert needles_cover([re.compile(r"\bbuild_cc\(")]) == [r"\bbuild_cc\("]
     good = (
         "nros_cc_flags::header_deps::track_header_deps(&mut b);\n"
         'b.compile("app");\n'
