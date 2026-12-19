@@ -12,7 +12,6 @@ absolute-paths
 activate-shells
 api-parity-ledger
 arch-profile-resolution
-archived-issue-status
 artifact-identity-budget
 atomic-sync-writes
 baseline-shape
@@ -163,7 +162,6 @@ interlock-visibility
 interop-cell-runners
 interop-verdict-ledger
 issue-ids
-issue-index
 issue-resolver
 ivc-fsp
 just-recipe-paths

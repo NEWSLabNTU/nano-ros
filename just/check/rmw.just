@@ -57,7 +57,6 @@ backend-dispatch-declared:
 # cyclonedds project started split-brained and the book taught the pattern.
 [group("check")]
 cyclone-domain-not-pinned:
-    @python3 scripts/check-cyclone-domain-not-pinned.py --self-test
     @python3 scripts/check-cyclone-domain-not-pinned.py
 
 # RESTORED (2026-09-04). This recipe and its fast-lane list entry were deleted

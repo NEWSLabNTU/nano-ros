@@ -1,5 +1,5 @@
 # Seed changes reviewed in nano-ros and not yet published to nano-ros-sdk
-# (issue 3153). `check-sdk-seed-mirrors-live` accepts a seed file that differs
+# (issue 3153). `check-sdk-seed-mirrors-live.py` (run by `just check sdk-index`) accepts a seed file that differs
 # from the live repo ONLY when an entry here names it with BOTH blob ids
 # exactly; if either side moves, the file fails again. Once the change is
 # published the entry matches nothing and fails too, so delete it then.

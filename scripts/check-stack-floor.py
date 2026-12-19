@@ -494,7 +494,9 @@ def main(argv: list[str]) -> int:
     if args[0] == "--selftest":
         return selftest()
     if args[0] == "--claims":
-        return claims()
+        # GitHub #7181 -- the self-test on this, the gate's, path: the recipe
+        # used to run `--selftest` as a second invocation first.
+        return selftest() or claims()
     if args[0] == "--row":
         if len(args) != 3:
             raise Failure("--row takes exactly <leaf-dir> <artifact-dir>")

@@ -170,7 +170,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
-| [GL-0050](../guidelines/0050-no-duplicated-logic.md) | I1, A1, D1 | Logic is written once and shared, never copied | `codegen-range-readers`, `platformio-codegen-anchor`, `rt-driver-roads`, `sdk-seed-mirrors-live`, `workspace-source-root-lookups` | 0 |
+| [GL-0050](../guidelines/0050-no-duplicated-logic.md) | I1, A1, D1 | Logic is written once and shared, never copied | `codegen-range-readers`, `platformio-codegen-anchor`, `rt-driver-roads`, `sdk-index`, `workspace-source-root-lookups` | 0 |
 | [GL-0051](../guidelines/0051-code-follows-the-current-design.md) | I2 | Code follows the current design, not a superseded one | convention | 0 |
 | [GL-0052](../guidelines/0052-no-silent-fallbacks.md) | I3 | No silent fallbacks or swallowed errors | convention | 0 |
 | [GL-0053](../guidelines/0053-one-source-of-truth.md) | I4 | One fact, one source, derived everywhere else | `cli-embedded-files`, `codegen-search-path`, `fixture-row-readers`, `fixture-row-rmw`, `guideline-restated` | 0 |
@@ -203,7 +203,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0081](../guidelines/0081-bisect-protocol-matches-failure.md) | — | A bisect step reproduces the failing environment's protocol | convention | 0 |
 | [GL-0083](../guidelines/0083-history-reads-through-helpers.md) | — | Old trees are read through the history helpers | `history-object-reads`, `ancestry-truncation` | 0 |
 | [GL-0084](../guidelines/0084-reserve-numbers-with-new-recipes.md) | — | Numbers are reserved only with the `*-new` recipes; GitHub numbers issues | `issue-ids` | 0 |
-| [GL-0085](../guidelines/0085-resolved-issue-digest-in-archive.md) | — | A resolved issue is closed by the PR that resolves it | `issue-index` | 0 |
+| [GL-0085](../guidelines/0085-resolved-issue-digest-in-archive.md) | — | A resolved issue is closed by the PR that resolves it | convention | 0 |
 | [GL-0086](../guidelines/0086-no-git-stash-as-scratch.md) | — | Don't use `git stash` as a scratch buffer | convention | 0 |
 | [GL-0087](../guidelines/0087-no-submodule-deinit-in-worktree.md) | — | Never `git submodule deinit` in a linked worktree | convention | 0 |
 | [GL-0089](../guidelines/0089-log-background-runs-to-files.md) | — | Write a background run's full log to a file | convention | 0 |

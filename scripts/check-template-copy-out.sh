@@ -1378,11 +1378,12 @@ if [ "${#buildable[@]}" -eq 0 ] && [ "${#wanted[@]}" -eq 0 ]; then
 fi
 
 scaffold_boards=("${SCAFFOLD_BOARDS[@]}")
-# The self-test is the recipe's own first step on an unsplit run, so only a
-# split run (a shard or a part) owns it as a unit.
+# Every run owns the self-test unless a split gives it away: an unsplit run
+# runs it first, here (GitHub #7181 -- it was the recipe's own first step, a
+# second invocation), and a shard, a part or a harness unit keeps it only when
+# it owns `@self-test` (below).
 # It builds a host copy and a CMake cross copy, so it belongs to `no-zephyr`.
-self_test_unit=0
-{ [ -n "$shard" ] || [ -n "$part" ]; } && self_test_unit=1
+self_test_unit=1
 # phase-543 W2 — the nextest harness runs this gate ONE UNIT PER TEST. A unit
 # is what a shard already owns: `@self-test`, a project label, or
 # `scaffold:<board>`. `NROS_GATE_LIST_UNITS=1` prints them, one per line, and

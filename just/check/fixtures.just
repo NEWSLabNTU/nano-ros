@@ -187,7 +187,6 @@ scaffold-builds:
     if [ -n "${NROS_GATE_UNIT:-}" ] || [ "${NROS_GATE_LIST_UNITS:-}" = 1 ]; then
         exec bash scripts/check-scaffold-builds.sh
     fi
-    bash scripts/check-scaffold-builds.sh --self-test
     bash scripts/check-scaffold-builds.sh
 
 # guideline: GL-0157
@@ -287,7 +286,6 @@ template-copy-out:
     if [ -n "${NROS_GATE_UNIT:-}" ] || [ "${NROS_GATE_LIST_UNITS:-}" = 1 ]; then
         exec bash scripts/check-template-copy-out.sh
     fi
-    bash scripts/check-template-copy-out.sh --self-test
     bash scripts/check-template-copy-out.sh
 
 # Issue 1925 — the two gates above copy a project OUT of the checkout, where

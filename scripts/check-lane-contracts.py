@@ -726,7 +726,7 @@ STEPS_ARRAY = re.compile(r"^\s*steps=\(\s*([^)]*?)\s*\)\s*$", re.M)
 # `just` edges from there reaches nothing, so the derivation is asked directly
 # -- the same list the runner itself uses, from the one tool that owns it.
 DERIVED_LANES = {"check::fast": "fast-serial", "check::fast-serial": "fast-serial",
-                 "check::fast-parallel": "fast-serial", "check::build": "build-serial"}
+                 "check::build": "build-serial"}
 
 
 @__import__("functools").lru_cache(maxsize=None)

@@ -766,13 +766,13 @@ OPEN (still to port).
 
 | Script | Class | Note |
 |---|---|---|
-| `scripts/check-archived-issue-status.py` | PORTED | nros 118, #5661 |
+| check-archived-issue-status (deleted by GitHub #7181) | PORTED | nros 118, #5661 |
 | `scripts/check-doc-refs.sh`, `scripts/check-markdown-links.py`, `scripts/book-move.py` | PORTED | docs session, #5668 |
 | `scripts/check-prose-issue-refs.py`, `scripts/check/check-changelog-issue-links.py` | PORTED | #5556 |
 | `scripts/check-phase-item-status.py`, `scripts/check-roadmap-status.sh` | PORTED | #5661; the mapped-doc predicate is `scripts/lib/phase_doc.py` |
 | `scripts/check-rfc-phase-tracking.py` | PORTED | reads a phase doc without its item status lines, so its verdict survives the rewrite |
-| `scripts/check-issue-phase-links.py` | PORTED | a migrated id's `issue #N` is a back-link and a citation; its state comes from the mirror |
-| `scripts/gen-issue-index.py`, `scripts/check-issue-index.sh` | PORTED | a mapped id whose file is still live keeps its row, naming its GitHub issue; a moved file leaves the list |
+| check-issue-phase-links (deleted by GitHub #7181) | PORTED | a migrated id's `issue #N` is a back-link and a citation; its state comes from the mirror |
+| `scripts/gen-issue-index.py`, check-issue-index (deleted by GitHub #7181) | PORTED | a mapped id whose file is still live keeps its row, naming its GitHub issue; a moved file leaves the list |
 | `scripts/check-c-executor-remove-coverage.py` | PORTED | an `UNREMOVABLE` row needs an OPEN issue (`why_not_open`); dormant, self-tested |
 | `scripts/guidelines.py` | PORTED | an `incidents` entry names an issue in any state; the exclusion at the guideline scan stays |
 | `scripts/check-cadence-jobs.py` | PORTED | a baseline `issue` is an int old id or a `"#N"` string; dormant, self-tested |

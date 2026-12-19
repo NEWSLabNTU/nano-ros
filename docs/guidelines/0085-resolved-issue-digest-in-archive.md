@@ -4,8 +4,7 @@ title: A resolved issue is closed by the PR that resolves it
 category: L
 status: active
 source: []
-gate:
-- issue-index
+gate: convention
 nets: []
 incidents:
 - 883

@@ -816,13 +816,13 @@ pool-inventory:
 #
 # Skips on a missing cross toolchain or an absent/stale in-tree CLI (the packs
 # are `include_str!`-bundled, so a stale binary would answer for other sources).
-# `--self-test` is its negative control and needs neither.
+# `--self-test` is its negative control and needs neither, so a skip still runs
+# it; a full run gets it from the script's normal path, once (GitHub #7181).
 [private]
 [group('needs:cli')]
 repr-memory-agreement:
     #!/usr/bin/env bash
     set -euo pipefail
-    python3 scripts/check-repr-memory-agreement.py --self-test
     _missing=""
     for _t in arm-none-eabi-g++ arm-none-eabi-nm rustc; do
         command -v "$_t" >/dev/null 2>&1 || _missing="$_missing $_t"
@@ -833,6 +833,7 @@ repr-memory-agreement:
     if [ -n "$_missing" ]; then
         # shellcheck source=scripts/build/check-skip.sh
         source scripts/build/check-skip.sh
+        python3 scripts/check-repr-memory-agreement.py --self-test
         nros_check_skip repr-memory-agreement "missing:$_missing"
         exit 0
     fi
@@ -845,6 +846,7 @@ repr-memory-agreement:
     if ! nros_cli_usable "$nros"; then
         # shellcheck source=scripts/build/check-skip.sh
         source scripts/build/check-skip.sh
+        python3 scripts/check-repr-memory-agreement.py --self-test
         nros_check_skip repr-memory-agreement "$nros_cli_unusable_reason"
         exit 0
     fi

@@ -81,9 +81,12 @@ mem-report:
 heap-headroom:
     #!/usr/bin/env bash
     set -euo pipefail
-    python3 scripts/read-boot-report.py --self-test
+    # The script runs its self-test on every invocation (GitHub #7181), so a
+    # dump run gets it too; without a dump the self-test is the whole gate.
     if [ -n "${NROS_HEAP_HEADROOM_DUMP:-}" ]; then
         python3 scripts/read-boot-report.py --heap-headroom "$NROS_HEAP_HEADROOM_DUMP"
+    else
+        python3 scripts/read-boot-report.py --self-test
     fi
 
 # phase-474 I1 -- the SWD violation record (`NROS_VIOLATION_RECORD`,
@@ -219,7 +222,6 @@ stack-elf elf top="30":
 # absent, and a skip is exactly the silence this gate exists to end.
 [private]
 stack-floor:
-    @python3 scripts/check-stack-floor.py --selftest
     @python3 scripts/check-stack-floor.py --claims
 
 # guideline: none -- the rule is RFC-0151 D9's (a measured fact comes from the board), not a guideline's

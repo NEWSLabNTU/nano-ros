@@ -179,8 +179,8 @@ def render(rows):
     return "\n".join(lines)
 
 
-# The pathspec BOTH this generator and `scripts/check-issue-index.sh` enumerate
-# with. It must stay in step with the copy there — `--self-test` asserts that.
+# The pathspec this generator enumerates with. (`scripts/check-issue-index.sh`
+# shared it until GitHub #7181 retired that gate with the docs/issues freeze.)
 #
 # `[0-9]*`, NOT `0*`. The old spelling assumed every id begins with a zero, which
 # is true only below 1000. At id 1000 the glob silently stops matching: the
@@ -258,18 +258,7 @@ def self_test():
             print(block)
             return 1
 
-        # The shell checker must enumerate the SAME set, or the two disagree
-        # about which files exist and the gate compares mismatched sets.
-        sh = os.path.join(ROOT, "scripts", "check-issue-index.sh")
-        if os.path.exists(sh):
-            with open(sh, encoding="utf8") as fh:
-                sh_text = fh.read()
-            if f"'{ISSUE_PATHSPEC}'" not in sh_text:
-                print("gen-issue-index --self-test FAILED: "
-                      f"check-issue-index.sh does not enumerate {ISSUE_PATHSPEC!r}")
-                return 1
-        print("gen-issue-index self-test: OK "
-              "(pathspec matches ids >= 1000; checker agrees)")
+        print("gen-issue-index self-test: OK (pathspec matches ids >= 1000)")
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

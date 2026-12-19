@@ -202,7 +202,6 @@ test-capture-bounded:
 # multi-line-print cases that a naive "has no assert!" rule gets wrong.
 [group("ci")]
 no-vacuous-tests:
-    @python3 scripts/check-no-vacuous-tests.py --self-test
     @python3 scripts/check-no-vacuous-tests.py
 
 # guideline: GL-0028
