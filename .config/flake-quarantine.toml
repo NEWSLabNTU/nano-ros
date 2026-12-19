@@ -89,17 +89,3 @@ added = "2026-12-18"
 expires = "2027-01-01"
 evidence = "failed in run-matrix / tier 1 (cells) (https://github.com/NEWSLabNTU/nano-ros/actions/runs/50238558315) after 155.0 s, row zephyr/rust-a53 missing 'sched task high is dispatching'; passed solo (--test-threads=1) in 79.5 s; no per-test timeout override, so the margin is the lane default, and the red was a missing marker, not a timeout"
 reason = "start race or load flake: passes solo, fails under load"
-
-[[quarantined]]
-test = "zephyr_cortex_m_idle_xrce_image_wakes_only_for_its_deadlines"
-binary = "nros-tests::zephyr_cortex_m_qemu"
-issue = "#7150"
-added = "2026-12-19"
-expires = "2027-01-02"
-evidence = "failed in run-matrix / tier 2 nightly (https://github.com/NEWSLabNTU/nano-ros/actions/runs/50238558315) with 8 wakes over 5 periods against a bound of 7; passed 10/10 solo on 118 at main 4ef68263b2 (wakes 6 5 5 6 5 7 6 6 7 7) and 10/10 at de53a15d40, before the #6832 series (wakes 6 7 7 6 7 7 7 6 7 7)"
-reason = """
-2026-12-19: not load and not a regression. The XRCE session's own link
-traffic wakes the parked executor, and the witness counts those wakes as stray;
-the bound's +2 slack assumed none would land (issue 2666 measured exactly 5).
-Most runs now land 1-2, so the bound has no headroom and CI saw the tail.
-#7150 counts link-drain wakes separately and removes this entry."""
