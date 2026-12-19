@@ -463,15 +463,37 @@ pub fn refresh_stale_sidecars(
         let Some(nano_ros) = nano_ros else {
             continue;
         };
+        let opts = build_options(decl, nano_ros, &probe_root, &seeding);
+        // GitHub #7127 -- a probe already run against these exact inputs, in
+        // any workspace of this checkout, is this probe's answer.
+        let kept = key.as_deref().and_then(|k| probe_result_path(nano_ros, k));
+        let cached = kept
+            .as_deref()
+            .and_then(|kept| reuse_probe_result(kept, &sidecar));
         if verbose {
             println!(
-                "sync: metadata {}::{} — sources changed, rebuilding",
-                decl.config.package, decl.config.component
+                "sync: metadata {}::{} — sources changed, {}",
+                decl.config.package,
+                decl.config.component,
+                if cached.is_some() {
+                    "reusing the probe result for these inputs"
+                } else {
+                    "rebuilding"
+                }
             );
         }
-        let opts = build_options(decl, nano_ros, &probe_root, &seeding);
         // Issue 2827 -- staged, so the stamp below is what puts it in place.
-        match crate::orchestration::metadata_build::build_metadata_staged(&opts) {
+        let built = match cached {
+            Some(staged) => Ok(staged),
+            None => crate::orchestration::metadata_build::build_metadata_staged(&opts).inspect(
+                |staged| {
+                    if let Some(kept) = kept.as_deref() {
+                        keep_probe_result(kept, staged);
+                    }
+                },
+            ),
+        };
+        match built {
             Ok(_staged) => {
                 clear_unprobeable(&sidecar);
                 stamp_probe(
@@ -1623,6 +1645,58 @@ fn probe_staging_path_of(sidecar: &Path, writer: u32) -> PathBuf {
     let mut name = sidecar.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".probing.{writer}"));
     sidecar.with_file_name(name)
+}
+
+/// GitHub #7127 -- where a Rust probe's result for `key` is kept, checkout-wide.
+///
+/// The key ([`component_probe_key`]) is what freshness already trusts: the
+/// component's sources, the CLI, the closure the probe compiles, the workspace
+/// packages it adds, the knobs its build pins and the launch values it is
+/// seeded with. Nothing workspace-specific is left in the result: the probe's
+/// source artifacts are relativised to the component
+/// (`relativise_source_artifacts`), and the provenance and seed record that do
+/// name this workspace are added by [`stamp_probe`] AFTER, per workspace. So
+/// two workspaces holding the same component under the same key get the same
+/// answer, and the second need not compile it: measured, 12 of the 14 board
+/// examples per role scaffold the same node, each a ~2.5 s probe build.
+///
+/// `None` where the probe has no checkout-wide directory (a read-only
+/// installed SDK): every probe then builds, as before.
+fn probe_result_path(nano_ros: &Path, key: &str) -> Option<PathBuf> {
+    let dir =
+        crate::orchestration::metadata_build::shared_probe_dir(nano_ros, "metadata-probe-results")?;
+    Some(probe_result_file(&dir, key))
+}
+
+/// The file under `dir` that holds `key`'s result.
+fn probe_result_file(dir: &Path, key: &str) -> PathBuf {
+    use sha2::Digest as _;
+    dir.join(format!("{:x}.json", sha2::Sha256::digest(key.as_bytes())))
+}
+
+/// The result kept at `kept`, copied to `sidecar`'s staging path for
+/// [`stamp_probe`] to read, or `None` (none kept, or the copy failed: the probe
+/// then builds, so a damaged cache costs time, never an answer). A result this
+/// CLI cannot parse is not reused either.
+fn reuse_probe_result(kept: &Path, sidecar: &Path) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(kept).ok()?;
+    serde_json::from_str::<SourceMetadata>(&raw).ok()?;
+    let staged = probe_staging_path(sidecar);
+    std::fs::create_dir_all(staged.parent()?).ok()?;
+    crate::atomic_file::atomic_write(&staged, &raw).ok()?;
+    Some(staged)
+}
+
+/// Keep a probe's `staged` result at `kept` (best effort: a failure to keep
+/// it only means the next workspace builds its own).
+fn keep_probe_result(kept: &Path, staged: &Path) {
+    let Ok(raw) = std::fs::read_to_string(staged) else {
+        return;
+    };
+    if let Some(dir) = kept.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = crate::atomic_file::atomic_write(kept, &raw);
 }
 
 /// [`stamp_provenance`], and the sidecar's `probe` object: the launch values a
@@ -4569,6 +4643,46 @@ mod tests {
                 "trace": {{"generator": "t", "package_manifest": "package.xml",
                            "source_artifacts": []}}{provenance}}}"#
         )
+    }
+
+    /// GitHub #7127 -- a probe result kept under one key is handed to another
+    /// workspace's sidecar staging path under the same key, and stamped there
+    /// with that workspace's own provenance. Another key, an unparseable kept
+    /// file and a missing one all build instead (`None`).
+    #[test]
+    fn a_kept_probe_result_is_reused_only_under_its_key() {
+        let dir = tmp("probe-results");
+        let results = dir.join("results");
+        std::fs::create_dir_all(&results).unwrap();
+        let (a, b) = (dir.join("a/metadata"), dir.join("b/metadata"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+
+        // Workspace a probes and keeps its result.
+        let staged_a = probe_staging_path(&a.join("talker.json"));
+        std::fs::write(&staged_a, sidecar_body("talker", false)).unwrap();
+        let kept = probe_result_file(&results, "key-1");
+        keep_probe_result(&kept, &staged_a);
+        assert!(kept.is_file(), "the result is kept");
+
+        // Workspace b, same key: reused, then stamped with b's digest.
+        let sidecar_b = b.join("talker.json");
+        let staged_b = reuse_probe_result(&kept, &sidecar_b).expect("reused");
+        assert_eq!(staged_b, probe_staging_path(&sidecar_b));
+        stamp_probe(&sidecar_b, "key-1", None).unwrap();
+        let body = std::fs::read_to_string(&sidecar_b).unwrap();
+        assert!(body.contains("\"inputs_digest\": \"key-1\""), "{body}");
+        assert!(!staged_b.exists(), "the stamp consumed the staging file");
+
+        // Another key names another file, which is not there.
+        let other = probe_result_file(&results, "key-2");
+        assert_ne!(other, kept);
+        assert!(reuse_probe_result(&other, &sidecar_b).is_none());
+
+        // A kept file this CLI cannot parse is not reused.
+        std::fs::write(&kept, "{\"version\": \"garbage\"}").unwrap();
+        assert!(reuse_probe_result(&kept, &sidecar_b).is_none());
+        assert!(!probe_staging_path(&sidecar_b).exists());
     }
 
     /// Issue 1639 — a renamed component's old sidecar is REMOVED, so no reader

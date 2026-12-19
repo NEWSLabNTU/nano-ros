@@ -1,0 +1,1 @@
+`nros configure` reuses a Rust node's metadata probe result when another workspace in the same checkout already probed the same node under the same inputs, instead of compiling the probe again. Scaffolding the same node for several boards drops about 2.5 seconds per board after the first.
