@@ -2,7 +2,8 @@
 # GitHub #7131 -- run a command that fetches from GitHub, and run it again
 # when the fetch fails for a reason that is about the network, not the tree.
 #
-#   scripts/ci/net-retry.sh [--attempts N] [--timeout SECONDS] -- <command…>
+#   scripts/ci/net-retry.sh [--attempts N] [--timeout SECONDS]
+#                           [--retry-on CODE[,CODE…]] -- <command…>
 #
 # On 2026-12-18, in two windows (~20:00Z and ~22:30Z), GitHub refused or
 # stalled fetches: "Connection refused", HTTP 503, "bad pack header", "early
@@ -27,7 +28,11 @@
 # exit codes is not possible (git exits 128 for a refused connection and for
 # a missing commit alike). A real failure therefore costs 210 s more before it
 # reports, and reports the same way: the last attempt's exit status and
-# output. Each retry prints a `::warning::`, so a fetch that needed one shows
+# output. A caller that CAN tell them apart passes `--retry-on`: only those
+# exit statuses (plus 124, a timed-out attempt) are retried, and any other
+# failure returns at once. `submodule-commits-reachable.sh` does this, because
+# its selftest proves an unreachable pin fails, and that answer must not wait
+# out 210 s of retries. Each retry prints a `::warning::`, so a fetch that needed one shows
 # on the run's summary and is never silently absorbed.
 
 set -euo pipefail
@@ -37,16 +42,18 @@ set -euo pipefail
 
 attempts=4
 per_attempt=900
+retry_on=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --attempts) attempts="$2"; shift 2 ;;
         --timeout) per_attempt="$2"; shift 2 ;;
+        --retry-on) retry_on=",$2,124,"; shift 2 ;;
         --) shift; break ;;
-        *) echo "net-retry: unknown option $1 (usage: net-retry.sh [--attempts N] [--timeout S] -- cmd…)" >&2; exit 2 ;;
+        *) echo "net-retry: unknown option $1 (usage: net-retry.sh [--attempts N] [--timeout S] [--retry-on CODES] -- cmd…)" >&2; exit 2 ;;
     esac
 done
 if [ $# -eq 0 ]; then
-    echo "net-retry: no command (usage: net-retry.sh [--attempts N] [--timeout S] -- cmd…)" >&2
+    echo "net-retry: no command (usage: net-retry.sh [--attempts N] [--timeout S] [--retry-on CODES] -- cmd…)" >&2
     exit 2
 fi
 
@@ -61,6 +68,9 @@ while :; do
     "${NROS_DEADLINE[@]}" "$per_attempt" "$@" || rc=$?
     if [ "$rc" -eq 0 ]; then
         exit 0
+    fi
+    if [ -n "$retry_on" ] && [[ "$retry_on" != *",$rc,"* ]]; then
+        exit "$rc"
     fi
     if [ "$n" -ge "$attempts" ]; then
         echo "net-retry: \`$*\` failed $n time(s); the last exit status was $rc" >&2
