@@ -1,0 +1,30 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 19
+reason = "The C and C++ device API (<nros/device.h>, <nros/device.hpp>): nine extern \"C\" entry points in nros-c over nros-device's worker, stage and source, writing the Rust objects into caller-owned static storage, and the one nros-cpp entry that hands a C++ executor's embedded C executor to them."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 9
+reason = "The C and C++ device API (<nros/device.h>, <nros/device.hpp>): nine extern \"C\" entry points in nros-c over nros-device's worker, stage and source, writing the Rust objects into caller-owned static storage, and the one nros-cpp entry that hands a C++ executor's embedded C executor to them."
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 1
+reason = "The C and C++ device API (<nros/device.h>, <nros/device.hpp>): nine extern \"C\" entry points in nros-c over nros-device's worker, stage and source, writing the Rust objects into caller-owned static storage, and the one nros-cpp entry that hands a C++ executor's embedded C executor to them."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "The C and C++ device API (<nros/device.h>, <nros/device.hpp>): nine extern \"C\" entry points in nros-c over nros-device's worker, stage and source, writing the Rust objects into caller-owned static storage, and the one nros-cpp entry that hands a C++ executor's embedded C executor to them."

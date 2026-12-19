@@ -76,7 +76,10 @@ flags=(-fsyntax-only -std=c++14 -nostdinc++ -fno-exceptions -fno-rtti
        -Wcomment -Werror=comment
        -I"$tmp" -I"$compat" -I"$cpp_inc"
        -Ipackages/api/nros-c/include
-       -Ipackages/platform/nros-platform-api/include)
+       -Ipackages/platform/nros-platform-api/include
+       # `<nros/device_port.h>`, which `<nros/device.hpp>` reaches; every
+       # consumer target carries this directory too.
+       -Ipackages/core/nros-rmw-abi/include)
 
 # One header, the exact invocation the gate uses. Output on stdout; rc of cxx.
 probe_header() {

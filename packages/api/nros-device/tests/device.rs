@@ -401,6 +401,31 @@ fn a_rust_port_runs_through_its_exported_c_table() {
     assert_eq!(EXPORTED_CTRL.submitted(), 1);
 }
 
+/// A device ported in C is named by its table, so the table has one owner
+/// whatever number of handles are built over it; a different table is a
+/// different device (the control).
+#[test]
+fn a_c_table_has_one_owner_across_handles() {
+    static CTRL: MockControl = MockControl::new(MockMode::Immediate);
+    static NPU: PortCell<MockWorker> = PortCell::new(MockWorker::new(&CTRL));
+    static OTHER_CTRL: MockControl = MockControl::new(MockMode::Immediate);
+    static OTHER: PortCell<MockWorker> = PortCell::new(MockWorker::new(&OTHER_CTRL));
+    static TABLE: WorkerPortOps = WorkerPortOps::of(&NPU);
+    static OTHER_TABLE: WorkerPortOps = WorkerPortOps::of(&OTHER);
+    // SAFETY: each table is a Raw worker's.
+    static FIRST: WorkerHandle<Raw> = unsafe { WorkerHandle::from_c(TABLE.raw()) };
+    static SECOND: WorkerHandle<Raw> = unsafe { WorkerHandle::from_c(TABLE.raw()) };
+    static ELSEWHERE: WorkerHandle<Raw> = unsafe { WorkerHandle::from_c(OTHER_TABLE.raw()) };
+
+    let mut ex = executor();
+    Worker::open(&mut ex, &FIRST).unwrap();
+    assert!(matches!(
+        Worker::open(&mut ex, &SECOND),
+        Err(DeviceError::AlreadyClaimed)
+    ));
+    Worker::open(&mut ex, &ELSEWHERE).unwrap();
+}
+
 // ------------------------------------------------------------ sources
 
 /// Each item a source produces reaches the callback once, with the capture

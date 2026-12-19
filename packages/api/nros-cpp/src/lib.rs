@@ -185,7 +185,11 @@ pub static FORCE_LINK_ANCHOR: &[&[unsafe extern "C" fn()]] = &[
 // cannot observe (node identity, timers, guard conditions). No-ops unless
 // `metadata-mode` is on.
 #[cfg(feature = "rmw-cffi")]
+mod device;
+#[cfg(feature = "rmw-cffi")]
 mod guard_condition;
+#[cfg(feature = "rmw-cffi")]
+pub use device::*;
 #[cfg(feature = "rmw-cffi")]
 mod metadata_hooks;
 #[cfg(feature = "rmw-cffi")]

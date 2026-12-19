@@ -4026,6 +4026,17 @@ nros_cpp_ret_t nros_cpp_guard_condition_destroy(void *storage);
 nros_cpp_ret_t nros_cpp_guard_condition_relocate(void *old_storage, void *new_storage);
 
 /**
+ * The C API executor inside the C++ executor `executor_handle`, for the
+ * `<nros/device.h>` calls (an `rclc_executor_t *`, untyped here so this
+ * header needs no C API header); null when the handle is not a live C++
+ * executor.
+ *
+ * # Safety
+ * `executor_handle` must be null or a C++ executor's handle.
+ */
+void *nros_cpp_device_executor(void *executor_handle);
+
+/**
  * Write the recorded sidecar. The probe's last call.
  *
  * Exported from `nros-cpp` rather than from the backend crate so the probe TU
