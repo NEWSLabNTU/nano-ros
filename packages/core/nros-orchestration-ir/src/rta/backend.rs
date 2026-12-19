@@ -440,7 +440,8 @@ fn message_driven(r: &CallbackRecord) -> bool {
 /// The arrivals of the image's messages, one stream per message-driven
 /// callback (`records` is the whole image's: a backend task serves every
 /// core). `Err` names the first callback whose arrivals are not bounded.
-fn message_streams(records: &[CallbackRecord]) -> Result<Vec<(String, Arrival)>, String> {
+#[allow(clippy::missing_errors_doc)]
+pub fn message_streams(records: &[CallbackRecord]) -> Result<Vec<(String, Arrival)>, String> {
     records
         .iter()
         .filter(|r| message_driven(r))
