@@ -602,79 +602,6 @@ pub struct Core {
     /// place the executor calls it from can make ([`reaction_hook`]).
     #[serde(skip_serializing_if = "ReactionHook::is_quiet")]
     pub reaction_hook: ReactionHook,
-    /// When each callback that releases work at its completion completes,
-    /// from the round before ([`completions`]): a tick, and the pass's own
-    /// work per callback wake, are released at the callback's completion, so
-    /// their release jitter is the callback's J + R. A callback not listed is
-    /// taken at R = 0, where the iteration starts.
-    #[serde(skip)]
-    pub completions: Completions,
-}
-
-/// When a callback's job completes after its nominal release.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Completion {
-    /// Within this response time, µs.
-    Within(u64),
-    /// With no bound, and why.
-    Unbounded(String),
-}
-
-/// Each callback's [`Completion`], by callback id.
-pub type Completions = std::collections::BTreeMap<String, Completion>;
-
-// GitHub #6820 -- the tick's release, and that of the pass's own work per
-// callback wake, is its callback's completion, joined to the fixed point's
-// J + R iteration as a topic's arrivals are.
-/// The completion of every callback in `records` whose completion releases
-/// work whose cost is above zero, read off `cores`: its node's tick in
-/// `tail`, or the pass's own work per wake (`overheads`' chores, idle polls
-/// and monitor check, and the calls `hook` makes from that check). A bound a
-/// verdict meets (or meets weakly-hard) is its R; any other outcome has
-/// none. Work that costs nothing moves nothing, so its callbacks are not
-/// listed, and an image with no such work needs no second round.
-#[must_use]
-pub fn completions(
-    cores: &[CoreVerdicts],
-    records: &[crate::callback_record::CallbackRecord],
-    tail: &[TailPiece],
-    overheads: &Overheads,
-    hook: &ReactionHook,
-) -> Completions {
-    let above_zero = |t: &Option<Term>| t.as_ref().is_some_and(|t| t.us > 0);
-    let hook_wait = match hook.suspension {
-        Some(Suspension::Bounded { s_us }) => s_us,
-        _ => 0,
-    };
-    let pass_work = above_zero(&overheads.pass_chores)
-        || above_zero(&overheads.idle_poll)
-        || above_zero(&overheads.monitor_check)
-        || (hook.at_check > 0 && hook.c_us.is_some_and(|c| c + hook_wait > 0));
-    let releases_work = |node: &str| {
-        pass_work
-            || tail
-                .iter()
-                .any(|p| p.node == node && p.kind == PieceKind::Tick && p.takes_time())
-    };
-    let mut out = Completions::new();
-    for r in records.iter().filter(|r| releases_work(&r.node)) {
-        let Some(v) = cores
-            .iter()
-            .flat_map(|c| &c.verdicts)
-            .find(|v| v.callback == r.callback)
-        else {
-            continue;
-        };
-        let c = match &v.outcome {
-            Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => {
-                Completion::Within(*r_us)
-            }
-            Outcome::Misses { why, .. } => Completion::Unbounded(format!("it misses: {why}")),
-            o => Completion::Unbounded(o.no_bound_facts().unwrap_or_default()),
-        };
-        out.insert(r.callback.clone(), c);
-    }
-    out
 }
 
 /// The protocol that realizes a lock, which decides its blocking term.
@@ -1264,7 +1191,6 @@ pub mod test_support {
             drain_link: None,
             pass_wake: None,
             reaction_hook: super::ReactionHook::default(),
-            completions: Default::default(),
         }
     }
 }
@@ -1731,7 +1657,6 @@ pub(crate) fn core_from_levels(
         drain_link: None,
         pass_wake: None,
         reaction_hook: ReactionHook::default(),
-        completions: Completions::new(),
     }
 }
 
@@ -1805,8 +1730,6 @@ impl RmwFacts<'_> {
 /// - `tail`: the cost of each node's pass-tail pieces ([`tail_pieces`]); a
 ///   piece it does not list keeps its cost unstated.
 /// - `hook`: the contract monitors' reaction hook ([`reaction_hook`]).
-/// - `completions`: when each callback that releases a tick completes, from
-///   the round before ([`completions`]); empty in the first.
 #[allow(clippy::too_many_arguments)]
 pub fn analyse_levels(
     plans: &[crate::levels::LevelPlan],
@@ -1819,7 +1742,6 @@ pub fn analyse_levels(
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
     hook: &ReactionHook,
-    completions: &Completions,
 ) -> Vec<CoreVerdicts> {
     analyse_levels_charged(
         plans,
@@ -1832,7 +1754,6 @@ pub fn analyse_levels(
         executors,
         tail,
         hook,
-        completions,
         &std::collections::BTreeMap::new(),
     )
 }
@@ -1853,7 +1774,6 @@ pub fn analyse_levels_charged(
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
     hook: &ReactionHook,
-    completions: &Completions,
     drains: &std::collections::BTreeMap<usize, Drain>,
 ) -> Vec<CoreVerdicts> {
     plans
@@ -1877,7 +1797,6 @@ pub fn analyse_levels_charged(
                 charge_drain(&mut core, boot, d);
             }
             apply_reaction_hook(&mut core, hook);
-            core.completions = completions.clone();
             CoreVerdicts {
                 core: plan.core,
                 verdicts: analyse(&core)
@@ -1935,9 +1854,7 @@ pub fn level_callbacks(
 /// first in its pass, so it takes the level's most urgent rank, and it waits
 /// for a callback of its level already running, which the level's own
 /// blocking charges. Its cost is the profile's `monitor_check`; unstated, the
-/// verdict is unbounded. A tick ahead of it is released at its callback's
-/// completion in `completions` ([`completions`]). `None` when no level plan
-/// places `node`.
+/// verdict is unbounded. `None` when no level plan places `node`.
 #[allow(clippy::too_many_arguments)]
 pub fn check_response(
     plans: &[crate::levels::LevelPlan],
@@ -1950,7 +1867,6 @@ pub fn check_response(
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
     hook: &ReactionHook,
-    completions: &Completions,
     node: &str,
     row: &str,
     window_us: u64,
@@ -1970,7 +1886,6 @@ pub fn check_response(
     apply_executor_facts(&mut core, records, executors);
     apply_tail_costs(&mut core, tail);
     apply_reaction_hook(&mut core, hook);
-    core.completions = completions.clone();
     let name = format!("monitor check of `{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
@@ -2160,8 +2075,8 @@ pub fn drain_period_us(sessions: &[SessionLink]) -> Option<u64> {
 /// cost is `drain.c`; unstated, the verdict is unbounded and names
 /// `drain.fact`, the board fact that would state it. The level's pass is
 /// charged as [`analyse_levels_charged`] charges it: `tail` its pieces'
-/// costs, `hook` the reaction hook's calls, `completions` its ticks'
-/// releases. `None` when the plan has no level.
+/// costs and `hook` the reaction hook's calls. `None` when the plan has no
+/// level.
 #[allow(clippy::too_many_arguments)]
 pub fn drain_response(
     plan: &crate::levels::LevelPlan,
@@ -2174,7 +2089,6 @@ pub fn drain_response(
     executors: Option<&ExecutorFacts>,
     tail: &[TailPiece],
     hook: &ReactionHook,
-    completions: &Completions,
     drain: &Drain,
 ) -> Option<Verdict> {
     let boot = plan.levels.iter().map(|l| l.index).max()?;
@@ -2191,7 +2105,6 @@ pub fn drain_response(
     apply_tail_costs(&mut core, tail);
     charge_drain(&mut core, boot, drain);
     apply_reaction_hook(&mut core, hook);
-    core.completions = completions.clone();
     analyse(&core).into_iter().find(|v| v.callback == DRAIN)
 }
 
@@ -6415,7 +6328,6 @@ mod tests {
                 None,
                 &[],
                 &ReactionHook::default(),
-                &Completions::new(),
             );
             let names = |cv: &CoreVerdicts| {
                 cv.verdicts
@@ -6450,7 +6362,6 @@ mod tests {
                 None,
                 &[],
                 &ReactionHook::default(),
-                &Completions::new(),
             );
             alone.spans_cores = false;
             assert_eq!(single[0].verdicts, analyse(&alone));

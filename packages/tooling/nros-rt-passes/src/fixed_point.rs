@@ -1410,7 +1410,6 @@ fn drains_of(
     records: &[CallbackRecord],
     drained: &BTreeSet<usize>,
     prev: &Drains,
-    completions: &rta::Completions,
 ) -> Drains {
     let mut out = Drains::new();
     for (pi, drain) in drain_loads(rir, drained) {
@@ -1429,7 +1428,6 @@ fn drains_of(
             rir.executors.as_ref(),
             &tir.tail,
             &tir.reaction_hook,
-            completions,
             &drain,
         ) else {
             continue;
@@ -1456,7 +1454,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             &fed,
         )
     };
-    let analyse = |arrivals: &Arrivals, drains: &Drains, completions: &rta::Completions| {
+    let analyse = |arrivals: &Arrivals, drains: &Drains| {
         let records = records_of(arrivals, drains);
         // GitHub #6852: each drain is load on its executor too, charged to
         // the boot level's callbacks and blocking the more urgent levels'.
@@ -1472,14 +1470,13 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             rir.executors.as_ref(),
             &ir.tir.tail,
             &ir.tir.reaction_hook,
-            completions,
             &loads,
         ));
         check_stated_rates(&f, &mut cores);
         inherit_refusals(&f, arrivals, &mut cores);
         cores
     };
-    let next_drains = |arrivals: &Arrivals, drains: &Drains, completions: &rta::Completions| {
+    let next_drains = |arrivals: &Arrivals, drains: &Drains| {
         drains_of(
             dir,
             rir,
@@ -1487,50 +1484,28 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             &records_of(arrivals, drains),
             &drained,
             drains,
-            completions,
-        )
-    };
-    // GitHub #6820 -- a tick, and the pass's own work per callback wake, are
-    // released at the callback's completion, so their release jitter is that
-    // callback's J + R: each round reads R off the verdicts of the round
-    // before, as a topic's arrivals do.
-    let completions_of = |cores: &[CoreVerdicts]| {
-        rta::completions(
-            cores,
-            &ir.tir.callback_records,
-            &ir.tir.tail,
-            &rir.overheads,
-            &ir.tir.reaction_hook,
         )
     };
     let as_map = |r: &[(CallbackRef, Released)]| -> BTreeMap<String, Released> {
         r.iter().map(|(c, rel)| (key(c), rel.clone())).collect()
     };
-    // Round 0: every input as the timing level states it, each drain
-    // against those inputs, and every tick and pass's own work at its
-    // callback's release (R = 0).
+    // Round 0: every input as the timing level states it, and each drain
+    // against those inputs.
     let (first, mut arrivals) = round(&f, &BTreeMap::new(), None, &Arrivals::new());
-    let mut completions = rta::Completions::new();
-    let mut drains = next_drains(&arrivals, &Drains::new(), &completions);
-    let mut verdicts = analyse(&arrivals, &drains, &completions);
+    let mut drains = next_drains(&arrivals, &Drains::new());
+    let mut verdicts = analyse(&arrivals, &drains);
     let mut rounds = vec![Round { releases: first }];
-    let mut settled =
-        ir.tir.merges.is_empty() && fed.is_empty() && completions_of(&verdicts) == completions;
+    let mut settled = ir.tir.merges.is_empty() && fed.is_empty();
     while !settled && rounds.len() < MAX_ROUNDS {
         let prev = &rounds.last().expect("round 0").releases;
         let (next, next_arrivals) = round(&f, &as_map(prev), Some(&verdicts), &arrivals);
-        let next_completions = completions_of(&verdicts);
-        let moved_drains = next_drains(&next_arrivals, &drains, &next_completions);
-        settled = &next == prev
-            && next_arrivals == arrivals
-            && moved_drains == drains
-            && next_completions == completions;
+        let moved_drains = next_drains(&next_arrivals, &drains);
+        settled = &next == prev && next_arrivals == arrivals && moved_drains == drains;
         if !settled {
-            verdicts = analyse(&next_arrivals, &moved_drains, &next_completions);
+            verdicts = analyse(&next_arrivals, &moved_drains);
         }
         arrivals = next_arrivals;
         drains = moved_drains;
-        completions = next_completions;
         rounds.push(Round { releases: next });
     }
     if !settled {
@@ -1562,7 +1537,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             Some(&verdicts),
             &arrivals,
         );
-        let again_drains = next_drains(&arrivals, &drains, &completions);
+        let again_drains = next_drains(&arrivals, &drains);
         arrivals = arrivals
             .into_iter()
             .map(|(cb, a)| {
@@ -1580,20 +1555,7 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
                 (pi, if moved { Err(why) } else { d })
             })
             .collect();
-        // A completion still moving has no bound either, and neither has
-        // the tick it releases.
-        let again_completions = completions_of(&verdicts);
-        for (cb, c) in again_completions {
-            if completions.get(&cb) != Some(&c) {
-                completions.insert(
-                    cb,
-                    rta::Completion::Unbounded(format!(
-                        "its response time kept growing for {MAX_ROUNDS} rounds"
-                    )),
-                );
-            }
-        }
-        verdicts = analyse(&arrivals, &drains, &completions);
+        verdicts = analyse(&arrivals, &drains);
         rounds.push(Round { releases: capped });
     }
     let mut fp = FixedPoint {

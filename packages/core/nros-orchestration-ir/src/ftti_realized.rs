@@ -421,15 +421,6 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             inp.executors,
             inp.tail,
             inp.reaction_hook,
-            // GitHub #6820 -- a tick or a pass's own work ahead of the check is
-            // released at its callback's settled completion.
-            &crate::rta::completions(
-                inp.verdicts,
-                inp.records,
-                inp.tail,
-                inp.overheads,
-                inp.reaction_hook,
-            ),
             node,
             &d.endpoint,
             window_us,

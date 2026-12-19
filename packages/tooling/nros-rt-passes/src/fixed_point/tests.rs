@@ -221,7 +221,6 @@ fn with_no_merge_it_is_one_round_of_the_plain_analysis() {
             rir.executors.as_ref(),
             &ir.tir.tail,
             &ir.tir.reaction_hook,
-            &rta::Completions::new(),
         )
     );
 }
@@ -1735,7 +1734,6 @@ fn a_sampled_subscriptions_interference_counts_every_publishers_stream() {
         rir.executors.as_ref(),
         &ir.tir.tail,
         &ir.tir.reaction_hook,
-        &rta::Completions::new(),
     ));
     let r_one = one
         .iter()
@@ -1850,6 +1848,8 @@ fn ticking(h_c: u64) -> Ir {
 fn a_tick_is_part_of_its_callbacks_job_and_never_delays_that_job() {
     let fp = iterate(&ticking(1_000)).expect("built");
     assert!(fp.settled, "{fp:?}");
+    // No response is a term in another's release: one round.
+    assert_eq!(fp.rounds.len(), 1);
     // R(/n/tick) = 1 ms of `/h` + its own 1 ms; its 0.5 ms tick runs after.
     assert_eq!(r_of(&fp, "/n/tick"), Some(2_000));
     // `/lo`: 5 + 1 + 1 ms and one tick of `/n`.
@@ -1895,6 +1895,7 @@ fn chores(h_c: u64) -> Ir {
 fn a_pass_work_is_part_of_its_callbacks_job_and_never_delays_that_job() {
     let fp = iterate(&chores(1_000)).expect("built");
     assert!(fp.settled, "{fp:?}");
+    assert_eq!(fp.rounds.len(), 1);
     // R(/h) = 1 ms + 0.2 blocked by a less urgent level's hold; its own
     // wake's chores run after it.
     assert_eq!(r_of(&fp, "/h/tick"), Some(1_200));
