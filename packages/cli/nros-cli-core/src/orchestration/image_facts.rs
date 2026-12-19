@@ -250,7 +250,6 @@ pub fn lifecycle_activation_us(sys: &SystemToml, image: Option<&str>) -> Option<
 pub fn executor_facts(
     rows: &[crate::orchestration::metadata_refresh::ProbeRow],
 ) -> std::collections::BTreeMap<String, nros_orchestration_ir::rta::ExecutorPass> {
-    use crate::orchestration::source_metadata::{ExecutorSemanticsSeen, ExecutorTriggerSeen};
     let key = |r: &crate::orchestration::metadata_refresh::ProbeRow| {
         r.executable
             .as_deref()
@@ -263,31 +262,36 @@ pub fn executor_facts(
             if rows.iter().filter(|o| key(o).as_ref() == Some(&k)).count() > 1 {
                 return None;
             }
-            let seen = r.executor.as_ref()?;
-            Some((
-                k,
-                nros_orchestration_ir::rta::ExecutorPass {
-                    logical_execution_time: seen.semantics
-                        == ExecutorSemanticsSeen::LogicalExecutionTime,
-                    narrow_trigger: seen.trigger == ExecutorTriggerSeen::Narrow,
-                    // A component reaches only the executor its nodes are
-                    // handed, unless its code opens one of its own; the probe
-                    // counts that open rather than trust the API to forbid it.
-                    opens_own_executor: !seen.whole_program && seen.opened,
-                    // GitHub #7140 -- a wake source the code registered runs
-                    // its next-deadline function in every pass.
-                    registers_wake_source: seen.registers_wake_source,
-                    // GitHub #6820 -- the sidecar carries no pass-tail
-                    // statement yet: the executor's runtime change states it,
-                    // and until then every tail that can block is a gap.
-                    pass_tail: None,
-                    // GitHub #6832 -- the executor's wake sources, as the
-                    // runtime the probe linked states them.
-                    pass_wake: seen.wake.as_ref().map(|w| w.pass_wake()),
-                },
-            ))
+            Some((k, executor_pass(r.executor.as_ref()?)))
         })
         .collect()
+}
+
+/// The pass facts one sidecar's executor settings state. One conversion for
+/// the road and for a test that states the settings itself.
+#[must_use]
+pub fn executor_pass(
+    seen: &crate::orchestration::source_metadata::ExecutorSettings,
+) -> nros_orchestration_ir::rta::ExecutorPass {
+    use crate::orchestration::source_metadata::{ExecutorSemanticsSeen, ExecutorTriggerSeen};
+    nros_orchestration_ir::rta::ExecutorPass {
+        logical_execution_time: seen.semantics == ExecutorSemanticsSeen::LogicalExecutionTime,
+        narrow_trigger: seen.trigger == ExecutorTriggerSeen::Narrow,
+        // A component reaches only the executor its nodes are handed, unless
+        // its code opens one of its own; the probe counts that open rather
+        // than trust the API to forbid it.
+        opens_own_executor: !seen.whole_program && seen.opened,
+        // GitHub #7140 -- a wake source the code registered runs its
+        // next-deadline function in every pass.
+        registers_wake_source: seen.registers_wake_source,
+        // GitHub #6820 -- the sidecar carries no pass-tail statement yet: the
+        // executor's runtime change states it, and until then every tail
+        // that can block is a gap.
+        pass_tail: None,
+        // GitHub #6832 -- the executor's wake sources, as the runtime the
+        // probe linked states them.
+        pass_wake: seen.wake.as_ref().map(|w| w.pass_wake()),
+    }
 }
 
 /// [`executor_facts`] over the fresh sidecars of the workspace at `ws_root`.

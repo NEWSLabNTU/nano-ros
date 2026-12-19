@@ -531,6 +531,23 @@ bringup = "src/reserved_bringup"
 image = "linux_reserved"
 target_dir = "target-fixtures"
 
+# RFC-0154 D1 acceptance (GitHub #7155) -- the bounded-chain image, built so
+# its probe states the executors' facts the analysis reads. Built on zenoh:
+# the `stub` image runs on `noio`, which is descriptor-only, and the probe
+# links the metadata RMW whatever the image's, so this build leaves the same
+# `bounded_pkg/bounded` sidecar the `stub` analysis needs. Consumed by
+# tests/bounded_chain_probe.rs.
+[[workspace_fixture]]
+id = "workspace-rust-native-bounded-chain"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/fixtures/bounded-chain"
+bringup = "src/bounded_bringup"
+image = "zenoh"
+codegen_out = "build-workspace-codegen/bounded_bringup"
+target_dir = "target-fixtures"
+
 # phase-263 B1 (Track D) — the cross-process E2E-safety demo. In-process node-to-node
 # delivery does not happen (same zenoh session; issue 0096), so the talker and
 # safe_listener run as two processes. Both entries bake `safety-e2e`, so the zenoh
