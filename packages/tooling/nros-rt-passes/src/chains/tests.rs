@@ -584,6 +584,26 @@ fn a_queue_too_shallow_for_its_burst_overwrites_and_a_deep_one_does_not() {
     );
 }
 
+// GitHub #7192 -- #6, the queue term's two η calls (an external source's
+// stated arrivals, and each in-image publisher's), at a window of exactly
+// k·T. A message leaves the queue at its reader's job start, no later than
+// its arrival + R − C with C ≥ 1 µs, so the messages a later arrival finds
+// arrived in [a₀, a₀ + R − C]: the half-open η(R) holds them, the same
+// argument as S3.R7's. Over R = 20: releases at 0 and 10, two, for a
+// periodic stream and for one stated by its least spacing alike.
+#[test]
+fn the_queue_term_counts_a_half_open_window_at_a_whole_number_of_periods() {
+    assert_eq!(eta(&periodic("/x", 10, 0), 20), Ok(2));
+    assert_eq!(eta(&periodic("/x", 10, 0), 21), Ok(3));
+    let spaced = EventModel {
+        period_us: None,
+        jitter_us: None,
+        d_min_us: Fact::Known(Premised::new(10, Evidence::Declared)),
+        ..periodic("/x", 10, 0)
+    };
+    assert_eq!(eta(&spaced, 20), Ok(2));
+}
+
 #[test]
 fn the_queue_analysis_verdict_wins_when_it_judged_the_queue() {
     let ir = chain(None);
