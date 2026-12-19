@@ -202,3 +202,20 @@ nros_submodule_state_remedy() {
             ;;
     esac
 }
+
+# GitHub #7252 -- may a `behind:<n>` submodule at <path> be moved to its pin
+# with nothing lost? `behind` already means HEAD is an ANCESTOR of the pin, so
+# every commit in the checkout is in the pin's history and an update drops
+# none. What an update CAN drop is work in the working tree, so the tree must
+# be clean: no modified, staged or untracked file (`--untracked-files=all`).
+# Nested submodules are left out (`--ignore-submodules=all`): a non-recursive
+# `git submodule update` of <path> moves its gitlinks, never their checkouts,
+# and a nested checkout that reads modified is normal here (play_launch's
+# layer-3 submodules are never built). Ignored files (build output) stay.
+# Exit 0 = safe to update; 1 = keep it and report it.
+nros_submodule_behind_is_clean() {
+    local p="$1" out
+    out="$(git -C "$p" status --porcelain --untracked-files=all --ignore-submodules=all 2>/dev/null)" \
+        || return 1
+    [ -z "$out" ]
+}

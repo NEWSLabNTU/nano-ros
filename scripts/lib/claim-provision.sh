@@ -29,10 +29,12 @@ nros_clear_inherited_git_env
 # --- submodules ---------------------------------------------------------------
 # The `[[provision.submodule]]` rows whose tiers meet the lane's (issue 1513's
 # one list). A STORE-FIRST source goes into the store once a FRESH CLI can do it
-# (phase-484 W3c, RFC-0103 D5); otherwise the submodule is checked out. Only an
-# UNINITIALISED submodule is touched: one checked out off its pin is reported,
-# never updated (AGENTS.md: the update discards work in it), and an interrupted
-# checkout is reported with its remedy (issue 2306).
+# (phase-484 W3c, RFC-0103 D5); otherwise the submodule is checked out. An
+# UNINITIALISED submodule is checked out, and one BEHIND its pin with a clean
+# working tree is moved to the pin (GitHub #7252: nothing to lose). Any other
+# checkout off its pin is reported, never updated (AGENTS.md: the update
+# discards work in it), and an interrupted checkout is reported with its
+# remedy (issue 2306).
 claim_submodules() {
     local rows p row state broken=0 drifted=0 _cli=""
     local -a paths=() want=() depth=()
@@ -79,11 +81,26 @@ claim_submodules() {
                 echo "                $(nros_submodule_state_remedy "$state" "$p")"
                 ;;
             behind:*)
-                # issue 2701: KEPT, and a failure. A rebase across a pin move
-                # leaves the checkout behind; every gate then reads the old tree.
+                # GitHub #7252: HEAD is an ancestor of the pin, so with a clean
+                # tree the update loses nothing. This is what a rebase across
+                # a pin move leaves, and every later step reads the old tree.
+                if nros_submodule_behind_is_clean "$p"; then
+                    local from
+                    from="$(git -C "$p" rev-parse --short HEAD)"
+                    if git submodule update -- "$p" >/dev/null; then
+                        echo "  [UPDATED] $p: $from -> $(git -C "$p" rev-parse --short HEAD), its pin (was ${state}; clean, so nothing to lose)."
+                        continue
+                    fi
+                    broken=$((broken + 1))
+                    echo "  [BROKEN]  $p: clean and behind its pin, but \`git submodule update -- $p\` failed (output above)."
+                    continue
+                fi
+                # issue 2701: KEPT, and a failure, when the tree holds work.
+                # A rebase across a pin move leaves the checkout behind; every
+                # gate then reads the old tree.
                 drifted=$((drifted + 1))
                 echo "  [BEHIND]  $p is checked out BEHIND its pin ($state)."
-                echo "            NOT updated - that would discard work in it (AGENTS.md)."
+                echo "            NOT updated - its working tree holds changes an update could discard (AGENTS.md)."
                 echo "            When you are sure it holds nothing you need:"
                 echo "                git submodule update $p"
                 ;;
