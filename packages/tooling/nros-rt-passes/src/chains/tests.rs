@@ -1497,6 +1497,64 @@ fn the_deferral_queue_counts_each_write_of_each_path_and_the_backends_own() {
     assert!(!refused(&elsewhere), "another image's write");
 }
 
+// GitHub #6767 (142's review): a write released at exactly k·T after the
+// window opens is still in the queue: the window is closed at both ends.
+#[test]
+fn a_write_at_the_end_of_the_residence_is_counted() {
+    let every_100 = periodic("/x", 100, 0);
+    assert_eq!(writes_within(&every_100, 200), Some(3), "at 0, 100 and 200");
+    assert_eq!(writes_within(&every_100, 199), Some(2));
+    // Jitter pulls a later write into the window.
+    assert_eq!(writes_within(&periodic("/x", 100, 1), 199), Some(3));
+}
+
+// GitHub #6767 (142's review): the backend's own writes. A periodic part
+// writes once a period, a per-message one (zenoh-pico answers a PUT request
+// with a final response) once per message of each message-driven callback,
+// both over the closed window; a part with no stated rate has no bound.
+#[test]
+fn the_backends_own_writes_count_per_period_and_per_message() {
+    use nros_orchestration_ir::rta::{BackendWork, Suspension, WorkRelease};
+    let part = |name: &str, release: WorkRelease| BackendWork {
+        name: name.into(),
+        release,
+        c_us: Some(10),
+        suspension: Some(Suspension::None),
+        evidence: None,
+        run: None,
+    };
+    let mut tasks = flush_task();
+    // `flush` sends every 50 ms: 0 and 50 ms in a closed 50 ms window.
+    assert_eq!(backend_writes(&tasks, &[], 50_000), Ok(2));
+    tasks[0].work.push(part("message", WorkRelease::PerMessage));
+    // Two subscriptions, every 10 ms with 0 and 1 ms of jitter: over 20 ms,
+    // 3 and 3 messages.
+    let mut a = sub_rec("/b", "sub_x", 10_000, 2_000, 20_000);
+    a.release = ReleaseKind::Periodic;
+    a.jitter_us = Some(0);
+    let mut b = sub_rec("/c", "sub_y", 10_000, 2_000, 20_000);
+    b.release = ReleaseKind::Periodic;
+    b.jitter_us = Some(1_000);
+    let records = [timer_rec("/a", 10_000, 500, 1_000, 10_000), a, b.clone()];
+    assert_eq!(backend_writes(&tasks, &records, 20_000), Ok(1 + 3 + 3));
+    // A message stream with no least spacing leaves the count with none.
+    b.period_us = None;
+    let err = backend_writes(&tasks, &[b], 20_000).unwrap_err();
+    assert!(
+        err.contains("`message` work") && err.contains("once per message"),
+        "{err}"
+    );
+    // And a part released by nothing stated.
+    tasks[0].work.push(part(
+        "discovery",
+        WorkRelease::Unstated {
+            why: "discovery traffic".into(),
+        },
+    ));
+    let err = backend_writes(&tasks, &records, 20_000).unwrap_err();
+    assert!(err.contains("no stated rate"), "{err}");
+}
+
 // GitHub #6767 (142's review): the residence is added only where this
 // image writes, by the one predicate the routes and the fixed point read.
 #[test]

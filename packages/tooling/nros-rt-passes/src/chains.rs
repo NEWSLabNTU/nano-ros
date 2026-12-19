@@ -26,7 +26,10 @@ use std::collections::BTreeMap;
 use nros_orchestration_ir::{
     callback_record::{CallbackRecord, ReleaseKind},
     evidence::Evidence,
-    rta::{CoreVerdicts, Gap as RtaGap, Outcome, Overheads, Verdict as RtaVerdict},
+    rta::{
+        Arrival, CoreVerdicts, Gap as RtaGap, Outcome, Overheads, Verdict as RtaVerdict,
+        WorkRelease, message_streams,
+    },
     timing_profile::{FullBuffer, WriteSemantics},
 };
 use nros_rt_ir::{
@@ -612,6 +615,71 @@ fn publications(f: &Facts<'_>, p: &CallbackRef, topic: &str) -> Option<EventMode
     })
 }
 
+// GitHub #6767 (142's review).
+/// The writes `stream` makes within a window of `window_us`, the window's
+/// both ends included: `⌊(Δ + J) / T⌋ + 1` for a periodic stream, `⌊Δ / d⌋
+/// + 1` for one with a least spacing `d > 0`. `None` when it states neither.
+fn writes_within(stream: &EventModel, window_us: u64) -> Option<u64> {
+    match (stream.period_us, stream.jitter_us) {
+        (Some(t), Some(j)) => Some(
+            Arrival {
+                period_us: t.us.max(1),
+                jitter_us: j.us,
+            }
+            .released_by(window_us),
+        ),
+        _ => match &stream.d_min_us {
+            Fact::Known(d) if d.us > 0 => Some(window_us / d.us + 1),
+            _ => None,
+        },
+    }
+}
+
+// GitHub #6767 (142's review).
+/// The writes the backend's own tasks make through the session within a
+/// window of `window_us`, both ends included. Not knowing which parts send,
+/// every part counts as one write a release: a periodic one (zenoh's lease
+/// and keep-alive) at its period; a per-message one (zenoh-pico answers a
+/// PUT request with a final response) once per message of each
+/// message-driven callback in `records`. `Err` names a part that could write
+/// at no stated rate.
+fn backend_writes(
+    tasks: &[nros_orchestration_ir::rta::BackendTaskFact],
+    records: &[CallbackRecord],
+    window_us: u64,
+) -> Result<u64, String> {
+    let mut writes: u64 = 0;
+    for t in tasks {
+        for part in &t.work {
+            let what = || format!("backend task `{}`'s `{}` work", t.name, part.name);
+            match &part.release {
+                WorkRelease::Periodic { period_us } => {
+                    let a = Arrival {
+                        period_us: (*period_us).max(1),
+                        jitter_us: 0,
+                    };
+                    writes = writes.saturating_add(a.released_by(window_us));
+                }
+                WorkRelease::PerMessage => {
+                    let streams = message_streams(records).map_err(|why| {
+                        format!("{}, which writes once per message: {why}", what())
+                    })?;
+                    for (_, a) in streams {
+                        writes = writes.saturating_add(a.released_by(window_us));
+                    }
+                }
+                WorkRelease::Unstated { why } => {
+                    return Err(format!(
+                        "{}, which can write at no stated rate: {why}",
+                        what()
+                    ));
+                }
+            }
+        }
+    }
+    Ok(writes)
+}
+
 // GitHub #6767 -- RFC-0151 D18, RFC-0150 S7.R9.
 const DROPPED_RULE: &str = "a drop requirement holds only when the backend bounds transport \
      loss within it; no transport-loss bound is stated, and a route states no drop requirement";
@@ -624,7 +692,8 @@ const DROPPED_RULE: &str = "a drop requirement holds only when the backend bound
 /// `deferral_us + R(retry holder)`. The queue must hold every write the
 /// session makes within it, else a write finds it full and is dropped:
 /// refused too. Every write the image makes counts, one per (path, topic),
-/// and so does each periodic part of the backend's tasks. `None` when the board states no write.
+/// and so does every part of the backend's tasks ([`backend_writes`]), each
+/// over the closed window. `None` when the board states no write.
 fn write_term(f: &Facts<'_>, from: &CallbackRef, topic: &str) -> Option<Result<Term, Refusal>> {
     let w = f.write?;
     let dropped = |why: String| {
@@ -657,7 +726,9 @@ fn write_term(f: &Facts<'_>, from: &CallbackRef, topic: &str) -> Option<Result<T
     // would need the fact that says which publisher uses which.
     // GitHub #6767 (142's review): every write the image makes counts, one
     // per (path, topic): a path that publishes on k topics writes k times
-    // a release.
+    // a release. Each is counted over the closed window [0, residence], as
+    // rta counts releases (`Arrival::released_by`): a write released at
+    // exactly k·T is still in the queue.
     let mut writes: u64 = 0;
     for w in
         f.ir.tir
@@ -665,41 +736,21 @@ fn write_term(f: &Facts<'_>, from: &CallbackRef, topic: &str) -> Option<Result<T
             .iter()
             .filter(|w| crate::fixed_point::writes_in_image(f.ir, &w.path))
     {
-        let Some(arrivals) = publications(f, &w.path, &w.topic) else {
+        let Some(n) = publications(f, &w.path, &w.topic).and_then(|a| writes_within(&a, residence))
+        else {
             return dropped(format!(
-                "shares the deferral queue with `{}` on `{}`, whose writes have no bound",
+                "shares the deferral queue with `{}` on `{}`, whose writes have no least \
+                 spacing",
                 key(&w.path),
                 w.topic
             ));
         };
-        match eta(&arrivals, residence) {
-            Ok(n) => writes = writes.saturating_add(n),
-            Err(_) => {
-                return dropped(format!(
-                    "shares the deferral queue with `{}` on `{}`, whose writes have no least \
-                     spacing",
-                    key(&w.path),
-                    w.topic
-                ));
-            }
-        }
+        writes = writes.saturating_add(n);
     }
-    // And the backend's own: a task's periodic work (zenoh's lease and
-    // keep-alive) writes through the same session. Not knowing which parts
-    // send, every periodic part counts as one write a release, an upper
-    // bound.
-    for t in
-        f.ir.rir
-            .as_ref()
-            .and_then(|r| r.rmw_tasks.as_ref())
-            .into_iter()
-            .flatten()
-    {
-        for part in &t.work {
-            if let nros_orchestration_ir::rta::WorkRelease::Periodic { period_us } = part.release {
-                writes = writes.saturating_add(residence.div_ceil(period_us.max(1)).max(1));
-            }
-        }
+    let tasks = f.ir.rir.as_ref().and_then(|r| r.rmw_tasks.as_deref());
+    match backend_writes(tasks.unwrap_or_default(), &f.fp.records, residence) {
+        Ok(n) => writes = writes.saturating_add(n),
+        Err(why) => return dropped(format!("shares the deferral queue with {why}")),
     }
     if writes > u64::from(queue) {
         return dropped(format!(

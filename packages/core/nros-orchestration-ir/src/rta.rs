@@ -101,8 +101,9 @@ impl Arrival {
     }
 
     /// The releases at or before `t` of a busy period that starts with one:
-    /// `⌊(t + J) / T⌋ + 1`.
-    fn released_by(&self, t: u64) -> u64 {
+    /// `⌊(t + J) / T⌋ + 1`, the closed window `[0, t]`.
+    #[must_use]
+    pub fn released_by(&self, t: u64) -> u64 {
         (t + self.jitter_us) / self.period_us + 1
     }
 }
@@ -1209,6 +1210,7 @@ mod tail;
 mod wake;
 pub use backend::{
     BackendTaskFact, BackendWork, WorkRelease, apply_backend, backend_rows, backend_verdicts,
+    message_streams,
 };
 pub use executors::{
     ExecutorFacts, ExecutorPass, apply_executor_facts, component_key, executors_by_node,
