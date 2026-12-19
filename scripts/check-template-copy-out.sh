@@ -198,12 +198,16 @@ template_projects() {
     printf '%s\n' "$rows" | cut -f1 | sort -u
 }
 
-# The boards one project's images name, one per line.
+# The boards of the images a bare `nros build` builds in one project, one per
+# line: its bringups' `[system] default_images`, or every image when none lists
+# one (`template_projects.py` marks them by `nros build`'s own rule). #7208 --
+# this read EVERY `[image.*]`, so a cross image a template builds only by name
+# (`nros build freertos`) was charged to this lane as if a bare build made it.
 project_boards() {
     local tmpl="$1" proj="$2" rows rc=0
     rows="$(template_images "$tmpl")" || rc=$?
     [ "$rc" -eq 0 ] || return 2
-    printf '%s\n' "$rows" | awk -F'\t' -v p="$proj" '$1 == p { print $3 }' | sort -u
+    printf '%s\n' "$rows" | awk -F'\t' -v p="$proj" '$1 == p && $4 == "default" { print $3 }' | sort -u
 }
 
 # `<tmpl>` for the root project, `<tmpl>/<proj>` for a sub-project.
@@ -808,11 +812,14 @@ run_one() {
         # A workspace's cross images are built by that platform's own lane;
         # this lane builds what `nros build` builds on the host. Recorded, not
         # dropped, so the closing line still says they went unverified here.
-        for b in "${cross[@]}"; do
-            nros_check_unverified "$gate" "$label ($b): a cross image in a host workspace is not built by this lane" || brc=5
-        done
+        # The host build runs FIRST and whatever the cross images are: #7208
+        # -- recording one used to skip it, so a template that added a cross
+        # image silently lost its host check as well.
+        build_copy "$pdir" "$log" || brc=$?
         if [ "$brc" -eq 0 ]; then
-            build_copy "$pdir" "$log" || brc=$?
+            for b in "${cross[@]}"; do
+                nros_check_unverified "$gate" "$label ($b): a cross image in a host workspace is not built by this lane" || brc=5
+            done
         fi
     else
         local one any_built=0 any_skipped=0
