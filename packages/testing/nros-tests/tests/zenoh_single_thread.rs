@@ -193,6 +193,26 @@ fn single_thread_round_trips_recover_after_a_reconnect(
          restart and {sockets_after:?} after it, so the round trips say nothing about a \
          reconnected link.\n{ping_out}"
     );
+    // GitHub #7201 -- the router's outage loses the pings sent during it: a
+    // put on a session with no link fails, or its echo never comes. That is
+    // the cost of the outage, not the defect, so it is bounded by the outage
+    // ping measured (its longest gap between two echoed pings), plus one
+    // sample each side of it. And ping must be answered again at the end: a
+    // reconnect that never comes back leaves `last_reply` short of the last
+    // sample.
+    let lost = summary(&ping_out, STRESS_ZENOH_PING_DONE, "lost=");
+    let gap_ms = summary(&ping_out, STRESS_ZENOH_PING_DONE, "max_gap_ms=");
+    assert!(
+        lost <= gap_ms / PING_PERIOD_MS + 2,
+        "ping lost {lost} samples, more than its longest outage ({gap_ms} ms at \
+         {PING_PERIOD_MS} ms a sample) explains.\n{ping_out}"
+    );
+    let last = summary(&ping_out, STRESS_ZENOH_PING_DONE, "last_reply=");
+    assert!(
+        last + 2 >= PING_SAMPLES,
+        "the last echoed ping was sample {last} of {PING_SAMPLES}: the session did not \
+         stay reconnected.\n{ping_out}"
+    );
     let median = summary(&ping_out, STRESS_ZENOH_PING_DONE, "median=");
     assert!(
         median <= RTT_MEDIAN_CEILING_US,
@@ -215,7 +235,10 @@ fn single_thread_round_trips_recover_after_a_reconnect(
         "ping used {cpu} ms of CPU over {wall} ms: its drives are spinning rather than \
          parking on the link.\n{ping_out}"
     );
-    eprintln!("single-thread reconnect: median {median} us, ping cpu {cpu} of {wall} ms");
+    eprintln!(
+        "single-thread reconnect: median {median} us, ping cpu {cpu} of {wall} ms, \
+         {lost} lost over a {gap_ms} ms outage"
+    );
 }
 
 /// The number after `key` on the `marker` line of `out`.
