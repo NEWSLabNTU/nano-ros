@@ -23,8 +23,6 @@ use crate::{
     TestError, TestResult,
     process::{kill_process_group, set_new_process_group},
 };
-#[cfg(unix)]
-use std::os::unix::io::AsRawFd;
 use std::{
     io::Read,
     path::Path,
@@ -299,33 +297,137 @@ pub fn qemu_system_arm_cmd() -> Command {
 }
 
 /// Best-effort discovery of the cargo workspace root by walking
-/// Phase 88.16.A — flip a piped stdio fd to non-blocking so the
-/// drain loop below never wedges.
-#[cfg(unix)]
-fn set_nonblocking<F: AsRawFd>(fd: &F) {
-    let raw = fd.as_raw_fd();
-    // SAFETY: `raw` is a valid OS fd we own; fcntl is async-signal-safe.
-    unsafe {
-        let flags = libc::fcntl(raw, libc::F_GETFL);
-        if flags >= 0 {
-            libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK);
+/// Everything a guest prints, read off its pipes by one thread per stream
+/// from the moment it is spawned (GitHub #7247).
+///
+/// The waits used to poll the pipes from the test's own thread, with a
+/// 50 ms sleep when nothing was there. A test that stopped reading for a
+/// while (between two phases, or a loaded host descheduling it) let the pipe
+/// fill, and a full pipe is not harmless: under `-nographic` QEMU's stdout
+/// is `O_NONBLOCK`, and a semihosting console writes it with a plain
+/// `fwrite`, so the guest's lines were DROPPED (299 consecutive ones on
+/// mps3-an536) while its timing stayed clean. A UART console blocks the
+/// guest instead, which bends its timing. A reader that never stops makes
+/// neither depend on what the test thread is doing.
+///
+/// Both streams are read: on bare-metal semihosting the log records go to
+/// the guest's stderr (`hstderr()`), so a reader of stdout alone would see
+/// a guest that logs as silent.
+///
+/// Bounded: what is read goes through [`crate::capture::append`], so a
+/// guest that floods its console keeps a head, a marker saying how many
+/// bytes were dropped, and a tail (issue 1697), never the host's memory.
+struct ConsoleReader {
+    shared: std::sync::Arc<ConsoleShared>,
+}
+
+struct ConsoleShared {
+    state: std::sync::Mutex<ConsoleState>,
+    changed: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct ConsoleState {
+    /// Read and not yet taken.
+    pending: String,
+    /// Streams still open.
+    open: usize,
+}
+
+impl ConsoleReader {
+    /// Take `child`'s stdout and stderr and start one reader thread for each.
+    fn spawn(child: &mut Child) -> Self {
+        let streams: [Option<Box<dyn Read + Send>>; 2] = [
+            child
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+            child
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ];
+        let streams: Vec<_> = streams.into_iter().flatten().collect();
+        let shared = std::sync::Arc::new(ConsoleShared {
+            state: std::sync::Mutex::new(ConsoleState {
+                pending: String::new(),
+                open: streams.len(),
+            }),
+            changed: std::sync::Condvar::new(),
+        });
+        for mut stream in streams {
+            let shared = std::sync::Arc::clone(&shared);
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    if let Ok(mut st) = shared.state.lock() {
+                        crate::capture::append(&mut st.pending, &buf[..n]);
+                    }
+                    shared.changed.notify_all();
+                }
+                if let Ok(mut st) = shared.state.lock() {
+                    st.open = st.open.saturating_sub(1);
+                }
+                shared.changed.notify_all();
+            });
         }
+        Self { shared }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ConsoleState> {
+        // A reader thread holds the lock only to append; a poisoned lock
+        // still holds everything read before the panic.
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Append everything read so far to `dst`, waiting up to `timeout` for
+    /// something to arrive when nothing has. Returns whether anything was
+    /// appended.
+    fn take_into(&self, dst: &mut String, timeout: Duration) -> bool {
+        let mut st = self.lock();
+        if st.pending.is_empty() && st.open > 0 {
+            st = self
+                .shared
+                .changed
+                .wait_timeout_while(st, timeout, |s| s.pending.is_empty() && s.open > 0)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        if st.pending.is_empty() {
+            return false;
+        }
+        dst.push_str(&std::mem::take(&mut st.pending));
+        true
+    }
+
+    /// The process has exited: wait up to `grace` for its streams to close
+    /// (whatever it wrote last is still in the pipe), then append the rest.
+    fn finish_into(&self, dst: &mut String, grace: Duration) {
+        let st = self.lock();
+        let mut st = self
+            .shared
+            .changed
+            .wait_timeout_while(st, grace, |s| s.open > 0)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+        dst.push_str(&std::mem::take(&mut st.pending));
     }
 }
 
-/// Phase 88.16.A — drain whatever bytes are currently buffered on
-/// `src` into `dst`. Returns `true` if any bytes were consumed.
-/// Treats `WouldBlock`, `0`, and read errors as "no progress".
-fn drain_into<R: Read>(src: &mut R, buffer: &mut [u8], dst: &mut String) -> bool {
-    match src.read(buffer) {
-        Ok(0) => false,
-        Ok(n) => {
-            crate::capture::append(dst, &buffer[..n]);
-            true
-        }
-        Err(_) => false,
-    }
-}
+/// How long a wait gives a guest's streams to close once its process has
+/// exited. A grandchild that still holds the pipe must not hang the wait.
+const EXIT_DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+/// How long one turn of a wait loop blocks for new output before it checks
+/// the process and its deadline again.
+const WAIT_TURN: Duration = Duration::from_millis(50);
 
 // phase-334 W2.b step 2 — the private `project_root()` walk-up that used to
 // live here is GONE, not silenced. Its only caller was `qemu_system_arm_path`,
@@ -358,6 +460,8 @@ pub struct QemuProcess {
     cmdline: String,
     /// The plan directory, which must outlive the process.
     _run: Box<crate::run::HostRun>,
+    /// What the guest prints, read as it prints it (GitHub #7247).
+    console: ConsoleReader,
     /// Issue 2816 — output a satisfied wait read past what satisfied it,
     /// replayed at the start of every later read of this guest
     /// ([`crate::process::satisfied_prefix_len`]).
@@ -422,11 +526,13 @@ impl QemuProcess {
         // before the verb, and a dying test binary SIGTERMs the verb.
         #[cfg(unix)]
         crate::process::set_orphan_group_suicide(&mut cmd);
-        let handle = cmd.spawn()?;
+        let mut handle = cmd.spawn()?;
+        let console = ConsoleReader::spawn(&mut handle);
         Ok(Self {
             handle,
             cmdline: run.image_line.clone(),
             _run: Box::new(run),
+            console,
             carry: String::new(),
         })
     }
@@ -726,30 +832,6 @@ impl QemuProcess {
     pub fn wait_for_output(&mut self, timeout: Duration) -> TestResult<String> {
         let start = Instant::now();
         let mut output = std::mem::take(&mut self.carry);
-
-        // Phase 88.16.A — drain stderr alongside stdout so logging
-        // records (which route through `hstderr()` on bare-metal
-        // semihosting) reach the captured string. Examples that
-        // emit via `log_info!` would otherwise look silent to the
-        // harness.
-        let mut stdout = self
-            .handle
-            .stdout
-            .take()
-            .ok_or_else(|| TestError::ProcessFailed("No stdout".to_string()))?;
-        let mut stderr = self.handle.stderr.take();
-
-        // Set non-blocking mode so read() doesn't block indefinitely when the
-        // QEMU process pauses output (e.g., listener waiting for messages).
-        #[cfg(unix)]
-        {
-            set_nonblocking(&stdout);
-            if let Some(ref s) = stderr {
-                set_nonblocking(s);
-            }
-        }
-
-        let mut buffer = [0u8; 4096];
         loop {
             if start.elapsed() > timeout {
                 crate::run::stop(&mut self.handle);
@@ -761,21 +843,11 @@ impl QemuProcess {
 
             match self.handle.try_wait() {
                 Ok(Some(_status)) => {
-                    let _ = stdout.read_to_string(&mut output);
-                    if let Some(mut s) = stderr.take() {
-                        let _ = s.read_to_string(&mut output);
-                    }
+                    self.console.finish_into(&mut output, EXIT_DRAIN_GRACE);
                     break;
                 }
                 Ok(None) => {
-                    let mut progressed = false;
-                    progressed |= drain_into(&mut stdout, &mut buffer, &mut output);
-                    if let Some(ref mut s) = stderr {
-                        progressed |= drain_into(s, &mut buffer, &mut output);
-                    }
-                    if !progressed {
-                        std::thread::sleep(Duration::from_millis(50));
-                    }
+                    self.console.take_into(&mut output, WAIT_TURN);
                     // Check for test completion markers
                     if output.contains("All tests passed")
                         || output.contains("Benchmark complete")
@@ -968,23 +1040,6 @@ impl QemuProcess {
     ) -> TestResult<String> {
         let start = Instant::now();
         let mut output = std::mem::take(&mut self.carry);
-
-        let mut stdout = self
-            .handle
-            .stdout
-            .take()
-            .ok_or_else(|| TestError::ProcessFailed("No stdout".to_string()))?;
-        let mut stderr = self.handle.stderr.take();
-
-        #[cfg(unix)]
-        {
-            set_nonblocking(&stdout);
-            if let Some(ref s) = stderr {
-                set_nonblocking(s);
-            }
-        }
-
-        let mut buffer = [0u8; 4096];
         loop {
             if start.elapsed() > timeout {
                 crate::run::stop(&mut self.handle);
@@ -996,31 +1051,17 @@ impl QemuProcess {
 
             match self.handle.try_wait() {
                 Ok(Some(_)) => {
-                    let _ = stdout.read_to_string(&mut output);
-                    if let Some(mut s) = stderr.take() {
-                        let _ = s.read_to_string(&mut output);
-                    }
+                    self.console.finish_into(&mut output, EXIT_DRAIN_GRACE);
                     break;
                 }
                 Ok(None) => {
-                    let mut progressed = false;
-                    progressed |= drain_into(&mut stdout, &mut buffer, &mut output);
-                    if let Some(ref mut s) = stderr {
-                        progressed |= drain_into(s, &mut buffer, &mut output);
-                    }
+                    self.console.take_into(&mut output, WAIT_TURN);
                     if done(&output) {
-                        // Put streams back so follow-up `wait_for_output`
-                        // / `kill` calls see them.
-                        self.handle.stdout = Some(stdout);
-                        self.handle.stderr = stderr;
                         if carry {
                             let cut = crate::process::satisfied_prefix_len(&output, &done);
                             crate::process::keep_tail(&mut self.carry, &mut output, cut);
                         }
                         return Ok(output);
-                    }
-                    if !progressed {
-                        std::thread::sleep(Duration::from_millis(50));
                     }
                 }
                 Err(_) => break,
@@ -1039,19 +1080,7 @@ impl QemuProcess {
     /// returns everything up to the end, keeping nothing.
     pub fn read_pending(&mut self) -> String {
         let mut output = std::mem::take(&mut self.carry);
-        let mut buffer = [0u8; 4096];
-        if let Some(mut stdout) = self.handle.stdout.take() {
-            #[cfg(unix)]
-            set_nonblocking(&stdout);
-            while drain_into(&mut stdout, &mut buffer, &mut output) {}
-            self.handle.stdout = Some(stdout);
-        }
-        if let Some(mut stderr) = self.handle.stderr.take() {
-            #[cfg(unix)]
-            set_nonblocking(&stderr);
-            while drain_into(&mut stderr, &mut buffer, &mut output) {}
-            self.handle.stderr = Some(stderr);
-        }
+        self.console.take_into(&mut output, Duration::ZERO);
         output
     }
 
@@ -1211,7 +1240,7 @@ pub struct GuestConsole {
     stdin: std::process::ChildStdin,
     /// What the guest printed that no [`Self::wait_for`] has returned yet,
     /// filled by the reader threads (bounded, `crate::capture::append`).
-    pending: std::sync::Arc<std::sync::Mutex<String>>,
+    console: ConsoleReader,
     /// What the waits returned, for a failure message (bounded too).
     seen: String,
     cmdline: String,
@@ -1242,37 +1271,11 @@ impl GuestConsole {
             .stdin
             .take()
             .ok_or_else(|| TestError::ProcessFailed("QEMU has no stdin".into()))?;
-        let pending = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        // One reader per stream, each appending what it reads; they end when
-        // QEMU closes the stream.
-        let streams: [Option<Box<dyn Read + Send>>; 2] = [
-            handle
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-            handle
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        ];
-        for mut stream in streams.into_iter().flatten() {
-            let sink = std::sync::Arc::clone(&pending);
-            std::thread::spawn(move || {
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = stream.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    if let Ok(mut out) = sink.lock() {
-                        crate::capture::append(&mut out, &buf[..n]);
-                    }
-                }
-            });
-        }
+        let console = ConsoleReader::spawn(&mut handle);
         Ok(Self {
             handle,
             stdin,
-            pending,
+            console,
             seen: String::new(),
             cmdline,
         })
@@ -1288,8 +1291,7 @@ impl GuestConsole {
     /// its tail).
     #[must_use]
     pub fn transcript(&self) -> String {
-        let pending = self.pending.lock().map(|o| o.clone()).unwrap_or_default();
-        format!("{}{pending}", self.seen)
+        format!("{}{}", self.seen, self.console.lock().pending)
     }
 
     /// Wait until `pattern` appears in what the guest printed since the last
@@ -1305,10 +1307,8 @@ impl GuestConsole {
         let deadline = Instant::now() + timeout;
         loop {
             {
-                let mut fresh = self
-                    .pending
-                    .lock()
-                    .map_err(|_| TestError::ProcessFailed("console reader panicked".into()))?;
+                let mut st = self.console.lock();
+                let fresh = &mut st.pending;
                 if let Some(at) = fresh.find(pattern) {
                     let after = at + pattern.len();
                     let end = fresh[after..].find('\n').map_or(after, |i| after + i + 1);
@@ -1975,6 +1975,48 @@ pub fn qemu_monitor_command(
 
 #[cfg(test)]
 mod tests {
+    /// GitHub #7247: the guest's pipes are emptied while the test thread is
+    /// not reading. The child writes far more than a pipe holds and exits;
+    /// the test only waits for it. A reader that ran only inside a wait
+    /// would leave the child blocked on a full pipe (QEMU under `-nographic`
+    /// drops the write instead), and it would never exit.
+    #[test]
+    #[cfg(unix)]
+    fn a_guest_console_is_read_while_the_test_is_not_reading() {
+        const LINES: usize = 20_000;
+        let script = format!(
+            "import sys\n\
+             for i in range({LINES}):\n\
+             \x20   sys.stdout.write('[urgent] tick=%d padding-padding-padding\\n' % i)\n"
+        );
+        let mut child = std::process::Command::new("python3")
+            .args(["-I", "-c", &script])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn python3");
+        let console = ConsoleReader::spawn(&mut child);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("try_wait") {
+                break status;
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("the child never finished writing ~0.9 MB: nothing read its pipe");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "the writer failed: {status}");
+        let mut out = String::new();
+        console.finish_into(&mut out, EXIT_DRAIN_GRACE);
+        let lines = out
+            .lines()
+            .filter(|l| l.starts_with("[urgent] tick="))
+            .count();
+        assert_eq!(lines, LINES, "every line the child wrote is read");
+    }
+
     /// Issue 2977: the launcher refuses a Zephyr image on a non-Zephyr
     /// descriptor and the reverse, by the `z_cstart` symbol name, and passes
     /// each kind on its own board.
