@@ -48,6 +48,45 @@ fn upstream_registered_components_build_beside_a_typed_component() -> nros_tests
     Ok(())
 }
 
+/// GitHub #7208 -- the same workspace as a FreeRTOS image. On a board a
+/// stock `add_executable` becomes an image, and in a workspace build each
+/// stock-registered package's own `EXECUTABLE` then had no app config and
+/// failed to link `NROS_APP_CONFIG`, taking the whole build with it. The
+/// bringup's image builds and constructs both stock classes, and no package
+/// program was built beside it.
+#[test]
+fn a_freertos_image_of_the_workspace_builds_only_its_own_entry() -> nros_tests::TestResult<()> {
+    let exe = nros_tests::fixtures::require_cmake_fixture_output("ament_components_workspace")?;
+    let ws = workspace_of(&exe);
+    let dir = ws.join("build/freertos-zenoh-freertos-posix-demo_bringup-freertos/cmake");
+    let entry = dir.join("freertos_entry");
+    assert!(
+        entry.is_file(),
+        "missing FreeRTOS entry at {}",
+        entry.display()
+    );
+    let body = std::fs::read_to_string(dir.join("freertos_entry_nros_main_generated.cpp"))?;
+    for class in ["stock_talker::Talker", "agnocast_talker::Talker"] {
+        let call = format!("::nros_ament_component_detail::construct_static< ::{class}>(__h,");
+        assert!(
+            body.contains(&call),
+            "{class} not constructed in the FreeRTOS entry:\n{body}"
+        );
+    }
+    for (pkg, program) in [
+        ("stock_talker", "stock_talker_node"),
+        ("agnocast_talker", "agnocast_talker_node"),
+    ] {
+        let built = dir.join("pkg").join(pkg).join(program);
+        assert!(
+            !built.exists(),
+            "{} was built as an image of its own in the FreeRTOS workspace build",
+            built.display()
+        );
+    }
+    Ok(())
+}
+
 /// Each component was found by the workspace scan and probed: a stock
 /// registration reported "no producer" and had no sidecar before #7189, and
 /// the typed listener's probe compiles only if the workspace's `String` bound
