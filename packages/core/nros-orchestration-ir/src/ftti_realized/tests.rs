@@ -99,6 +99,7 @@ fn meets(callback: &str, r_us: u64) -> Verdict {
         gaps: vec![],
         findings: vec![],
         runs: vec![],
+        weakest: None,
     }
 }
 

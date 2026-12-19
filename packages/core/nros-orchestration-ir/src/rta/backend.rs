@@ -47,6 +47,12 @@ pub struct BackendWork {
     pub c_us: Option<u64>,
     /// Whether it waits mid-run (a socket write); `None` when unstated.
     pub suspension: Option<Suspension>,
+    // GitHub #6761.
+    /// How this part's cost was obtained when a board states it
+    /// ([`BackendTaskFact::with_board_costs`]); `None` takes the task's.
+    pub evidence: Option<Evidence>,
+    /// The measuring run a `measured` board cost holds under.
+    pub run: Option<String>,
 }
 
 /// A task of the RMW backend as the backend states it (`[[rmw.facts.tasks]]`).
@@ -59,7 +65,15 @@ pub struct BackendTaskFact {
 }
 
 const TASK_KEYS: [&str; 3] = ["name", "evidence", "work"];
-const WORK_KEYS: [&str; 5] = ["name", "release", "period_us", "c_us", "suspension"];
+const WORK_KEYS: [&str; 7] = [
+    "name",
+    "release",
+    "period_us",
+    "c_us",
+    "suspension",
+    "evidence",
+    "run",
+];
 
 impl BackendTaskFact {
     /// The rows of `[[rmw.facts.tasks]]` in a backend's `nros-rmw.toml`, or of
@@ -126,6 +140,81 @@ impl BackendTaskFact {
         })
     }
 
+    // GitHub #6761 -- RFC-0151 D9 and D18.
+    /// How one part's cost was obtained: the board's when it states it, else
+    /// the task's.
+    #[must_use]
+    pub fn part_evidence(&self, work: &BackendWork) -> Evidence {
+        work.evidence.unwrap_or(self.evidence)
+    }
+
+    /// How the task's costs were obtained: the weakest over EVERY part it
+    /// charges, a part a board states and a part it leaves to the backend
+    /// alike.
+    #[must_use]
+    pub fn charged_evidence(&self) -> Evidence {
+        self.work
+            .iter()
+            .map(|w| self.part_evidence(w))
+            .min()
+            .unwrap_or(self.evidence)
+    }
+
+    /// The backend's rows `facts` with the costs one board states, `costs`
+    /// (`[timing.profiles.<p>.rmw.<backend>] tasks`), in place of the
+    /// backend's for the parts it names. A part takes the board's cost, its
+    /// suspension when stated, and its evidence, with `run` for a measured
+    /// one; every other part keeps the backend's. The releases are the
+    /// backend's structure and never change here.
+    ///
+    /// # Errors
+    ///
+    /// A task or part the backend does not state, named: a cost for work
+    /// that does not exist would be read as covering work that does.
+    pub fn with_board_costs(
+        facts: &[BackendTaskFact],
+        costs: &[crate::timing_profile::TaskCost],
+        run: Option<&str>,
+    ) -> Result<Vec<BackendTaskFact>, String> {
+        let mut out = facts.to_vec();
+        for cost in costs {
+            let task = out
+                .iter_mut()
+                .find(|t| t.name == cost.name)
+                .ok_or_else(|| {
+                    format!(
+                        "the timing profile states the costs of backend task `{}`, which the \
+                     backend does not state (it states {})",
+                        cost.name,
+                        names(facts.iter().map(|t| t.name.as_str()))
+                    )
+                })?;
+            let known = names(task.work.iter().map(|w| w.name.as_str()));
+            for part in &cost.work {
+                let work = task
+                    .work
+                    .iter_mut()
+                    .find(|w| w.name == part.name)
+                    .ok_or_else(|| {
+                        format!(
+                            "the timing profile states the cost of the `{}` work of backend \
+                             task `{}`, which the backend does not state (it states {known})",
+                            part.name, cost.name
+                        )
+                    })?;
+                work.c_us = Some(part.c_us);
+                if part.suspension.is_some() {
+                    work.suspension = part.suspension;
+                }
+                work.evidence = Some(cost.evidence);
+                work.run = (cost.evidence == Evidence::Measured)
+                    .then(|| run.map(str::to_string))
+                    .flatten();
+            }
+        }
+        Ok(out)
+    }
+
     /// The rows as one TOML value, in the spelling [`Self::parse_rows`] reads.
     pub fn render_rows(rows: &[BackendTaskFact]) -> toml::Value {
         let int = |n: u64| toml::Value::from(i64::try_from(n).unwrap_or(i64::MAX));
@@ -158,6 +247,12 @@ impl BackendTaskFact {
                     if let Some(s) = w.suspension {
                         wt.insert("suspension".into(), s.to_toml());
                     }
+                    if let Some(e) = w.evidence {
+                        wt.insert("evidence".into(), e.name().into());
+                    }
+                    if let Some(r) = &w.run {
+                        wt.insert("run".into(), r.clone().into());
+                    }
                     toml::Value::Table(wt)
                 })
                 .collect::<Vec<_>>();
@@ -165,6 +260,16 @@ impl BackendTaskFact {
             toml::Value::Table(t)
         };
         toml::Value::Array(rows.iter().map(row).collect())
+    }
+}
+
+/// `names` quoted and joined for a message.
+fn names<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let all: Vec<String> = names.map(|n| format!("`{n}`")).collect();
+    if all.is_empty() {
+        "none".to_string()
+    } else {
+        all.join(", ")
     }
 }
 
@@ -218,11 +323,33 @@ fn parse_work(v: &toml::Value, at: &str) -> Result<BackendWork, String> {
         .get("suspension")
         .map(|v| Suspension::from_toml(v, &format!("{at}.suspension")))
         .transpose()?;
+    let evidence = t
+        .get("evidence")
+        .map(|v| {
+            let e = v
+                .as_str()
+                .ok_or_else(|| format!("`{at}.evidence` is not a string"))?;
+            Evidence::ALL
+                .into_iter()
+                .find(|l| l.name() == e)
+                .ok_or_else(|| format!("`{at}.evidence` is `{e}`, not an evidence level"))
+        })
+        .transpose()?;
+    let run = t
+        .get("run")
+        .map(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| format!("`{at}.run` is not a string"))
+        })
+        .transpose()?;
     Ok(BackendWork {
         name,
         release,
         c_us: uint("c_us")?,
         suspension,
+        evidence,
+        run,
     })
 }
 
@@ -377,7 +504,12 @@ pub fn backend_rows(
                 // Above every executor level: it preempts them all.
                 level: 0,
                 c_us,
-                evidence: s.task.evidence,
+                evidence: s.task.part_evidence(s.work),
+                run: s.work.run.clone(),
+                source: super::Weakest::BackendTask {
+                    task: s.task.name.clone(),
+                    part: s.work.name.clone(),
+                },
                 arrival: Arrival {
                     period_us: arrival.period_us,
                     jitter_us: arrival.jitter_us + suspended,
@@ -470,7 +602,7 @@ pub fn backend_verdicts(
                     c_us: s.work.c_us,
                     suspension: s.work.suspension,
                     queue: Queue::NotAQueue,
-                    evidence: task.evidence,
+                    evidence: task.part_evidence(s.work),
                     arrival: s.arrival.clone().ok(),
                     d_us: Some(HORIZON_US),
                     miss: None,
@@ -575,10 +707,11 @@ fn unbounded(task: &BackendTaskFact, why: String, dim: &'static str) -> Verdict 
         outcome: Outcome::Unbounded {
             missing: vec![g.clone()],
         },
-        evidence: task.evidence,
+        evidence: task.charged_evidence(),
         gaps: vec![g],
         findings: Vec::new(),
         runs: Vec::new(),
+        weakest: None,
     }
 }
 
@@ -595,7 +728,7 @@ fn worst(task: &BackendTaskFact, verdicts: Vec<Verdict>) -> Verdict {
         .iter()
         .map(|v| v.evidence)
         .min()
-        .unwrap_or(task.evidence);
+        .unwrap_or(task.charged_evidence());
     let r_of = |v: &Verdict| match v.outcome {
         Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => Some(r_us),
         _ => None,
@@ -630,6 +763,21 @@ fn worst(task: &BackendTaskFact, verdicts: Vec<Verdict>) -> Verdict {
             },
         ),
     };
+    // GitHub #6761 -- what the weakest stream's evidence came from, else
+    // the task's own weakest part.
+    let weakest = verdicts
+        .iter()
+        .filter(|v| v.evidence == evidence)
+        .find_map(|v| v.weakest.clone())
+        .or_else(|| {
+            task.work
+                .iter()
+                .find(|w| task.part_evidence(w) == evidence)
+                .map(|w| super::Weakest::BackendTask {
+                    task: task.name.clone(),
+                    part: w.name.clone(),
+                })
+        });
     Verdict {
         callback: task.name.clone(),
         rule,
@@ -638,6 +786,7 @@ fn worst(task: &BackendTaskFact, verdicts: Vec<Verdict>) -> Verdict {
         gaps,
         findings: Vec::new(),
         runs,
+        weakest,
     }
 }
 
@@ -733,6 +882,8 @@ mod tests {
             release,
             c_us,
             suspension: Some(Suspension::None),
+            evidence: None,
+            run: None,
         }
     }
 
@@ -803,6 +954,134 @@ mod tests {
             let err = parse(row).unwrap_err();
             assert!(err.contains(says), "{row}: {err}");
         }
+    }
+
+    // GitHub #6761 -- a board's measured costs in place of the backend's.
+    fn cost(
+        task: &str,
+        evidence: Evidence,
+        parts: &[(&str, u64)],
+    ) -> crate::timing_profile::TaskCost {
+        crate::timing_profile::TaskCost {
+            name: task.into(),
+            evidence,
+            work: parts
+                .iter()
+                .map(|(n, c)| crate::timing_profile::PartCost {
+                    name: (*n).into(),
+                    c_us: *c,
+                    suspension: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// `zpico_exec` as the backend states it from the host: `declared`.
+    fn host_exec() -> BackendTaskFact {
+        BackendTaskFact {
+            evidence: Evidence::Declared,
+            ..exec()
+        }
+    }
+
+    // RFC-0151 D9 (142's rule 8): the task's evidence is the weakest over
+    // EVERY part it charges, so a measured `message` beside an untouched
+    // `declared` keep-alive leaves the task `declared`.
+    #[test]
+    fn a_board_cost_replaces_only_the_parts_it_names_and_the_task_keeps_its_weakest() {
+        let rows = BackendTaskFact::with_board_costs(
+            &[host_exec()],
+            &[cost("zpico_exec", Evidence::Measured, &[("message", 7)])],
+            Some("r1"),
+        )
+        .unwrap();
+        let t = &rows[0];
+        let message = &t.work[0];
+        assert_eq!(
+            (message.c_us, message.evidence, message.run.as_deref()),
+            (Some(7), Some(Evidence::Measured), Some("r1"))
+        );
+        // The release is the backend's, untouched.
+        assert_eq!(message.release, WorkRelease::PerMessage);
+        let keep_alive = &t.work[1];
+        assert_eq!((keep_alive.c_us, keep_alive.evidence), (Some(5), None));
+        assert_eq!(t.part_evidence(keep_alive), Evidence::Declared);
+        assert_eq!(t.charged_evidence(), Evidence::Declared);
+        // Both parts measured: the task is.
+        let all = BackendTaskFact::with_board_costs(
+            &[host_exec()],
+            &[cost(
+                "zpico_exec",
+                Evidence::Measured,
+                &[("message", 7), ("keep-alive", 4)],
+            )],
+            Some("r1"),
+        )
+        .unwrap();
+        assert_eq!(all[0].charged_evidence(), Evidence::Measured);
+    }
+
+    #[test]
+    fn a_board_cost_for_work_the_backend_does_not_state_is_refused() {
+        let task = BackendTaskFact::with_board_costs(
+            &[host_exec()],
+            &[cost("zpico_rx", Evidence::Measured, &[("message", 7)])],
+            Some("r1"),
+        )
+        .unwrap_err();
+        assert!(
+            task.contains("backend task `zpico_rx`") && task.contains("`zpico_exec`"),
+            "{task}"
+        );
+        let part = BackendTaskFact::with_board_costs(
+            &[host_exec()],
+            &[cost("zpico_exec", Evidence::Measured, &[("lease", 7)])],
+            Some("r1"),
+        )
+        .unwrap_err();
+        assert!(
+            part.contains("`lease` work") && part.contains("`message`, `keep-alive`"),
+            "{part}"
+        );
+    }
+
+    // #6761 acceptance: with the board's measured costs for every charged
+    // part, the backend no longer weakens the callback's evidence, and the
+    // verdict names the run they hold under. Without them, the weakest
+    // evidence is the backend task's, named with its part.
+    #[test]
+    fn a_callbacks_weakest_evidence_is_named_and_a_board_cost_lifts_it() {
+        let recs = [rec("/n/sub_a", CallbackKind::Subscription, Some(1_000))];
+        let verdict = |facts: &[BackendTaskFact]| {
+            let mut c = core(vec![cb_task("/n/tick", 10_000, 100)]);
+            apply_backend(&mut c, Some(facts), &recs);
+            analyse(&c).remove(0)
+        };
+        let host = verdict(&[host_exec()]);
+        assert_eq!(host.evidence, Evidence::Declared);
+        assert!(
+            matches!(
+                &host.weakest,
+                Some(super::super::Weakest::BackendTask { task, .. }) if task == "zpico_exec"
+            ),
+            "{:?}",
+            host.weakest
+        );
+        assert!(host.runs.is_empty());
+        let board = BackendTaskFact::with_board_costs(
+            &[host_exec()],
+            &[cost(
+                "zpico_exec",
+                Evidence::Measured,
+                &[("message", 10), ("keep-alive", 5)],
+            )],
+            Some("r1"),
+        )
+        .unwrap();
+        let measured = verdict(&board);
+        assert_eq!(measured.evidence, Evidence::Measured);
+        assert_eq!(measured.weakest, None);
+        assert_eq!(measured.runs, ["r1"]);
     }
 
     #[test]

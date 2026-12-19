@@ -853,6 +853,8 @@ mod tests {
                             release: crate::rta::WorkRelease::PerMessage,
                             c_us: Some(40),
                             suspension: Some(crate::rta::Suspension::None),
+                            evidence: None,
+                            run: None,
                         },
                         crate::rta::BackendWork {
                             name: "keep-alive".into(),
@@ -861,6 +863,8 @@ mod tests {
                             },
                             c_us: None,
                             suspension: Some(crate::rta::Suspension::Bounded { s_us: 7 }),
+                            evidence: None,
+                            run: None,
                         },
                         crate::rta::BackendWork {
                             name: "discovery".into(),
@@ -869,6 +873,8 @@ mod tests {
                             },
                             c_us: Some(3),
                             suspension: Some(crate::rta::Suspension::Unbounded),
+                            evidence: None,
+                            run: None,
                         },
                     ],
                 }]),

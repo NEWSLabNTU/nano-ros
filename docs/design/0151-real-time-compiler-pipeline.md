@@ -693,6 +693,28 @@ stated delay. nano-ros controls its RMW's threading, so both modes are kept and 
   `[rmw.facts]` (`tasks = []`, `locks = []`). Leaving the key out still means unstated, a gap on every
   verdict (#6765).
 
+  Fact 2's cost depends on the target, so it follows D9: the backend's `nros-rmw.toml` states the
+  structure (which tasks, which parts, and when each is released) with host-measured costs at `declared`
+  evidence, and a board states what it measured for the parts it ran, in the timing profile the image
+  selects (#6761):
+
+  ```toml
+  [[timing.profiles.an385.rmw.zenoh.tasks]]
+  name = "zpico_exec"
+  evidence = "measured"
+  work = [{ name = "message", c_us = 35 }]
+  ```
+
+  A row replaces the cost of the parts it names, their suspension when stated, and their evidence; a part
+  it leaves out keeps the backend's. A row never states a release or a period, which are the backend's
+  structure, and a task or part the backend does not state stops the build. A `measured` row holds only
+  under the profile's `run`, as every measured term of D9 does, so a profile that names none is refused,
+  and a verdict that charges it names that run. A task's evidence is the weakest over EVERY part it
+  charges, a part the board states and one it leaves to the backend alike, so measuring the message path
+  alone leaves a task with a host-measured keep-alive at `declared`. When the weakest evidence of a
+  verdict comes from a backend task, the `execution-time-evidence` gap names the task and part, and points
+  at this table.
+
 Which mode a board class should use is measured, not assumed: latency, throughput, CPU, RAM and the callback
 length that starves the lease, in both modes on one board (#6456). The descriptor already states each mode's
 receive stage (`[rmw.realtime.rx]`, `drive = "executor-polled"` or `drive = "task"`), so the analysis reads the

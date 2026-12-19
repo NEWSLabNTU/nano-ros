@@ -198,6 +198,76 @@ pub struct TimingProfile {
     /// list is a gap naming that fact. See [`Self::drain_cost`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_io_cost_us: Option<std::collections::BTreeMap<String, DriveIoCost>>,
+    // GitHub #6761 -- RFC-0151 D9, D18.
+    /// What this board states about an RMW backend's own work, per backend
+    /// (`zenoh`, `xrce`): the target-measured costs of its tasks' parts, which
+    /// replace the backend's host-measured ones for an image that selects this
+    /// profile. The backend's `nros-rmw.toml` keeps the structure: which
+    /// tasks, which parts, and when each is released.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rmw: Option<std::collections::BTreeMap<String, RmwBoardFacts>>,
+}
+
+// GitHub #6761.
+/// One backend's facts as one board states them
+/// (`[timing.profiles.<p>.rmw.<backend>]`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RmwBoardFacts {
+    /// The costs of the backend's tasks on this board, one row per task, in
+    /// the spelling of `[[rmw.facts.tasks]]` but with costs only: a release
+    /// or a period is the backend's, not the board's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<TaskCost>,
+}
+
+/// A backend task's costs on one board.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCost {
+    /// The task, as the backend names it (`zpico_exec`).
+    pub name: String,
+    /// How these costs were obtained. `measured` holds only under the
+    /// profile's `run`, which a measured row therefore needs.
+    pub evidence: crate::evidence::Evidence,
+    /// The parts this board states, each by the backend's name for it.
+    pub work: Vec<PartCost>,
+}
+
+/// One part of a backend task's work, as one board measures it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartCost {
+    /// The part, as the backend names it (`message`).
+    pub name: String,
+    /// Its worst-case cost per job, in microseconds.
+    pub c_us: u64,
+    /// Whether it waits mid-run; absent keeps the backend's statement.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "suspension_toml"
+    )]
+    pub suspension: Option<crate::rta::Suspension>,
+}
+
+/// [`crate::rta::Suspension`]'s TOML spelling (`"none"`, `"unbounded"`,
+/// `{ s_us = N }`) for an optional field.
+mod suspension_toml {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::rta::Suspension;
+
+    #[allow(clippy::ref_option)]
+    pub fn serialize<S: Serializer>(v: &Option<Suspension>, s: S) -> Result<S::Ok, S::Error> {
+        v.map(Suspension::to_toml).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Suspension>, D::Error> {
+        Option::<toml::Value>::deserialize(d)?
+            .map(|v| Suspension::from_toml(&v, "suspension").map_err(serde::de::Error::custom))
+            .transpose()
+    }
 }
 
 /// One interrupt source of the board: the work its handler does and how
@@ -295,6 +365,13 @@ pub enum TimingError {
     /// A backend whose idle poll is stated above its frame drive, which
     /// includes a poll.
     DriveIoIdleAboveFrame(String),
+    /// An `rmw` key that is not a backend name (empty, or dotted).
+    RmwBackend(String),
+    /// A task cost at `measured` evidence in a profile that names no `run`:
+    /// a measured number holds only under the run that measured it.
+    MeasuredTaskCostWithoutRun { backend: String, task: String },
+    /// One task, or one part of a task, stated twice for one backend.
+    DuplicateTaskCost { backend: String, what: String },
 }
 
 impl std::fmt::Display for TimingError {
@@ -342,6 +419,23 @@ impl std::fmt::Display for TimingError {
                 "`drive_io_cost_us.{backend}` states `idle_us` above `frame_us`; a drive that \
                  handles a frame includes the poll, so `frame_us` is at least `idle_us`"
             ),
+            Self::RmwBackend(key) => write!(
+                f,
+                "`rmw` key `{key}` is not an RMW backend name; key each backend's facts by its \
+                 name (`[timing.profiles.<p>.rmw.zenoh]`)"
+            ),
+            Self::MeasuredTaskCostWithoutRun { backend, task } => write!(
+                f,
+                "`rmw.{backend}` states the costs of backend task `{task}` at `measured` \
+                 evidence, but the profile names no `run`; a measured cost holds only under the \
+                 run that measured it, so name the run, or state the costs at `declared` \
+                 evidence"
+            ),
+            Self::DuplicateTaskCost { backend, what } => write!(
+                f,
+                "`rmw.{backend}` states {what} twice; give each task, and each of its parts, \
+                 one row"
+            ),
         }
     }
 }
@@ -381,6 +475,37 @@ impl TimingProfile {
             }
             if cost.idle_us > cost.frame_us {
                 errors.push(TimingError::DriveIoIdleAboveFrame(backend.clone()));
+            }
+        }
+        // GitHub #6761 -- RFC-0151 D9: a measured term holds only under its
+        // run's record, the backend's task costs as every other.
+        for (backend, facts) in self.rmw.iter().flatten() {
+            if backend.is_empty() || backend.contains('.') {
+                errors.push(TimingError::RmwBackend(backend.clone()));
+            }
+            let mut tasks = std::collections::BTreeSet::new();
+            for t in &facts.tasks {
+                if !tasks.insert(t.name.as_str()) {
+                    errors.push(TimingError::DuplicateTaskCost {
+                        backend: backend.clone(),
+                        what: format!("task `{}`", t.name),
+                    });
+                }
+                if t.evidence == crate::evidence::Evidence::Measured && self.run.is_none() {
+                    errors.push(TimingError::MeasuredTaskCostWithoutRun {
+                        backend: backend.clone(),
+                        task: t.name.clone(),
+                    });
+                }
+                let mut parts = std::collections::BTreeSet::new();
+                for w in &t.work {
+                    if !parts.insert(w.name.as_str()) {
+                        errors.push(TimingError::DuplicateTaskCost {
+                            backend: backend.clone(),
+                            what: format!("part `{}` of task `{}`", w.name, t.name),
+                        });
+                    }
+                }
             }
         }
         errors
@@ -725,6 +850,67 @@ mod tests {
         assert_eq!(
             measured.drain_cost(&[x]).map(|t| t.evidence),
             Some(TermEvidence::Measured { run: "r1".into() })
+        );
+    }
+
+    // GitHub #6761 -- a board's costs for a backend's tasks.
+    const ZENOH_COSTS: &str = "[[rmw.zenoh.tasks]]\nname = \"zpico_exec\"\n\
+                               evidence = \"measured\"\nwork = [\n\
+                               { name = \"message\", c_us = 35, suspension = \"none\" },\n\
+                               { name = \"keep-alive\", c_us = 12 },\n]\n";
+
+    #[test]
+    fn a_boards_backend_task_costs_parse_and_a_measured_one_needs_the_run() {
+        let measured = profile(&format!(
+            "board = \"mps2-an385\"\nsource = \"measured\"\nrun = \"r1\"\n\
+             {ON_HARDWARE}{ZENOH_COSTS}"
+        ))
+        .unwrap();
+        assert!(measured.validate().is_empty(), "{:?}", measured.validate());
+        let task = &measured.rmw.as_ref().unwrap()["zenoh"].tasks[0];
+        assert_eq!(
+            (task.name.as_str(), task.evidence, task.work.len()),
+            ("zpico_exec", crate::evidence::Evidence::Measured, 2)
+        );
+        assert_eq!(task.work[0].suspension, Some(crate::rta::Suspension::None));
+        assert_eq!(task.work[1].suspension, None, "absent keeps the backend's");
+        // RFC-0151 D9 (142's rule 7): a measured cost holds only under the
+        // run that measured it, so a profile that names none refuses it.
+        let no_run = profile(&format!("{BOARD}{ZENOH_COSTS}")).unwrap();
+        assert_eq!(
+            no_run.validate(),
+            [TimingError::MeasuredTaskCostWithoutRun {
+                backend: "zenoh".into(),
+                task: "zpico_exec".into(),
+            }]
+        );
+    }
+
+    // A release or a period is the backend's structure, never the board's;
+    // a part stated twice, or a dotted backend key, is refused.
+    #[test]
+    fn a_boards_task_cost_refuses_a_release_a_repeat_and_a_dotted_backend() {
+        let release = profile(&format!(
+            "{BOARD}[[rmw.zenoh.tasks]]\nname = \"zpico_exec\"\nevidence = \"declared\"\n\
+             work = [{{ name = \"keep-alive\", c_us = 5, release = \"periodic\" }}]\n"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(release.contains("unknown field `release`"), "{release}");
+        let twice = profile(&format!(
+            "{BOARD}[[rmw.\"zenoh.x\".tasks]]\nname = \"t\"\nevidence = \"declared\"\n\
+             work = [{{ name = \"m\", c_us = 1 }}, {{ name = \"m\", c_us = 2 }}]\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            twice.validate(),
+            [
+                TimingError::RmwBackend("zenoh.x".into()),
+                TimingError::DuplicateTaskCost {
+                    backend: "zenoh.x".into(),
+                    what: "part `m` of task `t`".into(),
+                },
+            ]
         );
     }
 

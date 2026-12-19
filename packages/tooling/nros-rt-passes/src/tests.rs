@@ -165,6 +165,7 @@ fn verdict(callback: &str, gaps: &[(&'static str, &str)]) -> Verdict {
             .collect(),
         findings: vec![],
         runs: vec![],
+        weakest: None,
     }
 }
 
@@ -215,6 +216,59 @@ fn a_gap_is_one_finding_per_kind_for_the_callbacks_that_require_it() {
     assert_eq!(
         results.get::<Vec<&'static str>>("premises"),
         Some(&vec!["rmw-locks", "tick"])
+    );
+}
+
+// GitHub #6761 -- a bound resting on a backend task's host figure names the
+// task and part, and points at the board's table; a board that measured
+// every charged part leaves no evidence gap.
+#[test]
+fn a_bound_weakened_by_a_backend_task_names_it_and_the_board_table() {
+    use nros_orchestration_ir::rta::Weakest;
+    let met = |evidence, weakest| {
+        let mut v = verdict("/a", &[]);
+        v.outcome = Outcome::Meets { r_us: 10 };
+        v.evidence = evidence;
+        v.weakest = weakest;
+        v
+    };
+    let run = |v: Verdict| {
+        premises(
+            vec![record("/a", true)],
+            vec![CoreVerdicts {
+                core: Some(0),
+                verdicts: vec![v],
+                backend: Vec::new(),
+            }],
+        )
+        .1
+    };
+    let host = run(met(
+        Evidence::Declared,
+        Some(Weakest::BackendTask {
+            task: "zpico_exec".into(),
+            part: "keep-alive".into(),
+        }),
+    ));
+    let gap = host
+        .iter()
+        .find(|f| f.message.starts_with("[execution-time-evidence]"))
+        .expect("an evidence gap");
+    assert!(
+        gap.message
+            .contains("backend task `zpico_exec` (its `keep-alive` work)")
+            && gap
+                .message
+                .contains("[timing.profiles.<p>.rmw.<backend>] tasks"),
+        "{}",
+        gap.message
+    );
+    let measured = run(met(Evidence::Measured, None));
+    assert!(
+        !measured
+            .iter()
+            .any(|f| f.message.starts_with("[execution-time-evidence]")),
+        "{measured:#?}"
     );
 }
 

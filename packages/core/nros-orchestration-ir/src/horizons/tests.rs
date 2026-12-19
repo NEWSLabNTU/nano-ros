@@ -44,6 +44,7 @@ fn verdict(callback: &str, outcome: Outcome) -> Verdict {
         gaps: vec![],
         findings: vec![],
         runs: vec![],
+        weakest: None,
     }
 }
 

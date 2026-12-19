@@ -366,6 +366,7 @@ fn a_silenced_gap_is_still_in_the_result() {
                     }],
                     findings: vec![],
                     runs: vec![],
+                    weakest: None,
                 }],
                 backend: Vec::new(),
             }])

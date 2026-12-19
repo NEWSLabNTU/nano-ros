@@ -1091,7 +1091,7 @@ fn derive_entry_sched_tasks(
         wcet,
         clocks.clone(),
         lifecycle_activation_us,
-    );
+    )?;
     // GitHub #6713 -- this road generates the entry, so what each node's
     // executor runs is what its component's code set, which the fresh probe
     // sidecars of the workspace the model was synced in state.
