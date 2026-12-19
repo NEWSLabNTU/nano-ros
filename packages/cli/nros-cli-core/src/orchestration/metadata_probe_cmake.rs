@@ -385,7 +385,16 @@ fn probe_plan(o: &CmakeProbeOptions, language: nros_lang::Language) -> Plan {
         nodes: vec![PlanNode {
             pkg: o.package.clone(),
             exec: o.executable.clone(),
-            name: Some(o.component.clone()),
+            // GitHub #7209 -- a class registered by name alone (upstream's
+            // `rclcpp_components_register_node`) names its own node,
+            // `Node("stop_mode_operator")`, and its registration's
+            // `EXECUTABLE` is a program name, not a node name. Handing the
+            // probe's handle the component name (= that EXECUTABLE) renamed
+            // the node to `stop_mode_operator_node`, so the probe recorded a
+            // node, and every `~/` topic under it, that no image creates. With
+            // no name the class's own stands, as it does under upstream's
+            // generated `main`.
+            name: (!o.factory).then(|| o.component.clone()),
             namespace: None,
             class_name: Some(o.class.clone()),
             class_header: (!o.factory).then(|| o.header.clone()),
@@ -2105,6 +2114,14 @@ mod tests {
         );
         assert!(!src.contains("#include \"\""), "{src}");
         assert!(!src.contains("sizeof(::repro::Node)"), "{src}");
+        // GitHub #7209 -- and its handle names no node, so the class's own
+        // `Node("...")` name stands, not the registration's EXECUTABLE (the
+        // component name, `talker` here).
+        assert!(
+            src.contains("::rclcpp::NodeHandle __h(::rclcpp::global_handle(), nullptr,"),
+            "the probe renamed a factory component's node:\n{src}"
+        );
+        assert!(!src.contains("global_handle(), \"talker\""), "{src}");
     }
 
     /// The probe TU comes from the entry emitter, so the construction and
