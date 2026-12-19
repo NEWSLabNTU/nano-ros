@@ -119,6 +119,42 @@ def holds_tracked_files(d: Path, root: Path = REPO) -> bool:
     return bool(_tracked_in(d, root))
 
 
+def index_board_name(board: Board, index_boards) -> str | None:
+    """The name `nros-sdk-index.toml` gives this board's `[board.<name>]` row,
+    or None when no row names it.
+
+    GitHub #7221: a board's KEY is the first of its names no other board
+    claims, which is right for `nros new --board <key>` and is not the index's
+    name. The mps2-an385 FreeRTOS board's key is `freertos`, a word that is
+    also the platform's name, while its index row is `mps2-an385-freertos`; a
+    reader that looked the key up in the index found nothing and asked for a
+    `nros setup` that had already succeeded. The key wins when the index has
+    it; otherwise the one other name of the board the index has."""
+    if board.key in index_boards:
+        return board.key
+    hits = sorted(n for n in board.names if n in index_boards)
+    if len(hits) > 1:
+        raise ValueError(f"board `{board.key}`: index rows {hits} all name it; "
+                         "the index must name a board once")
+    return hits[0] if hits else None
+
+
+def index_board_name_self_test() -> None:
+    def b(key, *names):
+        return Board(Path("."), key, frozenset((key, *names)), False)
+    index = {"mps2-an385-freertos": {}, "linux": {}, "a": {}, "b": {}}
+    assert index_board_name(b("freertos", "mps2-an385-freertos"), index) == "mps2-an385-freertos", \
+        "a board whose key is a platform word answers with its index name"
+    assert index_board_name(b("linux"), index) == "linux", "the key wins when the index has it"
+    assert index_board_name(b("ghost", "phantom"), index) is None, "no index row is None"
+    try:
+        index_board_name(b("k", "a", "b"), index)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a board two index rows name was accepted")
+
+
 def zephyr_west_board(board: Board) -> str | None:
     """The board's `[board.zephyr] west_board`, the `-b` a west build takes,
     or None for a board that is not a Zephyr one."""
