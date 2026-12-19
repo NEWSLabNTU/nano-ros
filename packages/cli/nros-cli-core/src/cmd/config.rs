@@ -648,6 +648,30 @@ pub fn ladder_for(
         });
     }
 
+    // GitHub #5979 -- the core slot pool's two classes. Defaults mirror
+    // `nros-node`'s build script: a count of 0 reserves nothing.
+    for (name, r) in tree
+        .resolve_slot(
+            platform,
+            board.as_ref().map(|b| &b.knobs.slot),
+            env_get,
+            &[
+                ("large_count", 0),
+                ("large_slot_bytes", 65_536),
+                ("small_count", 0),
+                ("small_slot_bytes", 2_048),
+            ],
+        )
+        .map_err(|e| eyre!("{e}"))?
+    {
+        values.push(LadderValue {
+            key: format!("slot.{name}"),
+            value: r.value.to_string(),
+            source: r.source.as_str(),
+            env: r.env_key,
+        });
+    }
+
     // Issue 2013 — the XRCE tenant. Defaults mirror the `knob` rows in
     // `packages/rmw/xrce/xrce-config.txt` (MTU) and `internal.h` (history).
     let xrce_defaults: &[(&str, usize)] = &[("custom_transport_mtu", 4096), ("stream_history", 16)];
