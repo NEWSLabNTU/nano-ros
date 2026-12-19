@@ -393,11 +393,23 @@ This section specifies that pool. The user ruled on its five open questions on
   free an input slot. Ownership is a bitmap of the class's slots, one bit per
   slot, changed only by compare-and-swap. A bit names a slot, so a stale read
   cannot hand out a slot twice (no ABA), and claim makes at most a bounded
-  number of attempts per word before it moves on.
+  number of attempts per word before it moves on. The bound is stated:
+  `CLAIM_ATTEMPTS_PER_WORD` (4) strong compare-and-swaps per word, so one claim
+  costs at most `words × 4` of them, a figure the timing analysis can use. A
+  strong compare-and-swap fails only when another claim or release on that
+  word completed inside this claim, so on one core under fixed-priority
+  preemption a claim loses its bound only if at least 4 operations on one
+  word preempt it.
 - **Exhaustion: refuse (ruling Q4).** A claim with no free slot in its class
   returns none. It never blocks, never waits for a release and never allocates.
   Each class counts its refusals, and the counter is readable, so a deployment
-  sized too small says so rather than failing silently.
+  sized too small says so rather than failing silently. A claim that saw a free
+  slot and lost every attempt on it is refused as **contended**, not
+  exhausted, and counted apart (amendment, 2026-12-20): the exhaustion count
+  stays a sizing signal, and a caller may retry a contended claim on its own
+  schedule. A release of a slot that is not held (a double release, or an
+  owned handle already moved or released) changes nothing and is counted as
+  misuse in every build, since that bug costs a slot elsewhere.
 - **Placement: a default static (ruling Q5).** Each class's storage is a
   `.bss` static until phase 574 W3's placement hook (a named linker section per
   pool) is accepted. The pool then takes that hook like any other pool, with no
@@ -630,3 +642,7 @@ All seven open questions are resolved (2026-06; discussion folded in here):
 - 2026-08-31 — survey amendment (DDS loan take).
 - 2026-11-27 — D5 added: a core slot pool with per-slot claim and release, for
   RFC-0139 D6's owned slots. The user ruled on its five questions as proposed.
+- 2026-12-20 — D5: the claim bound is stated (4 strong compare-and-swaps per
+  word); a refusal says whether the class was exhausted or the claim lost its
+  races (contended), each counted apart; a release of a slot not held is
+  counted as misuse.

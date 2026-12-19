@@ -18,12 +18,26 @@
 //!   release also from an interrupt handler. A class's ownership is a bitmap,
 //!   one bit per slot, changed only by atomic read-modify-write. A bit names a
 //!   slot, so a stale read can never hand one slot out twice (there is no ABA:
-//!   nothing is reused but the bit itself). A claim makes at most
-//!   [`CLAIM_ATTEMPTS_PER_WORD`] attempts on one word before it moves on;
-//! - **refusing on exhaustion**: a claim with no free slot returns `None`. It
-//!   never blocks, never waits for a release and never allocates, and the class
-//!   counts the refusal ([`SlotPool::refusals`]), so an image sized too small
-//!   says so;
+//!   nothing is reused but the bit itself);
+//! - **bounded**: a claim makes at most [`CLAIM_ATTEMPTS_PER_WORD`]
+//!   compare-and-swaps on one word before it moves to the next, so its cost
+//!   is at most `bitmap_words(COUNT) × CLAIM_ATTEMPTS_PER_WORD` of them, a
+//!   bound the timing analysis can use;
+//! - **refusing, and saying why**: a claim never blocks, never waits for a
+//!   release and never allocates. It is refused [`ClaimRefused::Exhausted`]
+//!   when a full scan read no free bit, counted in [`SlotPool::refusals`],
+//!   the sizing signal: an image sized too small says so. It is refused
+//!   [`ClaimRefused::Contended`] when it saw a free bit but lost the race for
+//!   it on every attempt, counted apart in [`SlotPool::contended`]. A
+//!   compare-and-swap is lost only when another claim or release on that
+//!   word completed inside this claim, so on one core under fixed-priority
+//!   preemption a claim is refused for contention only if at least
+//!   [`CLAIM_ATTEMPTS_PER_WORD`] operations on one word preempt it. The
+//!   caller may retry a contended claim on its own schedule;
+//! - **counting misuse**: a release of a slot that is not claimed (a double
+//!   release, or an index out of range) changes nothing, asserts in a debug
+//!   build, and is counted ([`SlotPool::misuses`]) in every build, so the bug
+//!   that would cost a slot elsewhere is not silent;
 //! - **a `.bss` static** per class ([`SMALL`], [`LARGE`]), until a board can
 //!   place a pool in a memory region it chooses.
 //!
@@ -45,10 +59,20 @@ use crate::config::{
 };
 
 /// How many compare-and-swap attempts a claim makes on one bitmap word before
-/// it moves to the next. Bounded, so a claim under contention finishes in a
-/// bounded number of steps; a claim that loses every race on every word is
-/// refused like an exhausted one.
+/// it moves to the next: the stated bound on a claim's cost. A claim that sees
+/// a free slot and loses the race for it on every attempt is refused
+/// [`ClaimRefused::Contended`].
 pub const CLAIM_ATTEMPTS_PER_WORD: usize = 4;
+
+/// Why a claim was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClaimRefused {
+    /// A full scan read no free slot. Counted in [`SlotPool::refusals`].
+    Exhausted,
+    /// A free slot was seen, and every attempt to take one lost a race to
+    /// another claim or release. Counted in [`SlotPool::contended`].
+    Contended,
+}
 
 /// The number of 32-bit bitmap words a class of `count` slots needs.
 #[must_use]
@@ -85,6 +109,10 @@ pub struct SlotPool<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: us
     bits: [AtomicU32; WORDS],
     /// Claims refused because no slot was free.
     refusals: AtomicU32,
+    /// Claims refused because every attempt lost a race.
+    contended: AtomicU32,
+    /// Releases of a slot that was not claimed.
+    misuses: AtomicU32,
     storage: [UnsafeCell<MaybeUninit<[u8; SLOT_BYTES]>>; COUNT],
 }
 
@@ -123,6 +151,8 @@ impl<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: usize>
         Self {
             bits: [const { AtomicU32::new(0) }; WORDS],
             refusals: AtomicU32::new(0),
+            contended: AtomicU32::new(0),
+            misuses: AtomicU32::new(0),
             storage: [const { UnsafeCell::new(MaybeUninit::uninit()) }; COUNT],
         }
     }
@@ -153,11 +183,19 @@ impl<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: usize>
 
     /// Claim a free slot, or refuse.
     ///
-    /// Lock-free and callable from any thread. Returns the slot's index, or
-    /// `None` with [`Self::refusals`] counted when no slot was free (or every
-    /// attempt lost a race, see [`CLAIM_ATTEMPTS_PER_WORD`]). Never blocks and
-    /// never allocates.
-    pub fn claim(&self) -> Option<usize> {
+    /// Lock-free and callable from any thread; never blocks and never
+    /// allocates. Makes at most [`CLAIM_ATTEMPTS_PER_WORD`] compare-and-swaps
+    /// per bitmap word. Returns the slot's index, or why it refused:
+    /// [`ClaimRefused::Exhausted`] (counted in [`Self::refusals`]) when no word
+    /// had a free bit when read, [`ClaimRefused::Contended`] (counted in
+    /// [`Self::contended`]) when a free bit was seen and every attempt on it
+    /// lost a race.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, as above.
+    pub fn claim(&self) -> Result<usize, ClaimRefused> {
+        let mut saw_free = false;
         for (w, word) in self.bits.iter().enumerate() {
             let valid = Self::valid_mask(w);
             let mut current = word.load(Ordering::Relaxed);
@@ -166,31 +204,42 @@ impl<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: usize>
                 if free == 0 {
                     break;
                 }
+                saw_free = true;
                 let bit = free.trailing_zeros();
                 // Acquire on success: the previous owner's writes to the slot,
                 // published by its Release in `release`, happen before ours.
+                // Strong, not weak: a weak compare-and-swap may fail with no
+                // other operation at all, which would spend the bound on
+                // nothing and report contention that did not happen.
                 match word.compare_exchange(
                     current,
                     current | (1u32 << bit),
                     Ordering::AcqRel,
                     Ordering::Relaxed,
                 ) {
-                    Ok(_) => return Some(w * 32 + bit as usize),
+                    Ok(_) => return Ok(w * 32 + bit as usize),
                     Err(seen) => current = seen,
                 }
             }
         }
-        self.refusals.fetch_add(1, Ordering::Relaxed);
-        None
+        if saw_free {
+            self.contended.fetch_add(1, Ordering::Relaxed);
+            Err(ClaimRefused::Contended)
+        } else {
+            self.refusals.fetch_add(1, Ordering::Relaxed);
+            Err(ClaimRefused::Exhausted)
+        }
     }
 
     /// Release slot `index`, claimed earlier and not yet released.
     ///
     /// Lock-free, and safe to call from an interrupt handler. Returns `false`,
     /// changing nothing, for an index out of range or a slot that is not
-    /// claimed (a double release), which a debug build also asserts.
+    /// claimed (a double release): a debug build asserts, and every build
+    /// counts it in [`Self::misuses`].
     pub fn release(&self, index: usize) -> bool {
         if index >= COUNT {
+            self.misused();
             debug_assert!(false, "slot {index} is out of range ({COUNT} slots)");
             return false;
         }
@@ -199,8 +248,18 @@ impl<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: usize>
         // Acquire.
         let before = self.bits[index / 32].fetch_and(!bit, Ordering::Release);
         let was_claimed = before & bit != 0;
+        if !was_claimed {
+            self.misused();
+        }
         debug_assert!(was_claimed, "slot {index} released but not claimed");
         was_claimed
+    }
+
+    /// Count one release of something not held. Relaxed and lock-free, so
+    /// safe from an interrupt handler; the owned handle calls it for a
+    /// release of an empty handle too.
+    pub fn misused(&self) {
+        self.misuses.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The first byte of slot `index`'s storage.
@@ -216,10 +275,26 @@ impl<const SLOT_BYTES: usize, const COUNT: usize, const WORDS: usize>
         self.storage[index].get().cast::<u8>()
     }
 
-    /// How many claims this class has refused.
+    /// How many claims this class refused because no slot was free: the
+    /// sizing signal.
     #[must_use]
     pub fn refusals(&self) -> u32 {
         self.refusals.load(Ordering::Relaxed)
+    }
+
+    /// How many claims this class refused because every attempt lost a race
+    /// while a slot was free. Not a sizing signal: a measure of contention.
+    #[must_use]
+    pub fn contended(&self) -> u32 {
+        self.contended.load(Ordering::Relaxed)
+    }
+
+    /// How many releases named a slot that was not claimed: a double release,
+    /// an index out of range, or (through the owned handle) a release of an
+    /// empty handle. Each is a bug; a nonzero count says one ran.
+    #[must_use]
+    pub fn misuses(&self) -> u32 {
+        self.misuses.load(Ordering::Relaxed)
     }
 
     /// How many slots are claimed now. A snapshot, for diagnostics: it can be
@@ -253,12 +328,16 @@ pub static LARGE: SlotPool<
 
 /// Claim a slot of `class` from the image's pool, or refuse (counted on that
 /// class). See [`SlotPool::claim`].
-pub fn claim(class: SlotClass) -> Option<SlotId> {
+///
+/// # Errors
+///
+/// Why the claim was refused; see [`SlotPool::claim`].
+pub fn claim(class: SlotClass) -> Result<SlotId, ClaimRefused> {
     let index = match class {
         SlotClass::Small => SMALL.claim(),
         SlotClass::Large => LARGE.claim(),
     }?;
-    Some(SlotId { class, index })
+    Ok(SlotId { class, index })
 }
 
 /// Release a slot claimed by [`claim`]. Safe from an interrupt handler. See
@@ -294,8 +373,12 @@ mod tests {
         got.sort_unstable();
         assert_eq!(got, (0..40).collect::<Vec<_>>(), "each slot once");
         assert_eq!(pool.in_use(), 40);
-        assert_eq!(pool.claim(), None, "exhausted refuses");
-        assert_eq!(pool.claim(), None);
+        assert_eq!(
+            pool.claim(),
+            Err(ClaimRefused::Exhausted),
+            "exhausted refuses"
+        );
+        assert_eq!(pool.claim(), Err(ClaimRefused::Exhausted));
         assert_eq!(pool.refusals(), 2, "each refusal is counted");
     }
 
@@ -305,9 +388,9 @@ mod tests {
         let a = pool.claim().unwrap();
         let b = pool.claim().unwrap();
         let c = pool.claim().unwrap();
-        assert_eq!(pool.claim(), None);
+        assert_eq!(pool.claim(), Err(ClaimRefused::Exhausted));
         assert!(pool.release(b));
-        assert_eq!(pool.claim(), Some(b), "the one free slot");
+        assert_eq!(pool.claim(), Ok(b), "the one free slot");
         assert!(pool.release(a) && pool.release(b) && pool.release(c));
         assert_eq!(pool.in_use(), 0);
     }
@@ -318,15 +401,46 @@ mod tests {
         let pool: SlotPool<8, 2, 1> = SlotPool::new();
         let a = pool.claim().unwrap();
         assert!(pool.release(a));
-        // Release builds: refused, and the bitmap is unchanged.
+        // Release builds: refused, counted, and the bitmap is unchanged.
         assert!(!pool.release(a));
+        assert_eq!(pool.misuses(), 1, "the double release is counted");
         assert_eq!(pool.in_use(), 0);
+    }
+
+    /// Contention is never counted as exhaustion: eight threads on one
+    /// 32-slot word, each holding at most one slot, can never run it dry, so a
+    /// refusal there is always `Contended`, and `refusals`, the sizing signal,
+    /// stays 0.
+    #[test]
+    fn contention_is_never_counted_as_exhaustion() {
+        const THREADS: usize = 8;
+        const ROUNDS: usize = 50_000;
+        let pool: Arc<SlotPool<8, 32, 1>> = Arc::new(SlotPool::new());
+        let handles: Vec<_> = (0..THREADS)
+            .map(|_| {
+                let pool = pool.clone();
+                thread::spawn(move || {
+                    for _ in 0..ROUNDS {
+                        match pool.claim() {
+                            Ok(i) => assert!(pool.release(i)),
+                            Err(r) => assert_eq!(r, ClaimRefused::Contended),
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("a worker failed");
+        }
+        assert_eq!(pool.refusals(), 0, "contention was counted as exhaustion");
+        assert_eq!(pool.in_use(), 0);
+        assert_eq!(pool.misuses(), 0);
     }
 
     #[test]
     fn a_zero_count_class_claims_nothing() {
         let pool: SlotPool<8, 0, 0> = SlotPool::new();
-        assert_eq!(pool.claim(), None);
+        assert_eq!(pool.claim(), Err(ClaimRefused::Exhausted));
         assert_eq!(pool.refusals(), 1);
         assert_eq!(
             core::mem::size_of_val(&pool.storage),
@@ -340,8 +454,8 @@ mod tests {
         // The knobs default to a count of 0 in both classes.
         assert_eq!(SLOT_SMALL_COUNT, 0);
         assert_eq!(SLOT_LARGE_COUNT, 0);
-        assert_eq!(claim(SlotClass::Small), None);
-        assert_eq!(claim(SlotClass::Large), None);
+        assert_eq!(claim(SlotClass::Small), Err(ClaimRefused::Exhausted));
+        assert_eq!(claim(SlotClass::Large), Err(ClaimRefused::Exhausted));
     }
 
     #[test]
@@ -381,7 +495,7 @@ mod tests {
                     let mark = 0x10 + t as u8;
                     let mut held: Vec<usize> = Vec::new();
                     for round in 0..ROUNDS {
-                        if let Some(i) = pool.claim() {
+                        if let Ok(i) = pool.claim() {
                             let before = holders[i].fetch_add(1, Ordering::AcqRel);
                             assert_eq!(before, 0, "slot {i} handed to two holders");
                             // SAFETY: ours from claim to release.
