@@ -513,7 +513,8 @@ fn bounded_facts(image: &str, sys: &str) -> ImageFacts {
         wcet,
         Default::default(),
         None,
-    );
+    )
+    .expect("the image's facts read");
     let generated = nros_orchestration_ir::rta::ExecutorPass::default();
     facts.executors = Some(
         [("bounded_pkg/bounded".to_string(), generated)]
