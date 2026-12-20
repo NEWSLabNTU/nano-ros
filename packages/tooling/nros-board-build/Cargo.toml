@@ -33,6 +33,8 @@ nros-build-paths = { path = "../nros-build-paths" }
 # issue 0383 — the shared strict-C-diagnostics helper applied at every
 # `cc::Build` this crate drives (nuttx ffi/platform, threadx qemu riscv64).
 nros-cc-flags = { path = "../nros-cc-flags" }
+# GitHub #7365 -- the one switch spelling table for a link knob.
+nros-zephyr-build = { path = "../nros-zephyr-build" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 cc = "1.0"

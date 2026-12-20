@@ -834,6 +834,10 @@ READ_CALLEES = {
     # refusing a set retired spelling of the row (the renamed `ZPICO_*` build
     # variables).
     "env_refusing_retired",
+    # GitHub #7365. `nros-zpico-build::switch_of`: a switch knob's value (read
+    # by `env_refusing_retired` in the same call) by the registry's one
+    # spelling table; the name is passed for its refusal message.
+    "switch_of",
     # phase-581 W3. Rung 1 for an out-of-tree package's knob, whose retired
     # spellings come from the merged catalog (`nros_zephyr_build`): refuses a
     # set retired spelling, then reads the canonical one.

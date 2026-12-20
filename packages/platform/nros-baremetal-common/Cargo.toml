@@ -26,3 +26,7 @@ c-libc = []
 # its verdict, and the port's log + fatal hook.
 zpico-alloc = { path = "../../rmw/zenoh/zpico-alloc" }
 nros-platform-api = { path = "../nros-platform-api" }
+
+[build-dependencies]
+# GitHub #7365 -- the knob ladder and its one switch spelling table.
+nros-zephyr-build = { path = "../../tooling/nros-zephyr-build" }

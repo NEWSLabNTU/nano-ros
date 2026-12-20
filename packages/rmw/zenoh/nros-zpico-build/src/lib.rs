@@ -152,10 +152,11 @@ pub const MULTICAST_TRANSPORT_ENV: &str = "NROS_ZENOH_MULTICAST_TRANSPORT";
 /// point of that single read and it survives becoming configurable only because
 /// there is still exactly ONE reader of the value.
 pub fn multicast_transport_enabled() -> bool {
-    match env_refusing_retired(MULTICAST_TRANSPORT_ENV) {
-        Ok(v) => !matches!(v.trim(), "" | "0" | "false" | "FALSE" | "off" | "OFF"),
-        Err(_) => MULTICAST_TRANSPORT,
-    }
+    switch_of(
+        MULTICAST_TRANSPORT_ENV,
+        env_refusing_retired(MULTICAST_TRANSPORT_ENV).ok(),
+    )
+    .unwrap_or(MULTICAST_TRANSPORT)
 }
 
 // RFC-0151 D18, #6456.
@@ -172,13 +173,32 @@ pub const MULTI_THREAD_ENV: &str = "NROS_ZENOH_MULTI_THREAD";
 /// their manifest; Zephyr reads the knob as a Kconfig symbol.
 // Issue 0135: the library and the shim must agree.
 pub fn posix_multi_thread() -> bool {
-    match env_refusing_retired(MULTI_THREAD_ENV) {
-        Ok(v) => !matches!(
-            v.trim(),
-            "0" | "false" | "FALSE" | "off" | "OFF" | "n" | "N"
-        ),
-        Err(_) => true,
+    switch_of(
+        MULTI_THREAD_ENV,
+        env_refusing_retired(MULTI_THREAD_ENV).ok(),
+    )
+    .unwrap_or(true)
+}
+
+// GitHub #7365 -- `multicast_transport_enabled` read `n` as on and
+// `posix_multi_thread` read any unknown word as on, each by a table of its
+// own.
+/// The value `v` of the switch knob `name` (read by its caller with
+/// [`env_refusing_retired`]), by the knob registry's one spelling table,
+/// `nros_zephyr_build::knob_switch`. `None` when it is unset or empty.
+///
+/// # Panics
+///
+/// On a value the table does not take: a switch nobody can read is refused,
+/// never guessed.
+fn switch_of(name: &str, v: Option<String>) -> Option<bool> {
+    let v = v?;
+    if v.trim().is_empty() {
+        return None;
     }
+    Some(nros_zephyr_build::knob_switch(&v).unwrap_or_else(|| {
+        panic!("{name}='{v}' is not a switch; write 0 or 1, false or true, off or on, n or y")
+    }))
 }
 
 /// [`posix_multi_thread`] as the C define's value.

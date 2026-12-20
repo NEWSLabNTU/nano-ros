@@ -38,4 +38,6 @@ RULES = [
     script_rule("cmake-build-dir-literals", "scripts/check/check-cmake-build-dir-literals.py"),
     script_rule("harness-qemu-literals", "scripts/check/check-harness-qemu-literals.py"),
     script_rule("host-tool-path-literals", "scripts/check/check-host-tool-path-literals.py"),
+    # GitHub #7365: a switch knob is read by one table, never a rule of its own.
+    script_rule("hand-switch-rules", "scripts/check/check-hand-switch-rules.py"),
 ]
