@@ -6298,6 +6298,16 @@ dir = "packages/testing/nros-tests/fixtures/owned-entry-foreign-launch"
 platform = "linux"
 output = ".compile-ok"
 
+# GitHub #6037 -- the E2E safety tail across versions: one zenoh program built
+# against the previous release (version 1 tail) and this tree (version 2), with
+# safety, and this tree without; `tests/safety_tail_pairs.rs` runs the pairs.
+[[compile_check_fixture]]
+id = "safety_tail_pairs"
+builder = "fixture-script"
+dir = "packages/testing/nros-tests/fixtures/safety-tail-pairs"
+platform = "linux"
+output = "tailpair_new"
+
 [[compile_check_fixture]]
 id = "cyclone_slirp_guest"
 builder = "fixture-script"

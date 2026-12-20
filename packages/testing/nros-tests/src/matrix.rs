@@ -1608,6 +1608,13 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         "pool_exhaustion_threadx_linux",
         NonCell::Probe("session-pool exhaustion on ThreadX-Linux"),
     ),
+    // GitHub #6037 -- the E2E safety tail across nano-ros versions.
+    (
+        "safety_tail_pairs",
+        NonCell::Probe(
+            "the E2E safety tail across versions: old/new senders and receivers over one router",
+        ),
+    ),
     (
         "sched_task_pool_refusal_threadx_linux",
         NonCell::Probe(
