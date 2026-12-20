@@ -5,7 +5,7 @@ category: E
 status: active
 source: []
 gate:
-- nextest-binary-filters
+- fixture-lint
 nets: []
 incidents:
 - 743

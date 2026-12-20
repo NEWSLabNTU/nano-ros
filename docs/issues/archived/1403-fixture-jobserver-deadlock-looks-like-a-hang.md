@@ -132,7 +132,7 @@ outside the watchdog:
 
 All four are wrapped now.
 
-**Gate: `just check jobserver-makes-watched`** (fast line, static). In
+**Gate: rule `jobserver-makes-watched` of `just check fixture-lint`** (fast line, static). In
 `justfile`, `just/*.just` and `scripts/*.sh`, every shell command that runs
 `make` with `-j`, `--jobserver-style` or a `make_args` array must have
 `make-stall-watchdog.py` in the same logical command. Continuation lines are

@@ -7,7 +7,7 @@ legacy:
 status: active
 source: []
 gate:
-- test-domain-assignment
+- fixture-lint
 nets:
 - git grep -nE 'tcp/[0-9.]+:(7[0-9]{3}|17[0-9]{3})' -- packages/testing/nros-tests/tests
 incidents: []

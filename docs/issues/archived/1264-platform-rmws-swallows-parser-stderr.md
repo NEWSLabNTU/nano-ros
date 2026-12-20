@@ -138,7 +138,7 @@ the quieter shape turns out to matter in practice.
 **Tests.** `scripts/check-fixture-id-guard.sh` gained two cases exercising
 both `fixture-id-guard.sh` functions against a fake `python3` that dies the
 way a python3.10 host with no `tomllib`/`tomli` does. A new
-`scripts/check-platform-rmws.sh` (`just check platform-rmws`) does the same
+`scripts/check-platform-rmws.sh` (rule `platform-rmws` of `just check fixture-lint`) does the same
 for `nros_platform_rmws`, plus the two pre-existing cases (real platform,
 typo'd platform). All four cases were verified by mutation: reverting the
 fix reproduces the original misdiagnosis and the new assertions catch it.

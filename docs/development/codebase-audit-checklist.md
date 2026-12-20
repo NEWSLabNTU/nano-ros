@@ -105,21 +105,21 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0029](../guidelines/0029-coverage-matrix-has-a-lane-per-cell.md) | E5 | Every supported RMW × language × platform cell has a runtime lane | convention | 0 |
 | [GL-0030](../guidelines/0030-e2e-lanes-are-matrix-cells.md) | E6 | Runtime e2e lanes are cells of the declared matrix | `test:packages/testing/nros-tests/tests/matrix_fixture_coverage.rs` | 0 |
 | [GL-0031](../guidelines/0031-output-markers-in-one-place.md) | E7 | Output markers live in `output.rs` | `retired-spellings` | 1 |
-| [GL-0032](../guidelines/0032-ports-and-domains-from-the-allocator.md) | E8 | Ports and ROS domains come from the one allocator | `test-domain-assignment` | 1 |
+| [GL-0032](../guidelines/0032-ports-and-domains-from-the-allocator.md) | E8 | Ports and ROS domains come from the one allocator | `fixture-lint` | 1 |
 | [GL-0033](../guidelines/0033-launches-from-runner-metadata.md) | E9 | Runtime launches come from the framework's runner metadata | `qemu-one-ladder` | 0 |
 | [GL-0035](../guidelines/0035-every-test-in-a-lane-and-tier.md) | E10 | Every test belongs to a lane, and every lane to a tier | `required-features-reachable`, `gate-map`, `skip-protocol` | 0 |
 | [GL-0036](../guidelines/0036-setup-build-test-chain-is-honest.md) | E11 | `setup → build → test` is complete for each scope | `gate-map`, `tier-preconditions`, `lane-contracts`, `rust-test-lint`, `out-of-lane-deselected`, `workflow-lint`, `test:packages/testing/nros-tests/tests/lane_build_covers_run.rs` | 0 |
 | [GL-0070](../guidelines/0070-native-sim-pairs-distinct-seed.md) | — | Give each process of a native_sim pair its own `--seed` | convention | 0 |
 | [GL-0080](../guidelines/0080-fixture-mtime-treadmill.md) | — | Rebase once, rebuild, then test without pulling | convention | 0 |
 | [GL-0082](../guidelines/0082-duration-bounds-on-host-clock.md) | — | A lower bound on a duration is measured on the host clock | convention | 0 |
-| [GL-0111](../guidelines/0111-no-test-retries.md) | — | No test retries: fix the start race | `nextest-no-retries`, `gate-tests-nextest`, `cffi-tests-serial` | 0 |
+| [GL-0111](../guidelines/0111-no-test-retries.md) | — | No test retries: fix the start race | `fixture-lint`, `gate-tests-nextest`, `cffi-tests-serial` | 0 |
 | [GL-0112](../guidelines/0112-west-leaf-names-are-modelled.md) | — | A Zephyr west leaf's build-dir name is one the manifest models | `west-leaf-vocabulary` | 0 |
-| [GL-0113](../guidelines/0113-read-stale-verdict-probe-lines.md) | — | Read a STALE verdict's `probe:` and NOT RUN lines before believing it | `staleness-probe-exemptions` | 0 |
+| [GL-0113](../guidelines/0113-read-stale-verdict-probe-lines.md) | — | Read a STALE verdict's `probe:` and NOT RUN lines before believing it | `fixture-lint` | 0 |
 | [GL-0114](../guidelines/0114-check-fixture-age-before-filing.md) | — | Before filing or calling a red flaky, check the fixture's age and rerun it solo | convention | 0 |
-| [GL-0115](../guidelines/0115-delete-nextest-override-with-target.md) | — | Delete a test target's nextest override with the target | `nextest-binary-filters` | 0 |
+| [GL-0115](../guidelines/0115-delete-nextest-override-with-target.md) | — | Delete a test target's nextest override with the target | `fixture-lint` | 0 |
 | [GL-0142](../guidelines/0142-dds-isolation-both-sides.md) | — | Pin both sides of a DDS pair to loopback, or neither | `dds-isolation-symmetry` | 0 |
 | [GL-0143](../guidelines/0143-ros2-queries-without-daemon.md) | — | A graph-reading `ros2` query runs with `--no-daemon` | `rust-test-lint` | 0 |
-| [GL-0145](../guidelines/0145-consumers-name-the-fixture-row.md) | — | A consumer of a lane-built artifact names its fixture row | `fixture-artifact-dir-inputs` | 0 |
+| [GL-0145](../guidelines/0145-consumers-name-the-fixture-row.md) | — | A consumer of a lane-built artifact names its fixture row | `fixture-lint` | 0 |
 | [GL-0151](../guidelines/0151-builds-have-a-fixture-row.md) | — | A build gets a fixture row, or derives its target dir from one | `example-leaf-target-dirs` | 0 |
 | [GL-0164](../guidelines/0164-test-waits-for-every-marker.md) | — | A test waits for every marker it asserts, in any order, before it stops the guest | convention | 0 |
 

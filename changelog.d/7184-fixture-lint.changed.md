@@ -1,0 +1,1 @@
+Twenty-eight fixture, test-workspace and template scanners now run as rules of one gate family, `just check fixture-lint`, which starts one process instead of twenty-eight. Each keeps its own verdict as `fast::check::fixture-lint#<old name>`; run one with `NROS_GATE_UNIT=<rule> just check fixture-lint`.

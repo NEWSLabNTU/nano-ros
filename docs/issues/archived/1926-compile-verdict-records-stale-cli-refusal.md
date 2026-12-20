@@ -89,7 +89,7 @@ finds exactly one writer, inside the door. `VERDICT_COMPILE_CHECK_BUILDERS` in
 `fixtures-manifest.py` lists the same four builders, and no other builder
 (west, workspace, zephyr) records a tool's output as a verdict.
 
-Gate `just check verdict-cli-refusal` (fast lane, no build) checks four things.
+Gate rule `verdict-cli-refusal` of `just check fixture-lint` (fast lane, no build) checks four things.
 Each marker must occur verbatim in `stale_guard.rs`. The stamp must have one
 writer. The REAL `_cc_write_verdict_stamp` / `cc_row_reusable` bodies, lifted
 from the builder, must refuse a cmake-wrapped STALE refusal and a foreign
