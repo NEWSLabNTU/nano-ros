@@ -191,6 +191,8 @@ export NROS_KIND_XRCE_CHECK="xrce-check"
 export NROS_KIND_UORB_CHECK="uorb-check"
 # GitHub #6679 — the zenoh-pico fork's split-lock C test, built with the lock on.
 export NROS_KIND_ZPICO_SPLIT_LOCK_CHECK="zpico-split-lock-check"
+# GitHub #7298 — the zenoh-pico fork's own tests, built with their features on.
+export NROS_KIND_ZPICO_FORK_TESTS="zpico-fork-tests"
 
 # nros_build_dir <kind> [<coordinate>...]
 # RFC-0070 R2 — `<root>/<kind>/<coordinate>`, the ONE naming shape.

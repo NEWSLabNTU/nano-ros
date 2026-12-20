@@ -34,11 +34,11 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | | |
 | --- | --- |
 | Upstream base | `1.10.1` (merge base [e1ab223a28aa](https://github.com/eclipse-zenoh/zenoh-pico/commit/e1ab223a28aaebb5dec1e70d98eab152332f777a)) |
-| Commits on top | 113 |
+| Commits on top | 114 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 136, +12497/−332 |
+| Files changed | 136, +12536/−335 |
 
-**Pinned commit:** `0e2e784bf4ef2c699b5339d1f268c70415a2a0d5`
+**Pinned commit:** `7c06226ae00ea3cad62851addfbc03a78e7461e9`
 
 ### Commits on top of upstream
 
@@ -157,12 +157,13 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | [65ca7fe8b8](https://github.com/jerry73204/zenoh-pico/commit/65ca7fe8b898df5221295ea3f274a0968313f6ee) | test(transport): the split-lock cases measure order, not a wall-clock allowance |
 | [0c53bf8382](https://github.com/jerry73204/zenoh-pico/commit/0c53bf8382052435f9a0589302b390dfb176c0a0) | feat(net): a publisher with only local matches writes locally only |
 | [0e2e784bf4](https://github.com/jerry73204/zenoh-pico/commit/0e2e784bf4ef2c699b5339d1f268c70415a2a0d5) | feat(transport): count the fragmented messages dropped in reassembly |
+| [7c06226ae0](https://github.com/jerry73204/zenoh-pico/commit/7c06226ae00ea3cad62851addfbc03a78e7461e9) | test: a nano-ros test that cannot run reports SKIPPED, never PASSED |
 
 Reproduce:
 
 ```bash
 base=1.10.1
-head=jerry73204:zenoh-pico:0e2e784bf4ef2c699b5339d1f268c70415a2a0d5
+head=jerry73204:zenoh-pico:7c06226ae00ea3cad62851addfbc03a78e7461e9
 gh api "repos/eclipse-zenoh/zenoh-pico/compare/$base...$head" --jq '.ahead_by'
 ```
 

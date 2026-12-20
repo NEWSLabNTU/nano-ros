@@ -36,6 +36,7 @@ fish = "fish on PATH (ci/docker/apt-packages.txt), for the completion glue gate"
 sccache = "the pinned sccache ([tool.sccache]): the store's copy, else a PATH copy that passes the pin's smoke probe (the ci-base image bakes it); found without activate.sh"
 rsync = "rsync on PATH (ci/docker/apt-packages.txt), for the shared compiler cache's sync gate (#5202)"
 crates = "the checkout's root workspace crates in the cargo cache (nros setup --crates), for a gate that reads the crate graph offline (#7284)"
+vcan = "a `vcan0` SocketCAN interface (needs root to create: ip link add dev vcan0 type vcan); claimed by no lane, run where a host provides it (#7298)"
 
 # Shared resources a gate USES, with how many gates may hold one at once
 # (`[group('uses:<res>')]` on the recipe; phase-543 W4). Each becomes a nextest
@@ -175,6 +176,7 @@ qemu = { remedy = "nros setup --tool qemu" }
 build-tree = { remedy = "just build-test-fixtures" }
 zsh = { remedy = "install zsh (apt install zsh; the CI images carry it)" }
 fish = { remedy = "install fish (apt install fish; the CI images carry it)" }
+vcan = { remedy = "create a virtual CAN interface (needs root): ip link add dev vcan0 type vcan && ip link set up vcan0" }
 sccache = { provisioner = "sccache", ci = false, remedy = "nros setup --tool sccache" }
 crates = { provisioner = "crates", remedy = "nros setup --crates" }
 rsync = { remedy = "install rsync (apt install rsync; the CI images get it from ci/docker/apt-packages.txt)" }
@@ -194,7 +196,7 @@ rsync = { remedy = "install rsync (apt install rsync; the CI images get it from 
 [[provision.submodule]]
 path = "packages/rmw/zenoh/zpico-sys/zenoh-pico"
 tiers = ["fast"]
-reads = "capability-conditionals, zpico-config-keys, support-status, zpico-tx-split-lock"
+reads = "capability-conditionals, zpico-config-keys, support-status, zpico-tx-split-lock, zenoh-pico-fork-tests"
 
 [[provision.submodule]]
 path = "packages/rmw/xrce/xrce-sys/micro-cdr"

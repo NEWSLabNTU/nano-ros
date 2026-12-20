@@ -128,6 +128,13 @@ def probe_tiarmclang() -> str | None:
     return None if os.access(tool, os.X_OK) else f"{tool} is not executable"
 
 
+def probe_vcan() -> str | None:
+    # GitHub #7298 -- the fork's CAN link test opens a SocketCAN interface
+    # (`ZP_CAN_DEV`, default vcan0), which only root can create.
+    dev = os.environ.get("ZP_CAN_DEV", "vcan0")
+    return None if os.path.exists(f"/sys/class/net/{dev}") else f"no network interface `{dev}`"
+
+
 def probe_cli() -> str | None:
     # This checkout's CLI, never PATH or the store (issue 1850).
     r = subprocess.run(["bash", "-c", "source scripts/build/cargo.sh && NROS_CLI= nros_cli_bin --checkout-only"],
@@ -272,6 +279,7 @@ PROBES = {
     "sccache": probe_sccache,
     "rsync": lambda: on_path("rsync"),
     "crates": probe_crates,
+    "vcan": probe_vcan,
 }
 
 
