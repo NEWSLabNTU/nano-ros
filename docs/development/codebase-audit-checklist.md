@@ -81,7 +81,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0108](../guidelines/0108-user-generated-and-leaf-locks-uncommitted.md) | — | User-side `generated/` trees and leaf locks are never committed | `cargo-registry-pins`, `leaf-lockfiles` | 0 |
 | [GL-0116](../guidelines/0116-config-header-from-out-dir.md) | — | A per-build config header is read from cargo's `$OUT_DIR` | `config-fallback-macros` | 0 |
 | [GL-0134](../guidelines/0134-one-authored-vs-derived-predicate.md) | — | A sched task's placement is authored or derived per task, through one predicate | convention | 0 |
-| [GL-0140](../guidelines/0140-knobs-through-the-one-ladder.md) | — | A knob is read through the one ladder, and its spellings are one registry row | `config-reads-through-registry`, `hand-kept-config-lists`, `knob-registry`, `knob-single-reader` | 0 |
+| [GL-0140](../guidelines/0140-knobs-through-the-one-ladder.md) | — | A knob is read through the one ladder, and its spellings are one registry row | `config-reads-through-registry`, `hand-kept-config-lists`, `knob-registry`, `knob-single-reader`, `knob-readers` | 0 |
 | [GL-0141](../guidelines/0141-pool-floor-at-the-consumer.md) | — | A pool's floor belongs to the consumer that names the knob | `c-array-pool-floors`, `c-array-guard-probe` | 0 |
 | [GL-0144](../guidelines/0144-abi-headers-are-the-source.md) | — | The C ABI headers are the source; Rust bindings are regenerated | `abi-bindings` | 0 |
 | [GL-0147](../guidelines/0147-ament-inputs-compared-by-content.md) | — | The ament install is a codegen input, compared by content | convention | 0 |
@@ -107,8 +107,8 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0031](../guidelines/0031-output-markers-in-one-place.md) | E7 | Output markers live in `output.rs` | `retired-spellings` | 1 |
 | [GL-0032](../guidelines/0032-ports-and-domains-from-the-allocator.md) | E8 | Ports and ROS domains come from the one allocator | `test-domain-assignment` | 1 |
 | [GL-0033](../guidelines/0033-launches-from-runner-metadata.md) | E9 | Runtime launches come from the framework's runner metadata | `qemu-one-ladder` | 0 |
-| [GL-0035](../guidelines/0035-every-test-in-a-lane-and-tier.md) | E10 | Every test belongs to a lane, and every lane to a tier | `required-features-reachable`, `tier-has-ci-owner`, `skippable-tests-tolerant` | 0 |
-| [GL-0036](../guidelines/0036-setup-build-test-chain-is-honest.md) | E11 | `setup → build → test` is complete for each scope | `preconditions-provisioned`, `tier-preconditions`, `lane-contracts`, `rust-test-lint`, `out-of-lane-deselected`, `workflow-doctor-after-setup`, `test:packages/testing/nros-tests/tests/lane_build_covers_run.rs` | 0 |
+| [GL-0035](../guidelines/0035-every-test-in-a-lane-and-tier.md) | E10 | Every test belongs to a lane, and every lane to a tier | `required-features-reachable`, `gate-map`, `skip-protocol` | 0 |
+| [GL-0036](../guidelines/0036-setup-build-test-chain-is-honest.md) | E11 | `setup → build → test` is complete for each scope | `gate-map`, `tier-preconditions`, `lane-contracts`, `rust-test-lint`, `out-of-lane-deselected`, `workflow-doctor-after-setup`, `test:packages/testing/nros-tests/tests/lane_build_covers_run.rs` | 0 |
 | [GL-0070](../guidelines/0070-native-sim-pairs-distinct-seed.md) | — | Give each process of a native_sim pair its own `--seed` | convention | 0 |
 | [GL-0080](../guidelines/0080-fixture-mtime-treadmill.md) | — | Rebase once, rebuild, then test without pulling | convention | 0 |
 | [GL-0082](../guidelines/0082-duration-bounds-on-host-clock.md) | — | A lower bound on a duration is measured on the host clock | convention | 0 |
@@ -118,7 +118,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0114](../guidelines/0114-check-fixture-age-before-filing.md) | — | Before filing or calling a red flaky, check the fixture's age and rerun it solo | convention | 0 |
 | [GL-0115](../guidelines/0115-delete-nextest-override-with-target.md) | — | Delete a test target's nextest override with the target | `nextest-binary-filters` | 0 |
 | [GL-0142](../guidelines/0142-dds-isolation-both-sides.md) | — | Pin both sides of a DDS pair to loopback, or neither | `dds-isolation-symmetry` | 0 |
-| [GL-0143](../guidelines/0143-ros2-queries-without-daemon.md) | — | A graph-reading `ros2` query runs with `--no-daemon` | `ros2-daemon-queries` | 0 |
+| [GL-0143](../guidelines/0143-ros2-queries-without-daemon.md) | — | A graph-reading `ros2` query runs with `--no-daemon` | `rust-test-lint` | 0 |
 | [GL-0145](../guidelines/0145-consumers-name-the-fixture-row.md) | — | A consumer of a lane-built artifact names its fixture row | `fixture-artifact-dir-inputs` | 0 |
 | [GL-0151](../guidelines/0151-builds-have-a-fixture-row.md) | — | A build gets a fixture row, or derives its target dir from one | `example-leaf-target-dirs` | 0 |
 | [GL-0164](../guidelines/0164-test-waits-for-every-marker.md) | — | A test waits for every marker it asserts, in any order, before it stops the guest | convention | 0 |
@@ -189,7 +189,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
 | [GL-0001](../guidelines/0001-gate-names-its-rule.md) | — | A gate names the rule it enforces, and a rule names its gate | `guideline-schema`, `guideline-gate-links` | 0 |
-| [GL-0057](../guidelines/0057-gate-can-fail-runs-and-says-not-verified.md) | K1, K2, K3, K4 | A gate can fail on its case, runs in a lane, and says NOT VERIFIED when blind | `default-gates-run-somewhere`, `lane-contracts`, `gate-selftests`, `workflow-steps-run-on-job-events` | 0 |
+| [GL-0057](../guidelines/0057-gate-can-fail-runs-and-says-not-verified.md) | K1, K2, K3, K4 | A gate can fail on its case, runs in a lane, and says NOT VERIFIED when blind | `default-gates-run-somewhere`, `lane-contracts`, `gate-selftests`, `gate-map` | 0 |
 | [GL-0155](../guidelines/0155-mutate-python-through-helper.md) | — | A Python source is mutated only through scripts/mutant.py | `mutation-via-helper` | 0 |
 | [GL-0162](../guidelines/0162-ratchet-one-key-function.md) | — | A ratchet writes and compares its baseline through one key function | `gate-time-budget-ratchet` | 0 |
 

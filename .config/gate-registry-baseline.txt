@@ -136,7 +136,6 @@ format-macro-scope
 freertos-config-single-carrier
 gate-cache-keys-agree
 gate-selftests
-gate-visibility
 generated-cmake-keywords
 generated-leaf-regenerable
 generated-output-collisions
@@ -147,7 +146,6 @@ host-platform-vocabulary
 image-panic-policy
 infra-queryable-counts
 interface-glob-configure-depends
-interlock-visibility
 interop-cell-runners
 interop-verdict-ledger
 issue-ids
@@ -156,13 +154,9 @@ just-recipe-paths
 just-recipe-refs
 kconfig-knob-forwarding
 kconfig-overridden-values
-knob-one-pass
-knob-resolved-once
 knob-single-reader
 lane-contracts
 lane-scope-consumers
-lane-skip-class
-lane-skip-protocol
 lane-stage-reporting
 launch-model-boundary
 launch-resolve-builds
@@ -178,7 +172,6 @@ markdown-links
 mem-report
 message-bound-knobs
 msg-dep-is-path
-named-lane-fails
 nested-cargo-lock-discipline
 nested-workspace-excludes
 nextest-binary-filters
@@ -216,7 +209,6 @@ platform-provider-features
 platform-rmws
 pool-inventory
 posix-platform-purity
-preconditions-provisioned
 prelude-tiers
 prepush-tree
 prereq-roles
@@ -231,7 +223,6 @@ reconfigure-stale
 release-fixture-intermediates
 release-manifest
 repr-memory-agreement
-required-contexts-reportable
 required-features-reachable
 required-features-tests
 resolved-seed
@@ -269,8 +260,6 @@ sdk-store-not-enumerated
 shared-class-premise
 site-config
 sizes-header-mirrors
-skip-marker-matching
-skippable-tests-tolerant
 smoke-or-reason
 source-gates
 source-manifest
@@ -288,7 +277,6 @@ test-domain-assignment
 test-scripts-have-callers
 test-targets
 third-party-is-submodules
-tier-has-ci-owner
 vendor-fetch-pinned
 version-lockstep
 west-leaf-vocabulary
@@ -321,9 +309,7 @@ zenoh-source-manifest
 zenohd-flag-invocations
 zenohd-resolution-parity
 zenohd-router-skips
-zenohd-spawn-sites
 zephyr-kconfig-knobs
-zephyr-knob-agreement
 zephyr-module-allowlist
 zephyr-panic-suffix
 zephyr-uart-fill-cap

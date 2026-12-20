@@ -734,18 +734,6 @@ no-tracked-workspace-roots:
 required-features-reachable:
     @python3 scripts/feature-lanes.py check
 
-# A test that can SKIP must be run by a runner that understands skips.
-# `nros_tests::lane_skip!` PANICS with a `[SKIPPED:lane]` marker (Rust's harness
-# has no native skip), and only `_nextest-tolerant` rewrites it before tallying —
-# so a bare runner turns an out-of-scope test into a red naming a test the
-# change never touched.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "skip-protocol")]
-[metadata("guideline", "GL-0035")]
-skippable-tests-tolerant:
-    @python3 scripts/check-skippable-tests-tolerant.py
-
 # issue 0445 / 0442 — every freshness probe shares ONE exemption rule and ONE
 # verdict. A staleness verdict is absorbing: the fixture never launches, so the
 # runtime result it would have produced is replaced by a self-explaining

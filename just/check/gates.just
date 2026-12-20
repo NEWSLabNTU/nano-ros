@@ -135,28 +135,6 @@ mutation-via-helper:
 baseline-shape:
     @python3 scripts/check-baseline-shape.py
 
-# A gate must exercise its own failure path EVERY time it runs, not once behind
-# a flag on the day it was written. A baseline ratchet: the debt may only
-# shrink, and a script that gains a selftest must leave the baseline.
-# Issue 0993 — a gate no pull_request or merge_group job runs is a gate that
-# rots. `just check build` is invoked once, in `gate.yml`, behind a
-# `schedule`/`workflow_dispatch` guard, so nothing in it gates a merge and a red
-# there is invisible until somebody reads a nightly (issue 0981: a red sat on
-# `main` for a day behind a green required `CI`, and two changes reached a green
-# pull request while failing `just ci gate` locally).
-#
-# The ungated set is written down in `.config/ungated-gates.txt` and may only
-# SHRINK — same ratchet as the selftest baseline. Membership is TESTED, not
-# argued: a pristine worktree, then `just check <gate>`. Twenty gates passed
-# that with no build artifacts and moved to this line; the nineteen that remain
-# each fail it for a stated reason.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-[metadata("issue", "docs-0993")]
-gate-visibility:
-    @python3 scripts/check-gate-visibility.py
-
 # Issue 3016 -- a `check cpp` lane compiles with the compiler it was GIVEN
 # (`NROS_CHECK_CXX`, bound to `_cxx`), never a literal `c++`: the merge
 # queue runs those lanes with gcc AND clang, and a literal compile is gcc in
@@ -190,16 +168,6 @@ locate-configure-inputs:
 codegen-search-path:
     @python3 scripts/check/check-codegen-search-path.py
 
-# Every CI job gated on a `vars.*` interlock must have a job that reports
-# whether it ran. A skipped job does not colour its run, so post-submit reported
-# SUCCESS on runs where the tier-2 matrix — every fixture build and every E2E
-# cell in that lane — had not executed at all.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-interlock-visibility:
-    @python3 scripts/check-interlock-visibility.py
-
 # A tier's affordability claim must be TRUE. `ci-l1` says "NO FIXTURES"; it
 # reached a fixture-resolving test for as long as anyone had written the claim
 # down, and nothing noticed until that lane became a REQUIRED status check and
@@ -222,51 +190,6 @@ lane-contracts:
 [metadata("issue", "docs-1253")]
 provisioned-root-guard-reach:
     @python3 scripts/check-provisioned-root-guard-reach.py
-
-# The lane-skip protocol is only a protocol where the CALLER reads it.
-# `nros_lane_skip` exits 78 and one driver interprets that; a producer reached
-# from anywhere else emits a skip nobody can hear, and 78 lands as a plain
-# failure. `provision-zenohd` did exactly that from `native.just`'s `setup` the
-# day the self-hosted runner stopped being root: an honest skip failed L3 and
-# stalled the merge queue for every PR in the repo.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "skip-protocol")]
-lane-skip-interpreters:
-    @python3 scripts/check-lane-skip-interpreters.py
-
-# Issue 0584 — an out-of-lane skip must SAY `lane`; the old plain `skip!` was
-# read as `capability` (issue 1758 removed it; `lane_skip!` is the only skip), so a fixture the lane deliberately did not build gets counted as
-# a missing capability and the sweep summary lies about which gap a run has.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "skip-protocol")]
-[metadata("issue", "docs-0584")]
-lane-skip-class:
-    @python3 scripts/check-lane-skip-class.py
-
-# issue 0650 — a fixture lane that cannot run must report SKIPPED (rc 78), never
-# build nothing and print "<platform> test fixtures built." with exit 0. That
-# false OK is how six diverged riscv64 examples reached main: every host without
-# the toolchain reported the lane green. Self-tests its own classifier.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "skip-protocol")]
-[metadata("issue", "docs-0650")]
-lane-skip-protocol:
-    @python3 scripts/check-lane-skip-protocol.py
-
-# phase-411 W2 — 0599/0650 gave a lane the SKIPPED verdict; this says WHO MAY
-# HAVE IT. A platform reached by a preset or the broad default may skip and is
-# reported; a platform the operator NAMED (`just zephyr build-fixtures`) must
-# work, because naming it is the whole specification. Runs the protocol both
-# directions on every invocation — a named skip regressing to a pass is
-# invisible to a grep, so the gate makes the call instead of reading it.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "skip-protocol")]
-named-lane-fails:
-    @python3 scripts/check-named-lane-fails.py
 
 # GitHub #7184 -- the gates that read Rust test sources, as ONE process: each
 # old gate is a rule of this family (scripts/check/families/rust-test-lint.py,
@@ -372,12 +295,34 @@ named-lane-fails:
 # is a `#[test]` body, and 20 of the 79 generated-output path bindings in this
 # corpus live in plain helper fns. Buildless, self-testing on the normal path,
 # every test target. `--sweep` re-runs the measurement.
+#
+# Rule `ros2-daemon-queries`:
+# Issue 1333 — the sibling of `ros-env-spelling`, one layer in. That one asks WHICH
+# environment a `ros2` peer gets; this one asks whether a graph QUERY is allowed
+# to answer from a daemon that does not share it.
+#
+# ros2cli keys its daemon on `ROS_DOMAIN_ID` alone (`11511 + ROS_DOMAIN_ID`) and
+# reuses whatever is bound to that port. The discovery configuration is NOT in
+# the key, so `CYCLONEDDS_URI` / `FASTRTPS_DEFAULT_PROFILES_FILE` /
+# `ZENOH_SESSION_CONFIG_URI` — the very variables issue 1009 pins the interop bus
+# with, per process, into a tempdir — are taken from whoever started the daemon.
+# Measured on Humble: a daemon primed under an isolating profile answers
+# `ros2 node list` with nothing and `ros2 param list` with `Node not found`, for
+# a node that is live and that the same command finds with `--no-daemon`.
+#
+# The flag was already on 14 query helpers and missing from the 15th, which is
+# the copy-paste failure the "fix the CLASS" rule names; `ros2_query_cmd` is now
+# the one spelling and this gate keeps the next site from going around it.
+# Buildless: greps tracked source, self-testing.
+#
+# Rule `zenohd-spawn-sites`:
+# Issue 0573 — ZenohRouter must stay the only zenohd spawner.
 [group("ci")]
 [group('units')]
 [metadata("topic", "test-source")]
 [metadata("family", "rust-test-lint")]
 [metadata("issue", "#7184")]
-[metadata("guideline", "GL-0026, GL-0028, GL-0036")]
+[metadata("guideline", "GL-0026, GL-0028, GL-0036, GL-0143")]
 rust-test-lint:
     @python3 scripts/check/gate_family.py rust-test-lint
 
@@ -395,33 +340,6 @@ rust-test-lint:
 [metadata("issue", "docs-1491")]
 scoped-target-dirs-ignored:
     @python3 scripts/check-scoped-target-dirs-ignored.py
-
-# Issue 0975 — a REQUIRED check that cannot report on a pull request freezes the
-# repo, and it freezes it SILENTLY: no red check, no message, just PRs that never
-# merge. Requiring `L3` (a merge_group-only job) did exactly that to seven PRs.
-# Also rejects a required job gated on `vars.`/`secrets.`, which can be switched
-# off in Settings with nothing in any diff to show it.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-[metadata("issue", "docs-0975")]
-required-contexts-reportable:
-    @python3 scripts/check-required-contexts-reportable.py
-
-# issue 0658 — `[SKIPPED:<class>]` does not contain `[SKIPPED]`, so a hand-rolled
-# literal match reclassifies every CLASSED skip as a FAILURE. Five matrix
-# aggregators had written that literal independently, turning five tier-2 lane
-# skips into tier-2 reds. One helper per language now owns the match
-# (`nros_tests::skip_marker`, `scripts/test/skip_marker.py`). Self-tests its own
-# matcher against the actual pre-fix line on every run. Issue 1729 — and the
-# Python helper's NESTED-marker reading, which must look inside the failure's
-# own message, never at a matrix test's printed `[SKIPPED:lane]` summary.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "skip-protocol")]
-[metadata("issue", "docs-0658")]
-skip-marker-matching:
-    @python3 scripts/check-skip-marker-matching.py
 
 # Issue 1523 — `NROS_COMPONENT_LANG` was written LOWERCASE by one verb and
 # UPPERCASE by another, against three case-sensitive `STREQUAL "C"` readers. So
@@ -557,63 +475,6 @@ lane name *args:
 gate-order tier="fast":
     @bash scripts/check/check-gate-order.sh "$1"
 
-# phase-565 W1 — what the `submodules` claim provisions is ONE table,
-# `[[provision.submodule]]` in .config/gate-lanes.toml, read only through
-# scripts/lib/lane_provision.py. Refuses a code line that reads the retired
-# `.config/worktree-provisioning.txt`, or that parses the table outside the
-# helper; its negative control is a second reader. Buildless; self-tests on
-# its normal path.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-lane-provisioning-single-source:
-    @python3 scripts/check/check-lane-provisioning-single-source.py
-
-# phase-565 W4 — every gate lane runs somewhere, provisioned by its claims:
-# each `[lane.<name>]` is some workflow job's NROS_GATE_SCOPE or names the
-# `local` place it runs; each scoped job runs the provision-gate-lane action
-# or says in NROS_GATE_PROVISIONED_BY what provides its claims; every
-# NROS_GATE_SCOPE names a declared lane. Buildless; self-tests on its normal
-# path.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-gate-lane-jobs:
-    @python3 scripts/check/check-gate-lane-jobs.py
-
-# phase-565 W2 — every capability says how it is provided
-# (`[provision.claim]` in .config/gate-lanes.toml): a provisioner, a
-# `claim_<name>` in scripts/lib/claim-provision.sh that both `just
-# setup-worktree` (the `dev` lane) and CI's provision-gate-lane.sh run, or a
-# named HOST remedy. Refuses a capability with neither, a provisioner with no
-# implementation or missing from `[provision] order`, and either caller no
-# longer running the library. Buildless; self-tests on its normal path.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-lane-claims-provisioned:
-    @python3 scripts/lib/lane_provision.py --check
-
-# phase-543 W5 — the lane preflight's probes cover every capability in
-# `.config/gate-lanes.toml`, and every lane claims only listed ones. Asks no
-# host state; self-tests on its normal path.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-gate-lane-preflight:
-    @python3 scripts/check/gate-lane-preflight.py --check
-
-# issue 2382 — a CI job that runs a gate lane (`NROS_GATE_SCOPE`) whose
-# `.config/gate-lanes.toml` claims include something the job must FETCH
-# (submodules, git-history, zephyr-tree) runs `scripts/ci/provision-gate-lane.sh
-# <lane>` before it. Without it the lane's preflight refuses and no gate runs
-# (the build lane, three nights). Buildless; self-tests on its normal path.
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-[metadata("issue", "docs-2382")]
-gate-lane-provisioned:
-    @python3 scripts/check/gate-lane-provisioned.py
-
 # phase-543 W4 — the worktree cache trim (`scripts/build/trim-caches.py`,
 # run at the end of `just ci gate`). `--self-test` runs the script's negative
 # controls over a synthetic tree (unit boundaries, least-recently-used order,
@@ -657,3 +518,204 @@ store-pins:
 [metadata("guideline", "none", "a host provisioning resolver, not a source-tree rule")]
 sccache-resolve:
     @bash scripts/check/check-sccache-resolve.sh
+
+# GitHub #7184 -- the gates that read the gate and lane map itself
+# (just/check, the lane tables, the workflows that run them) and check that
+# every gate runs somewhere it can, as one family. Each old gate is a rule of
+# this family (scripts/check/families/gate-map.py, run by
+# scripts/check/gate_family.py), with its own verdict and nextest id
+# `fast::check::gate-map#<rule>`. One rule alone: `NROS_GATE_UNIT=<rule> just
+# check gate-map`. Each rule's own rationale follows, under its name.
+#
+# Rule `gate-lane-jobs`:
+# phase-565 W4 — every gate lane runs somewhere, provisioned by its claims:
+# each `[lane.<name>]` is some workflow job's NROS_GATE_SCOPE or names the
+# `local` place it runs; each scoped job runs the provision-gate-lane action
+# or says in NROS_GATE_PROVISIONED_BY what provides its claims; every
+# NROS_GATE_SCOPE names a declared lane. Buildless; self-tests on its normal
+# path.
+#
+# Rule `gate-lane-preflight`:
+# phase-543 W5 — the lane preflight's probes cover every capability in
+# `.config/gate-lanes.toml`, and every lane claims only listed ones. Asks no
+# host state; self-tests on its normal path.
+#
+# Rule `gate-lane-provisioned`:
+# issue 2382 — a CI job that runs a gate lane (`NROS_GATE_SCOPE`) whose
+# `.config/gate-lanes.toml` claims include something the job must FETCH
+# (submodules, git-history, zephyr-tree) runs `scripts/ci/provision-gate-lane.sh
+# <lane>` before it. Without it the lane's preflight refuses and no gate runs
+# (the build lane, three nights). Buildless; self-tests on its normal path.
+#
+# Rule `gate-visibility`:
+# A gate must exercise its own failure path EVERY time it runs, not once behind
+# a flag on the day it was written. A baseline ratchet: the debt may only
+# shrink, and a script that gains a selftest must leave the baseline.
+# Issue 0993 — a gate no pull_request or merge_group job runs is a gate that
+# rots. `just check build` is invoked once, in `gate.yml`, behind a
+# `schedule`/`workflow_dispatch` guard, so nothing in it gates a merge and a red
+# there is invisible until somebody reads a nightly (issue 0981: a red sat on
+# `main` for a day behind a green required `CI`, and two changes reached a green
+# pull request while failing `just ci gate` locally).
+#
+# The ungated set is written down in `.config/ungated-gates.txt` and may only
+# SHRINK — same ratchet as the selftest baseline. Membership is TESTED, not
+# argued: a pristine worktree, then `just check <gate>`. Twenty gates passed
+# that with no build artifacts and moved to this line; the nineteen that remain
+# each fail it for a stated reason.
+#
+# Rule `interlock-visibility`:
+# Every CI job gated on a `vars.*` interlock must have a job that reports
+# whether it ran. A skipped job does not colour its run, so post-submit reported
+# SUCCESS on runs where the tier-2 matrix — every fixture build and every E2E
+# cell in that lane — had not executed at all.
+#
+# Rule `lane-claims-provisioned`:
+# phase-565 W2 — every capability says how it is provided
+# (`[provision.claim]` in .config/gate-lanes.toml): a provisioner, a
+# `claim_<name>` in scripts/lib/claim-provision.sh that both `just
+# setup-worktree` (the `dev` lane) and CI's provision-gate-lane.sh run, or a
+# named HOST remedy. Refuses a capability with neither, a provisioner with no
+# implementation or missing from `[provision] order`, and either caller no
+# longer running the library. Buildless; self-tests on its normal path.
+#
+# Rule `lane-coverage-labels`:
+# issue 1514 — a lane's LABEL must not claim an event its step does not run on.
+#
+# `just check build` is `schedule`/`workflow_dispatch` only, and the job it lives
+# in was named "full on PR" while the header said the compile tier ran on pull
+# requests. Issue 1226's rule in its REPORTING form: two sessions in one day
+# chased `check::build` reds the PR lane would never have shown them, and the
+# label is how a contributor decides whether a red is theirs. Events are MEASURED
+# from the step's own `if:` and the claim is read from the file, so there is no
+# table to drift. Buildless; self-tests both verdicts on the normal path.
+#
+# Rule `lane-provisioning-single-source`:
+# phase-565 W1 — what the `submodules` claim provisions is ONE table,
+# `[[provision.submodule]]` in .config/gate-lanes.toml, read only through
+# scripts/lib/lane_provision.py. Refuses a code line that reads the retired
+# `.config/worktree-provisioning.txt`, or that parses the table outside the
+# helper; its negative control is a second reader. Buildless; self-tests on
+# its normal path.
+#
+# Rule `merge-group-gates`:
+# Issue 1453 — a gate the maintainers DECIDED must gate the merge queue
+# (`template-copy-out`, 2026-10-17) still runs on `merge_group`, still feeds the
+# required `CI` through a `sibling` line, and is not on `pull_request`.
+# `default-gates-run-somewhere` is satisfied by a nightly placement, so moving
+# the job back to `schedule` would undo the decision with every gate green —
+# issue 1226's shape. The selftest mutates a synthetic workflow each way.
+#
+# Rule `preconditions-provisioned`:
+# Every tier precondition must have a provisioner, and it must be reachable
+# from `just setup <scope>`. `check-tier-preconditions` asserts host facts;
+# `_setup-common` provisions them; nothing kept the two lists in agreement, so
+# the gaps surfaced one 40-minute CI run at a time (issue: host-tests tier1 ->
+# three unmet preconditions -> then clang-format one layer deeper).
+#
+# Classifies each precondition as setup / build / manual and checks the map in
+# BOTH directions, because a map checked one way drifts silently.
+#
+# Rule `required-contexts-reportable`:
+# Issue 0975 — a REQUIRED check that cannot report on a pull request freezes the
+# repo, and it freezes it SILENTLY: no red check, no message, just PRs that never
+# merge. Requiring `L3` (a merge_group-only job) did exactly that to seven PRs.
+# Also rejects a required job gated on `vars.`/`secrets.`, which can be switched
+# off in Settings with nothing in any diff to show it.
+#
+# Rule `tier-has-ci-owner`:
+# Every tier RFC-0061 declares must be RUN by some workflow. Two of four were
+# invoked by nothing at all, and a tier nobody runs cannot go red to say so
+# (phase-411).
+#
+# Rule `workflow-just-provisioning`:
+# phase-466 W2 — a job that runs a `just` recipe must OBTAIN `just`. `probe.yml`
+# is the one lane that cannot run inside `nano-ros-ci` (it drives `docker run`
+# itself), so it is on a bare `ubuntu-latest`, and its first scheduled run died
+# in both jobs in under a second on `just: command not found`, exit 127.
+#
+# This is the one prerequisite the repo cannot assert at RUN time, which is why
+# it is static: every precondition we own is written as a `just` recipe, so
+# `just doctor` needs `just`. `activate.sh` does warn, one line before the fatal
+# error, and calls itself harmless — correctly, since a sourced file cannot know
+# whether a recipe follows.
+#
+# Sibling of `workflow-repo-env` and NOT implied by it: probe.yml DID source the
+# environment. The two share one detector (`scripts/lib/workflow_commands.py`),
+# so neither can drift toward green on a heredoc or a comment.
+#
+# Reach includes `.github/actions/*` — `setup-nros-cli` runs `just` and installs
+# nothing. Pure YAML + Dockerfile text, no network, no build.
+#
+# Rule `workflow-steps-run-on-job-events`:
+# GitHub #6775 -- a job enabled on an event runs at least one of its checking
+# steps there. `test-lane-contracts` ran on every pull request with all its
+# test steps conditioned to the merge group, so a PR got a green check that
+# had run nothing (issue 1226's shape). Reads each `if:` for the event alone;
+# a step that MIGHT run is never a finding.
+[group('units')]
+[metadata("topic", "gate-meta")]
+[metadata("family", "gate-map")]
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0035, GL-0036, GL-0057")]
+gate-map:
+    @python3 scripts/check/gate_family.py gate-map
+
+# GitHub #7184 -- the gates that check the lane skip protocol (how a lane or a
+# test reports a skip, and that a named lane fails rather than skips), as one
+# family. Each old gate is a rule of this family (scripts/check/families/skip-
+# protocol.py, run by scripts/check/gate_family.py), with its own verdict and
+# nextest id `fast::check::skip-protocol#<rule>`. One rule alone:
+# `NROS_GATE_UNIT=<rule> just check skip-protocol`. Each rule's own rationale
+# follows, under its name.
+#
+# Rule `lane-skip-class`:
+# Issue 0584 — an out-of-lane skip must SAY `lane`; the old plain `skip!` was
+# read as `capability` (issue 1758 removed it; `lane_skip!` is the only skip), so a fixture the lane deliberately did not build gets counted as
+# a missing capability and the sweep summary lies about which gap a run has.
+#
+# Rule `lane-skip-interpreters`:
+# The lane-skip protocol is only a protocol where the CALLER reads it.
+# `nros_lane_skip` exits 78 and one driver interprets that; a producer reached
+# from anywhere else emits a skip nobody can hear, and 78 lands as a plain
+# failure. `provision-zenohd` did exactly that from `native.just`'s `setup` the
+# day the self-hosted runner stopped being root: an honest skip failed L3 and
+# stalled the merge queue for every PR in the repo.
+#
+# Rule `lane-skip-protocol`:
+# issue 0650 — a fixture lane that cannot run must report SKIPPED (rc 78), never
+# build nothing and print "<platform> test fixtures built." with exit 0. That
+# false OK is how six diverged riscv64 examples reached main: every host without
+# the toolchain reported the lane green. Self-tests its own classifier.
+#
+# Rule `named-lane-fails`:
+# phase-411 W2 — 0599/0650 gave a lane the SKIPPED verdict; this says WHO MAY
+# HAVE IT. A platform reached by a preset or the broad default may skip and is
+# reported; a platform the operator NAMED (`just zephyr build-fixtures`) must
+# work, because naming it is the whole specification. Runs the protocol both
+# directions on every invocation — a named skip regressing to a pass is
+# invisible to a grep, so the gate makes the call instead of reading it.
+#
+# Rule `skip-marker-matching`:
+# issue 0658 — `[SKIPPED:<class>]` does not contain `[SKIPPED]`, so a hand-rolled
+# literal match reclassifies every CLASSED skip as a FAILURE. Five matrix
+# aggregators had written that literal independently, turning five tier-2 lane
+# skips into tier-2 reds. One helper per language now owns the match
+# (`nros_tests::skip_marker`, `scripts/test/skip_marker.py`). Self-tests its own
+# matcher against the actual pre-fix line on every run. Issue 1729 — and the
+# Python helper's NESTED-marker reading, which must look inside the failure's
+# own message, never at a matrix test's printed `[SKIPPED:lane]` summary.
+#
+# Rule `skippable-tests-tolerant`:
+# A test that can SKIP must be run by a runner that understands skips.
+# `nros_tests::lane_skip!` PANICS with a `[SKIPPED:lane]` marker (Rust's harness
+# has no native skip), and only `_nextest-tolerant` rewrites it before tallying —
+# so a bare runner turns an out-of-scope test into a red naming a test the
+# change never touched.
+[group('units')]
+[metadata("topic", "gate-meta")]
+[metadata("family", "skip-protocol")]
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0035")]
+skip-protocol:
+    @python3 scripts/check/gate_family.py skip-protocol

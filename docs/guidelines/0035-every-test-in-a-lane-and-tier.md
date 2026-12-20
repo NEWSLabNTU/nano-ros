@@ -9,8 +9,8 @@ source:
 - rfc-0061
 gate:
 - required-features-reachable
-- tier-has-ci-owner
-- skippable-tests-tolerant
+- gate-map
+- skip-protocol
 nets: []
 incidents:
 - 1314
