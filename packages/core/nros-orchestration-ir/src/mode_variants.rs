@@ -332,13 +332,29 @@ pub fn variant_rows(
     base: &SystemModel,
     variant: &ModeVariant,
 ) -> Result<(Vec<MonitorRow>, Vec<AgeRow>), ModeError> {
+    variant_rows_with_tick(base, variant, None)
+}
+
+// GitHub #6791.
+/// [`variant_rows`] on a kernel whose tick is `tick_us`, as
+/// [`contract_monitors::monitor_rows_with_tick`] derives the rows.
+///
+/// # Errors
+///
+/// As [`variant_rows`].
+pub fn variant_rows_with_tick(
+    base: &SystemModel,
+    variant: &ModeVariant,
+    tick_us: Option<u64>,
+) -> Result<(Vec<MonitorRow>, Vec<AgeRow>), ModeError> {
     let rows_err = |e: contract_monitors::ContractRowError| ModeError::Rows {
         mode: variant.name.clone(),
         reason: e.0,
     };
-    let base_rows = contract_monitors::monitor_rows(base).map_err(rows_err)?;
+    let base_rows = contract_monitors::monitor_rows_with_tick(base, tick_us).map_err(rows_err)?;
     let base_ages = contract_monitors::age_rows(base).map_err(rows_err)?;
-    let rows = contract_monitors::monitor_rows(&variant.model).map_err(rows_err)?;
+    let rows =
+        contract_monitors::monitor_rows_with_tick(&variant.model, tick_us).map_err(rows_err)?;
     let ages = contract_monitors::age_rows(&variant.model).map_err(rows_err)?;
     let key_m = |r: &MonitorRow| format!("{} ({})", r.fqn, r.topic);
     let key_a = |r: &AgeRow| format!("{} ({})", r.fqn, r.topic);
@@ -394,11 +410,24 @@ pub type LoweredMode = (ModeVariant, Vec<MonitorRow>, Vec<AgeRow>);
 ///
 /// The first mode that cannot be lowered.
 pub fn all_variants(model: &SystemModel) -> Result<Vec<LoweredMode>, ModeError> {
+    all_variants_with_tick(model, None)
+}
+
+// GitHub #6791.
+/// [`all_variants`] on a kernel whose tick is `tick_us`.
+///
+/// # Errors
+///
+/// As [`all_variants`].
+pub fn all_variants_with_tick(
+    model: &SystemModel,
+    tick_us: Option<u64>,
+) -> Result<Vec<LoweredMode>, ModeError> {
     mode_names(model)
         .into_iter()
         .map(|m| {
             let v = apply_mode(model, &m)?;
-            let (rows, ages) = variant_rows(model, &v)?;
+            let (rows, ages) = variant_rows_with_tick(model, &v, tick_us)?;
             Ok((v, rows, ages))
         })
         .collect()

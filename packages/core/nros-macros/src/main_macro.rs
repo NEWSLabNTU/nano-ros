@@ -449,6 +449,74 @@ fn read_leaf_image(
     }
 }
 
+/// The `system.toml` the model was RESOLVED against (`meta.inputs`), so
+/// per-target system tomls are honoured. Issue 0293 — those paths are recorded
+/// RELATIVE to the bringup package; older models carry an absolute one; accept
+/// both, absolute first. The bringup's own `system.toml` when none is recorded.
+fn model_system_toml(
+    model: &ros_launch_manifest_model::SystemModel,
+    bringup_dir: &std::path::Path,
+) -> std::path::PathBuf {
+    model
+        .meta
+        .inputs
+        .iter()
+        .filter(|i| {
+            std::path::Path::new(&i.path)
+                .extension()
+                .is_some_and(|e| e == "toml")
+        })
+        .find_map(|i| {
+            let raw = std::path::Path::new(&i.path);
+            let candidate = if raw.is_absolute() {
+                raw.to_path_buf()
+            } else {
+                bringup_dir.join(raw)
+            };
+            candidate.exists().then_some(candidate)
+        })
+        .unwrap_or_else(|| bringup_dir.join("system.toml"))
+}
+
+// GitHub #6791.
+/// The kernel tick, µs, of the timing profile the image being built selects
+/// in `system_toml` (`[timing.select]`, held to the image's `board`), the one
+/// the C/C++ roads read through the same
+/// [`SystemTiming::profile_for_image`](nros_orchestration_ir::timing_profile::SystemTiming::profile_for_image).
+/// `Ok(None)` when no image is named (`leaf_system::IMAGE_ENV`), the file has no
+/// `[timing]`, or the image selects no profile or a profile with no tick.
+fn image_tick_us(system_toml: &std::path::Path) -> Result<Option<u64>, String> {
+    let Some(image) = entry_env(nros_orchestration_ir::leaf_system::IMAGE_ENV)
+        .and_then(|v| v.into_string().ok())
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(None);
+    };
+    let Ok(raw) = nros_system_include::read_to_string(system_toml) else {
+        return Ok(None);
+    };
+    let doc: toml::Table = raw
+        .parse()
+        .map_err(|e| format!("{}: {e}", system_toml.display()))?;
+    let Some(timing) = doc.get("timing").cloned() else {
+        return Ok(None);
+    };
+    let timing: nros_orchestration_ir::timing_profile::SystemTiming = timing
+        .try_into()
+        .map_err(|e| format!("{}: [timing]: {e}", system_toml.display()))?;
+    let board = doc
+        .get("image")
+        .and_then(|t| t.get(&image))
+        .and_then(|t| t.get("board"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or_default();
+    Ok(timing
+        .profile_for_image(&image, board)
+        .map_err(|e| e.to_string())?
+        .and_then(|p| p.tick_us))
+}
+
 fn entry_env(key: &str) -> Option<std::ffi::OsString> {
     #[cfg(test)]
     if let Some(v) = ENTRY_ENV_OVERRIDE.with(|m| m.borrow().get(key).cloned()) {
@@ -1221,7 +1289,9 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         // model's rows cover every node of the SYSTEM, and a row whose node is
         // on another board would watch a publisher this image never creates.
         {
-            use nros_orchestration_ir::contract_monitors::{age_rows, monitor_rows, row_node_fqn};
+            use nros_orchestration_ir::contract_monitors::{
+                age_rows, monitor_rows_with_tick, row_node_fqn,
+            };
             let kept: BTreeSet<&str> = model
                 .structure
                 .nodes
@@ -1235,7 +1305,10 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     format!("nros::main!: model `{}`: {e}", model_path.display()),
                 )
             };
-            contract_rows.0 = monitor_rows(&model)
+            // GitHub #6791 -- with the image's kernel tick, as the C/C++ roads.
+            let tick_us = image_tick_us(&model_system_toml(&model, bringup_dir))
+                .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
+            contract_rows.0 = monitor_rows_with_tick(&model, tick_us)
                 .map_err(to_err)?
                 .into_iter()
                 .filter(|r| kept.contains(row_node_fqn(&r.fqn)))
@@ -1251,12 +1324,13 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // phase-462 W4 -- a mode is a variant of these rows, refused here
             // when it would change which endpoints are watched.
             let variants =
-                nros_orchestration_ir::mode_variants::all_variants(&model).map_err(|e| {
-                    syn::Error::new(
-                        model_lit.span(),
-                        format!("nros::main!: model `{}`: {e}", model_path.display()),
-                    )
-                })?;
+                nros_orchestration_ir::mode_variants::all_variants_with_tick(&model, tick_us)
+                    .map_err(|e| {
+                        syn::Error::new(
+                            model_lit.span(),
+                            format!("nros::main!: model `{}`: {e}", model_path.display()),
+                        )
+                    })?;
             for (v, rows, ages) in variants {
                 mode_rows.push((
                     v.name,
@@ -1645,25 +1719,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         // so per-target system tomls are honoured. Issue 0293 — those paths are
         // recorded RELATIVE to the bringup package; older models carry an
         // absolute one; accept both, absolute first.
-        let system_toml_path = model
-            .meta
-            .inputs
-            .iter()
-            .filter(|i| {
-                std::path::Path::new(&i.path)
-                    .extension()
-                    .is_some_and(|e| e == "toml")
-            })
-            .find_map(|i| {
-                let raw = std::path::Path::new(&i.path);
-                let candidate = if raw.is_absolute() {
-                    raw.to_path_buf()
-                } else {
-                    bringup_dir.join(raw)
-                };
-                candidate.exists().then_some(candidate)
-            })
-            .unwrap_or_else(|| bringup_dir.join("system.toml"));
+        let system_toml_path = model_system_toml(&model, bringup_dir);
         if system_toml_path.exists() {
             tracked.push(system_toml_path.clone());
             if let Ok(raw) = nros_system_include::read_to_string(&system_toml_path)
@@ -6936,6 +6992,49 @@ mod bridge_rmw_tests {
         assert!(ts.contains("nros configure"), "{ts}");
     }
 
+    // GitHub #6791.
+    /// The Rust road reads the image's kernel tick by the C/C++ roads' rule:
+    /// the image named by `NROS_IMAGE` selects a `[timing]` profile held to
+    /// its board. No image named, or none selected, is no tick; a profile for
+    /// another board is refused, as `nros build` refuses it.
+    #[test]
+    fn the_entry_reads_its_images_kernel_tick() {
+        let dir = std::env::temp_dir().join(format!("nros-macros-6791-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let toml = dir.join("system.toml");
+        let write = |board: &str| {
+            std::fs::write(
+                &toml,
+                format!(
+                    "[image.zenoh]\nboard = \"linux\"\n\n\
+                     [timing.profiles.p]\nboard = \"{board}\"\nsource = \"stated\"\n\
+                     tick_us = 1000\ncontext_switch_us = 3\n\n\
+                     [timing.select]\nzenoh = \"p\"\n"
+                ),
+            )
+            .unwrap();
+        };
+        write("linux");
+        assert_eq!(super::image_tick_us(&toml), Ok(None), "no image named");
+        super::ENTRY_ENV_OVERRIDE.with(|m| {
+            m.borrow_mut().insert("NROS_IMAGE".into(), "zenoh".into());
+        });
+        assert_eq!(super::image_tick_us(&toml), Ok(Some(1_000)));
+        write("mps2-an385");
+        let err = super::image_tick_us(&toml).unwrap_err();
+        assert!(err.contains("mps2-an385"), "{err}");
+        super::ENTRY_ENV_OVERRIDE.with(|m| {
+            m.borrow_mut().insert("NROS_IMAGE".into(), "other".into());
+        });
+        assert_eq!(
+            super::image_tick_us(&toml),
+            Ok(None),
+            "the image selects none"
+        );
+        super::ENTRY_ENV_OVERRIDE.with(|m| m.borrow_mut().clear());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// RFC-0071 D13 — an owned entry imports the macros from the adapter its
     /// manifest names, under either spelling; the new one wins.
     #[test]
@@ -7671,6 +7770,7 @@ mod contract_monitor_tests {
             fqn: fqn.into(),
             min_rate_hz_milli: 5_000,
             min_rate_tolerance_us: None,
+            min_rate_note: None,
             max_latency_ms: 0,
             route_trigger: String::new(),
             route_max_latency_ms: 0,

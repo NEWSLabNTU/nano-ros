@@ -3596,6 +3596,30 @@ mod tests {
     /// stamped as dispatch ends, and the silence to the trace's end is judged
     /// on a tick there. `Unverified` is a row with no gap bound: the monitor
     /// never judges it.
+    // GitHub #6791.
+    /// A 50 Hz rate whose tolerance is J 2.5 ms plus a 1 ms kernel tick (the
+    /// 3.5 ms the build derives for a ticked image): a gap of exactly
+    /// T + J + tick, which the analysis allows, raises no alarm, and one
+    /// microsecond more does.
+    #[test]
+    fn a_gap_of_period_jitter_and_tick_is_within_the_rate_tolerance() {
+        let judge = |gap_us: u64| {
+            let cell: &'static PubMonitorCell =
+                std::boxed::Box::leak(std::boxed::Box::new(PubMonitorCell::new()));
+            let s = MonitorSpec {
+                min_rate_hz_milli: 50_000,
+                min_rate_tolerance_us: Some(3_500),
+                cell,
+                ..spec(0)
+            };
+            let mut st = MonitorState::default();
+            assert!(publish(&s, &mut st, 1_000).is_none());
+            publish(&s, &mut st, 1_000 + gap_us).is_some()
+        };
+        assert!(!judge(20_000 + 3_500), "T + J + tick is allowed");
+        assert!(judge(20_000 + 3_501), "just beyond it alarms");
+    }
+
     #[test]
     fn rlm_min_rate_trace_cases_give_rlms_verdicts() {
         use ros_launch_manifest_check::conformance::{TraceCheck, Verdict, trace_cases};

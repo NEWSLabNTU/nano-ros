@@ -724,6 +724,7 @@ fn c_monitor_fixture_rows() -> (Vec<MonitorRow>, Vec<AgeRow>) {
             fqn: "/talker/chatter".into(),
             min_rate_hz_milli: 10_000,
             min_rate_tolerance_us: None,
+            min_rate_note: None,
             max_latency_ms: 30,
             // phase10-B3 -- a route row: the trigger topic and its budget.
             route_trigger: "/trigger".into(),
