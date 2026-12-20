@@ -20,6 +20,23 @@ wall_cap_s = 900
 # 1.98x. 2.0 keeps such a runner inside the total's 1.25 margin.
 hosted_cpu_scale = 2.0
 
+# GitHub #7275: off a hosted runner the budgets scale by the run's measured
+# mean (CPU per gate over the basis above), never below the floor named here
+# for the host's CPU architecture (`platform.machine()`), capped at
+# hosted_cpu_scale. The mean absorbs a machine that slows every gate alike; an
+# architecture does not. Measured 2026-12-21, each gate run alone, aarch64
+# (host 142) against x86_64 on the same tree: lane-contracts 41.4 s vs 14.7 s
+# (2.82x), lane-step-duplicates 35.1 vs 11.0 (3.19x),
+# default-gates-run-somewhere 37.0 vs 12.0 (3.08x), all process start-ups
+# (`just`, Python), while that run's mean left the factor at 1.23. The floor
+# is the measured MINIMUM, 2.8, not the hosted ceiling (2.0): at 2.0
+# lane-step-duplicates would sit at 35.1 s against a 40 s limit, a 12 % margin
+# on a host that also runs gates under load, so it would flap. A floor above
+# hosted_cpu_scale lifts that architecture's cap with it. x86_64 has no entry,
+# so it stays as tight as it was.
+[fast.arch_cpu_scale]
+aarch64 = 2.8
+
 [[gate]]
 name = "fast::check::board-examples"
 cpu_s = 20
