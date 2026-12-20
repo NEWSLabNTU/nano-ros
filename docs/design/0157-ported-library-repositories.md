@@ -167,10 +167,9 @@ rosup is a supported front door. So the release workflow tests the file:
 - it asserts that the project builds.
 
 The fixture runs a rosup RELEASE pinned by version, never rosup's development branch,
-so the test is reproducible and a rosup change reaches it as a deliberate bump. The
-scoped, URL-capable sources it relies on are on rosup's main branch but not yet in a
-crates.io release. A rosup release carrying them is therefore a precondition of the
-first port release.
+so the test is reproducible and a rosup change reaches it as a deliberate bump:
+`cargo install rosup --version 0.2.0 --locked`. 0.2.0 is the first release with the
+scoped, URL-capable sources and the `repository` field in `rosup.lock`.
 
 The user guide documents both routes.
 
@@ -295,6 +294,7 @@ None.
 - 2026-12 — D5 follows rosup's repository sources as implemented: `repos` takes the
   release asset's URL (cached 24 hours, usable with `--offline`); the guide
   recommends scoping the source with `packages`; and the release fixture asserts
-  `tf2_eigen`'s repository and commit in `rosup.lock`, running a pinned rosup release.
+  `tf2_eigen`'s repository and commit in `rosup.lock`, running a pinned rosup release
+  (0.2.0, the first carrying these sources).
   It also states what shadowing a ROS package costs: rosup rebuilds the dependents
   that were built against the stock package.
