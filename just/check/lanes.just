@@ -1974,6 +1974,59 @@ eigen-embedded:
     }
     echo "OK: Eigen 3.4.0 links for Cortex-M3/M4F/R5 without the heap; a package's own definition, the per-target opt-out and the knob all hold"
 
+# GitHub #7070 (RFC-0156 D7) -- parity with upstream: each ported library's
+# runtime test, the file `cpp-runtime` builds against nano-ros's port, built
+# unchanged against the ROS 2 install's OWN package (a CMake project that
+# reaches it with `find_package`, packages/api/nros-cpp/tests/compile/
+# upstream-parity/), and run. So the call sites and the expected values are
+# checked against upstream's implementation, not only nano-ros's. A compile
+# line that names a nano-ros port directory fails the gate: that run would be
+# checking the port against itself.
+#
+# tf2 and tf2_eigen are in ros-base, which every image claiming `ros2` carries.
+# angles and tl_expected are not; their parity moves with them to their own
+# repositories (RFC-0157).
+#
+# Tier `compile`: two small CMake builds (~2 s cold), so not the source-only
+# fast tier. It runs as a named step of gate.yml's `check-fast-compile` (every
+# event), whose hosted image is ros-base. The self-hosted runner image carries
+# neither package, so it is not a merge-group step.
+[private]
+[metadata("tier", "compile")]
+[group('needs:ros2')]
+[group('needs:cmake')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#7070")]
+[metadata("guideline", "none", "parity of the ported libraries' runtime tests with the ROS 2 install's own packages")]
+ported-upstream-parity:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/cargo.sh
+    if [ -z "${AMENT_PREFIX_PATH:-}" ]; then
+        echo "ERROR: no ROS 2 install is sourced (AMENT_PREFIX_PATH is empty): source /opt/ros/<distro>/setup.bash." >&2
+        exit 1
+    fi
+    out="$(nros_scoped_target_dir check-ported-upstream-parity)"
+    mkdir -p "$out"
+    for port in tf2 tf2_eigen; do
+        test -f "packages/api/nros-cpp/tests/compile/${port}_port_runtime.cpp" || { echo "ERROR: ${port}_port_runtime.cpp is MISSING -- this check would pass on absence." >&2; exit 1; }
+        b="$out/$port"
+        cmake -S packages/api/nros-cpp/tests/compile/upstream-parity -B "$b" -G Ninja \
+            -DPORT="$port" "-DCMAKE_PREFIX_PATH=${AMENT_PREFIX_PATH//:/;}" >"$b.log" 2>&1 \
+            && ninja -C "$b" >>"$b.log" 2>&1 \
+            || { cat "$b.log" >&2; echo "ERROR: $port's runtime test does not build against the ROS 2 install's $port." >&2; exit 1; }
+        ours="$(ninja -C "$b" -t commands | grep -c 'packages/api/nros-tf2' || true)"
+        if [ "$ours" -ne 0 ]; then
+            echo "ERROR: $port's upstream build reached a nano-ros port directory; it would check the port against itself." >&2
+            exit 1
+        fi
+        echo "  - $port's runtime test, against the ROS 2 install's $port:"
+        "$b/${port}_upstream_runtime"
+    done
+    echo "OK: the tf2 and tf2_eigen runtime tests pass against upstream's own packages"
+
 # GitHub #7074 -- the same Eigen probe RUN on a Cortex-M3: QEMU's mps2-an385,
 # newlib's semihosting C runtime (rdimon) and a two-word vector table
 # (eigen_mps2_vectors.c). The probe's exit status is QEMU's. Needs the pinned
