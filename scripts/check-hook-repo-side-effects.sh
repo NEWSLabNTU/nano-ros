@@ -628,7 +628,18 @@ run_probe() {
             set -- "${args[@]}"
             ;;
     esac
-    before="$(snapshot "$v")"
+    # A reused checkout's "before" is the previous probe's "after": a CLEAN
+    # probe records it below, nothing touches the checkout in between (the
+    # scratch dir made above is untracked, which no snapshot reads), and a
+    # DIRTY or killed probe deletes "$v", record included. It halves the
+    # snapshots of the tmpdir pass, each a full `git status` of the checkout.
+    # A write that lands after one probe's "after" is now caught at the next
+    # probe, where before it fell between two snapshots unseen.
+    if [ "$reuse" -eq 1 ] && [ -f "$v/snapshot-after" ]; then
+        before="$(cat "$v/snapshot-after")"
+    else
+        before="$(snapshot "$v")"
+    fi
     t1="$(now_ms)"
     case "$shape" in
         tmpdir) ;;
@@ -683,7 +694,10 @@ run_probe() {
 
     if [ "$before" = "$after" ]; then
         echo "CLEAN"
-        [ "$reuse" -eq 1 ] && return 0
+        if [ "$reuse" -eq 1 ]; then
+            printf '%s' "$after" > "$v/snapshot-after"
+            return 0
+        fi
     else
         echo "DIRTY"
         diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sed 's/^/      /' | head -40
@@ -877,6 +891,34 @@ EOF
            echo "       holding TMPDIR — discovery is not bounded (issue 2240):" >&2
            printf '%s\n' "$verdict" | tail -n +2 >&2; errs=1 ;;
     esac
+
+    # The reused checkout's "before" is the previous probe's recorded "after".
+    # An offender probed right after a CLEAN probe on the same reused checkout
+    # must still be DIRTY, and a DIRTY probe must take the checkout (and its
+    # record) with it. The checkout is index-only (`clone`), which is enough:
+    # reuse asks for its `.git`, and both snapshots are taken the same way.
+    local r
+    r="$(mktemp -d)"
+    if build_victim "$r" && build_checkout "$r/checkout" clone; then
+        verdict="$(TMPDIR_PROBE_REUSE="$r" run_probe tmpdir @checkout bash "$t/tmp-fixed.sh")"
+        if [ "$verdict" != CLEAN ] || [ ! -f "$r/snapshot-after" ]; then
+            echo "  selftest: a CLEAN probe on a reused checkout did not record its" >&2
+            echo "       snapshot ('${verdict%%$'\n'*}'), so reuse is not being tested." >&2; errs=1
+        fi
+        verdict="$(TMPDIR_PROBE_REUSE="$r" run_probe tmpdir @checkout bash "$t/tmp-offender.sh")"
+        case "$verdict" in
+            DIRTY*) ;;
+            *) echo "  selftest: an offender on a reused checkout was reported" >&2
+               echo "       '${verdict%%$'\n'*}': the recorded snapshot hid its write." >&2; errs=1 ;;
+        esac
+        if [ -e "$r" ]; then
+            echo "  selftest: a DIRTY probe left its reused checkout behind, so the" >&2
+            echo "       next probe would inherit the damage and a stale record." >&2; errs=1
+        fi
+    else
+        echo "  selftest: could not build a reused checkout for the reuse case" >&2; errs=1
+    fi
+    rm -rf "$r"
 
     # --- the budget (issue 2669), both directions -------------------------
     # A subject that outlives its budget is TIMEOUT, never CLEAN: a killed

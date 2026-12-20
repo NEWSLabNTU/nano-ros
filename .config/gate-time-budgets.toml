@@ -97,7 +97,7 @@ reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
 name = "fast::check::hook-repo-side-effects"
-cpu_s = 169
+cpu_s = 130
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
