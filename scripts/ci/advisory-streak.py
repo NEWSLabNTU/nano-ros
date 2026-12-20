@@ -43,7 +43,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPO = os.environ.get("NROS_ADVISORY_REPO", "NEWSLabNTU/nano-ros")
+REPO = os.environ.get("NROS_ADVISORY_REPO", "nano-ros-project/nano-ros")
 LABEL = "advisory-streak"
 TITLE = "Advisory CI jobs: red streaks (posted once per change)"
 STREAK = 2

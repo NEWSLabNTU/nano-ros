@@ -14,7 +14,7 @@ project builds in it with no network. It suits a first look, a lab with many
 seats, a machine behind a firewall, and a team that wants its own image on
 top.
 
-The image is `ghcr.io/newslabntu/nano-ros-starter`. Each release of `nros`
+The image is `ghcr.io/nano-ros-project/nano-ros-starter`. Each release of `nros`
 publishes a tag of the same version, and that tag never changes.
 
 ## Before you start
@@ -28,8 +28,8 @@ publishes a tag of the same version, and that tag never changes.
 Pull the image and start a shell in it:
 
 ```bash probe=10
-docker pull ghcr.io/newslabntu/nano-ros-starter:latest
-docker run --rm -it ghcr.io/newslabntu/nano-ros-starter:latest
+docker pull ghcr.io/nano-ros-project/nano-ros-starter:latest
+docker run --rm -it ghcr.io/nano-ros-project/nano-ros-starter:latest
 ```
 
 You are now the user `nros` in `/work`, the directory your projects go in.
@@ -64,7 +64,7 @@ their install steps. To keep your work when the container stops, mount a
 directory of your own at `/work`:
 
 ```bash probe=30
-docker run --rm -it -v "$PWD:/work" ghcr.io/newslabntu/nano-ros-starter:latest
+docker run --rm -it -v "$PWD:/work" ghcr.io/nano-ros-project/nano-ros-starter:latest
 ```
 
 Use `latest` to try things out. Anything you want to rebuild later should
@@ -77,9 +77,9 @@ digest, which names exact bytes; a tag is only a name. Read the digest of
 the version you chose:
 
 ```bash probe=40
-docker pull ghcr.io/newslabntu/nano-ros-starter:<version>
+docker pull ghcr.io/nano-ros-project/nano-ros-starter:<version>
 docker image inspect --format '{{index .RepoDigests 0}}' \
-    ghcr.io/newslabntu/nano-ros-starter:<version>
+    ghcr.io/nano-ros-project/nano-ros-starter:<version>
 ```
 
 Then commit a `.devcontainer/devcontainer.json` to the course repository that
@@ -88,7 +88,7 @@ names it, so an editor with Dev Containers support opens every seat in it:
 ```json
 {
   "name": "nano-ros course",
-  "image": "ghcr.io/newslabntu/nano-ros-starter@sha256:<digest>",
+  "image": "ghcr.io/nano-ros-project/nano-ros-starter@sha256:<digest>",
   "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind",
   "workspaceFolder": "/work",
   "remoteUser": "nros"
@@ -111,8 +111,8 @@ before, or load it from a mirror on the lab network.
 On a machine with network access, save a version to a file:
 
 ```bash probe=50
-docker pull ghcr.io/newslabntu/nano-ros-starter:<version>
-docker save ghcr.io/newslabntu/nano-ros-starter:<version> \
+docker pull ghcr.io/nano-ros-project/nano-ros-starter:<version>
+docker save ghcr.io/nano-ros-project/nano-ros-starter:<version> \
     | gzip > nano-ros-starter.tar.gz
 ```
 
@@ -120,7 +120,7 @@ Move the file across, then load and run it:
 
 ```bash probe=52
 docker load < nano-ros-starter.tar.gz
-docker run --rm -it --network none ghcr.io/newslabntu/nano-ros-starter:<version>
+docker run --rm -it --network none ghcr.io/nano-ros-project/nano-ros-starter:<version>
 ```
 
 The image builds the first projects with `--network none`; that is checked

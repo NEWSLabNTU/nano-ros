@@ -92,7 +92,7 @@ open again ([When the Agent restarts](../platforms/bare-metal-own-main-loop.md#w
 
    How a bare-metal board carries XRCE-DDS over its UART is the board's: the
    mps2-an385 image
-   [`baremetal_talker_xrce_serial`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/rust/src/pubsub_bringup/system.toml)
+   [`baremetal_talker_xrce_serial`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/rust/src/pubsub_bringup/system.toml)
    states `locator = "custom://uart"`, and its build then leaves out the IP
    transports.
 
@@ -173,5 +173,5 @@ ros2 topic echo /chatter std_msgs/msg/String --qos-reliability best_effort
 
 ## Design background
 
-- [RFC-0031: RMW selection and lowering](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0031-rmw-selection-and-lowering.md)
-- [RFC-0109: network config layers](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0109-network-config-layers.md)
+- [RFC-0031: RMW selection and lowering](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0031-rmw-selection-and-lowering.md)
+- [RFC-0109: network config layers](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0109-network-config-layers.md)

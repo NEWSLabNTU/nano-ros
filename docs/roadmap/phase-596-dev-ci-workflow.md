@@ -5,8 +5,8 @@
 Progress: see the tracking issue #5211
 
 Implements
-[RFC-0149](../design/0149-dev-ci-workflow.md). Tracking issue: [#5211](https://github.com/NEWSLabNTU/nano-ros/issues/5211); this doc and
-the RFC are [#5198](https://github.com/NEWSLabNTU/nano-ros/issues/5198).
+[RFC-0149](../design/0149-dev-ci-workflow.md). Tracking issue: [#5211](https://github.com/nano-ros-project/nano-ros/issues/5211); this doc and
+the RFC are [#5198](https://github.com/nano-ros-project/nano-ros/issues/5198).
 **Owners:** nros 118 (CI) leads; nros 139, nros 142, nros 175, nros 241 and nros 243 own the
 items named below.
 
@@ -37,7 +37,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W1 — R1: the push policy (RFC-0149 D1)
 
-- **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
+- **Issue:** [#5199](https://github.com/nano-ros-project/nano-ros/issues/5199)
 - **Owner:** nros 139 (from nros 118, 2026-12-05).
 - `just ci quick [base]` (#5223, merged) is the step before a pull request goes ready: the diff
   picks (GL-0159) `check fast` alone, `check fast` plus clippy and the nextest `rdeps()` of the changed
@@ -104,7 +104,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W2 — R1: nextest filtersets for Rust selection (D2)
 
-- **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
+- **Issue:** [#5199](https://github.com/nano-ros-project/nano-ros/issues/5199)
 - **Owner:** nros 139 (from nros 118, 2026-12-05).
 - Rust tests are selected with `rdeps(<crate>)` over the crates the diff touches.
   `gate-tier.py` keeps the inputs that are not Rust.
@@ -154,7 +154,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 - The label families exist, `/claim` and `/release` landed in #5229, and the mirror and
   `just issues` came with #5208's work.
-- **Issue:** [#5200](https://github.com/NEWSLabNTU/nano-ros/issues/5200)
+- **Issue:** [#5200](https://github.com/nano-ros-project/nano-ros/issues/5200)
 - **Owner:** nros 175.
 - Create the label families: `A-` area; `C-bug`, `C-limitation`, `C-tech-debt` and `C-tracking`;
   `S-held`, `S-parked`, `S-blocked` and `S-needs-ruling`; `P-` priority; and `R-blocker` with
@@ -174,7 +174,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W4 — R2: disk floor and sweep (D6)
 
-- **Issue:** [#5201](https://github.com/NEWSLabNTU/nano-ros/issues/5201)
+- **Issue:** [#5201](https://github.com/nano-ros-project/nano-ros/issues/5201)
 - **Owner:** nros 241.
 - The entry points refuse below a free-space floor and name what to clean. A weekly cargo-sweep
   plus a systemd-tmpfiles timer removes each agent's own ignored output, and only paths
@@ -219,7 +219,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W5 — R2: ephemeral self-hosted runners (D7)
 
-- **Issue:** [#5203](https://github.com/NEWSLabNTU/nano-ros/issues/5203)
+- **Issue:** [#5203](https://github.com/nano-ros-project/nano-ros/issues/5203)
 - **Owner:** nros 241.
 - Self-hosted runners register with `--ephemeral`.
 - **Acceptance:** two consecutive jobs on one runner see no file from each other, the run-matrix
@@ -307,7 +307,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 
-- **Issue:** [#5202](https://github.com/NEWSLabNTU/nano-ros/issues/5202)
+- **Issue:** [#5202](https://github.com/nano-ros-project/nano-ros/issues/5202)
 - **Owners:** the user sets up the NAS folder and its age-cleanup task. nros 118 configures the
   hosts and measures.
 - Each host keeps its local sccache directory and syncs it with the nano-ros cache folder on the
@@ -467,7 +467,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W7 — R4: flakes classified by the solo re-run (D4)
 
-- **Issue:** [#5204](https://github.com/NEWSLabNTU/nano-ros/issues/5204)
+- **Issue:** [#5204](https://github.com/nano-ros-project/nano-ros/issues/5204)
 - **Owner:** nros 118.
 - No retries: `check-nextest-no-retries` and GL-0111 stay as they are. After a red,
   `just retest-failures-solo` re-runs the failures alone. A test that fails solo is a real
@@ -506,7 +506,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 ### W8 — R4: automatic triage of a red scheduled lane (D8)
 
   audit found every red scheduled run of the last day with an issue (below).
-- **Issue:** [#5205](https://github.com/NEWSLabNTU/nano-ros/issues/5205)
+- **Issue:** [#5205](https://github.com/nano-ros-project/nano-ros/issues/5205)
 - **Owner:** nros 142.
 - A `workflow_run` failure workflow classifies by failed step with the triage scripts:
   - infrastructure → `gh run rerun --failed`;
@@ -553,7 +553,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W9 — R4: first-pass review agent and CODEOWNERS (D9)
 
-- **Issue:** [#5210](https://github.com/NEWSLabNTU/nano-ros/issues/5210)
+- **Issue:** [#5210](https://github.com/nano-ros-project/nano-ros/issues/5210)
 - **Owner:** nros 118.
 - Pull requests get a first-pass review from an agent, and `CODEOWNERS` routes review by path.
 - **Acceptance:** the review bot's review arrives on every non-draft PR. (User ruling
@@ -562,7 +562,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W10 — `nros self update` evaluates axoupdater (D10)
 
-- **Issue:** [#5207](https://github.com/NEWSLabNTU/nano-ros/issues/5207)
+- **Issue:** [#5207](https://github.com/nano-ros-project/nano-ros/issues/5207)
 - **Owner:** nros 175, with phase-595 W8.
 - Evaluate cargo-dist's `axoupdater` against RFC-0148's channels and RFC-0095 D7/D8 (never move
   a pin). Adopt it, or record why not.
@@ -571,7 +571,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11 — The migration to GitHub issues and tracking issues (D3)
 
-- **Issue:** [#5208](https://github.com/NEWSLabNTU/nano-ros/issues/5208)
+- **Issue:** [#5208](https://github.com/nano-ros-project/nano-ros/issues/5208)
 - **Owner:** the docs session, with nros 118 on the automation (the export mirror and
   `/claim`, W3).
 - The open `docs/issues/` files (112 at `origin/main` on 2026-12-02, highest id 3075) become
@@ -871,7 +871,7 @@ OPEN (still to port).
 
 ### W12 — An issue triage loop for outside contributors
 
-- **Issue:** [#6089](https://github.com/NEWSLabNTU/nano-ros/issues/6089)
+- **Issue:** [#6089](https://github.com/nano-ros-project/nano-ros/issues/6089)
 - **Owner:** nros 118 (the tooling); nros 241 manager does the triage itself, from its CI check.
 - Bug and feature issue forms (`.github/ISSUE_TEMPLATE/`) ask for the area, platform and
   board, RMW and repro steps, and apply `needs-triage`. Blank issues stay allowed:

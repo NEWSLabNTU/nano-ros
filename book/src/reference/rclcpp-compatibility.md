@@ -408,8 +408,8 @@ freestanding build refuses the handler at compile time; there, subscribe to
 
 ## Design background
 
-- [RFC-0089: ROS 2 API adoption, and the compile-or-conform rule](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0089-ros2-api-adoption-and-the-compile-or-conform-rule.md) — upstream's namespaces and names, the `_in` rule, the hosted surface
-- [RFC-0018: C++ API design](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0018-cpp-api-design.md) — freestanding C++14, no exceptions, the `Result` channel
+- [RFC-0089: ROS 2 API adoption, and the compile-or-conform rule](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0089-ros2-api-adoption-and-the-compile-or-conform-rule.md) — upstream's namespaces and names, the `_in` rule, the hosted surface
+- [RFC-0018: C++ API design](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0018-cpp-api-design.md) — freestanding C++14, no exceptions, the `Result` channel
 
 ## Waiting for a reply inside a callback
 

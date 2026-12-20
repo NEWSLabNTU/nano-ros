@@ -72,7 +72,7 @@
 	branch = add-justfile
 [submodule "packages/cli/third-party/play_launch"]
 	path = packages/cli/third-party/play_launch
-	url = https://github.com/NEWSLabNTU/play_launch.git
+	url = https://github.com/nano-ros-project/play_launch.git
 	branch = main
 [submodule "third-party/eigen/eigen"]
 	path = third-party/eigen/eigen

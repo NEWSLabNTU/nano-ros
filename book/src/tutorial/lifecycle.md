@@ -307,4 +307,4 @@ after boot, with `ros2 lifecycle set` or a supervisor of your own.
 
 ## Design background
 
-- [RFC-0128: per-node lifecycle](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0128-per-node-lifecycle.md): one machine per managed node, what is gated, and why
+- [RFC-0128: per-node lifecycle](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0128-per-node-lifecycle.md): one machine per managed node, what is gated, and why

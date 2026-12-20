@@ -3,7 +3,7 @@
 //!
 //! ```text
 //!   [toolchain]
-//!   git = "https://github.com/NEWSLabNTU/nano-ros"
+//!   git = "https://github.com/nano-ros-project/nano-ros"
 //!   rev = "<40-hex commit>"
 //!
 //!   $NROS_HOME/toolchains/git-<rev>/            a clone of that one commit

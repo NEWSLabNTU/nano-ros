@@ -21,7 +21,7 @@ generates that tree (rustdoc + doxygen output copied into `book/book/api/`),
 so it does not exist in the source tree and its absence here means nothing.
 
 phase-517 W1 widened the reach by one class: an ABSOLUTE link into THIS
-repository's own tree (`https://github.com/NEWSLabNTU/nano-ros/blob/main/<path>`,
+repository's own tree (`https://github.com/nano-ros-project/nano-ros/blob/main/<path>`,
 or `tree/main/`) is a relative link with a longer spelling — it names a path in
 the checkout, it 404s the moment that path moves, and six were dead (four
 archived issues, two archived phases) while this gate reported OK. Those are
@@ -74,7 +74,7 @@ EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.I)
 GENERATED_API = re.compile(r"(?:^|/)api/.*\.html$")
 
 # phase-517 W1 — an absolute link into this repo's own default-branch tree.
-OWN_TREE = re.compile(r"^https://github\.com/NEWSLabNTU/nano-ros/(?:blob|tree)/main/([^?#]+)$")
+OWN_TREE = re.compile(r"^https://github\.com/nano-ros-project/nano-ros/(?:blob|tree)/main/([^?#]+)$")
 
 # A SUMMARY.md entry whose title ends "(…, dormant)" or "(…, retired)".
 PARKED = re.compile(r"\[[^\]]*\((?:[^)]*,\s*)?(?:dormant|retired)\)\]\(\./([^)]+)\)", re.I)
@@ -127,7 +127,7 @@ def self_test() -> None:
     note = "[^n]: micro-ROS, *Features*, <https://micro.ros.org/x/>, read 2026-11-10.\n"
     assert [m.group(1) for m in REFDEF_RE.finditer(note)] == []
     assert [m.group(1) for m in LINK_RE.finditer("[t](./q.md)")] == ["./q.md"]
-    url = "https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/x.md"
+    url = "https://github.com/nano-ros-project/nano-ros/blob/main/docs/x.md"
     assert OWN_TREE.match(url).group(1) == "docs/x.md"
     assert not OWN_TREE.match("https://github.com/other/repo/blob/main/docs/x.md")
     assert PARKED.findall("- [ESP32 (esp-hal, dormant)](./getting-started/esp32.md)") == [

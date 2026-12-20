@@ -24,7 +24,7 @@
 
 set -uo pipefail
 
-REPO="${NROS_QUEUE_REPO:-NEWSLabNTU/nano-ros}"
+REPO="${NROS_QUEUE_REPO:-nano-ros-project/nano-ros}"
 
 # The comment, from the run and its failed steps. Pure text, so testable.
 #   body <run-id> <run-url> <pr> <batch prs> <failed steps (lines)> [INFRA|MAIN] [triage block]

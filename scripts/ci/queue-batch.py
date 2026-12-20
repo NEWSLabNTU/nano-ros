@@ -31,7 +31,7 @@ import re
 import subprocess
 import sys
 
-REPO = os.environ.get("NROS_QUEUE_REPO", "NEWSLabNTU/nano-ros")
+REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
 REF = re.compile(r"/pr-(\d+)-([0-9a-f]{40})$")
 # How many recent merge-group runs to read heads from. The queue batches at most
 # five, so a deep chain is far shorter than this.

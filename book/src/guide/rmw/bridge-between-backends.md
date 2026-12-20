@@ -20,7 +20,7 @@ backend; a bridge image links two and drains both in each executor spin.
 
 - A workspace with a Rust node package that publishes what you want to
   forward. The shipped
-  [`examples/workspaces/bridge-cyclonedds`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/bridge-cyclonedds)
+  [`examples/workspaces/bridge-cyclonedds`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/bridge-cyclonedds)
   is this page's example.
 - Both backends provisioned for the board, for example
   `nros setup linux --rmw zenoh` and `nros setup linux --rmw cyclonedds`.
@@ -141,7 +141,7 @@ backend; a bridge image links two and drains both in each executor spin.
 
    Start the agent on that port, as in
    [Use XRCE-DDS](use-xrce-dds.md); the shipped
-   [`examples/workspaces/bridge-xrce`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/bridge-xrce)
+   [`examples/workspaces/bridge-xrce`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/bridge-xrce)
    is this form.
 
 9. Change a session's endpoint at run time on a host image, without a
@@ -237,5 +237,5 @@ deadline, put the fast side's node in a higher-priority sched task; see
 
 ## Design background
 
-- [RFC-0108: executor preemption levels](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0108-executor-preemption-levels.md)
-- [RFC-0109: network config layers](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0109-network-config-layers.md)
+- [RFC-0108: executor preemption levels](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0108-executor-preemption-levels.md)
+- [RFC-0109: network config layers](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0109-network-config-layers.md)

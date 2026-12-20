@@ -114,7 +114,7 @@ fn update(a: UpdateArgs) -> Result<()> {
         bail!(
             "this `nros` ({}) is not an installed release, so there is nothing to update in place.\n\
              A checkout build updates with `git pull` and `just setup-cli`.\n\
-             To install a release:  curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh",
+             To install a release:  curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh",
             exe.display()
         );
     };

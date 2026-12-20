@@ -1,6 +1,6 @@
 # nros-extension
 
-Types and helpers for [nano-ros](https://github.com/NEWSLabNTU/nano-ros)
+Types and helpers for [nano-ros](https://github.com/nano-ros-project/nano-ros)
 runner and command packages.
 
 A **runner** package drives a launcher, flasher or console for `nros run`,

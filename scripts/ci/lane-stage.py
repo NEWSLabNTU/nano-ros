@@ -83,7 +83,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "lib"))
 import lane_step_markers  # noqa: E402  (issue 1754 — one parser, shared)
 
-REPO = os.environ.get("NROS_QUEUE_REPO", "NEWSLabNTU/nano-ros")
+REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
 
 # The lane's pipeline, in order. A stage is reached only by finishing the one
 # before it, which is what makes "how far did it get" a single number.

@@ -25,7 +25,7 @@ manifest:
   projects:
     - name: nano-ros
       path: modules/lib/nano-ros
-      url: https://github.com/NEWSLabNTU/nano-ros
+      url: https://github.com/nano-ros-project/nano-ros
 ```
 
 The `zephyr` interface library auto-supplies kernel headers. A Zephyr application that pulls this module then has `libnros_platform_zephyr.a` available as a CMake target.

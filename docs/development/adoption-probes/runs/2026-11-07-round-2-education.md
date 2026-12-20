@@ -72,7 +72,7 @@ error[E0080]: evaluation panicked: nros::main!: the SystemModel registers 1 call
    - Suggested issue: "Install: inline the ROS 2 apt-source steps (or a lab-image recipe) instead of sending readers to docs.ros.org".
 
 2. **Choose your path › Design background; First Project › Scaffold and › Design background** (also Project layout §`src/lib.rs`).
-   - Text: "The three purposes and their budgets are RFC-0116 D1", plus links to `github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/…` and to `examples/…` in the repository.
+   - Text: "The three purposes and their budgets are RFC-0116 D1", plus links to `github.com/nano-ros-project/nano-ros/blob/main/docs/design/…` and to `examples/…` in the repository.
    - Time: +0 (reading).
    - Workaround: did not follow them.
    - Why it matters: the book sends the reader to the repository and to design documents.

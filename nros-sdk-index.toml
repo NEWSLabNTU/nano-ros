@@ -166,7 +166,7 @@ smoke = [
 ]
 upstream = "934784fa410f3ec6c51fc76022e0c79e2e37044c" # = source.ref
 [tool.nros.source]
-git = "https://github.com/NEWSLabNTU/nano-ros"
+git = "https://github.com/nano-ros-project/nano-ros"
 # A COMMIT, not a branch or a tag — issue 1060. A ref on a server we do not
 # control moves what we build with no local diff and no review; releases here
 # are cut deliberately (phase-431: tag only when asked), so the pin is a sha.

@@ -2,7 +2,7 @@
 
 <!-- Moved from examples/README.md, which keeps only what a user copies from. -->
 
-This page is the contributor half of [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md):
+This page is the contributor half of [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md):
 why the tree has the shape it has, the layout classes, and how the test
 harness covers what the README's matrix lists. Read it before adding,
 moving or deleting an example; [Creating Examples](creating-examples.md) is
@@ -170,7 +170,7 @@ rather than left unnamed for the next survey to invent:
   `cmake/board/nano-ros-board-mps2-an385-baremetal.cmake`) is complete — with
   **zero live consumers**. The C road was built and never driven, so this is
   feature wiring, and it dissolves into classes 3 and 4. (The
-  [intentionally empty cells](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md#intentionally-empty-cells) row for
+  [intentionally empty cells](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md#intentionally-empty-cells) row for
   `mps2-an385-baremetal` C/C++ used to state the old cause;
   [issue 1512](../../../docs/issues/archived/1512-c-api-does-not-reach-bare-metal.md) measured
   all of this, and the family now has six C and six C++ leaves, rooted in cargo;
@@ -261,7 +261,7 @@ If you believe one of these cells should be filled, please open an issue
 referencing the gating phase before adding directories — the lint in
 Phase 118.I blocks untriaged retired RMW roots.
 
-The README's [coverage matrix](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md#coverage-matrix)
+The README's [coverage matrix](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md#coverage-matrix)
 lists the empty cells and why each is empty. Their history: the uORB cell
 follows phase-115.K.4 (the Rust uORB backend deleted) and phase-277 W7 (the
 README-only placeholder retired); bare-metal Cyclone is the Phase 171.C gate
@@ -272,5 +272,5 @@ Phase 212.M-F.5 and its tokio sibling by RFC-0113.
 
 ## Further history
 
-- [`docs/roadmap/archived/phase-118-example-matrix-coverage.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/roadmap/archived/phase-118-example-matrix-coverage.md) — coverage-gap fill plan
-- [`docs/roadmap/archived/phase-131-examples-tree-revision.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/roadmap/archived/phase-131-examples-tree-revision.md) — the tree's restructuring history
+- [`docs/roadmap/archived/phase-118-example-matrix-coverage.md`](https://github.com/nano-ros-project/nano-ros/blob/main/docs/roadmap/archived/phase-118-example-matrix-coverage.md) — coverage-gap fill plan
+- [`docs/roadmap/archived/phase-131-examples-tree-revision.md`](https://github.com/nano-ros-project/nano-ros/blob/main/docs/roadmap/archived/phase-131-examples-tree-revision.md) — the tree's restructuring history

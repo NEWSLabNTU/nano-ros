@@ -11,7 +11,7 @@ version = "0.4.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Zephyr family driver crate for nros — link-up gate only (Zephyr owns main / BSP)."
-repository = "https://github.com/NEWSLabNTU/nano-ros"
+repository = "https://github.com/nano-ros-project/nano-ros"
 publish = false
 
 [lib]

@@ -163,11 +163,11 @@ int8_t nros_platform_mutex_rec_init(void *m) {
 ```
 
 The complete ports are the working examples. The POSIX port,
-[`nros-platform-posix`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-posix),
+[`nros-platform-posix`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-posix),
 is the reference C port. The FreeRTOS port,
-[`nros-platform-freertos`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-freertos),
+[`nros-platform-freertos`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-freertos),
 shows tasks, recursive mutexes and condition variables on an RTOS, and
-[`nros-platform-mps2-an385`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-mps2-an385)
+[`nros-platform-mps2-an385`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-mps2-an385)
 is a Rust port for bare metal.
 
 ## If it doesn't work
@@ -204,7 +204,7 @@ Internals keeps the longer list of lessons from the in-tree ports:
 
 ## Design background
 
-- [RFC-0034: platform layer split](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0034-platform-layer-split.md): the scalar and opaque-struct services
-- [RFC-0049: hierarchical platform and board config](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0049-hierarchical-platform-board-config.md): `nros-platform.toml` and its resolution ladder
-- [RFC-0054: C header ABI single source of truth](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md): why the headers are canonical
-- [RFC-0073: platform clock in nanoseconds](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0073-platform-clock-nanoseconds-and-resolution.md): `clock_ns` and its resolution
+- [RFC-0034: platform layer split](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0034-platform-layer-split.md): the scalar and opaque-struct services
+- [RFC-0049: hierarchical platform and board config](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0049-hierarchical-platform-board-config.md): `nros-platform.toml` and its resolution ladder
+- [RFC-0054: C header ABI single source of truth](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md): why the headers are canonical
+- [RFC-0073: platform clock in nanoseconds](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0073-platform-clock-nanoseconds-and-resolution.md): `clock_ns` and its resolution

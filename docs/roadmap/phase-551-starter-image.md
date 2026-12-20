@@ -7,7 +7,7 @@ Progress: see the tracking issue #5866
 Work for
 [RFC-0127](../design/0127-starter-image.md): option B (D1's structure, D4,
 D5's recipe) ruled 2026-11-11, and every remaining question on 2026-11-12
-("Take your advice on RFC-0127"), each recommendation taken. The first push to `ghcr.io/newslabntu/nano-ros-starter` and the
+("Take your advice on RFC-0127"), each recommendation taken. The first push to `ghcr.io/nano-ros-project/nano-ros-starter` and the
 first tag go through the release flow (W4), never by hand from a session.
 Supersedes [phase-523](phase-523-education-labs-adoption-probes.md) W2 (the
 instructor image and the semester pin): the instructor image is now one
@@ -239,7 +239,7 @@ with `--dry-run`: a dry run on releases up to `0.6.0-nros8` calls present
 sources absent ([issue 2447](../issues/archived/2447-setup-dry-run-reports-present-sources-as-planned.md)).
 The boards come from the image's own labels. The four guarantees are written
 in the recipe's header. Their book page is W6's, and names the image Q1 ruled
-(`ghcr.io/newslabntu/nano-ros-starter`); its one-command run needs the first
+(`ghcr.io/nano-ros-project/nano-ros-starter`); its one-command run needs the first
 release that publishes it.
 
 Gate: none beyond W2 (the recipe is ruled by B). Until the first release

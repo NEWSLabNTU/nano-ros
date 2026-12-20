@@ -347,9 +347,9 @@ returns `Ok(EchoSub)`, `drive_io` returns `Ok(())`, and `EchoRmw::open`
 returns the session.
 
 Complete examples:
-[`nros-rmw-metadata`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/metadata),
+[`nros-rmw-metadata`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/metadata),
 a small Rust backend registered through `RustBackendAdapter`, and
-[`nros-rmw-uorb`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/uorb/nros-rmw-uorb),
+[`nros-rmw-uorb`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/uorb/nros-rmw-uorb),
 a C++ backend with its `package.xml` and `nros-rmw.toml`.
 
 ## Declaring knobs in your own package
@@ -387,5 +387,5 @@ owner word `myproto`: [the format](package-knobs.md).
 
 ## Design background
 
-- [RFC-0054: C headers as the ABI single source of truth](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md): why every backend is reached through the C table
-- [RFC-0071: RMW backend descriptor](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0071-rmw-backend-descriptor.md): `nros-rmw.toml`, and how the build finds and links a backend in your workspace
+- [RFC-0054: C headers as the ABI single source of truth](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md): why every backend is reached through the C table
+- [RFC-0071: RMW backend descriptor](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0071-rmw-backend-descriptor.md): `nros-rmw.toml`, and how the build finds and links a backend in your workspace

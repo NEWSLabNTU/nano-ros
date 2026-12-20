@@ -69,8 +69,8 @@ The RFC settles six things RFC-0150 and RFC-0151 leave open or state only in out
 - **Measured at run time.** The executor's monitors check `max_outage`, `max_latency`, deadline misses and
   route latency on the target.
 - **Proved in writing, in rlm.** rlm defines a contract semantics over timed traces
-  ([contract-semantics.md](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/fa4ae3a/docs/design/contract-semantics.md), section 4.3) and proves each composition rule it uses against it, in
-  prose ([composition-proofs.md](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/fa4ae3a/docs/design/composition-proofs.md)): series latency, the timer boundary (period plus jitter),
+  ([contract-semantics.md](https://github.com/nano-ros-project/ros-launch-manifest/blob/fa4ae3a/docs/design/contract-semantics.md), section 4.3) and proves each composition rule it uses against it, in
+  prose ([composition-proofs.md](https://github.com/nano-ros-project/ros-launch-manifest/blob/fa4ae3a/docs/design/composition-proofs.md)): series latency, the timer boundary (period plus jitter),
   fork-join with `sync:`, fan-in without it (conservative), rate propagation, drop along a route, and data
   age along a route with a sampled hop's longest producer gap (its theorems 1 to 6). Its `oracle` crate is
   a second implementation of the checker's rules in Datalog, run differentially. Its open question 1 asks

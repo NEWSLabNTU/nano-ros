@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Report it privately through GitHub:
-<https://github.com/NEWSLabNTU/nano-ros/security/advisories/new>.
+<https://github.com/nano-ros-project/nano-ros/security/advisories/new>.
 Do not open a public issue or pull request for it.
 
 Include the release (`nros version`, or the `version` in your project's

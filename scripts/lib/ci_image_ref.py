@@ -7,10 +7,10 @@ workflow names the owner as a literal. There are exactly two spellings:
 * PULL, a `container.image:` or a matrix value: the repository variable
   `NROS_IMAGE_OWNER`, defaulting to today's owner.
 
-      ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
+      ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
 
   Inside a larger expression (an event-routed image) the same thing is written
-  `format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'newslabntu')`.
+  `format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'nano-ros-project')`.
   The variable is unset today and in every fork, so a pull is unchanged; after
   the move one repository variable switches every pull at once. A pull does NOT
   follow `github.repository_owner`: a fork's CI pulls the canonical images, and
@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import re
 
-DEFAULT_OWNER = "newslabntu"
+DEFAULT_OWNER = "nano-ros-project"
 PULL_OWNER = "${{ vars.NROS_IMAGE_OWNER || '" + DEFAULT_OWNER + "' }}"
 PUSH_OWNER = "${GITHUB_REPOSITORY_OWNER,,}"
 

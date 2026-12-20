@@ -62,7 +62,7 @@ PAGE = "reference/contract-format.md"
 CARGO_TOML = ROOT / "packages" / "cli" / "nros-cli-core" / "Cargo.toml"
 CARGO_LOCK = ROOT / "packages" / "cli" / "Cargo.lock"
 CRATE = "ros-launch-manifest-types"
-REPO_URL = "https://github.com/NEWSLabNTU/ros-launch-manifest"
+REPO_URL = "https://github.com/nano-ros-project/ros-launch-manifest"
 UPSTREAM_DOC = "docs/format-reference.md"
 TABLE = "types/src/field_table.rs"
 

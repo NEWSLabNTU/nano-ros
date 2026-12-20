@@ -1,7 +1,7 @@
 # `logging` — linux / rust
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -29,4 +29,4 @@ Board: `src/native_logging_bringup/system.toml`
 (`[image.*]` + `[system]`). No build command carries any of
 them.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

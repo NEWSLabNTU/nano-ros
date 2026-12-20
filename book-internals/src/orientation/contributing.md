@@ -13,7 +13,7 @@ Inside a nano-ros checkout the tree's own build is the only correct
 `nros`: a released `nros` run against a checkout is refused outright,
 because it emits *its own* generated code and this tree's runtime is the
 one that has to compile it
-([RFC-0090](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0090-codegen-version-is-the-compatibility-token.md)).
+([RFC-0090](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0090-codegen-version-is-the-compatibility-token.md)).
 **One checkout = one CLI version = one runtime ABI** — no global
 install, no `~/.nros/bin` PATH skew across worktrees.
 
@@ -26,7 +26,7 @@ which embeds CPython to parse ROS launch files).
 
 ```sh probe=20 track=checkout
 # 1. Pull the source (`main`, or a release tag `nros-<version>`):
-git clone https://github.com/NEWSLabNTU/nano-ros.git
+git clone https://github.com/nano-ros-project/nano-ros.git
 cd nano-ros
 
 # 2. Build the `nros` CLI from source (installs rustup if needed):

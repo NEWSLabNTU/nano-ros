@@ -39,4 +39,4 @@ networking shipped from the board crate via
 ## See also
 
 - [Add a platform](../../../book/src/extending/add-a-platform.md)
-- Source on GitHub: <https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-stm32f4>
+- Source on GitHub: <https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-stm32f4>

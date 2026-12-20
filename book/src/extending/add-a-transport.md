@@ -199,13 +199,13 @@ fn main() {
 ```
 
 The full image is
-[`examples/linux/rust/custom-transport-talker`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/linux/rust/custom-transport-talker),
+[`examples/linux/rust/custom-transport-talker`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/linux/rust/custom-transport-talker),
 which also registers its backend first and logs each message. A C image that
 carries the bytes over a TCP connection it opens itself, and exits non-zero
 unless all four callbacks ran, is
-[`examples/linux/c/custom-transport-loopback`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/linux/c/custom-transport-loopback).
+[`examples/linux/c/custom-transport-loopback`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/linux/c/custom-transport-loopback).
 On a board, the Rust workspace's
-[`baremetal_talker_xrce_serial` image](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/rust/src/pubsub_bringup/system.toml)
+[`baremetal_talker_xrce_serial` image](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/rust/src/pubsub_bringup/system.toml)
 runs XRCE-DDS over the mps2-an385 UART through `locator = "custom://uart"`.
 
 ## If it doesn't work
@@ -237,5 +237,5 @@ runs XRCE-DDS over the mps2-an385 UART through `locator = "custom://uart"`.
 
 ## Design background
 
-- [RFC-0006: portable RMW and platform interface](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0006-portable-rmw-platform-interface.md): the C ABI the transport hook is part of
-- [RFC-0109: network config layers](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0109-network-config-layers.md): the link as the locator's scheme (D6)
+- [RFC-0006: portable RMW and platform interface](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0006-portable-rmw-platform-interface.md): the C ABI the transport hook is part of
+- [RFC-0109: network config layers](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0109-network-config-layers.md): the link as the locator's scheme (D6)

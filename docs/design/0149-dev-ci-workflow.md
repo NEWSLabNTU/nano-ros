@@ -389,7 +389,7 @@ The board is named here "nano-ros work".
 > Labels: `C-tracking` `A-ci` `A-infra` `P-high` · Project: nano-ros work
 > (Status: Todo · Phase: 596)
 >
-> Tracking issue for [phase-596](https://github.com/NEWSLabNTU/nano-ros/blob/<sha>/docs/roadmap/phase-596-dev-ci-workflow.md),
+> Tracking issue for [phase-596](https://github.com/nano-ros-project/nano-ros/blob/<sha>/docs/roadmap/phase-596-dev-ci-workflow.md),
 > which implements RFC-0149. The design and rationale stay in the doc and
 > the RFC.
 >
@@ -433,7 +433,7 @@ The board is named here "nano-ros work".
 > Labels: `C-work-item` `A-ci` · Parent: #5208 · Assignee: jerry73204 ·
 > Project: nano-ros work (Status: In progress · Phase: 596 · Owner: nros 118)
 >
-> From [phase-596 W11c](https://github.com/NEWSLabNTU/nano-ros/blob/<sha>/docs/roadmap/phase-596-dev-ci-workflow.md#w11c--the-local-mirror-nros-118).
+> From [phase-596 W11c](https://github.com/nano-ros-project/nano-ros/blob/<sha>/docs/roadmap/phase-596-dev-ci-workflow.md#w11c--the-local-mirror-nros-118).
 >
 > - A workflow on hosted runners writes every issue to `issues.jsonl` on an
 >   `issues-mirror` branch, every 10 minutes and on issue events.

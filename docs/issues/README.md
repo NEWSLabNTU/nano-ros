@@ -919,7 +919,7 @@ Recently resolved (2026-08-20): **#0719** — the five remaining image paths tha
 
 Recently resolved (2026-08-20): **#0524** — `anyhow` is unmaintained; the last actionable chain was a DEAD
 declaration in the vendored `play_launch_parser` (0 uses across src/ and tests/, `thiserror` does the work)
-that was still compiled into every consumer. Removed in the fork (`NEWSLabNTU/play_launch` `141e7a5`, pushed
+that was still compiled into every consumer. Removed in the fork (`nano-ros-project/play_launch` `141e7a5`, pushed
 BEFORE the pointer moved), pin advanced `65a7591 -> 141e7a5`, forward, no rewind. The fork's locks could not
 be regenerated here: `cargo metadata --offline` FAILS (jiff-static unvendored) and rewrites the lock anyway,
 dropping 14 packages including every generated ROS message crate — so the edge was removed surgically (19

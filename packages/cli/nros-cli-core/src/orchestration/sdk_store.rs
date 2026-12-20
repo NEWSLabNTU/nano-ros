@@ -3887,14 +3887,14 @@ mod fetch_retry_tests {
             "fatal: unable to access 'https://github.com/NEWSLabNTU/netxduo.git/': SSL connection timeout",
             "fatal: protocol error: bad pack header",
             "error: RPC failed; curl 56 GnuTLS recv error (-110): The TLS connection was non-properly terminated.",
-            "fatal: unable to access 'https://github.com/NEWSLabNTU/nano-ros/': Failed to connect to github.com port 443 after 23 ms: Couldn't connect to server",
+            "fatal: unable to access 'https://github.com/nano-ros-project/nano-ros/': Failed to connect to github.com port 443 after 23 ms: Couldn't connect to server",
             "error: RPC failed; curl 92 HTTP/2 stream 3 was not closed cleanly: CANCEL (err 8)",
         ] {
             assert_eq!(transient_failure(line), Some(Transient::Network), "{line}");
         }
         assert_eq!(
             transient_failure(
-                "fatal: unable to access 'https://github.com/NEWSLabNTU/nano-ros/': The requested URL returned error: 503"
+                "fatal: unable to access 'https://github.com/nano-ros-project/nano-ros/': The requested URL returned error: 503"
             ),
             Some(Transient::ServerOutage)
         );

@@ -1,7 +1,7 @@
 # `talker` — qemu-armv7a-nuttx / rust
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -18,7 +18,7 @@ nros build qemu-armv7a-nuttx
 ## Run
 
 Cross-built. SDK env comes from `source activate.sh` in the checkout;
-QEMU / flashing steps live in the [qemu-armv7a-nuttx README](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/qemu-armv7a-nuttx/README.md).
+QEMU / flashing steps live in the [qemu-armv7a-nuttx README](https://github.com/nano-ros-project/nano-ros/blob/main/examples/qemu-armv7a-nuttx/README.md).
 
 `nros build` prints the image's path: the generated entry,
 `qemu_armv7a_nuttx_entry`, under `build/nuttx-zenoh/qemu_armv7a_nuttx_entry/target/<triple>/`
@@ -33,4 +33,4 @@ the generated entry states the board, its RMW backend and its runtime,
 so switching board is the `[image.*] board` line and nothing
 else.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

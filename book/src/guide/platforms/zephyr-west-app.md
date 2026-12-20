@@ -444,7 +444,7 @@ CONFIG_NROS_DOMAIN_ID=0
 and `CONFIG_NROS_XRCE_AGENT_PORT`. Each middleware's own Zephyr settings are
 listed in [One image per RMW](zephyr-native-sim.md#one-image-per-rmw). Every
 other nano-ros setting is a Kconfig symbol too, listed in the module's
-[`Kconfig`](https://github.com/NEWSLabNTU/nano-ros/blob/main/zephyr/Kconfig).
+[`Kconfig`](https://github.com/nano-ros-project/nano-ros/blob/main/zephyr/Kconfig).
 On Zephyr 4.x, the module's snippets (`-S nros-zenoh`, `-S nros-xrce`,
 `-S nros-cyclonedds`) select the middleware on the build line instead.
 
@@ -653,5 +653,5 @@ purpose: for Zephyr it is a guest that loads nano-ros as a module and states
 the middleware, locator and domain in Kconfig, so `prj.conf`, `menuconfig` and
 `-DCONFIG_*` are its one source of configuration.
 
-- [RFC-0121: workspace-first project layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md) (D6)
-- [RFC-0085: Zephyr workspace and west handoff](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0085-zephyr-workspace-and-west-handoff.md) (D14)
+- [RFC-0121: workspace-first project layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md) (D6)
+- [RFC-0085: Zephyr workspace and west handoff](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0085-zephyr-workspace-and-west-handoff.md) (D14)

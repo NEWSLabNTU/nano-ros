@@ -51,7 +51,7 @@ What exists today, read from the tree:
   `nros-sdk-index.toml`. Beside it are two hand-written CI images,
   `ci/docker/ci-base/Dockerfile` and `ci/docker/zephyr-ros/Dockerfile`, each
   `FROM ros:humble-ros-base`, which `publish.yml` publishes as
-  `ghcr.io/newslabntu/nano-ros-ci` and `ghcr.io/newslabntu/nano-ros-zephyr-ci`.
+  `ghcr.io/nano-ros-project/nano-ros-ci` and `ghcr.io/nano-ros-project/nano-ros-zephyr-ci`.
   None of them is meant for a user, and the two hand-written ones are
   siblings that share nothing (`ci-base/Dockerfile`'s own header says so).
 - **The runner image bakes no store, on purpose.**
@@ -150,7 +150,7 @@ details below are ruled with them; W6 of phase-551 writes them into the book):
 
 **Ruled 2026-11-11:** a customer's image is a recipe on the starter: a
 documented, probe-tested recipe
-(`FROM ghcr.io/newslabntu/nano-ros-starter:<ver>` plus the customer's own boards and
+(`FROM ghcr.io/nano-ros-project/nano-ros-starter:<ver>` plus the customer's own boards and
 packages), and four guarantees it may rely on:
 
 1. **Immutable version tags.** `<ver>` and `<ver>-zephyr` are never re-pushed.
@@ -167,7 +167,9 @@ packages), and four guarantees it may rely on:
 ### D6 — Released with `nros`, tagged three ways (RULED, Q1, Q5)
 
 **Ruled 2026-11-12 (Q1, Q5):** the image is
-`ghcr.io/newslabntu/nano-ros-starter`, public. An image job in
+`ghcr.io/nano-ros-project/nano-ros-starter`, public. (Ruled under the
+`newslabntu` owner; the image moved with the repository to `nano-ros-project`
+in the 2026-12 organization move, #7334.) An image job in
 `release-nros.yml` builds and pushes `starter` on every release, after the
 asset is built. Tags: immutable `<ver>` and `<ver>-zephyr` (the latter only
 when a dispatch builds it, D3); a moving `latest`; and a semester or LTS
@@ -231,7 +233,7 @@ Phase-523 W2's open questions, widened for the starter audience. The user
 ruled Q7 by option B on 2026-11-11 and every other question on 2026-11-12
 ("Take your advice on RFC-0127"), taking each recommendation as written.
 
-- **Q1. Registry.** `ghcr.io/newslabntu/nano-ros-starter`, public (D6).
+- **Q1. Registry.** `ghcr.io/nano-ros-project/nano-ros-starter`, public (D6).
 - **Q2. ROS 2 edition.** Humble on 22.04, the release asset's `libpython3.10`
   floor and every probe track today. Jazzy on 24.04 needs a 24.04 asset build
   first.

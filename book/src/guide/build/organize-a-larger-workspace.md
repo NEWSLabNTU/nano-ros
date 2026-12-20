@@ -233,7 +233,7 @@ The bringup has no `launch/`, so its launch file is generated from the
 argument, a remap or a parameter, as in
 [Parameters and launch files](../../tutorial/parameters-and-launch-files.md#start-from-the-generated-launch-file).
 The workspaces under
-[`examples/workspaces/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces)
+[`examples/workspaces/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces)
 (`rust`, `c`, `cpp` and `mixed`) have this shape, Zephyr images included.
 
 ## Support packages
@@ -298,7 +298,7 @@ entry. A `set()` of your own in the entry still replaces it.
 
 ## Design background
 
-- [RFC-0121: workspace-first project layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md)
-- [RFC-0065: colcon-like workspace builder (images, hosts, generated entries)](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0065-colcon-like-workspace-builder.md)
-- [RFC-0057: ament-parity component registration](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0057-ament-parity-component-registration.md)
-- [RFC-0122: behaviour bringups, single-node witnesses, and cadence-backed CI](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md)
+- [RFC-0121: workspace-first project layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md)
+- [RFC-0065: colcon-like workspace builder (images, hosts, generated entries)](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0065-colcon-like-workspace-builder.md)
+- [RFC-0057: ament-parity component registration](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0057-ament-parity-component-registration.md)
+- [RFC-0122: behaviour bringups, single-node witnesses, and cadence-backed CI](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md)

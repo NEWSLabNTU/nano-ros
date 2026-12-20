@@ -147,7 +147,7 @@ does not change with the language, and neither does `system.toml`.
 
 ## Example
 
-[`examples/workspaces/mixed/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/mixed)
+[`examples/workspaces/mixed/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/mixed)
 runs a C talker, a C++ listener and a Rust heartbeat in one image, with C and
 C++ service and action pairs beside them. Its bringup states the image the
 same way a one-language workspace does:
@@ -218,4 +218,4 @@ need not source ROS 2.
 
 ## Design background
 
-- [RFC-0121: workspace-first project layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md)
+- [RFC-0121: workspace-first project layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md)

@@ -79,7 +79,7 @@ Rust, C and C++ images.
 ## Example
 
 The Rust listener in
-[`examples/linux/rust/listener`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/linux/rust/listener)
+[`examples/linux/rust/listener`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/linux/rust/listener)
 runs one subscription. Its `system.contract.yaml` declares that subscription
 with `KEEP_LAST(1)`:
 
@@ -160,7 +160,7 @@ own default applies only when nothing is stated and nothing can be derived.
   sizing knob, its default and what it costs at that default.
 - [Measure static memory](measure-static-memory.md): what your image
   actually reserved.
-- [Contract format reference](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md):
+- [Contract format reference](https://github.com/nano-ros-project/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md):
   every contract key, generated from the grammar this release pins.
 - [Static memory and pools](../../background/static-memory-and-pools.md): why
   nano-ros pools are fixed-size.

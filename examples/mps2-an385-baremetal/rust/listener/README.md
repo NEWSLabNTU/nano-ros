@@ -1,7 +1,7 @@
 # `listener` — mps2-an385-baremetal / rust
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -18,7 +18,7 @@ nros build mps2-an385-baremetal
 ## Run
 
 Cross-built. SDK env comes from `source activate.sh` in the checkout;
-QEMU / flashing steps live in the [mps2-an385-baremetal README](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/mps2-an385-baremetal/README.md).
+QEMU / flashing steps live in the [mps2-an385-baremetal README](https://github.com/nano-ros-project/nano-ros/blob/main/examples/mps2-an385-baremetal/README.md).
 `nros run mps2-an385-baremetal` builds the image and boots it under QEMU.
 
 `nros build` prints the image's path: the generated entry
@@ -38,4 +38,4 @@ board crate: the generated entry states the board, its RMW backend and its
 runtime, so switching board is the `[image.*] board` line and
 nothing else.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

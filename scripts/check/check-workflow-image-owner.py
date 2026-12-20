@@ -5,8 +5,8 @@ GitHub #7344. The CI images are being re-published under a new owner when the
 repository moves organization, and a literal owner in one `image:` line would
 keep that job pulling the old image after every other job has moved. So each
 `ghcr.io/<owner>/...` reference in `.github/workflows/` names the owner as
-`${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}` (a pull; `format('ghcr.io/{0}/...',
-vars.NROS_IMAGE_OWNER || 'newslabntu')` inside a larger expression) or as
+`${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}` (a pull; `format('ghcr.io/{0}/...',
+vars.NROS_IMAGE_OWNER || 'nano-ros-project')` inside a larger expression) or as
 `${GITHUB_REPOSITORY_OWNER,,}` in a run step (a push). The rule lives in
 `scripts/lib/ci_image_ref.py`.
 
@@ -25,28 +25,28 @@ from ci_image_ref import canonical, image_name, violations  # noqa: E402
 
 def self_test() -> None:
     bad = [
-        "      image: ghcr.io/newslabntu/nano-ros-ci:humble",
-        "      IMAGE: ghcr.io/newslabntu/nano-ros-starter",
-        "      image: ${{ !(github.event_name == 'schedule') && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}",
-        "      image: ghcr.io/${{ vars.OTHER || 'newslabntu' }}/nano-ros-ci:humble",
+        "      image: ghcr.io/nano-ros-project/nano-ros-ci:humble",
+        "      IMAGE: ghcr.io/nano-ros-project/nano-ros-starter",
+        "      image: ${{ !(github.event_name == 'schedule') && 'ghcr.io/nano-ros-project/nano-ros-ci:humble' || '' }}",
+        "      image: ghcr.io/${{ vars.OTHER || 'nano-ros-project' }}/nano-ros-ci:humble",
         "        run: echo IMAGE=ghcr.io/$GITHUB_REPOSITORY_OWNER/x >> $GITHUB_ENV",
         "          - ghcr.io/nano-ros-project/nano-ros-zephyr-ci:humble-sdk0.16.9-r9",
     ]
     good = [
-        "      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble",
-        "      image: ${{ !(github.event_name == 'schedule') && format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'newslabntu') || '' }}",
+        "      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble",
+        "      image: ${{ !(github.event_name == 'schedule') && format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'nano-ros-project') || '' }}",
         '        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME" >> "$GITHUB_ENV"',
         "          registry: ghcr.io",
-        "  # ghcr.io/newslabntu/nano-ros-ci:humble is the image this comment is about",
+        "  # ghcr.io/nano-ros-project/nano-ros-ci:humble is the image this comment is about",
     ]
     for line in bad:
         assert violations(line), f"self-test: not refused: {line}"
     for line in good:
         assert not violations(line), f"self-test: refused: {line}"
-    assert canonical(good[0].split("image: ")[1]) == "ghcr.io/newslabntu/nano-ros-ci:humble"
+    assert canonical(good[0].split("image: ")[1]) == "ghcr.io/nano-ros-project/nano-ros-ci:humble"
     assert canonical(good[1].split("image: ")[1]) == (
-        "${{ !(github.event_name == 'schedule') && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}")
-    assert image_name("ghcr.io/newslabntu/nano-ros-ci:humble") == "nano-ros-ci"
+        "${{ !(github.event_name == 'schedule') && 'ghcr.io/nano-ros-project/nano-ros-ci:humble' || '' }}")
+    assert image_name("ghcr.io/nano-ros-project/nano-ros-ci:humble") == "nano-ros-ci"
 
 
 def main() -> int:
@@ -60,8 +60,8 @@ def main() -> int:
               file=sys.stderr)
         for f in failures:
             print(f"  {f}", file=sys.stderr)
-        print("  a pull reads ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/<image> "
-              "(or format('ghcr.io/{0}/<image>', vars.NROS_IMAGE_OWNER || 'newslabntu') inside "
+        print("  a pull reads ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/<image> "
+              "(or format('ghcr.io/{0}/<image>', vars.NROS_IMAGE_OWNER || 'nano-ros-project') inside "
               "an expression); a push, in a run step, ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/<image>",
               file=sys.stderr)
         return 1

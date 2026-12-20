@@ -8,7 +8,7 @@
 > phase built which piece, and which slots are still open.
 
 The locked spec is
-[`docs/roadmap/archived/phase-216-baremetal-framework-integration.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/roadmap/archived/phase-216-baremetal-framework-integration.md).
+[`docs/roadmap/archived/phase-216-baremetal-framework-integration.md`](https://github.com/nano-ros-project/nano-ros/blob/main/docs/roadmap/archived/phase-216-baremetal-framework-integration.md).
 
 ## The `__nros_node_<pkg>_dispatch_strategy()` symbol
 
@@ -120,4 +120,4 @@ defaulted so the existing Inline implementations (`ExecutorNodeRuntime` in
   per-Node granularity if a real Node needs mixed strategies.
 - **Foreign host loops.** A drain loop owned by a host nano-ros does not
   generate is out of scope under
-  [RFC-0113](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md).
+  [RFC-0113](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md).

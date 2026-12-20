@@ -46,7 +46,7 @@ import os
 import subprocess
 import sys
 
-REPO = os.environ.get("NROS_QUEUE_REPO", "NEWSLabNTU/nano-ros")
+REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
 
 NO_RUNNER = "NO RUNNER"
 OFFLINE = "OFFLINE"

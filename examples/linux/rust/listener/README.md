@@ -1,7 +1,7 @@
 # `listener` — linux / rust
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -33,7 +33,7 @@ Board, RMW, domain and locator: `src/native_listener_bringup/system.toml`
 them, and `src/native_listener/Cargo.toml` names no board crate: the generated
 entry states the board, its RMW backend and its features.
 
-What the image KEEPS: `system.contract.yaml` beside the bringup's `system.toml` ([RMW-agnostic sizing model](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0100-rmw-agnostic-sizing-model.md)) — the per-endpoint QoS
+What the image KEEPS: `system.contract.yaml` beside the bringup's `system.toml` ([RMW-agnostic sizing model](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0100-rmw-agnostic-sizing-model.md)) — the per-endpoint QoS
 no probe of the code can answer. `nros configure` joins it onto what this node
 registers and writes `build/nros/sizing/<image>.toml`, which each backend sizes
 its own pools from; `just mem-report <binary>` is where the difference shows.
@@ -44,4 +44,4 @@ contract states RESOLVED names, so a relative spelling or a remapped node is one
 the build refuses to match rather than guess at — it names the endpoint and the
 image keeps its configured pools.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

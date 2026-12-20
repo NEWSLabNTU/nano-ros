@@ -66,7 +66,7 @@ The `nros` binary is not installed, or not on PATH. Install a release
 and put `~/.nros/bin` on PATH:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
 export PATH="$HOME/.nros/bin:$PATH"
 ```
 
@@ -152,7 +152,7 @@ the command line disagrees with the one the rest of the build resolves from
 A Rust node package does not take `--features rmw-cyclonedds` at all: its RMW
 is its image's. A bringup that declares a `linux_cyclonedds`
 image (as
-[`examples/linux/rust/talker`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/linux/rust/talker)
+[`examples/linux/rust/talker`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/linux/rust/talker)
 does) builds it with `nros build linux_cyclonedds` — the board crate's `rmw-cyclonedds` builds Cyclone
 through `nros-rmw-cyclonedds-sys`.
 
@@ -452,7 +452,7 @@ symptom are in [Troubleshoot](../guide/deploy/troubleshoot.md).
 ## What success looks like
 
 A correctly-running Rust Linux talker
-([`examples/linux/rust/talker`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/linux/rust/talker)) prints something like this on
+([`examples/linux/rust/talker`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/linux/rust/talker)) prints something like this on
 stderr (with `RUST_LOG=info`):
 
 ```text
@@ -464,7 +464,7 @@ stderr (with `RUST_LOG=info`):
 (That is the full expected output — the talker logs one line per
 publish, nothing else.)
 
-A correctly-running C talker ([`examples/linux/c/talker`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/linux/c/talker)) prints
+A correctly-running C talker ([`examples/linux/c/talker`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/linux/c/talker)) prints
 on stdout:
 
 ```text

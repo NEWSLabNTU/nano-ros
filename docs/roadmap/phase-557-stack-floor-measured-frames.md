@@ -1066,7 +1066,7 @@ local worktrees walked. The run before it, still at debuginfo 0, walked
 100,684 B and failed on the fall rule.
 
 **Done (2026-11-20): the first green nightly.** Nightly run
-[44678975217](https://github.com/NEWSLabNTU/nano-ros/actions/runs/44678975217),
+[44678975217](https://github.com/nano-ros-project/nano-ros/actions/runs/44678975217),
 job "stack-floor drift (observed + drift rows)": `5 row(s), 0 failed,
 5 note(s)`. It walked all five rows, including the two nucleo Rust rows
 that #4137 provisioned the targets for:
@@ -1639,7 +1639,7 @@ The first run found four defects, all fixed in the scaffold step:
 - it ran after the census pre-pass, which needs the rows;
 - two checks required a generated bringup on disk.
 
-Stage B closes the issue ([#5769](https://github.com/NEWSLabNTU/nano-ros/issues/5769),
+Stage B closes the issue ([#5769](https://github.com/nano-ros-project/nano-ros/issues/5769),
 migrated from 2837).
 
 ## Issues homed here (2026-11-15)

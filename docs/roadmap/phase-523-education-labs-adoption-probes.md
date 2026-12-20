@@ -137,7 +137,7 @@ carry has changed. Sizes measured on a provisioned host, uncompressed:
 
 The decisions that only the user can make:
 
-1. **Hosting.** Which registry, and who may pull: `ghcr.io/newslabntu/…`
+1. **Hosting.** Which registry, and who may pull: `ghcr.io/nano-ros-project/…`
    public, or a private or university mirror. Also the image name and its tag
    scheme (one tag per release, `nros-<version>`, or per semester).
 2. **What ships.**

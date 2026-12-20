@@ -110,7 +110,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -264,7 +264,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -345,7 +345,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -471,7 +471,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -508,7 +508,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -612,7 +612,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1103,7 +1103,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     container:
-      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1215,7 +1215,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # `just` is not on a bare `ubuntu-latest` runner, and this is the one
-      # workflow that does not run inside `ghcr.io/newslabntu/nano-ros-ci`,
+      # workflow that does not run inside `ghcr.io/nano-ros-project/nano-ros-ci`,
       # which is where every other lane gets it from. It cannot run there: the
       # probe drives `docker run` itself (`scripts/probe/run-bootstrap-probe.sh`
       # asserts a host `docker`), so it needs the runner rather than a

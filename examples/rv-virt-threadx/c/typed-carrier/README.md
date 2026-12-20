@@ -1,7 +1,7 @@
 # `typed-carrier` — rv-virt-threadx / c
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## What this shows
 
@@ -32,7 +32,7 @@ nros build rv-virt-threadx
 ## Run
 
 Cross-built. SDK env comes from `source activate.sh` in the checkout;
-QEMU / flashing steps live in the [rv-virt-threadx README](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/rv-virt-threadx/README.md).
+QEMU / flashing steps live in the [rv-virt-threadx README](https://github.com/nano-ros-project/nano-ros/blob/main/examples/rv-virt-threadx/README.md).
 
 ## Config
 
@@ -41,4 +41,4 @@ Board, RMW, domain and locator:
 (`[image.rv-virt-threadx]` + `[system]`). No build command
 carries any of them, and the package names no board.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

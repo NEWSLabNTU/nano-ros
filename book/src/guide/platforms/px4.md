@@ -8,7 +8,7 @@ Single-node starter on PX4 Autopilot via the **external-module
 copy-out template**. PX4's `EXTERNAL_MODULES_LOCATION` pattern lets
 downstream firmware drop in nano-ros without forking PX4 itself.
 C++ only — PX4's uORB binding is C++-only (Rust + C not in the
-[coverage matrix](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md)).
+[coverage matrix](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md)).
 
 > **Prereqs.** A PX4-Autopilot ≥ v1.16 clone, the matching cross
 > toolchain (e.g. `gcc-arm-none-eabi` for Pixhawk targets), and
@@ -69,7 +69,7 @@ cp -r "$sdk/integrations/px4/module-template" px4-modules/nano-ros
 
 (Releases after 0.6.0-nros4 ship the template; with an older one, copy
 it from
-[GitHub](https://github.com/NEWSLabNTU/nano-ros/tree/main/integrations/px4/module-template).)
+[GitHub](https://github.com/nano-ros-project/nano-ros/tree/main/integrations/px4/module-template).)
 
 PX4 enforces the `src/modules/<name>/` layout exactly. To make the module
 your own, rename `nano_ros_app` in all three places at once: the directory,
@@ -226,7 +226,7 @@ make -C PX4-Autopilot px4_fmu-v5_default upload \
     EXTERNAL_MODULES_LOCATION="$PWD/px4-modules/nano-ros"
 ```
 
-> **Not replayed.** No probe runs this flash line (a CI runner has no board), so it is written from the board's runner, not measured ([tracking issue](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/archived/2176-unprobed-fvp-sitl-flash-lines.md)).
+> **Not replayed.** No probe runs this flash line (a CI runner has no board), so it is written from the board's runner, not measured ([tracking issue](https://github.com/nano-ros-project/nano-ros/blob/main/docs/issues/archived/2176-unprobed-fvp-sitl-flash-lines.md)).
 
 QGroundControl can flash the same `build/px4_fmu-v5_default/px4_fmu-v5_default.px4`
 instead. Start the module from the NSH console (`nano_ros_app start`) or the
@@ -259,12 +259,12 @@ failed`, check:
 ## GitHub source
 
 - PX4 external-module template:
-  [`integrations/px4/module-template/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/integrations/px4/module-template)
+  [`integrations/px4/module-template/`](https://github.com/nano-ros-project/nano-ros/tree/main/integrations/px4/module-template)
 - Worked PX4 example, the source of truth for the register-check shape
   (including the weak `nros-rmw-cffi` register stub on the Rust side):
-  [`packages/testing/nros-px4-register-check/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/testing/nros-px4-register-check)
+  [`packages/testing/nros-px4-register-check/`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/testing/nros-px4-register-check)
 - PX4 integration roadmap notes:
-  [`integrations/px4/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/integrations/px4/README.md)
+  [`integrations/px4/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/integrations/px4/README.md)
 
 ## Constraints to be aware of
 

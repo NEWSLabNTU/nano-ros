@@ -316,7 +316,7 @@ A stable release is monthly, on an announced day (RFC-0148 D2). It is cut once a
 - **Server side.** A script cannot stop a force-push, so two repository rulesets do, both active since 2026-12-04 with no bypass actors:
   - `release-branches-never-rewritten` on `refs/heads/release/*`: no deletion, no non-fast-forward push. A `cherry-pick -x` on top is a fast-forward and is allowed.
   - `release-cut-tags-immutable` on `refs/tags/cut/*`: no deletion, no update, no non-fast-forward. `cut-branch.py` only ever creates a `cut/` tag.
-  Read them with `gh api repos/NEWSLabNTU/nano-ros/rulesets`.
+  Read them with `gh api repos/nano-ros-project/nano-ros/rulesets`.
 
 The nightly prerelease is the other channel (RFC-0148 D1): `release-nightly.yml` publishes `nros-nightly-<date>` (`.N` for a later one the same UTC date) from `main` on a night when the merge queue's gate and the installed probe passed one commit. It is not measured by the release lanes.
 
@@ -324,7 +324,7 @@ The nightly prerelease is the other channel (RFC-0148 D1): `release-nightly.yml`
 
 `main` is protected by a **ruleset**, not classic branch protection. The two are
 separate systems that do not read each other, so "is the branch protected?" has
-to be asked of the right one: `gh api repos/NEWSLabNTU/nano-ros/rulesets`, not
+to be asked of the right one: `gh api repos/nano-ros-project/nano-ros/rulesets`, not
 `.../branches/main/protection` (which returns `Branch not protected` and means
 nothing here).
 
@@ -462,7 +462,7 @@ reports *"already queued to merge"* and leaves the entry in place. Use the
 **Remove from queue** button on the PR, or:
 
 ```
-nid=$(gh api graphql -f query='{repository(owner:"NEWSLabNTU",name:"nano-ros"){pullRequest(number:NN){id}}}' --jq '.data.repository.pullRequest.id')
+nid=$(gh api graphql -f query='{repository(owner:"nano-ros-project",name:"nano-ros"){pullRequest(number:NN){id}}}' --jq '.data.repository.pullRequest.id')
 gh api graphql -f query="mutation { dequeuePullRequest(input:{pullRequestId:\"$nid\"}) { mergeQueueEntry { position } } }"
 ```
 
@@ -551,7 +551,7 @@ So when your PR is green and not merging, **read the queue before assuming your
 PR is the problem**:
 
 ```
-gh api graphql -f query='{repository(owner:"NEWSLabNTU",name:"nano-ros"){mergeQueue(branch:"main"){entries(first:10){nodes{position state pullRequest{number}}}}}}'
+gh api graphql -f query='{repository(owner:"nano-ros-project",name:"nano-ros"){mergeQueue(branch:"main"){entries(first:10){nodes{position state pullRequest{number}}}}}}'
 ```
 
 If something ahead of you is stuck, dequeue it (above) rather than waiting out

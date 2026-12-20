@@ -1056,7 +1056,7 @@ What an application sees on the client side:
   to writing a backend in C against this vtable.
 - [`<nros/rmw_vtable.h>` Doxygen](../api/rmw-cffi/index.html) — full
   C reference for every function pointer above.
-- [`packages/rmw/zenoh/nros-rmw-zenoh`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/zenoh/nros-rmw-zenoh)
+- [`packages/rmw/zenoh/nros-rmw-zenoh`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/zenoh/nros-rmw-zenoh)
   — canonical reference port. Read the source for a worked example.
 - Changing a divergence in the tree: see
   [Internals → RMW vs upstream: the decision ledger](rmw-vs-upstream-ledger.md)
@@ -1064,4 +1064,4 @@ What an application sees on the client side:
 
 ## Design background
 
-- [RFC-0113: one wait serves every platform and RMW](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md)
+- [RFC-0113: one wait serves every platform and RMW](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md)

@@ -294,14 +294,14 @@ owner word `my_stm32f4`: [the format](package-knobs.md).
 - [Supported boards](../reference/supported-boards.md) and the generated board
   pages.
 - The in-tree boards, as working code to copy:
-  [`nros-board-mps2-an385-freertos`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/boards/nros-board-mps2-an385-freertos)
+  [`nros-board-mps2-an385-freertos`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/boards/nros-board-mps2-an385-freertos)
   (FreeRTOS with its own Ethernet driver) and
-  [`nros-board-mps2-an385`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/boards/nros-board-mps2-an385)
+  [`nros-board-mps2-an385`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/boards/nros-board-mps2-an385)
   (bare metal).
 
 ## Design background
 
-- [RFC-0064: board support organization](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0064-board-support-organization.md): board packages, family crates and why an unverified board stays out of tree
-- [RFC-0114: board support registry primitives](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0114-board-support-registry-primitives.md): the evidence a registry row records and the derived status word
-- [RFC-0115: emulator-first board policy](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0115-emulator-first-board-policy.md): which boards the user book admits (D4)
-- [RFC-0118: target execution model](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0118-target-execution-model.md): `[board.run]`, `[board.flash]` and `[board.console]` (D4)
+- [RFC-0064: board support organization](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0064-board-support-organization.md): board packages, family crates and why an unverified board stays out of tree
+- [RFC-0114: board support registry primitives](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0114-board-support-registry-primitives.md): the evidence a registry row records and the derived status word
+- [RFC-0115: emulator-first board policy](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0115-emulator-first-board-policy.md): which boards the user book admits (D4)
+- [RFC-0118: target execution model](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0118-target-execution-model.md): `[board.run]`, `[board.flash]` and `[board.console]` (D4)

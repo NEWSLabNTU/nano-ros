@@ -6,7 +6,7 @@
 
 There are two release channels. **Stable is the default**: the plain install
 in [Install](../../start/install.md), `nros self update` and the newest release on the
-[releases page](https://github.com/NEWSLabNTU/nano-ros/releases) are all
+[releases page](https://github.com/nano-ros-project/nano-ros/releases) are all
 stable. A **nightly** is opt-in. It is built from `main` on a night when two
 checks passed at one commit: the merge queue's `ci gate` (compile and unit
 tests) and the installed-CLI probe (this book's install and first project, run
@@ -31,7 +31,7 @@ works for you before the next release, then go back.
 Install the newest nightly:
 
 ```sh
-url=https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh
+url=https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh
 curl -fsSL "$url" | sh -s -- --channel nightly
 ```
 

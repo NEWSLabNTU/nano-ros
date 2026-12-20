@@ -39,7 +39,7 @@ platform = espressif32
 board = esp32dev
 framework = espidf
 lib_deps =
-    nano-ros = {git = "https://github.com/NEWSLabNTU/nano-ros.git"}
+    nano-ros = {git = "https://github.com/nano-ros-project/nano-ros.git"}
 build_flags =
     -DNROS_BRINGUP_NAME=demo_bringup
 ```

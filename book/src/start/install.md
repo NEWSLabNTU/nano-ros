@@ -143,7 +143,7 @@ each package is for, and how to use a virtual environment instead.
 ### 2. Install the `nros` command
 
 ```sh probe=20 track=installed
-curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
 export PATH="$HOME/.nros/bin:$PATH"   # install.sh prints this line too
 ```
 

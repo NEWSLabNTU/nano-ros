@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Install the `nros` CLI without a nano-ros checkout — phase-431 W4.
 #
-#   curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
 #
 # WHY THIS IS NOT `scripts/bootstrap.sh --download`
 #
@@ -36,7 +36,7 @@
 
 set -eu
 
-REPO="${NROS_INSTALL_REPO:-NEWSLabNTU/nano-ros}"
+REPO="${NROS_INSTALL_REPO:-nano-ros-project/nano-ros}"
 NROS_HOME="${NROS_HOME:-$HOME/.nros}"
 STORE="$NROS_HOME/sdk"
 BIN="$NROS_HOME/bin"

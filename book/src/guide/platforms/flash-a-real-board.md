@@ -88,7 +88,7 @@ yourself, naming its device:
 nros bench add nucleo-f767zi-zephyr --port /dev/ttyUSB0
 ```
 
-> **Not replayed.** No probe runs this line (a CI runner has no board), so it is written from the command's own tests, not measured ([tracking issue](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/archived/2176-unprobed-fvp-sitl-flash-lines.md)).
+> **Not replayed.** No probe runs this line (a CI runner has no board), so it is written from the command's own tests, not measured ([tracking issue](https://github.com/nano-ros-project/nano-ros/blob/main/docs/issues/archived/2176-unprobed-fvp-sitl-flash-lines.md)).
 
 It is recorded by its USB serial number, as a scanned board is, so `nros
 flash` and `nros test` find it on any USB port. An adapter with no serial
@@ -211,5 +211,5 @@ interface its board package brings up.
 
 ## Design background
 
-- [RFC-0118: target execution model](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0118-target-execution-model.md)
-- [RFC-0115: emulator-first board policy](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0115-emulator-first-board-policy.md)
+- [RFC-0118: target execution model](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0118-target-execution-model.md)
+- [RFC-0115: emulator-first board policy](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0115-emulator-first-board-policy.md)

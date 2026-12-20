@@ -165,8 +165,8 @@ already looks, a parent directory or `$CARGO_HOME`. See
 
 - [The `mps2-an385-baremetal` board's support evidence](../../reference/board-support-levels.md#mps2-an385).
 - Copy-out talker:
-  [`examples/mps2-an385-baremetal/rust/talker/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/mps2-an385-baremetal/rust/talker).
+  [`examples/mps2-an385-baremetal/rust/talker/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/mps2-an385-baremetal/rust/talker).
   The other roles, the serial pair among them, are the bare-metal image rows
   of `examples/workspaces/rust`.
 - The board crate:
-  [`packages/boards/nros-board-mps2-an385/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/boards/nros-board-mps2-an385).
+  [`packages/boards/nros-board-mps2-an385/`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/boards/nros-board-mps2-an385).

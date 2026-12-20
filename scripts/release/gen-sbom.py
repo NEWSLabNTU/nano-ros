@@ -28,7 +28,7 @@ import uuid
 from datetime import datetime, timezone
 
 LINE = re.compile(r"^(?P<name>\S+) v(?P<version>\S+)(?: \((?P<src>[^)]*)\))?\|(?P<license>.*)$")
-REPO = "https://github.com/NEWSLabNTU/nano-ros"
+REPO = "https://github.com/nano-ros-project/nano-ros"
 
 
 def parse_tree(text: str) -> dict[tuple[str, str], dict]:
@@ -89,7 +89,7 @@ def document(version: str, commit: str, components: dict) -> dict:
                 "type": "application",
                 "name": "nros",
                 "version": version,
-                "purl": f"pkg:github/NEWSLabNTU/nano-ros@{commit}",
+                "purl": f"pkg:github/nano-ros-project/nano-ros@{commit}",
                 "externalReferences": [{"type": "vcs", "url": f"{REPO}/tree/{commit}"}],
             },
         },

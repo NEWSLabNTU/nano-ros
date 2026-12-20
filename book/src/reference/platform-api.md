@@ -30,7 +30,7 @@ the Doxygen compiled from those headers.
 
 | Surface | Link |
 |---|---|
-| **platform ABI Doxygen** (canonical) | [HTML](../api/platform-cffi/index.html) · [headers](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-api/include/nros) |
+| **platform ABI Doxygen** (canonical) | [HTML](../api/platform-cffi/index.html) · [headers](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-api/include/nros) |
 
 Regenerating the Doxygen in the tree: see
 [Internals → Build Commands](../internals/dev-env/build-commands.html#api-documentation).
@@ -148,13 +148,13 @@ copy.
 
 | Crate | Target | Source |
 |---|---|---|
-| `nros-platform-posix` | Linux / *BSD | [packages/platform/nros-platform-posix](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-posix) |
-| `nros-platform-nuttx` | NuttX RTOS | [packages/platform/nros-platform-nuttx](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-nuttx) |
-| `nros-platform-freertos` | FreeRTOS | [packages/platform/nros-platform-freertos](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-freertos) |
-| `nros-platform-threadx` | Azure RTOS / ThreadX | [packages/platform/nros-platform-threadx](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-threadx) |
-| `nros-platform-zephyr` | Zephyr RTOS | [packages/platform/nros-platform-zephyr](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-zephyr) |
-| `nros-platform-mps2-an385` | Cortex-M3 (QEMU) | [packages/platform/nros-platform-mps2-an385](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-mps2-an385) |
-| `nros-platform-stm32f4` | STM32F4 | [packages/platform/nros-platform-stm32f4](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-stm32f4) |
+| `nros-platform-posix` | Linux / *BSD | [packages/platform/nros-platform-posix](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-posix) |
+| `nros-platform-nuttx` | NuttX RTOS | [packages/platform/nros-platform-nuttx](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-nuttx) |
+| `nros-platform-freertos` | FreeRTOS | [packages/platform/nros-platform-freertos](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-freertos) |
+| `nros-platform-threadx` | Azure RTOS / ThreadX | [packages/platform/nros-platform-threadx](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-threadx) |
+| `nros-platform-zephyr` | Zephyr RTOS | [packages/platform/nros-platform-zephyr](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-zephyr) |
+| `nros-platform-mps2-an385` | Cortex-M3 (QEMU) | [packages/platform/nros-platform-mps2-an385](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-mps2-an385) |
+| `nros-platform-stm32f4` | STM32F4 | [packages/platform/nros-platform-stm32f4](https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-stm32f4) |
 
 The POSIX implementation is the canonical reference port.
 
@@ -179,7 +179,7 @@ loaned slots are in the Doxygen output, compiled from the header.
 
 | Surface | Link |
 |---|---|
-| **rmw-cffi Doxygen** (canonical) | [HTML](../api/rmw-cffi/index.html) · [header](https://github.com/NEWSLabNTU/nano-ros/blob/main/packages/core/nros-rmw-abi/include/nros/rmw_vtable.h) |
+| **rmw-cffi Doxygen** (canonical) | [HTML](../api/rmw-cffi/index.html) · [header](https://github.com/nano-ros-project/nano-ros/blob/main/packages/core/nros-rmw-abi/include/nros/rmw_vtable.h) |
 
 To regenerate the Doxygen in the tree, see
 [Internals → Build Commands](../internals/dev-env/build-commands.html#api-documentation).
@@ -199,10 +199,10 @@ implementation, and the source is the worked example to copy.
 
 | `rmw =` | Package | About | Links through |
 |---|---|---|---|
-| `cyclonedds` or `rmw-cyclonedds` | [`nros_rmw_cyclonedds`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/cyclonedds/nros-rmw-cyclonedds) | The Cyclone DDS RMW backend for nano-ros — full DDS/RTPS, used where a nano-ros node must speak natively to stock ROS 2 peers. | cargo crate `nros-rmw-cyclonedds-sys`, CMake target `nros_rmw_cyclonedds` |
-| `uorb` or `rmw-uorb` | [`nros_rmw_uorb`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/uorb/nros-rmw-uorb) | The uORB RMW backend for nano-ros — PX4's in-process message bus. | CMake target `nros_rmw_uorb` |
-| `xrce` or `rmw-xrce` | [`nros_rmw_xrce`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/xrce/nros-rmw-xrce) | The Micro XRCE-DDS RMW backend for nano-ros — client/agent transport for constrained targets that cannot host a full DDS stack. | cargo crate `nros-rmw-xrce-cffi`, CMake target `nros_rmw_xrce` |
-| `zenoh` or `rmw-zenoh` | [`nros_rmw_zenoh`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/zenoh/nros-rmw-zenoh) | The zenoh RMW backend for nano-ros (zenoh-pico on embedded targets). | cargo crate `nros-rmw-zenoh` |
+| `cyclonedds` or `rmw-cyclonedds` | [`nros_rmw_cyclonedds`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/cyclonedds/nros-rmw-cyclonedds) | The Cyclone DDS RMW backend for nano-ros — full DDS/RTPS, used where a nano-ros node must speak natively to stock ROS 2 peers. | cargo crate `nros-rmw-cyclonedds-sys`, CMake target `nros_rmw_cyclonedds` |
+| `uorb` or `rmw-uorb` | [`nros_rmw_uorb`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/uorb/nros-rmw-uorb) | The uORB RMW backend for nano-ros — PX4's in-process message bus. | CMake target `nros_rmw_uorb` |
+| `xrce` or `rmw-xrce` | [`nros_rmw_xrce`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/xrce/nros-rmw-xrce) | The Micro XRCE-DDS RMW backend for nano-ros — client/agent transport for constrained targets that cannot host a full DDS stack. | cargo crate `nros-rmw-xrce-cffi`, CMake target `nros_rmw_xrce` |
+| `zenoh` or `rmw-zenoh` | [`nros_rmw_zenoh`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/zenoh/nros-rmw-zenoh) | The zenoh RMW backend for nano-ros (zenoh-pico on embedded targets). | cargo crate `nros-rmw-zenoh` |
 
 <!-- END GENERATED rmw backends -->
 
@@ -213,9 +213,9 @@ The zenoh-pico shim is the canonical reference port.
 - The task, step by step: [Write a custom RMW backend](../extending/custom-rmw.md).
 - Coming from upstream `rmw.h`: [Internals → RMW API vs upstream](../internals/rmw/rmw-vs-upstream.html).
 - Coverage against upstream `rmw.h`:
-  [`docs/research/rmw-c-abi-coverage.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/research/rmw-c-abi-coverage.md).
+  [`docs/research/rmw-c-abi-coverage.md`](https://github.com/nano-ros-project/nano-ros/blob/main/docs/research/rmw-c-abi-coverage.md).
 
 ## Design background
 
-- [RFC-0054: C header ABI single source of truth](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md) — why the C headers are canonical and Rust uses generated bindings
-- [RFC-0034: platform layer split](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0034-platform-layer-split.md) — the scalar / opaque-struct boundary (D2) and the allocation gate (D8)
+- [RFC-0054: C header ABI single source of truth](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md) — why the C headers are canonical and Rust uses generated bindings
+- [RFC-0034: platform layer split](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0034-platform-layer-split.md) — the scalar / opaque-struct boundary (D2) and the allocation gate (D8)
