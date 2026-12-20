@@ -467,6 +467,15 @@ build_checkout() {
     (
         set -e
         git clone --local --shared --no-checkout -q "$REPO" "$d"
+        # The clone's `origin` is $REPO, so its `origin/main` would be
+        # $REPO's LOCAL `main`, which in a linked worktree is whatever that
+        # branch last pointed at: 4743 commits behind on the host that found
+        # this. A subject that asks `origin/main` what the branch changed
+        # (the island-snapshot gate, the changelog audit) then answered for
+        # thousands of commits nobody on this branch wrote, and spent most of
+        # this gate's time doing it. Give the clone $REPO's own view of its
+        # upstream. The objects are shared, so this copies refs only.
+        git -C "$d" fetch -q --no-tags --no-recurse-submodules "$REPO" '+refs/remotes/origin/*:refs/remotes/origin/*'
         if [ "$mode" = clone ]; then
             git -C "$d" read-tree HEAD
         else
