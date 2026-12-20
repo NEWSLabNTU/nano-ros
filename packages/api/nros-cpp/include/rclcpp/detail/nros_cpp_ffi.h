@@ -3928,6 +3928,17 @@ uint64_t nros_cpp_time_ns(void);
 void nros_cpp_report_setup_failure(const char *sched_task, const char *node, int32_t rc);
 
 /**
+ * The C API executor inside the C++ executor `executor_handle`, for the
+ * `<nros/device.h>` calls (an `rclc_executor_t *`, untyped here so this
+ * header needs no C API header); null when the handle is not a live C++
+ * executor.
+ *
+ * # Safety
+ * `executor_handle` must be null or a C++ executor's handle.
+ */
+void *nros_cpp_device_executor(void *executor_handle);
+
+/**
  * Create a guard condition and register it with the executor.
  *
  * The caller provides `storage` — a pointer to a buffer of at least
@@ -4024,17 +4035,6 @@ nros_cpp_ret_t nros_cpp_guard_condition_destroy(void *storage);
  * See `nros_cpp_publisher_relocate`.
  */
 nros_cpp_ret_t nros_cpp_guard_condition_relocate(void *old_storage, void *new_storage);
-
-/**
- * The C API executor inside the C++ executor `executor_handle`, for the
- * `<nros/device.h>` calls (an `rclc_executor_t *`, untyped here so this
- * header needs no C API header); null when the handle is not a live C++
- * executor.
- *
- * # Safety
- * `executor_handle` must be null or a C++ executor's handle.
- */
-void *nros_cpp_device_executor(void *executor_handle);
 
 /**
  * Write the recorded sidecar. The probe's last call.
