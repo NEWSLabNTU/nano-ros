@@ -129,6 +129,15 @@ mkdir -p "$GROUPED/src/system/control" "$GROUPED/src/nodes"
 mv "$GROUPED/src/island_bringup" "$GROUPED/src/c_controller_pkg" "$GROUPED/src/system/control/"
 mv "$GROUPED/src/rust_monitor_pkg" "$GROUPED/src/nodes/"
 cd "$GROUPED" || fail "no workspace at $GROUPED"
+# B owns the stack-floor walk on this image: it is the same image, and B walks
+# it at build. G skips it, about 80 s on a hosted runner. G asserts the
+# capabilities and the RAM, and neither moves with the walk: measured on this
+# workspace, walk on and off both give data 15516 + bss 819100, and this
+# workspace states no `stack_floor = "raise"`. The flash TEXT does move
+# (3728 B, GitHub #7272), but G compares RAM, not the whole size line, so
+# that is outside what G checks. The comparison below is between this
+# walk-off build and B's walk-on one, so a walk that moved RAM would fail it.
+export NROS_STACK_FLOOR=OFF
 nros configure --census island_bringup:freertos ||
     fail "configure --census refused the grouped workspace"
 nros build island_bringup:freertos 2>&1 | tee build/island-grouped-build.log
