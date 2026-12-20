@@ -77,7 +77,7 @@ done
 # is not outside the checkout at all. `nros_scoped_target_dir <suffix>` puts a
 # gate's cargo scratch at `$PWD/target-<suffix>`, a SIBLING of `target/` that no
 # line above names, and the build tier makes several of them —
-# `target-embedded` (`check workspace-all`'s concurrent embedded clippy),
+# `target-embedded` (`check workspace-all`'s embedded clippy),
 # `target-param-services` (`check compile-smoke`, issue 1382),
 # `target-excluded-tests` (issue 1472), plus four more. All seven are ignored,
 # but only since issue 1491 — this comment asserted it of `target-excluded-tests`
