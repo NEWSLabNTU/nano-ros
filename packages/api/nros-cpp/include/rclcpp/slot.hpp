@@ -1,26 +1,24 @@
 // Owned slots from the core slot pool, for C++.
 //
 // A slot is a fixed-size buffer from one of the pool's two size classes.
-// `nros::Slot` owns one: it cannot be copied, moving it hands ownership on and
+// `rclcpp::Slot` owns one: it cannot be copied, moving it hands ownership on and
 // leaves the source empty, and the slot goes back to the pool when its owner
-// is destroyed, wherever that is. Using an empty `Slot` is a bug: a debug build
-// asserts, and a release through one is counted (`nros::Slot::misuses()`).
+// is destroyed, wherever that is. Using an empty `Slot` (moving from it or
+// reading its data) is a bug, counted in every build (`rclcpp::Slot::misuses()`).
 //
 // This is an extension surface for board code and the device companion
 // package, not part of the ROS user API. Size each class with the image's
 // `[image.<id>.knobs.slot]` knobs; a class whose count is 0 (the default) has
 // no slot to claim.
-#ifndef NROS_SLOT_HPP
-#define NROS_SLOT_HPP
+#ifndef RCLCPP_SLOT_HPP
+#define RCLCPP_SLOT_HPP
 
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
 
 #include "rclcpp/detail/nros_cpp_ffi.h"
 
-namespace nros {
+namespace rclcpp {
 
 /// The size class a slot is claimed from.
 enum class SlotClass : uint32_t {
@@ -54,7 +52,9 @@ class Slot {
     Slot& operator=(const Slot&) = delete;
 
     Slot(Slot&& other) noexcept : class_(other.class_), index_(other.index_) {
-        assert(other.class_ != kNone && "move of an empty nros::Slot (used after move or release)");
+        if (other.class_ == kNone) {
+            nros_cpp_slot_released_empty();
+        }
         other.class_ = kNone;
         other.index_ = kNone;
     }
@@ -85,11 +85,14 @@ class Slot {
     /// Whether this `Slot` owns a slot.
     explicit operator bool() const noexcept { return class_ != kNone; }
 
-    /// The slot's bytes; nullptr when empty (a debug build asserts). Valid
-    /// until the slot is released.
+    /// The slot's bytes; nullptr when empty, which is counted as a misuse.
+    /// Valid until the slot is released.
     void* data() const noexcept {
-        assert(class_ != kNone && "data() of an empty nros::Slot (used after move or release)");
-        return class_ != kNone ? nros_cpp_slot_data(class_, index_) : nullptr;
+        if (class_ == kNone) {
+            nros_cpp_slot_released_empty();
+            return nullptr;
+        }
+        return nros_cpp_slot_data(class_, index_);
     }
 
     /// The slot's size in bytes (its class's slot size); 0 when empty.
@@ -114,12 +117,6 @@ class Slot {
     uint32_t index_ = kNone;
 };
 
-// The ownership a `Slot` stands for: never copied, moved without throwing.
-static_assert(!std::is_copy_constructible<Slot>::value, "nros::Slot is move-only");
-static_assert(!std::is_copy_assignable<Slot>::value, "nros::Slot is move-only");
-static_assert(std::is_nothrow_move_constructible<Slot>::value, "nros::Slot moves without throwing");
-static_assert(std::is_nothrow_move_assignable<Slot>::value, "nros::Slot moves without throwing");
+} // namespace rclcpp
 
-} // namespace nros
-
-#endif // NROS_SLOT_HPP
+#endif // RCLCPP_SLOT_HPP

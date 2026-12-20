@@ -1,0 +1,44 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 2
+reason = "Owned slots (GitHub #5980): the C and C++ FFI over the core slot pool (claim, move, release, data, counters) and the Rust Slot's view of its slot's bytes; each block carries its SAFETY rationale."
+
+[[change]]
+crate = "nros"
+kind = "fn"
+from = 36
+delta = 1
+reason = "Owned slots (GitHub #5980): the C and C++ FFI over the core slot pool (claim, move, release, data, counters) and the Rust Slot's view of its slot's bytes; each block carries its SAFETY rationale."
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 10
+reason = "Owned slots (GitHub #5980): the C and C++ FFI over the core slot pool (claim, move, release, data, counters) and the Rust Slot's view of its slot's bytes; each block carries its SAFETY rationale."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 6
+reason = "Owned slots (GitHub #5980): the C and C++ FFI over the core slot pool (claim, move, release, data, counters) and the Rust Slot's view of its slot's bytes; each block carries its SAFETY rationale."
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 3
+reason = "Owned slots (GitHub #5980): the C and C++ FFI over the core slot pool (claim, move, release, data, counters) and the Rust Slot's view of its slot's bytes; each block carries its SAFETY rationale."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "Owned slots (GitHub #5980): the C and C++ FFI over the core slot pool (claim, move, release, data, counters) and the Rust Slot's view of its slot's bytes; each block carries its SAFETY rationale."

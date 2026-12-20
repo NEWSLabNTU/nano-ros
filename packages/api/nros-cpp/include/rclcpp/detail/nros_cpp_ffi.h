@@ -1743,13 +1743,13 @@ typedef uint32_t nros_cpp_shutdown_callback_handle_t;
 #define NROS_CPP_RET_UNSUPPORTED -16
 
 /**
- * `nros::Slot::claim`: the class has no free slot, the sizing signal. The
+ * `rclcpp::Slot::claim`: the class has no free slot, the sizing signal. The
  * same value as C's `RCLC_RET_SLOT_EXHAUSTED`.
  */
 #define NROS_CPP_RET_SLOT_EXHAUSTED -21
 
 /**
- * `nros::Slot::claim`: a slot was free, and every attempt to take it lost a
+ * `rclcpp::Slot::claim`: a slot was free, and every attempt to take it lost a
  * race; the caller may retry. The same value as C's
  * `RCLC_RET_SLOT_CONTENDED`.
  */
@@ -3957,7 +3957,7 @@ nros_cpp_ret_t nros_cpp_slot_claim(uint32_t cls, uint32_t *out_index);
 void nros_cpp_slot_release(uint32_t cls, uint32_t index);
 
 /**
- * Count a release through an empty `nros::Slot` (a use after move).
+ * Count a release through an empty `rclcpp::Slot` (a use after move).
  */
 void nros_cpp_slot_released_empty(void);
 
