@@ -21,6 +21,7 @@
 #include "rclcpp/result.hpp"
 
 #include <nros/device.h>
+#include <nros/slot.hpp>
 
 namespace nros_device {
 
@@ -133,6 +134,17 @@ class Source {
 
     nros_source_t source_;
 };
+
+/// A buffer view of the slot `slot` owns, for a job or a result: its bytes
+/// and their size. The slot keeps ownership, so the view is valid until the
+/// slot is released or moved from. An empty slot gives `{nullptr, 0}` and is
+/// counted as a misuse, as `Slot::data()` is.
+inline nros_device_buffer_t slot_view(const ::nros_slot::Slot& slot) noexcept {
+    nros_device_buffer_t view;
+    view.data = slot.data();
+    view.size = slot.size();
+    return view;
+}
 
 } // namespace nros_device
 

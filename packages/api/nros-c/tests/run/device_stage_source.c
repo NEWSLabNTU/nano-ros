@@ -276,6 +276,18 @@ int main(void) {
     CHECK_RET(nros_source_stop(&s_src), RCL_RET_OK, "the source stops");
     CHECK(s_cam.stopped, "stop reached the port");
 
+    /* ---- 7. Slots, knob off ----------------------------------------------------- */
+    /* This lane's archive is built with the default pool of 0 slots, so every
+     * claim refuses and leaves the handle empty: the knob-off path, pinned.
+     * Claims that succeed, and the view over a real slot, are slot_pool_sized.c
+     * against an archive with a sized pool. */
+    nros_slot_t slot = NROS_SLOT_NONE;
+    CHECK_RET(nros_slot_claim(NROS_SLOT_CLASS_SMALL, &slot), RCLC_RET_SLOT_EXHAUSTED,
+              "with no slots configured, a claim is refused");
+    CHECK(nros_slot_is_none(&slot), "a refused claim leaves the handle empty");
+    nros_device_buffer_t none = nros_device_slot_view(NULL);
+    CHECK(none.data == NULL && none.size == 0, "a null handle pointer gives an empty view");
+
     (void)rclc_executor_fini(&executor);
     (void)rclc_support_fini(&support);
 

@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 1
+reason = "nros_device_slot_view forwards a caller-supplied nros_slot_t pointer (null-checked) to the two slot accessors nros-c already exports; the unsafe is the call into those unsafe extern fns."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 1
+reason = "nros_device_slot_view forwards a caller-supplied nros_slot_t pointer (null-checked) to the two slot accessors nros-c already exports; the unsafe is the call into those unsafe extern fns."

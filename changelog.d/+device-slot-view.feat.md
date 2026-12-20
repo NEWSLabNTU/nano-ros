@@ -1,0 +1,1 @@
+A device job or result can use an owned slot as its buffer: `nros_device_slot_view(&slot)` in `<nros/device.h>`, and `nros_device::slot_view(slot)` in `<nros/device.hpp>`, give the `nros_device_buffer_t` over the slot's bytes and size. The slot keeps ownership, so the view is valid until the slot is released.

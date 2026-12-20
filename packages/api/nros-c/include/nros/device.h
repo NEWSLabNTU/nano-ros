@@ -34,6 +34,7 @@
 #include <stdint.h>
 
 #include <nros/device_port.h>
+#include <nros/slot.h>
 #include <rclc/rclc.h>
 
 #ifdef __cplusplus
@@ -128,6 +129,15 @@ rcl_ret_t nros_source_stop(const nros_source_t* source);
 
 /** The source's handle, for rclc_executor_bind_handle_to_sched_context. */
 size_t nros_source_handle(const nros_source_t* source);
+
+/**
+ * A buffer view of the slot `*slot` owns: its bytes and their size, for a job
+ * or a result. The slot keeps ownership: the view is valid until the slot is
+ * released, so release it only after the device is done with the buffer. An
+ * empty handle gives `{NULL, 0}` (a debug build asserts, as nros_slot_data
+ * does).
+ */
+nros_device_buffer_t nros_device_slot_view(const nros_slot_t* slot);
 
 #ifdef __cplusplus
 }
