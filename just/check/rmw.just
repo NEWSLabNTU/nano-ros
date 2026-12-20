@@ -653,11 +653,16 @@ zpico-tx-split-lock:
 # run returns 77, which ctest reports as skipped, never passed) and an empty
 # set, then checks that every test source the patches touch is labelled.
 # z_can_link_test needs a vcan0 interface, so it is its own unit below.
+# Tier `compile`, not fast: it configures and builds zenoh-pico and nine test
+# binaries (~14 s cold), compile work in the source-only lane. It runs as a
+# named step of gate.yml's `check-fast-compile` (every event) and of
+# `warm-cache`, and in `default:`, as `cpp-capability-layout` does.
 [private]
 [group('needs:submodules')]
 [group('needs:cmake')]
 [group('needs:cc')]
 [metadata("topic", "rmw")]
+[metadata("tier", "compile")]
 [metadata("issue", "#7298")]
 [metadata("guideline", "none", "the fork's own tests (#7298); no guideline states it")]
 zenoh-pico-fork-tests:
