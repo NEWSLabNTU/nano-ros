@@ -298,6 +298,20 @@ def non_tip_rehearsal() -> list[str]:
     _sweep_dead_scratch(root)
     with tempfile.TemporaryDirectory(prefix=f"{SCRATCH_PREFIX}{os.getpid()}-", dir=root) as d:
         d = Path(d)
+        # Every clone below is a local hop, so the pack the source's
+        # `upload-pack` builds for it is never sent over a wire: its delta
+        # search and compression were most of this check's CPU (4.2 s of a
+        # 4.8 s depth-1 fetch). The fetch is `probe_clone_at_commit`'s own, to
+        # a remote named `origin`, so `remote.origin.uploadpack` names a
+        # cheaper one, through a global config file that includes the
+        # caller's. The commits fetched, and every check on them, are the same.
+        gitcfg = d / "gitconfig"
+        real = env.get("GIT_CONFIG_GLOBAL") or os.path.expanduser("~/.gitconfig")
+        gitcfg.write_text(
+            (f"[include]\n\tpath = {real}\n" if os.path.exists(real) else "")
+            + '[remote "origin"]\n\tuploadpack = git -c pack.window=0 '
+              '-c pack.compression=0 -c core.compression=0 upload-pack\n')
+        env["GIT_CONFIG_GLOBAL"] = str(gitcfg)
         repo = d / "repo"
         # This checkout's HEAD by SHA, depth 1 — in a linked worktree that SHA
         # is not advertised by the shared git dir, the case a ref clone misses.
