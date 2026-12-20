@@ -533,6 +533,50 @@ fn bounded_probed_facts(image: &str, sys: &str) -> ImageFacts {
     )
 }
 
+// The probe comparison above needs the built fixture row, so it runs only
+// in a fixture lane, never in a merge gate. This test needs no fixture: a
+// fact the recorder gained that the stated file does not carry is caught
+// here, against the golden sidecar the recorder's own test re-blesses.
+/// Every executor fact the current recorder states is one
+/// `stated_executor.json` states too. A boolean the file leaves out reads
+/// as its `false` default, which is a statement; any other fact left out
+/// is one the analysis assumes away.
+#[test]
+fn the_stated_executor_file_states_every_fact_the_recorder_writes() {
+    fn reserialized(raw: &str, what: &str) -> serde_json::Map<String, serde_json::Value> {
+        let seen: nros_cli_core::orchestration::source_metadata::ExecutorSettings =
+            serde_json::from_str(raw).unwrap_or_else(|e| panic!("{what} parses: {e}"));
+        match serde_json::to_value(seen).expect("executor settings serialise") {
+            serde_json::Value::Object(m) => m,
+            other => panic!("{what}: not an object: {other}"),
+        }
+    }
+    let golden: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(repo().join(
+            "packages/cli/nros-cli-core/tests/fixtures/orchestration/probe_sidecar_golden.json",
+        ))
+        .expect("read the golden probe sidecar"),
+    )
+    .expect("the golden probe sidecar parses");
+    let written = reserialized(&golden["executor"].to_string(), "the golden's `executor`");
+    let stated = reserialized(
+        &fs::read_to_string(repo().join(BOUNDED).join("../../stated_executor.json"))
+            .expect("read stated_executor.json"),
+        "stated_executor.json",
+    );
+    let missing: Vec<&String> = written
+        .iter()
+        .filter(|(k, v)| !v.is_boolean() && !stated.contains_key(*k))
+        .map(|(k, _)| k)
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "stated_executor.json leaves out {missing:?}, which the recorder writes; rebuild \
+         `workspace-rust-native-bounded-chain` and copy its `bounded_pkg/bounded` sidecar's \
+         `executor` into it"
+    );
+}
+
 fn bounded_facts_on(
     image: &str,
     sys: &str,
