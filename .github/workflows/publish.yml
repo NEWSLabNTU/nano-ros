@@ -604,9 +604,19 @@ jobs:
         with:
           ssh-private-key: ${{ secrets.PAGES_DEPLOY_KEY }}
 
-      - name: Deploy to NEWSLabNTU.github.io
+      # GitHub #7335 -- the book goes to the OWNER's Pages site,
+      # `<owner>.github.io/nano-ros-book`, derived from the repository's
+      # owner rather than spelled. So the same workflow deploys to
+      # NEWSLabNTU.github.io today and to nano-ros-project.github.io after the
+      # org move (#7334), with no edit in between. PAGES_DEPLOY_KEY must be a
+      # deploy key (write) of that owner's `<owner>.github.io` repository.
+      - name: Deploy to the owner's Pages site
+        env:
+          OWNER: ${{ github.repository_owner }}
         run: |
-          git clone git@github.com:NEWSLabNTU/NEWSLabNTU.github.io.git _pages
+          site="${OWNER}.github.io"
+          echo "Deploying the book to ${site}/nano-ros-book"
+          git clone "git@github.com:${OWNER}/${site}.git" _pages
           rm -rf _pages/nano-ros-book
           cp -r book/book _pages/nano-ros-book
           cd _pages
