@@ -452,17 +452,32 @@ def unit_cache_store(root: Path, key: str, name: str, units) -> None:
     try:
         if not d.is_dir():
             d.mkdir(parents=True, exist_ok=True)
-            # Bounded: another tree's listings are never read again.
-            import shutil
-            import time
-            for old in root.iterdir():
-                if old != d and old.is_dir() and time.time() - old.stat().st_mtime > 86400:
-                    shutil.rmtree(old, ignore_errors=True)
+            unit_cache_prune(root, keep=d)
         tmp = d / f".{name}.{os.getpid()}.tmp"
         tmp.write_text("".join(f"{u}\t{','.join(sorted(c))}\n" for u, c in units))
         os.replace(tmp, d / f"{name}.units")
     except OSError:
         pass  # a cache that cannot be written is only a slower run
+
+
+UNIT_CACHE_KEEP = 8
+
+
+def unit_cache_prune(root: Path, keep: Path) -> None:
+    """Bounded by count: every edit makes a new key, so a tree that is worked
+    on piles them up. Keep `keep` and the newest others, up to
+    UNIT_CACHE_KEEP in all. A directory removed under a concurrent run only
+    costs that run a recomputation: its reads miss and its writes are
+    dropped."""
+    import shutil
+
+    try:
+        others = sorted((p for p in root.iterdir() if p.is_dir() and p != keep),
+                        key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for old in others[UNIT_CACHE_KEEP - 1:]:
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def gate_units(name: str) -> list[tuple[str, set[str]]] | None:
@@ -1025,6 +1040,17 @@ def self_test() -> None:
             "selftest: another tree's listing was read")
         assert unit_cache_load(root, "k1", "other") is None, (
             "selftest: one gate's listing was read for another")
+        # Bounded: a new key keeps itself and the newest others, no more
+        # than UNIT_CACHE_KEEP directories in all.
+        import os as _os
+        for i in range(UNIT_CACHE_KEEP + 3):
+            (root / f"old{i}").mkdir()
+            _os.utime(root / f"old{i}", (1000 + i, 1000 + i))
+        unit_cache_store(root, "fresh", "g", computed)
+        left = sorted(p.name for p in root.iterdir())
+        assert len(left) == UNIT_CACHE_KEEP and "fresh" in left, (
+            f"selftest: the cache kept {len(left)} key dir(s): {left}")
+        assert "old0" not in left, "selftest: the prune kept the oldest key, not the newest"
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--weight"]:
