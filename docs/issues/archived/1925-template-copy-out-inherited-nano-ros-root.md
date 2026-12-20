@@ -95,7 +95,7 @@ THIS checkout's root`).
    `check-template-copy-out`'s cross arm and `check-scaffold-builds`'s CMake
    road both configure through it.
 
-2. **Gate `just check copy-out-cmake-root`** (fast lane, no build):
+2. **Gate rule `copy-out-cmake-root` of `just check fixture-lint`** (fast lane, no build):
    runs the helper against a stub `cmake` with `nano_ros_ROOT` and
    `NROS_REPO_DIR` inherited from a foreign path — the stub's argv must name
    `-Dnano_ros_ROOT=<this checkout>` and its environment must hold neither —

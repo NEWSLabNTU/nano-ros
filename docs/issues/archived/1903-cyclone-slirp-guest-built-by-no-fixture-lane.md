@@ -115,7 +115,7 @@ Both halves of the fix direction, plus the class gate.
    `remedy` the call passed. The row-keyed resolvers already pass
    `just build-test-fixtures`, so their message is unchanged. The unit test
    `gated_absence_names_the_sites_remedy` pins this.
-3. **Gate: `just check prebuilt-artifact-producers`** (fast lane). It harvests
+3. **Gate: rule `prebuilt-artifact-producers` of `just check fixture-lint`** (fast lane). It harvests
    every `require_prebuilt_artifact` call. It follows helpers that forward
    their `remedy` parameter (`ros_env::require_edition_example`). It maps each
    site to the test binaries that reach it, and exempts only binaries that

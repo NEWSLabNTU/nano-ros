@@ -5,7 +5,7 @@ category: E
 status: active
 source: []
 gate:
-- nextest-no-retries
+- fixture-lint
 - gate-tests-nextest
 - cffi-tests-serial
 nets: []

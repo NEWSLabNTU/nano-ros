@@ -109,7 +109,6 @@ cmake-entry-agreement
 cmake-ferried-compile-definitions
 cmake-function-list-dir
 cmake-generated-source-owners
-cmake-guard-stale-make
 cmake-image-policy
 cmake-leaf-cache
 cmake-log-level-export
@@ -139,7 +138,6 @@ config-surface
 config-surface-cli
 configure-hook
 contract-format
-copy-out-cmake-root
 core-crates-are-no-std
 core-only-predicate
 cpp
@@ -187,12 +185,8 @@ entry-pack-conformance
 entry-rmw-vocabulary
 entry-rung-consumers
 entry-session-name
-example-build-coverage
-example-coverage-ratchet
 example-fmt
-example-leaf-build-dirs
 example-lint-units
-example-matrix
 example-path-deps
 example-platform-names
 excluded-crate-tests
@@ -201,16 +195,13 @@ eyre-context-alias
 feature-sweep
 ffi-executor-derive
 fixture-binary-names
-fixture-build-dirs-ignored
 fixture-cmake-build-dirs
 fixture-filter-fields
 fixture-groups
 fixture-id-guard
 fixture-require
-fixture-row-keep-going
 fixture-shards
 fixture-staleness-probes
-fixture-stamp-honesty
 fixture-tree-persistence
 fixtures-manifest
 fixtures-manifest-subcommands
@@ -227,7 +218,6 @@ gate-host-lock
 gate-order
 generated-cmake-keywords
 generated-leaf-regenerable
-generated-output-collisions
 generated-root-profiles
 generated-schema-coverage
 generator-output-glob
@@ -238,7 +228,6 @@ host-libc-symbols
 host-platform-vocabulary
 hosted-cxx-opt-in
 image-knob-readers
-image-launch-files
 image-locator-bake
 infra-queryable-counts
 interface-glob-configure-depends
@@ -249,7 +238,6 @@ island-shaped-zephyr
 island-shaped-zephyr-regen
 island-snapshot-inputs
 ivc-fsp
-jobserver-makes-watched
 just-recipe-paths
 just-recipe-refs
 kconfig-knob-forwarding
@@ -269,7 +257,6 @@ launch-resolve-builds
 launch-resolve-fresh
 leaf-cache-plan-parse
 leaf-deployment-spelling
-leaf-row-build-class
 ledger-doc-single-home
 ledger-key-spelling
 ledger-orphan-refs
@@ -302,7 +289,6 @@ no-silent-sample-drop
 no-std
 no-std-entry-emission
 no-tracked-file-find
-no-tracked-workspace-roots
 no-unbounded-condvar-wait
 node-interface-readers
 node-package-invariance
@@ -319,7 +305,6 @@ nuttx-links-snapshot
 nuttx-rust-triple
 nuttx-shared-tree-headers
 nuttx-state-outside-tree
-offline-build-warmed
 out-of-tree-board-images
 owned-census-local-msgs
 package-directories
@@ -332,12 +317,10 @@ pinned-make-path-exported
 platform-lane-cells
 platform-name-answered
 platform-port-single-provider
-platform-rmws
 platform-tcp-eof
 pool-inventory
 posix-platform-purity
 posix-task-priority
-prebuilt-artifact-producers
 prelude-tiers
 pristine-checkout
 probe-orchestration-knobs
@@ -440,11 +423,9 @@ threadx-app-config-per-image
 tiarmclang-image
 toolchain-change-reconfigure
 tracked-generated-codegen-version
-unignored-build-writes
 upstream-edition
 user-surface
 user-surface-ids
-verdict-cli-refusal
 violation-record
 wall-clock-readers
 weak-symbols-image
@@ -456,10 +437,8 @@ workspace-build-output
 workspace-embedded
 workspace-exclude-list
 workspace-features
-workspace-fixture-lang-reach
 workspace-fixture-road
 workspace-fmt
-workspace-generated-ignored
 workspace-order
 workspace-probes
 workspace-system-required

@@ -5,7 +5,7 @@ category: E
 status: active
 source: []
 gate:
-- staleness-probe-exemptions
+- fixture-lint
 nets: []
 incidents:
 - 445

@@ -109,4 +109,4 @@ processes scaffold one row against a fake `nros` that writes 2 MiB files, while
 an unlocked reader re-reads them. The test asserts that no read is torn, that
 the row ends whole, and that the record names every file. With the lock and the
 atomic write removed, it fails 3 of 3 runs, with 2 to 4 torn reads each. It
-runs in `just check template-scaffolds`.
+runs in rule `template-scaffolds` of `just check fixture-lint`.

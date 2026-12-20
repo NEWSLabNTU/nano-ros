@@ -94,26 +94,20 @@ entry-locator-ssot
 entry-pack-conformance
 entry-rmw-vocabulary
 entry-session-name
-example-build-coverage
 example-cargo-dirs
 example-fmt
-example-leaf-build-dirs
 example-leaf-target-dirs
-example-matrix
 example-workspace-members
 excluded-fmt
 executor-backing-arena-pairing
 eyre-context-alias
 feature-contract
 feature-set-ssot
-fixture-artifact-dir-inputs
 fixture-binary-names
-fixture-build-dirs-ignored
 fixture-groups
 fixture-id-guard
 fixture-row-rmw
 fixture-staleness-probes
-fixture-stamp-honesty
 fixture-tree-persistence
 fixtures-manifest
 flake-quarantine
@@ -124,7 +118,6 @@ gate-cache-keys-agree
 gate-selftests
 generated-cmake-keywords
 generated-leaf-regenerable
-generated-output-collisions
 generated-schema-coverage
 generator-output-glob
 hook-repo-side-effects
@@ -158,8 +151,6 @@ message-bound-knobs
 msg-dep-is-path
 nested-cargo-lock-discipline
 nested-workspace-excludes
-nextest-binary-filters
-nextest-no-retries
 no-absolute-model-paths
 no-alloc-image
 no-allow-multiple-def
@@ -169,7 +160,6 @@ no-silent-sample-drop
 no-std-stdio
 no-tracked-file-find
 no-tracked-models
-no-tracked-workspace-roots
 node-interface-readers
 node-package-invariance
 node-package-selection-free
@@ -183,7 +173,6 @@ package-routing
 path-env-fingerprints
 payload-class-ceiling
 phase-item-status
-platform-rmws
 pool-inventory
 posix-platform-purity
 prelude-tiers
@@ -225,7 +214,6 @@ shared-class-premise
 sizes-header-mirrors
 source-gates
 source-manifest
-staleness-probe-exemptions
 staticlib-symbols
 std-census
 string-conventions
@@ -233,7 +221,6 @@ submodule-pinned-locks
 submodule-pins
 subtree-guard
 system-toml-in-bringup
-test-domain-assignment
 test-scripts-have-callers
 test-targets
 third-party-is-submodules
@@ -242,7 +229,6 @@ workspace-all
 workspace-build-output
 workspace-features
 workspace-fmt
-workspace-generated-ignored
 workspace-order
 workspace-probes
 workspace-root-build-files

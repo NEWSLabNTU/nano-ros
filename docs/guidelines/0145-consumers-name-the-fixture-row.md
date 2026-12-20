@@ -5,7 +5,7 @@ category: E
 status: active
 source: []
 gate:
-- fixture-artifact-dir-inputs
+- fixture-lint
 nets: []
 incidents:
 - 1025

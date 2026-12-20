@@ -26,7 +26,7 @@ scaffold as not built, naming why.
 
     python3 scripts/lib/template_scaffolds.py --list       # key and source per line
     python3 scripts/lib/template_scaffolds.py --self-test
-    python3 scripts/lib/template_scaffolds.py --check      # the gate `just check template-scaffolds`
+    python3 scripts/lib/template_scaffolds.py --check      # the gate rule `template-scaffolds` of `just check fixture-lint`
 
 `--check` holds the refusal list to the set both ways: every scaffold has a
 lane (`[board_example_lanes]` in examples/fixtures.toml) or a refusal, and

@@ -147,7 +147,7 @@ the census (not a path list) keeps the class closed.
 **Status 2026-10-10:** done — issue 1650 resolved: rows for `launch`,
 `multi-node-workspace` and `multi-package-workspace` (which also gained its
 missing `.colcon_workspace`), a recorded reason for `zephyr-byo` and five more
-roots the census found, and `just check example-build-coverage` (188/194 built,
+roots the census found, and rule `example-build-coverage` of `just check fixture-lint` (188/194 built,
 6 reasoned).
 
 ### W3 — lanes that do not report

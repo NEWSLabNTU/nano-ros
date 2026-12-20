@@ -2442,7 +2442,7 @@ def validate_workspace_fixture(entry):
     # `scaffold-fixtures.py` at build time into an ignored dir, so a checkout
     # (a pristine one above all) has nothing on disk to check. What makes it
     # buildable is `nros new` itself, which the build step runs and fails on;
-    # the set is held by `just check template-scaffolds`.
+    # the set is held by rule `template-scaffolds` of `just check fixture-lint`.
     if entry.get("scaffold"):
         return
 

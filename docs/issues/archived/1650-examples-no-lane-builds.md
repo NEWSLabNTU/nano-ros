@@ -79,7 +79,7 @@ dormant by maintainer decision — issue 1525 deleted their rows on purpose) and
 the three `examples/px4` roots (built by their own `just px4 build-fixtures`
 recipe against an external PX4-Autopilot tree, not by a manifest row).
 
-**Gate:** `just check example-build-coverage`
+**Gate:** rule `example-build-coverage` of `just check fixture-lint`
 (`scripts/check-example-build-coverage.py`, fast line, ~0.1 s). Roots are found
 by SHAPE from `git ls-files examples`; the manifest is read through
 `fixtures-manifest.py`'s own loaders; a root is covered when a row's `dir`
