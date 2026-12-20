@@ -9,11 +9,8 @@ source:
 - rfc-0062
 - rfc-0067
 gate:
-- prereq-roles
-- rosdep-snapshot
+- workflow-lint
 - dist-runtime-deps
-- workflow-indexed-apt
-- sysdep-remedies
 nets:
 - git grep -nE '(apt(-get)?|dnf|brew|pip3?) install' -- '*.md' 'just/*' 'scripts/*' ':!docs/issues/**' ':!docs/roadmap/**' ':!CHANGELOG.md'
 incidents: []

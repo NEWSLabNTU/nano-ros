@@ -12,7 +12,7 @@ gate:
 - lane-contracts
 - rust-test-lint
 - out-of-lane-deselected
-- workflow-doctor-after-setup
+- workflow-lint
 - test:packages/testing/nros-tests/tests/lane_build_covers_run.rs
 nets: []
 incidents:

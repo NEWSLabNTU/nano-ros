@@ -152,18 +152,6 @@ reconfigure-stale:
     fi
     ./tests/cmake-reconfigure-stale-tests.sh
 
-# Issue 1871 -- the launch resolver's content stamp sorted its file list in the
-# CALLER's locale, so one unchanged tree stamped differently under en_US.UTF-8
-# and C.UTF-8 and the resolver read stale after every locale switch. Asserts
-# one digest under a stand-in `sort` that collates differently outside
-# LC_ALL=C (and under the real en_US.UTF-8 where installed), with the pre-fix
-# function as the negative control. ~1 s, tmpdir git repos, no cargo.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-1871")]
-launch-resolve-stamp-locale:
-    @bash tests/launch-resolve-stamp-locale-tests.sh
-
 # Analyze per-function stack usage (requires nightly + llvm-tools)
 # Usage: just check stack [example-dir] [top]
 # Default: examples/qemu/rs-wcet-bench, top 30
@@ -221,24 +209,6 @@ stack-c example="examples/linux/c/talker" top="30":
 stack-elf elf top="30":
     ./scripts/stack-analysis.sh --elf {{elf}} --top {{top}}
 
-# Issue 1052 — the ESP32 stack is the LINKER LEFTOVER after `.bss`
-# (`_stack_start - _stack_end`), so every byte a static gains is a byte the
-# stack loses, and there is no runtime overflow guard on the target: the image
-# writes frames into `.bss` and dies later as a wild jump somewhere unrelated.
-# `nros-board-esp32-qemu/src/node.rs` has instructed "check `.stack` after
-# changing ANY large static" since issue 0190; a comment cannot be run on a
-# schedule, and the talker duly shipped with 18,572 B against a ~67 KB budget.
-#
-# Only the artifact-free half runs here — the real per-image assertion lives in
-# `just esp32 build-qemu`, on the ELF that step just linked. Resolving a built
-# image from a `check` lane would need a fixture (banned) or would skip when
-# absent, and a skip is exactly the silence this gate exists to end.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-1052")]
-stack-floor:
-    @python3 scripts/check-stack-floor.py --claims
-
 # phase-431 W4 — `scripts/install.sh` must INSTALL, and must REFUSE. The
 # refusals are the interesting half: this is the script someone runs from a
 # curl pipe on a machine with nothing provisioned, so an unverified asset that
@@ -289,33 +259,6 @@ nros-installer:
 [metadata("guideline", "GL-0036, GL-0041")]
 tier-preconditions:
     @bash scripts/check-tier-preconditions.sh
-
-# phase-543 W0 — the ci-base image bakes cargo-nextest from
-# `config/ci-base-tools.toml`, the index rows it needs and no others, so an
-# edit to any other row leaves the image alone. That file is GENERATED; this
-# fails when it no longer matches the index, naming the regenerate command.
-# Buildless, no CLI: `index_tool.py` is what the image and the gate runner use.
-#
-# Issue 2511 — the zephyr-ci image bakes its Zephyr SDKs, one per Zephyr line,
-# from `config/zephyr-ci-tools.toml` the same way, so this holds that file to
-# the index too.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2511")]
-ci-base-tools:
-    @python3 scripts/lib/index_tool.py check-extract config/ci-base-tools.toml cargo-nextest ninja make
-    @python3 scripts/lib/index_tool.py check-extract config/zephyr-ci-tools.toml zephyr-sdk zephyr-sdk-1-0-1
-
-# phase-489 W13 — the pinned make and ninja have ONE lookup:
-# `nros_pinned_make` / `nros_pinned_ninja` (the store, else a copy passing the
-# index row's smoke probe, which is how the CI images bake them) or
-# `nros_sdk_tool_path_prefix` for a PATH prefix. 20 sites spelled the store
-# path by hand, so a baked make was invisible to the fixture drivers.
-# Buildless; self-tests a refusal on the normal path.
-[private]
-[metadata("topic", "ci-tooling")]
-pinned-tool-one-lookup:
-    @python3 scripts/check/check-pinned-tool-one-lookup.py
 
 # Issue 2611 — `just worktree-prune` removes only worktrees that are the
 # caller's, merged, clean and pushed. Its refusals run on scratch repositories:
@@ -392,34 +335,6 @@ lane-fix-dispatch:
 issue-claim:
     @python3 scripts/ci/issue-claim.py --gate
     @python3 scripts/ci/board-status.py --self-test
-
-# `automation.yml` `arm` arms auto-merge on, and enqueues, a ready pull request
-# after a green `gate` run and on a 10-minute sweep (no `pull_request_target`).
-# The self-test runs the trust rule (each trusted and each refused
-# association, AUTO_MERGE_AUTHORS both ways, a member's fork), the opt-outs (a
-# draft, `no-auto-merge`, a merge-queue removal since the last push or
-# ready-for-review), the enqueue condition (CLEAN only, pinned to the judged
-# commit) and the GraphQL parsing. Buildless, offline, ~0.1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("guideline", "none", "the merge automation's arming rules; no guideline states them yet")]
-arm-auto-merge:
-    @python3 scripts/ci/arm-auto-merge.py --gate
-
-# issue 3106 — `automation.yml` `orphans` cancels a merge-group run whose
-# queue entry is gone, so a re-enqueue does not wait a whole gate behind it.
-# The self-test runs the keep rule (head is a live entry; younger than the
-# grace; no pull request in the ref; the pull request merged, so `queue`'s
-# advisory L3 still reports), every open status, the ignored shapes
-# (completed, not merge_group), the fail-closed queue read (GraphQL errors, no
-# queue, a full page) and the one-issue rule for a red sweep. Buildless,
-# offline, ~0.1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-3106")]
-[metadata("guideline", "none", "the merge automation's run hygiene; no guideline states it yet")]
-cancel-orphan-merge-runs:
-    @python3 scripts/ci/cancel-orphan-merge-runs.py --gate
 
 # #5201 — the disk floor every build/gate entry point starts with refuses
 # below its floor and names what to clean. Negative controls, buildless.
@@ -680,7 +595,14 @@ shared-cache:
 # input, a submodule pin, a path outside every package). Buildless.
 #
 # Rule `runner-doctor-sdk-resolution`:
-# (no comment on the old recipe)
+# Issue 0980 — `runner-doctor` answered "where is the Zephyr SDK?" from the job
+# CHECKOUT while the build answers it from the CMake user package registry.
+# `scripts/zephyr/sdk/` is gitignored and `actions/checkout` runs
+# `git clean -ffdx`, so a self-hosted runner's SDK is necessarily somewhere
+# else — which made the derived path wrong by construction and failed every
+# merge-group `L3` job on a host that builds fine. The self-test lives in the
+# script so the rule and its cases cannot drift apart, and it stages temp dirs
+# only (no SDK, no cmake, no network), so it belongs on the fast line.
 #
 # Rule `runner-wait-triage`:
 # issue 1365 clause 2 — `just runner-wait-triage` names WHY a self-hosted job is

@@ -108,7 +108,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0032](../guidelines/0032-ports-and-domains-from-the-allocator.md) | E8 | Ports and ROS domains come from the one allocator | `test-domain-assignment` | 1 |
 | [GL-0033](../guidelines/0033-launches-from-runner-metadata.md) | E9 | Runtime launches come from the framework's runner metadata | `qemu-one-ladder` | 0 |
 | [GL-0035](../guidelines/0035-every-test-in-a-lane-and-tier.md) | E10 | Every test belongs to a lane, and every lane to a tier | `required-features-reachable`, `gate-map`, `skip-protocol` | 0 |
-| [GL-0036](../guidelines/0036-setup-build-test-chain-is-honest.md) | E11 | `setup → build → test` is complete for each scope | `gate-map`, `tier-preconditions`, `lane-contracts`, `rust-test-lint`, `out-of-lane-deselected`, `workflow-doctor-after-setup`, `test:packages/testing/nros-tests/tests/lane_build_covers_run.rs` | 0 |
+| [GL-0036](../guidelines/0036-setup-build-test-chain-is-honest.md) | E11 | `setup → build → test` is complete for each scope | `gate-map`, `tier-preconditions`, `lane-contracts`, `rust-test-lint`, `out-of-lane-deselected`, `workflow-lint`, `test:packages/testing/nros-tests/tests/lane_build_covers_run.rs` | 0 |
 | [GL-0070](../guidelines/0070-native-sim-pairs-distinct-seed.md) | — | Give each process of a native_sim pair its own `--seed` | convention | 0 |
 | [GL-0080](../guidelines/0080-fixture-mtime-treadmill.md) | — | Rebase once, rebuild, then test without pulling | convention | 0 |
 | [GL-0082](../guidelines/0082-duration-bounds-on-host-clock.md) | — | A lower bound on a duration is measured on the host clock | convention | 0 |
@@ -130,12 +130,12 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0037](../guidelines/0037-errors-are-actionable.md) | F1 | Errors say what and how to fix; contracts are enforced | convention | 0 |
 | [GL-0038](../guidelines/0038-bootstrap-is-idempotent.md) | F2 | Bootstrap is idempotent and never uses `sudo` | convention | 0 |
 | [GL-0039](../guidelines/0039-bootstrap-docs-match-reality.md) | F3 | Setup docs match what the scripts do | convention | 0 |
-| [GL-0040](../guidelines/0040-dependencies-through-package-xml.md) | F4 | Dependencies are declared in `package.xml` and resolved through one list | `prereq-roles`, `rosdep-snapshot`, `dist-runtime-deps`, `workflow-indexed-apt`, `sysdep-remedies` | 1 |
+| [GL-0040](../guidelines/0040-dependencies-through-package-xml.md) | F4 | Dependencies are declared in `package.xml` and resolved through one list | `workflow-lint`, `dist-runtime-deps` | 1 |
 | [GL-0064](../guidelines/0064-activate-after-clone.md) | — | Activate the environment after cloning, entering a worktree or switching branch | `activate-shells` | 0 |
 | [GL-0065](../guidelines/0065-router-through-the-helpers.md) | — | Find, start and name the zenoh router through the helpers | `zenohd-flag-invocations`, `zenohd-router-overrides` | 0 |
 | [GL-0104](../guidelines/0104-launch-resolver-absolute-path.md) | — | Init `play_launch` non-recursively and call the resolver by absolute path | convention | 0 |
 | [GL-0118](../guidelines/0118-pair-a-hand-started-router.md) | — | A router started by hand runs with its own zenoh library | `router-sourced-twins` | 0 |
-| [GL-0119](../guidelines/0119-dist-floor-is-measured.md) | — | A dist row's floor is measured off the artifact | `dist-floors` | 0 |
+| [GL-0119](../guidelines/0119-dist-floor-is-measured.md) | — | A dist row's floor is measured off the artifact | `workflow-lint` | 0 |
 | [GL-0120](../guidelines/0120-zephyr-modules-from-the-index.md) | — | Zephyr modules are edited in the index; the west manifests mirror it | `zephyr-module-allowlist` | 0 |
 | [GL-0138](../guidelines/0138-store-paths-are-constructed.md) | — | SDK store paths are constructed from the pin, never enumerated | `sdk-store-not-enumerated` | 0 |
 | [GL-0154](../guidelines/0154-cli-closure-is-generated.md) | — | The CLI freshness closure is generated, not walked | `cli-source-dirs`, `stale-cli-attribution` | 0 |
@@ -222,7 +222,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0110](../guidelines/0110-scratch-files-outside-checkout-tmpdir.md) | — | Scratch files go in the project's `tmp/` | convention | 0 |
 | [GL-0122](../guidelines/0122-no-heredoc-in-recipes.md) | — | No heredoc in a `just` recipe or a YAML `run:` block | convention | 0 |
 | [GL-0123](../guidelines/0123-no-committed-file-every-pr-touches.md) | — | Don't commit a generated file every pull request touches | convention | 0 |
-| [GL-0124](../guidelines/0124-inspect-a-status-safely-under-set-e.md) | — | Capture a command's status so `set -e` cannot swallow it | `shell-lint`, `workflow-indexed-apt` | 0 |
+| [GL-0124](../guidelines/0124-inspect-a-status-safely-under-set-e.md) | — | Capture a command's status so `set -e` cannot swallow it | `shell-lint`, `workflow-lint` | 0 |
 | [GL-0125](../guidelines/0125-hook-scripts-clear-git-env.md) | — | A script a git hook reaches clears the inherited git environment | `hook-repo-side-effects` | 0 |
 | [GL-0128](../guidelines/0128-triage-a-red-lane-by-step.md) | — | Triage a red lane by the step that failed | `lane-stage-reporting` | 0 |
 | [GL-0129](../guidelines/0129-runner-deps-in-the-image.md) | — | A missing dependency on a self-hosted runner is fixed in its image | convention | 0 |

@@ -50,7 +50,7 @@ tested offline. `--run` is the only mode that touches the network.
   arm-auto-merge.py --run --repo OWNER/NAME [--head-sha SHA] [--dry-run]
                     (reads AUTO_MERGE_AUTHORS and GH_TOKEN from the environment)
   arm-auto-merge.py --plan STATE.json   print the plan for a state (offline)
-  arm-auto-merge.py --gate              (`just check arm-auto-merge`)
+  arm-auto-merge.py --gate              (rule `arm-auto-merge` of `just check workflow-lint`)
   arm-auto-merge.py --self-test         the cases alone; every mode runs them first
 """
 

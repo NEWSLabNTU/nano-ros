@@ -6,7 +6,7 @@ status: active
 source:
 - rfc-0099
 gate:
-- dist-floors
+- workflow-lint
 nets: []
 incidents: []
 since: 2026-12

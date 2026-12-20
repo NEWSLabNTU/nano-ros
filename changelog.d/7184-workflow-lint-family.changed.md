@@ -1,0 +1,1 @@
+Fifty-five buildless CI, release and runner tooling gates run as one gate, `just check workflow-lint`, in one process. Each old gate keeps its own verdict as `fast::check::workflow-lint#<old name>`; run one with `NROS_GATE_UNIT=<rule> just check workflow-lint`.
