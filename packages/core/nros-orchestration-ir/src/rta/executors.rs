@@ -53,6 +53,12 @@ pub struct ExecutorPass {
     /// it states them; `None` when it states nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass_wake: Option<super::PassWake>,
+    // GitHub #6820 -- an image fact, not the probe's: the road sets it from
+    // the image's knob `executor.measure_whole_tail`.
+    /// The image that runs it is built for measurement, holding the lock
+    /// across a pass's whole tail whatever [`Self::pass_tail`] says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub measure_whole_tail: bool,
 }
 
 /// Each node's [`ExecutorPass`], by node FQN; a node absent states nothing.
@@ -158,6 +164,7 @@ pub fn apply_executor_facts(
     let Some(facts) = facts else {
         core.pass_facts = None;
         core.pass_tail = None;
+        core.pass_tail_measured = false;
         core.pass_wake = None;
         return;
     };
@@ -184,6 +191,11 @@ pub fn apply_executor_facts(
         .map(|n| facts.get(*n).and_then(|p| p.pass_tail))
         .collect::<Option<Vec<_>>>()
         .and_then(|all| all.into_iter().reduce(super::PassTail::worst));
+    // GitHub #6820 -- one node built for measurement is enough: the core runs
+    // one executor, built once.
+    core.pass_tail_measured = nodes
+        .iter()
+        .any(|n| facts.get(*n).is_some_and(|p| p.measure_whole_tail));
     // GitHub #6832 -- the same for the wake sources: stated only when every
     // node's executor states them, and the union when they differ.
     core.pass_wake = nodes

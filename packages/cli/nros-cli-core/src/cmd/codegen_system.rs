@@ -438,7 +438,7 @@ pub fn run(args: Args) -> Result<()> {
         .unwrap_or_else(|| workspace.join("build").join(&bringup.name));
     let bake_dir = out_dir.join("nros-system");
     // RFC-0151 D7 -- the levels, named after the image this bake is.
-    let rt = crate::codegen::entry::RtRequest {
+    let mut rt = crate::codegen::entry::RtRequest {
         options: nros_rt_driver::Options {
             validate_levels: args.validate_levels,
             ..Default::default()
@@ -451,6 +451,7 @@ pub fn run(args: Args) -> Result<()> {
             image: target.clone().unwrap_or_else(|| bringup.name.clone()),
         }),
         written: Default::default(),
+        measure_whole_tail: false,
     };
 
     // RFC-0151 D7 -- until this bake writes or clears its levels, any there
@@ -867,6 +868,21 @@ pub fn run(args: Args) -> Result<()> {
                     &board_catalog,
                 )
             });
+            // GitHub #6820 -- an image built for measurement is refused.
+            facts.measure_whole_tail = bringup.manifest_path.parent().is_some_and(|dir| {
+                crate::orchestration::image_facts::measure_whole_tail_on(
+                    &bringup.system,
+                    target.as_deref(),
+                    dir,
+                    crate::orchestration::nano_ros_root::resolve(
+                        args.nano_ros_path.clone(),
+                        &workspace,
+                    )
+                    .as_deref(),
+                    &board_catalog,
+                )
+            });
+            rt.measure_whole_tail = facts.measure_whole_tail;
             facts.session_drive = bringup.manifest_path.parent().and_then(|dir| {
                 crate::orchestration::image_facts::session_drive_on(
                     &rmws,

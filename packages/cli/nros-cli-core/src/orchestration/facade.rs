@@ -741,6 +741,13 @@ impl AdapterSite<'_> {
                     bringup_dir,
                     crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
                 ),
+                // GitHub #6820 -- an image built for measurement is refused.
+                measure_whole_tail: crate::orchestration::image_facts::measure_whole_tail_for_image(
+                    sys,
+                    image_id,
+                    bringup_dir,
+                    crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
+                ),
                 // GitHub #6597 -- the hops a sample takes into this image.
                 transport: crate::orchestration::image_facts::transport_for_image(
                     rmws,
@@ -2044,6 +2051,7 @@ mod tests {
                 registers_wake_source: false,
                 pass_tail: None,
                 pass_wake: None,
+                measure_whole_tail: false,
             },
         )]
         .into();

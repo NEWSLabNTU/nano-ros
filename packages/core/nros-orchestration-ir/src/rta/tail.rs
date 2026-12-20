@@ -805,7 +805,14 @@ pub(super) struct TailCharge {
 pub(super) enum TailStop {
     Missing(Vec<Gap>),
     Refused(Refusal),
+    // GitHub #6820.
+    /// The image is built for measurement, so its tail is not the stated one.
+    Measured(Refusal),
 }
+
+// GitHub #6820.
+const MEASURED_RULE: &str =
+    "the pass-tail behaviour the analysis charges is the one the image runs";
 
 /// The blocking the pass tails of less urgent levels on `me`'s core cause
 /// `me`, at most once: the longest over those levels of one hold of their
@@ -845,6 +852,17 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
         .collect();
     if on.is_empty() {
         return Ok(None);
+    }
+    // GitHub #6820 -- the probe is built without the image's knobs, so a
+    // measurement build's tail is not the one stated.
+    if core.pass_tail_measured {
+        return Err(TailStop::Measured(Refusal {
+            construct: "built for measurement (`executor.measure_whole_tail`): the pass-tail \
+                        behaviour the probe reports is not the one this image runs, so no bound \
+                        is given"
+                .to_string(),
+            rule: MEASURED_RULE,
+        }));
     }
     let mut missing = Vec::new();
     let mut gaps = Vec::new();

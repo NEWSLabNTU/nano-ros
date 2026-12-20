@@ -1616,6 +1616,36 @@
       "prompt": "Contract-violation ring depth per executor"
     },
     {
+      "id": "EXECUTOR_MEASURE_WHOLE_TAIL",
+      "name": "executor.measure_whole_tail",
+      "table": "executor",
+      "field": "measure_whole_tail",
+      "surface": "[image.<id>.knobs.executor] measure_whole_tail",
+      "env": "NROS_EXECUTOR_MEASURE_WHOLE_TAIL",
+      "kconfig": "CONFIG_NROS_EXECUTOR_MEASURE_WHOLE_TAIL",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_MEASURE_WHOLE_TAIL",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "unit": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "n",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Hold the executor lock across a pass's whole tail (measurement only)"
+    },
+    {
       "id": "EXECUTOR_PARAM_SERVICE_BUFFER_BYTES",
       "name": "executor.param_service_buffer_bytes",
       "table": "executor",

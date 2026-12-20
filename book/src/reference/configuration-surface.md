@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-195 knobs in 30 groups.
+196 knobs in 30 groups.
 
 ## `action`
 
@@ -784,6 +784,7 @@ Knobs for the executor and its callback slots.
 | [`executor.max_sc`](#executormax_sc) | image | `-1` | Maximum scheduling-context slots per executor (-1 = derive) |
 | [`executor.max_shutdown_cbs`](#executormax_shutdown_cbs) | image | `2` | Shutdown-hook slots per phase |
 | [`executor.max_violations`](#executormax_violations) | image | `8` | Contract-violation ring depth per executor |
+| [`executor.measure_whole_tail`](#executormeasure_whole_tail) | image | `false` | Hold the executor lock across a pass's whole tail (measurement only) |
 | [`executor.param_service_buffer_bytes`](#executorparam_service_buffer_bytes) | image | `-1` | Parameter service request/reply buffer size (bytes) (-1 = derive) |
 | [`executor.runtime_remaps`](#executorruntime_remaps) | image | `-1` | Runtime remap-table slots per executor (-1 = derive) |
 | [`executor.subscription_buffer_bytes`](#executorsubscription_buffer_bytes) | image | `-1` | Per-subscription receive buffer size in bytes (-1 = derive) |
@@ -1122,6 +1123,28 @@ used to keep the FIRST entries, so a board whose start-up filled it
 stored nothing after. A slot costs 24 bytes in the ring and 28 in the
 record on a 32-bit target; 8 is 192 B per executor plus 264 B for
 the record. Raise it only when a burst must be kept whole.
+
+### `executor.measure_whole_tail`
+
+Hold the executor lock across a pass's whole tail (measurement only)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.executor] measure_whole_tail`
+- **Scope:** image
+- **Values:** true or false
+- **Default:** `false`
+
+A MEASUREMENT switch, never for a shipped image. The executor gives its
+lock up for an instant between two pieces of a pass's tail (a component
+tick, one parameter or lifecycle request), so a more urgent level waits
+for one piece, not the whole tail. With this set it holds the lock from
+the first piece to the last, so one image source can be measured both
+ways.
+
+Measurement only; refused by the real-time analysis. The executor's
+statement of its tail reaches the analysis from the metadata probe, which
+is built without the image's knobs, so the analysis cannot see what an
+image built with this does, and gives it no bound where its tail can
+block.
 
 ### `executor.param_service_buffer_bytes`
 

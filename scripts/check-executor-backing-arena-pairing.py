@@ -323,6 +323,8 @@ NOT_SIZING = {
     "NROS_SLOT_LARGE_COUNT": "the core slot pool's own static, not the backing",
     "NROS_EXECUTOR_BACKING_SECTION": "placement only, not size",
     "NROS_BOOT_REPORT": "a cfg, no size",
+    # GitHub #6820 -- a measurement switch for the pass-tail lock.
+    "NROS_EXECUTOR_MEASURE_WHOLE_TAIL": "a cfg, no size",
     "NROS_ARENA_EXHAUSTION_IS_FATAL": "a cfg, no size (issue 1036)",
     "NROS_VIOLATION_DRAIN_REPORT": "a const bool, no size (phase-474 I1)",
     "NROS_MONITOR_ARM_ON_CALL": "a const bool, no size (phase-474 I2)",

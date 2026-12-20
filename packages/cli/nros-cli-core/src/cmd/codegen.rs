@@ -754,6 +754,18 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             },
             levels: Some(entry_levels_to(&args)),
             written: Default::default(),
+            // GitHub #6820 -- an image built for measurement.
+            measure_whole_tail: match (&system, &args.bringup_dir) {
+                (Some(sys), Some(dir)) => {
+                    crate::orchestration::image_facts::measure_whole_tail_for_image(
+                        sys,
+                        args.image.as_deref(),
+                        dir,
+                        crate::orchestration::nano_ros_root::resolve(None, dir).as_deref(),
+                    )
+                }
+                _ => false,
+            },
         };
         let derivation = entry_codegen::resolve_plan_sched_recorded(
             &mut plan,

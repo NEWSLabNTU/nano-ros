@@ -250,6 +250,8 @@ KNOB_CLASS = {
     # judgements, and a user silencing one would silence the other.
     "NROS_ALLOW_INFRA_DEPS": ("infra", "policy flag"),
     "NROS_BOOT_REPORT": ("infra", "diagnostic toggle; a bool, so it has no rung"),
+    # GitHub #6820.
+    "NROS_EXECUTOR_MEASURE_WHOLE_TAIL": ("infra", "measurement toggle; a bool, so it has no rung"),
     "NROS_VIOLATION_DRAIN_REPORT": (
         "infra",
         "phase-474 I1 drain-and-report toggle; a bool, so it has no rung",
