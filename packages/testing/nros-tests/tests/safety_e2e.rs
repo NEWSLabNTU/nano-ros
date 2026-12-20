@@ -468,6 +468,83 @@ fn an_injected_e2e_fault_is_reported_by_the_subscriber(
     }
 }
 
+// GitHub #7383.
+/// A declarative `ExecutableNode` with a protected subscription, receiving
+/// `/chatter` as E2E companion frames, sees each frame the subscription
+/// refuses as its own callback (`ctx.refusal()`, no message) in its place
+/// among the messages: the talker breaks the frames for data 10, 12, 14 and
+/// 16 four different ways and sends the odd data intact, so the callbacks for
+/// data 9 to 17 must alternate exactly, with each refusal's reason and count.
+#[rstest]
+fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: ZenohRouter) {
+    use std::process::Command;
+    require_zenohd();
+    let listener_path =
+        build_native_declarative_safety_listener().require("declarative-safety-listener");
+    let talker_path = build_native_e2e_fault_talker().require("e2e fault talker");
+    let locator = zenohd_unique.locator();
+
+    let mut listener_cmd = Command::new(listener_path);
+    listener_cmd
+        .env("NROS_LOCATOR", &locator)
+        .env("NROS_COMPANION_DATA_ID", "257")
+        .env("RUST_LOG", "info");
+    let mut listener = ManagedProcess::spawn_image(listener_cmd, "decl-companion-listener")
+        .expect("start the declarative listener");
+    listener
+        .wait_for_output_pattern(
+            nros_tests::output::SAFETY_LISTENER_READY_MARKER,
+            Duration::from_secs(10),
+        )
+        .expect("declarative listener did not start");
+    let mut talker_cmd = Command::new(talker_path);
+    talker_cmd
+        .arg("companion")
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let _talker = ManagedProcess::spawn_image(talker_cmd, "e2e-companion-talker")
+        .expect("start the companion talker");
+
+    let output = listener
+        .wait_for_output_pattern("data=17 ", Duration::from_secs(30))
+        .expect("the listener did not receive data 17");
+    // The callbacks in order, each a message's data or a refusal's text.
+    let events: Vec<String> = output
+        .lines()
+        .filter_map(|line| {
+            if let Some(i) = line.find("[SAFETY] REFUSED ") {
+                return Some(line[i + "[SAFETY] REFUSED ".len()..].trim().to_string());
+            }
+            safety_line(line)
+                .map(|(data, gap, dup, crc)| format!("data={data} gap={gap} dup={dup} crc={crc}"))
+        })
+        .collect();
+    let from = events
+        .iter()
+        .position(|e| e.starts_with("data=9 "))
+        .unwrap_or_else(|| panic!("no callback for data 9:\n{output}"));
+    let want = [
+        "data=9 gap=0 dup=false crc=ok",
+        "topic=/chatter reason=ShortHeader { received: 5 } refused=1",
+        "data=11 gap=0 dup=false crc=ok",
+        "topic=/chatter reason=LengthMismatch { declared: 8, received: 7 } refused=2",
+        "data=13 gap=0 dup=false crc=ok",
+        "topic=/chatter reason=CrcMismatch refused=3",
+        "data=15 gap=0 dup=false crc=ok",
+        "topic=/chatter reason=WrongDataId { carried: 258, expected: 257 } refused=4",
+        "data=17 gap=0 dup=false crc=ok",
+    ];
+    let got: Vec<&str> = events[from..]
+        .iter()
+        .take(want.len())
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        got, want,
+        "the declarative callbacks for data 9 to 17, in order:\n{output}"
+    );
+}
+
 /// RFC-0051 §7c (phase-511) — the cases this file runs are exactly the
 /// Runtime cells `matrix::consumer_of` assigns to it. Fixture-free: a cell
 /// added, retiered or reassigned without this list moving is a red here.
