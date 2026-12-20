@@ -1,0 +1,1 @@
+The book's deploy target can be set apart from the repository's owner with the repository variable `NROS_PAGES_OWNER`, so the book site can move to a new organization's Pages site before the repository does. Unset, the target is the repository owner's site, as before.
