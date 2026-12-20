@@ -5,7 +5,7 @@ category: A
 status: active
 source: []
 gate:
-- cmake-find-program-shadowed
+- cmake-lint
 nets: []
 incidents:
 - 726

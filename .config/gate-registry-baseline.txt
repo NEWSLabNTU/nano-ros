@@ -49,7 +49,6 @@ cli-fmt
 cli-fresh
 cli-source-dirs
 cli-tests
-cmake-find-program-shadowed
 cmake-image-policy
 cmake-support-library
 codegen-invocation
@@ -68,7 +67,6 @@ core-only-predicate
 cpp-capability-layout
 cpp-clippy
 cpp-fmt
-cpp-freestanding-includes
 cpp-headers
 cpp-runtime
 cpp-runtime-scoped
@@ -80,7 +78,6 @@ dds-isolation-symmetry
 declared-fact-carriers
 declared-qos-header
 default-gates-run-somewhere
-deferred-call-args
 derived-descriptor-fields
 doc-commit-citations
 doc-recipe-refs

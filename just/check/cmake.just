@@ -114,16 +114,6 @@ cmake-reconfigure-remedy:
 cmake-log-level-export:
     @bash scripts/check/check-cmake-log-level-export.sh
 
-# Issue 0726 — `find_program(VAR ...)` is a NO-OP when VAR is already defined,
-# so the "initialise then search" spelling never searches. All three sites in
-# this tree paired it with a quiet fallback (FetchContent clone, "no SDK
-# libstdc++", host-idlc), so none failed loudly.
-[metadata("topic", "cmake-build")]
-[metadata("issue", "docs-0726")]
-[metadata("guideline", "GL-0074")]
-cmake-find-program-shadowed:
-    @python3 scripts/check-cmake-find-program-shadowed.py
-
 # issue 1136 — the same question from the GENERATOR's end. The sibling above
 # scans tracked cmake for a caller still passing a retired keyword; a generated
 # root lives under `build/<coord>/` and is tracked by nothing, so the one caller
@@ -139,21 +129,6 @@ cmake-find-program-shadowed:
 [metadata("issue", "docs-1136")]
 generated-cmake-keywords:
     @python3 scripts/check-generated-cmake-keywords.py
-
-# Issue 1311 — a file written by an `add_custom_command` may be a source of ONE
-# target. Under the Makefile generators the rule is copied into every consuming
-# target's `build.make` and each target's sub-make runs it, so a parallel build
-# runs the generator N times AT ONCE into the same file. Measured: 11 concurrent
-# `idlc AddTwoInts.idl`, and a descriptor `.c` compiled against a header caught
-# mid-write (`uint32_t` / `NULL` / `DDS_OP_*` undeclared). Invisible in a warm
-# tree, invisible under Ninja, and the lane that would have caught it
-# (`check-build`) runs in CI on schedule/dispatch only — so it read as a
-# property of freshly provisioned worktrees for months. Buildless, milliseconds,
-# self-testing.
-[metadata("topic", "cmake-build")]
-[metadata("issue", "docs-1311")]
-cmake-generated-source-owners:
-    @python3 scripts/check-cmake-generated-source-owners.py
 
 # issue 0719 — the C/C++ half of the same question. `check-image-panic-policy`
 # reads what a RUST image declares (`nros::main!(panic = …)`) and says outright
@@ -304,17 +279,6 @@ cpp-fmt:
     git ls-files -z 'examples/*/cpp/**/*.cpp' 'examples/*/cpp/**/*.hpp' ':!examples/px4/**' | xargs -0 "$CF" --dry-run --Werror
     echo "C++ formatting OK."
 
-# Issue 0332 — nros-cpp public headers must not include a hosted STL header
-# (`<string>`/`<vector>`/…) outside an `#ifdef NROS_CPP_STD` region. Source-level
-# gate: the `-ffreestanding` compile probe runs against the host's full
-# libstdc++ and cannot see the 0112 class.
-[private]
-[metadata("topic", "cmake-build")]
-[metadata("issue", "docs-0332")]
-[metadata("guideline", "GL-0012")]
-cpp-freestanding-includes:
-    @bash scripts/check-cpp-freestanding-includes.sh
-
 # Issue 1432 — the COMPILE twin of the text gate above, in the one quadrant no
 # C++ fixture occupies: a HOSTED compiler (`__STDC_HOSTED__` == 1) run
 # `-nostdinc++` against Zephyr's minimal libcpp (`zephyr/cxx-compat/`), which is
@@ -358,30 +322,6 @@ cxx-compat-shim-coverage:
 [metadata("topic", "cmake-build")]
 cxx-compat-shim-facilities:
     @python3 scripts/check-cxx-compat-shim-facilities.py
-
-# phase-442 W3 — RFC-0096's claim is that one API can be freestanding AND be the
-# rclcpp API, and it rests on two mechanisms: a copyable non-owning handle behind
-# `X::SharedPtr`, and a fixed-capacity inplace callable behind a capturing-lambda
-# callback. A claim like that is worth the compile that backs it. Three arms,
-# each removing something different, and the 32-bit one is not redundant: the
-# capacity default and the storage alignment are expressed in POINTERS precisely
-# because a byte count is right on one word size and wrong on the other, and only
-# that arm catches a regression to a literal. The negative control is the design,
-# not a formality — an over-budget capture must be a compile error NAMING the
-# knob, and the diagnostic text is checked, because a probe that merely fails
-# passes on a typo. Fast line, not `check cpp`, for issue 1225's reason: that
-# lane is `build-serial` and no merge-gating event reaches it.
-# phase-489 W9 — the buildless half of `check cpp`'s refusal probes: every
-# needle its expected-failure greps look for must be in an
-# NROS_RCLCPP_REFUSE_* refusal STRING, not merely in a header (comments kept
-# the old ids). That lane is ~9 min and on no pull request, so on 2026-11-14 a
-# message edit left three needles stale and `ci gate` red on main ~3 h; this
-# reports the same thing on the PR, in under a second.
-[private]
-[metadata("topic", "cmake-build")]
-[metadata("issue", "docs-1225")]
-refusal-needles:
-    @python3 scripts/check/check-refusal-needles.py
 
 [private]
 [metadata("topic", "cmake-build")]
@@ -469,28 +409,6 @@ c-subscription-bound-supplied:
 [metadata("issue", "docs-1225")]
 cpp-capability-layout:
     @python3 scripts/check-cpp-capability-layout.py
-
-# phase-476 W5 — the C++ API's hosted-only surface is an ENUMERATED family.
-# Every `#if` in `packages/api/nros-cpp/include` that names a capability macro
-# carries `// hosted-family: <id>`, and the ids, each with its reason and the
-# macros it may name, live in the script. An untagged one, an unknown id, a
-# foreign macro and an unused member all fail. That is phase-476's acceptance,
-# "zero outside the documented hosted-only family", as a gate. Source-only,
-# well under a second.
-[private]
-[metadata("topic", "cmake-build")]
-cpp-hosted-family:
-    @python3 scripts/check-cpp-hosted-family.py
-
-# phase-483 W1 — no user-facing or CLI-emitted C++ names `nros::`. The C++ API
-# lives in `rclcpp::` / `rclcpp_action::` / `rclcpp_lifecycle::`, and there is no
-# `nros::` namespace left, so a `nros::` token in code is a compile error the
-# next build of that file would report, or a reopened namespace. Comments are
-# exempt (history); string literals are not (emitted code). Source-only.
-[private]
-[metadata("topic", "cmake-build")]
-cpp-no-nros-namespace:
-    @python3 scripts/check-cpp-no-nros-namespace.py
 
 # RFC-0088 D5 / phase-421 W6 — `NROS_SERIALIZATION_FORMAT{,_ID}` names the
 # format of THE image's single backend. A bridge image links two and has no
@@ -1014,19 +932,6 @@ zephyr-kconfig-stamp:
     fi
     ./tests/zephyr-kconfig-stamp-tests.sh
 
-# #6107 -- a board package's Kconfig fragments merge AHEAD of the
-# application's conf files (`zephyr/cmake/nros_board_conf_first.cmake` takes
-# Zephyr's `pre_dt_board` step), so the application overrides its board. As
-# EXTRA_CONF_FILE entries they merged after it and won: an application's
-# `MAIN_STACK_SIZE=16384` built with the board's 131072. Buildless (`cmake -P`):
-# the merge, the board's own `pre_dt_board.cmake` still chained, and the two
-# fail-closed refusals. The real-Zephyr half is `zephyr-board-conf-order`.
-[metadata("topic", "cmake-build")]
-[metadata("issue", "#6107")]
-[metadata("guideline", "GL-0121")]
-board-conf-first:
-    @./tests/board-conf-first-cmake-tests.sh
-
 # #6107 -- the merged `.config` of a real Zephyr configure (hello-world,
 # native_sim) where the application's `boards/<board>.conf` and a board
 # package's `prj.conf` set the same symbols: the application's value lands, a
@@ -1116,30 +1021,6 @@ cxx-standard-floor:
 cargo-dir-knob-key:
     @bash scripts/check-cargo-dir-knob-key.sh
 
-# Issue 1132 -- `cmake_language(DEFER ... CALL fn "${local}")` delivers an
-# EMPTY string.
-#
-# DEFER stores its CALL arguments UNEXPANDED and expands them when the deferred
-# call runs, in the deferred directory's scope, by which time a function-local
-# is gone. Measured on cmake 3.22, this repo's floor.
-#
-# The one site this was written for had been a no-op for its whole life: the
-# callee returned at its own `if(NOT TARGET "")` guard, which reads exactly
-# like a guard correctly skipping a non-target, and the eager `OBJECT_DEPENDS`
-# edge beside it kept builds correct anyway. Nothing failed and nothing warned,
-# so the 0088/0090 config-header ordering was never actually applied.
-#
-# Buildless. `--self-test` drives 7 synthetic sources, including the two forms
-# that must NOT be flagged: the `cmake_language(EVAL CODE ...)` wrapper (which
-# expands the argument into a literal BEFORE defer stores it, and is the only
-# way to defer a call that genuinely needs one), and a comment quoting the
-# broken form -- the false reading this gate shipped with and had to fix.
-[group("ci")]
-[metadata("topic", "cmake-build")]
-[metadata("issue", "docs-1132")]
-deferred-call-args:
-    @python3 scripts/check-deferred-call-args.py
-
 # phase-451's first acceptance criterion, which had no check until issue 1451.
 #
 # Issue 1218 was a cmake module defining the public verb `nano_ros_link_rmw`
@@ -1185,15 +1066,6 @@ cmake-verb-reachable:
 runtime-umbrella-link-sites:
     @python3 scripts/check-runtime-umbrella-link-sites.py
 
-# phase-485 W8 (RFC-0104 D10) — nano-ros's own build never fetches: no
-# FetchContent / ExternalProject in `cmake/`, `zephyr/` or `packages/` build
-# files. A user's vendor package is RFC-0087 D5's (`check-vendor-fetch-pinned`).
-# Buildless, ~0.1 s; self-tests its matcher.
-[private]
-[metadata("topic", "cmake-build")]
-no-build-time-fetch:
-    @python3 scripts/check/check-no-build-time-fetch.py
-
 # phase-349 W4 — the FreeRTOS integration shell's configure-time diagnostics
 # (RFC-0072 §7: a missing target, a missing `ip_stack` capability, a missing
 # include dir, no FreeRTOSConfig.h) fire and name the thing, and its two passing
@@ -1215,15 +1087,6 @@ freertos-shell-diagnostics:
 [metadata("issue", "docs-1953")]
 generated-root-profiles:
     @python3 scripts/check-generated-root-profiles.py
-
-# phase-517 W5 -- default-level cmake output (STATUS/NOTICE/WARNING, build
-# COMMENTs) names no issue, RFC or phase: a correct build tells its user what
-# happened, and the reasoning goes to nros_message_detail() for `nros build -v`.
-# Baseline zero: any site fails, named by file:line; static, ~0.2 s.
-[private]
-[metadata("topic", "cmake-build")]
-cmake-user-output-refs:
-    @python3 scripts/check-cmake-user-output-refs.py
 
 # phase-548 W6 — a build dir whose resolved cross compiler changed is
 # reconfigured, not refused: NanoRosCrossToolchain.cmake writes
@@ -1387,15 +1250,126 @@ record-interfaces:
     fi
     ./tests/cmake-record-interfaces-tests.sh
 
+# GitHub #7184 -- the CMake and build-file scanners (cmake source rules,
+# generated-cmake shape, find_program and link-site rules) run as one process.
+# Each old gate is a rule of this family
+# (scripts/check/families/cmake-lint.py, run by scripts/check/gate_family.py),
+# with its own verdict and nextest id `fast::check::cmake-lint#<rule>`. One
+# rule alone: `NROS_GATE_UNIT=<rule> just check cmake-lint`. Each rule's own
+# rationale follows, under its name.
+#
+# Rule `board-conf-first`:
+# #6107 -- a board package's Kconfig fragments merge AHEAD of the
+# application's conf files (`zephyr/cmake/nros_board_conf_first.cmake` takes
+# Zephyr's `pre_dt_board` step), so the application overrides its board. As
+# EXTRA_CONF_FILE entries they merged after it and won: an application's
+# `MAIN_STACK_SIZE=16384` built with the board's 131072. Buildless (`cmake -P`):
+# the merge, the board's own `pre_dt_board.cmake` still chained, and the two
+# fail-closed refusals. The real-Zephyr half is `zephyr-board-conf-order`.
+#
+# Rule `cmake-find-program-shadowed`:
+# Issue 0726 — `find_program(VAR ...)` is a NO-OP when VAR is already defined,
+# so the "initialise then search" spelling never searches. All three sites in
+# this tree paired it with a quiet fallback (FetchContent clone, "no SDK
+# libstdc++", host-idlc), so none failed loudly.
+#
+# Rule `cmake-generated-source-owners`:
+# Issue 1311 — a file written by an `add_custom_command` may be a source of ONE
+# target. Under the Makefile generators the rule is copied into every consuming
+# target's `build.make` and each target's sub-make runs it, so a parallel build
+# runs the generator N times AT ONCE into the same file. Measured: 11 concurrent
+# `idlc AddTwoInts.idl`, and a descriptor `.c` compiled against a header caught
+# mid-write (`uint32_t` / `NULL` / `DDS_OP_*` undeclared). Invisible in a warm
+# tree, invisible under Ninja, and the lane that would have caught it
+# (`check-build`) runs in CI on schedule/dispatch only — so it read as a
+# property of freshly provisioned worktrees for months. Buildless, milliseconds,
+# self-testing.
+#
+# Rule `cmake-toolchain-smoke`:
 # #5779 -- every cross toolchain file under cmake/toolchain/ has a CMake-road
 # smoke in `just ci matrix build` (a workspace row that builds through it, or
 # `just check` recipes that do), or a written reason it needs none
 # (`.config/cmake-toolchain-smoke.toml`). The file set is derived, so a new
 # toolchain file with no entry fails here; a row whose board states another
 # toolchain file fails too. Buildless; `--check` runs the self-test first.
-[private]
+#
+# Rule `cmake-user-output-refs`:
+# phase-517 W5 -- default-level cmake output (STATUS/NOTICE/WARNING, build
+# COMMENTs) names no issue, RFC or phase: a correct build tells its user what
+# happened, and the reasoning goes to nros_message_detail() for `nros build -v`.
+# Baseline zero: any site fails, named by file:line; static, ~0.2 s.
+#
+# Rule `cpp-freestanding-includes`:
+# Issue 0332 — nros-cpp public headers must not include a hosted STL header
+# (`<string>`/`<vector>`/…) outside an `#ifdef NROS_CPP_STD` region. Source-level
+# gate: the `-ffreestanding` compile probe runs against the host's full
+# libstdc++ and cannot see the 0112 class.
+#
+# Rule `cpp-hosted-family`:
+# phase-476 W5 — the C++ API's hosted-only surface is an ENUMERATED family.
+# Every `#if` in `packages/api/nros-cpp/include` that names a capability macro
+# carries `// hosted-family: <id>`, and the ids, each with its reason and the
+# macros it may name, live in the script. An untagged one, an unknown id, a
+# foreign macro and an unused member all fail. That is phase-476's acceptance,
+# "zero outside the documented hosted-only family", as a gate. Source-only,
+# well under a second.
+#
+# Rule `cpp-no-nros-namespace`:
+# phase-483 W1 — no user-facing or CLI-emitted C++ names `nros::`. The C++ API
+# lives in `rclcpp::` / `rclcpp_action::` / `rclcpp_lifecycle::`, and there is no
+# `nros::` namespace left, so a `nros::` token in code is a compile error the
+# next build of that file would report, or a reopened namespace. Comments are
+# exempt (history); string literals are not (emitted code). Source-only.
+#
+# Rule `deferred-call-args`:
+# Issue 1132 -- `cmake_language(DEFER ... CALL fn "${local}")` delivers an
+# EMPTY string.
+#
+# DEFER stores its CALL arguments UNEXPANDED and expands them when the deferred
+# call runs, in the deferred directory's scope, by which time a function-local
+# is gone. Measured on cmake 3.22, this repo's floor.
+#
+# The one site this was written for had been a no-op for its whole life: the
+# callee returned at its own `if(NOT TARGET "")` guard, which reads exactly
+# like a guard correctly skipping a non-target, and the eager `OBJECT_DEPENDS`
+# edge beside it kept builds correct anyway. Nothing failed and nothing warned,
+# so the 0088/0090 config-header ordering was never actually applied.
+#
+# Buildless. `--self-test` drives 7 synthetic sources, including the two forms
+# that must NOT be flagged: the `cmake_language(EVAL CODE ...)` wrapper (which
+# expands the argument into a literal BEFORE defer stores it, and is the only
+# way to defer a call that genuinely needs one), and a comment quoting the
+# broken form -- the false reading this gate shipped with and had to fix.
+#
+# Rule `no-build-time-fetch`:
+# phase-485 W8 (RFC-0104 D10) — nano-ros's own build never fetches: no
+# FetchContent / ExternalProject in `cmake/`, `zephyr/` or `packages/` build
+# files. A user's vendor package is RFC-0087 D5's (`check-vendor-fetch-pinned`).
+# Buildless, ~0.1 s; self-tests its matcher.
+#
+# Rule `refusal-needles`:
+# phase-442 W3 — RFC-0096's claim is that one API can be freestanding AND be the
+# rclcpp API, and it rests on two mechanisms: a copyable non-owning handle behind
+# `X::SharedPtr`, and a fixed-capacity inplace callable behind a capturing-lambda
+# callback. A claim like that is worth the compile that backs it. Three arms,
+# each removing something different, and the 32-bit one is not redundant: the
+# capacity default and the storage alignment are expressed in POINTERS precisely
+# because a byte count is right on one word size and wrong on the other, and only
+# that arm catches a regression to a literal. The negative control is the design,
+# not a formality — an over-budget capture must be a compile error NAMING the
+# knob, and the diagnostic text is checked, because a probe that merely fails
+# passes on a typo. Fast line, not `check cpp`, for issue 1225's reason: that
+# lane is `build-serial` and no merge-gating event reaches it.
+# phase-489 W9 — the buildless half of `check cpp`'s refusal probes: every
+# needle its expected-failure greps look for must be in an
+# NROS_RCLCPP_REFUSE_* refusal STRING, not merely in a header (comments kept
+# the old ids). That lane is ~9 min and on no pull request, so on 2026-11-14 a
+# message edit left three needles stale and `ci gate` red on main ~3 h; this
+# reports the same thing on the PR, in under a second.
+[group('units')]
 [metadata("topic", "cmake-build")]
-[metadata("issue", "#5779")]
-[metadata("guideline", "none", "a coverage table for one CI lane, not a code convention")]
-cmake-toolchain-smoke:
-    @python3 scripts/ci/cmake-toolchain-smoke.py --check
+[metadata("family", "cmake-lint")]
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0012, GL-0074, GL-0121")]
+cmake-lint:
+    @python3 scripts/check/gate_family.py cmake-lint

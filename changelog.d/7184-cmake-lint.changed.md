@@ -1,0 +1,1 @@
+Eleven CMake and build-file scanners now run as rules of one gate family, `just check cmake-lint`, which starts one process instead of eleven. Each keeps its own verdict as `fast::check::cmake-lint#<old name>`; run one with `NROS_GATE_UNIT=<rule> just check cmake-lint`.

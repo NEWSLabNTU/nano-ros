@@ -108,7 +108,6 @@ cmake-cli-rows
 cmake-entry-agreement
 cmake-ferried-compile-definitions
 cmake-function-list-dir
-cmake-generated-source-owners
 cmake-image-policy
 cmake-leaf-cache
 cmake-log-level-export
@@ -117,7 +116,6 @@ cmake-retired-names
 cmake-second-staticlib
 cmake-shared-cargo-link
 cmake-support-library
-cmake-user-output-refs
 cmake-verb-reachable
 codegen-invocation
 codegen-stamp-inputs
@@ -147,10 +145,8 @@ cpp-fmt
 cpp-freestanding-mechanisms
 cpp-headers
 cpp-heap-free-image-link
-cpp-hosted-family
 cpp-hosted-minimal-libcpp
 cpp-lane-compiler
-cpp-no-nros-namespace
 cpp-runtime
 cpp-runtime-scoped
 cpp-subscription-bound-supplied
@@ -164,7 +160,6 @@ declared-qos-header
 declared-qos-registration
 declared-subscription-shape
 decoupling
-deferred-call-args
 deny
 dep-chain
 derived-descriptor-fields
@@ -281,7 +276,6 @@ no-absolute-model-paths
 no-alloc-image
 no-allow-multiple-def
 no-board-init
-no-build-time-fetch
 no-direct-kernel-alloc
 no-silent-sample-drop
 no-std
@@ -342,7 +336,6 @@ queue-timeout-selftest
 quiet-run-diagnostics
 r5f-hard-float-abi
 rclcpp-examples-table
-refusal-needles
 release-notes
 report-interlock-coverage
 repr-memory-agreement

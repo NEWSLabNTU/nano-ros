@@ -7,7 +7,7 @@ legacy:
 status: active
 source: []
 gate:
-- cpp-freestanding-includes
+- cmake-lint
 nets: []
 incidents:
 - 112

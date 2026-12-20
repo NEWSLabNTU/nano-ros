@@ -24,7 +24,7 @@
 1443	fast::check::platform-lint#board-build-wiring
 1364	fast::check::platform-lint#board-cargo-config-shape
 1286	fast::check::board-cmake-module
-1462	fast::check::board-conf-first
+1462	fast::check::cmake-lint#board-conf-first
 1438	fast::check::board-c-toolchain
 1385	fast::check::platform-lint#board-descriptor-single-source
 194466	fast::check::board-examples
@@ -127,9 +127,9 @@
 1541	fast::check::cmake-cli-rows
 1642	fast::check::cmake-entry-agreement
 1466	fast::check::cmake-ferried-compile-definitions
-2116	fast::check::cmake-find-program-shadowed
+2116	fast::check::cmake-lint#cmake-find-program-shadowed
 1538	fast::check::cmake-function-list-dir
-1689	fast::check::cmake-generated-source-owners
+1689	fast::check::cmake-lint#cmake-generated-source-owners
 1494	fast::check::fixture-lint#cmake-guard-stale-make
 2417	fast::check::cmake-image-policy
 1563	fast::check::cmake-leaf-cache
@@ -140,8 +140,8 @@
 1686	fast::check::cmake-second-staticlib
 1462	fast::check::cmake-shared-cargo-link
 5733	fast::check::cmake-support-library
-1591	fast::check::cmake-toolchain-smoke
-1712	fast::check::cmake-user-output-refs
+1591	fast::check::cmake-lint#cmake-toolchain-smoke
+1712	fast::check::cmake-lint#cmake-user-output-refs
 17530	fast::check::cmake-verb-reachable
 14256	fast::check::codegen-invocation
 2190	fast::check::codegen-range-readers
@@ -174,12 +174,12 @@
 1463	fast::check::abi-mirrors#cpp-destroy-shape
 1515	fast::check::abi-mirrors#cpp-ffi-error-mapping
 2267	fast::check::cpp-fmt
-2012	fast::check::cpp-freestanding-includes
+2012	fast::check::cmake-lint#cpp-freestanding-includes
 1791	fast::check::cpp-freestanding-mechanisms
-1466	fast::check::cpp-hosted-family
+1466	fast::check::cmake-lint#cpp-hosted-family
 6164	fast::check::cpp-hosted-minimal-libcpp
 1240	fast::check::cpp-lane-compiler
-2851	fast::check::cpp-no-nros-namespace
+2851	fast::check::cmake-lint#cpp-no-nros-namespace
 1490	fast::check::platform-lint#cpp-no-std-stdio
 2050	fast::check::cpp-subscription-bound-supplied
 4316	fast::check::c-rename-map
@@ -201,7 +201,7 @@
 2680	fast::check::declared-subscription-shape
 2802	fast::check::decoupling
 44664	fast::check::default-gates-run-somewhere
-3314	fast::check::deferred-call-args
+3314	fast::check::cmake-lint#deferred-call-args
 2557	fast::check::platform-lint#deploy-board-resolves
 1894	fast::check::derived-descriptor-fields
 2424	fast::check::diag-codes
@@ -394,7 +394,7 @@
 1563	fast::check::no-alloc-image
 3748	fast::check::no-allow-multiple-def
 8692	fast::check::no-board-init
-1464	fast::check::no-build-time-fetch
+1464	fast::check::cmake-lint#no-build-time-fetch
 4023	fast::check::node-interface-readers
 1588	fast::check::node-package-invariance
 1540	fast::check::node-package-selection-free
@@ -494,7 +494,7 @@
 2340	fast::check::reconfigure-stale
 3322	fast::check::record-interfaces
 2319	fast::check::record-jitter-through-helper
-1413	fast::check::refusal-needles
+1413	fast::check::cmake-lint#refusal-needles
 2291	fast::check::tool-tests#release-branch-frozen
 1368	fast::check::workflow-lint#release-fixture-intermediates
 2192	fast::check::tool-tests#release-lanes-green
