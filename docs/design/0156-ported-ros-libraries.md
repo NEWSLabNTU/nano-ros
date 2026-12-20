@@ -265,9 +265,8 @@ carries it untouched.
 
 ## Open questions
 
-1. `tf2_eigen` (#7070) waited on Eigen. D9 settles where Eigen builds (a
-   ported library carried whole, refused where only a minimal C++ library
-   exists), so `tf2_eigen` follows D1-D7 on the targets D9 allows.
+None open. (`tf2_eigen`, #7070, waited on how Eigen reaches the targets; D9
+settled it, and the port follows D1-D7 on the targets D9 allows.)
 
 ## Changelog
 
@@ -278,3 +277,6 @@ carries it untouched.
   `generate_parameter_library` backend (#7076).
 - 2026-12 — D2: a library carried whole is an untouched upstream submodule
   (Eigen, #7074). D9: Eigen's targets, refusals and embedded configuration.
+- 2026-12 — `tf2_eigen` (#7070): an authored mirror like `tf2_geometry_msgs`,
+  with the same cut (no `doTransform`, no `tf2::Stamped`); it builds where D9
+  lets Eigen build.

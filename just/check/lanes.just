@@ -1958,6 +1958,15 @@ eigen-embedded:
         read -r text data bss _ <<<"$sizes"
         echo "  - Eigen 3.4.0 on $name: text $text, data $data, bss $bss bytes; no malloc, no __assert_func; a target's own definition and opt-out both hold"
     done
+    # GitHub #7070 -- tf2_eigen compiles for a Cortex-M3 with the embedded
+    # defaults, where Eigen does.
+    "$bin/arm-none-eabi-g++" -std=c++17 -Os -fno-exceptions -fno-rtti -mcpu=cortex-m3 -mthumb \
+        -include packages/api/nros-eigen3/config/nros_eigen_embedded_defaults.h \
+        -Ipackages/api/nros-tf2/include -Ipackages/api/nros-tf2-eigen/include \
+        -Ipackages/api/nros-cpp/tests/compile/tf2-msgs -isystem third-party/eigen/eigen \
+        -c -o "$out/tf2_eigen_m3.o" packages/api/nros-cpp/tests/compile/tf2_eigen_port_runtime.cpp \
+        || { echo "ERROR: tf2_eigen does not compile for Cortex-M3 with the embedded defaults." >&2; exit 1; }
+    echo "  - tf2_eigen compiles for Cortex-M3 with the embedded defaults (GitHub #7070)"
     build "$out/defaults-off" OFF "-mcpu=cortex-m3 -mthumb"
     has "$out/defaults-off/probe_default.elf" '__assert_func' || {
         echo "ERROR: NROS_EIGEN_EMBEDDED_DEFAULTS=OFF left the defaults on (no __assert_func linked)." >&2
@@ -3280,6 +3289,21 @@ cpp-runtime:
             -o "$gen/nros-cpp-tests-runtime/eigen_port_runtime" \
             packages/api/nros-cpp/tests/compile/eigen_port_runtime.cpp
         "$gen/nros-cpp-tests-runtime/eigen_port_runtime"
+    done
+    # GitHub #7070 (RFC-0156) -- tf2_eigen on that Eigen: Autoware's call sites
+    # (transformToEigen(...).matrix().cast<float>(), fromMsg(Pose, Affine3d), ...)
+    # and every kept conversion's round trip, in the same two configurations.
+    # The checks pass against ROS Humble's own tf2_eigen too (measured).
+    test -f packages/api/nros-cpp/tests/compile/tf2_eigen_port_runtime.cpp || { echo "ERROR: tf2_eigen_port_runtime.cpp is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - nano-ros's tf2_eigen computes upstream's values at Autoware's call sites (GitHub #7070)"
+    _tfe_inc=(-Ipackages/api/nros-tf2/include -Ipackages/api/nros-tf2-eigen/include
+        -Ipackages/api/nros-cpp/tests/compile/tf2-msgs -isystem third-party/eigen/eigen)
+    for _e3_defs in "" "-DEIGEN_NO_MALLOC -DEIGEN_DONT_VECTORIZE -DEIGEN_NO_IO"; do
+        # shellcheck disable=SC2086 # the defines are words
+        "$_cxx" -std=c++17 -O2 -Wall -Wextra -Werror $_e3_defs "${_tfe_inc[@]}" \
+            -o "$gen/nros-cpp-tests-runtime/tf2_eigen_port_runtime" \
+            packages/api/nros-cpp/tests/compile/tf2_eigen_port_runtime.cpp -lm
+        "$gen/nros-cpp-tests-runtime/tf2_eigen_port_runtime"
     done
     # issue 2081 -- the three-argument handler's request header carries the
     # request id the backend's take_request_with_info slot reported (a frame-
