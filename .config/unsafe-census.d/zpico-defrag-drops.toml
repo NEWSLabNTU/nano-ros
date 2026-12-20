@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "block"
+from = 148
+delta = 1
+reason = "the shim's process-wide count of fragmented samples dropped in reassembly, one FFI read"

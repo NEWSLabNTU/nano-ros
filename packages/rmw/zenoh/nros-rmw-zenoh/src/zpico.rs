@@ -45,15 +45,15 @@ pub use zpico_sys::{
 use zpico_sys::{
     zpico_close, zpico_declare_liveliness, zpico_declare_publisher_ex, zpico_declare_queryable,
     zpico_declare_subscriber, zpico_declare_subscriber_direct_write, zpico_declare_subscriber_ring,
-    zpico_declare_subscriber_with_attachment, zpico_get_zid, zpico_init, zpico_init_with_config,
-    zpico_is_open, zpico_open, zpico_publish, zpico_publish_with_attachment,
-    zpico_publish_with_attachment_aliased, zpico_put, zpico_query_reply,
-    zpico_queryable_request_attachment, zpico_queryable_take_reply_seq, zpico_queryables_declared,
-    zpico_reply_slot_declines, zpico_reply_slot_refusals_total, zpico_reply_slot_stats,
-    zpico_reply_slot_take_announcement, zpico_session_acquire, zpico_session_release,
-    zpico_session_t, zpico_set_connect_timeout, zpico_spin_once, zpico_undeclare_liveliness,
-    zpico_undeclare_publisher, zpico_undeclare_queryable, zpico_undeclare_subscriber,
-    zpico_uses_polling,
+    zpico_declare_subscriber_with_attachment, zpico_defrag_drops_total, zpico_get_zid, zpico_init,
+    zpico_init_with_config, zpico_is_open, zpico_open, zpico_publish,
+    zpico_publish_with_attachment, zpico_publish_with_attachment_aliased, zpico_put,
+    zpico_query_reply, zpico_queryable_request_attachment, zpico_queryable_take_reply_seq,
+    zpico_queryables_declared, zpico_reply_slot_declines, zpico_reply_slot_refusals_total,
+    zpico_reply_slot_stats, zpico_reply_slot_take_announcement, zpico_session_acquire,
+    zpico_session_release, zpico_session_t, zpico_set_connect_timeout, zpico_spin_once,
+    zpico_undeclare_liveliness, zpico_undeclare_publisher, zpico_undeclare_queryable,
+    zpico_undeclare_subscriber, zpico_uses_polling,
 };
 
 // ============================================================================
@@ -143,6 +143,22 @@ pub type Result<T> = core::result::Result<T, ZpicoError>;
 /// neither. Never reset.
 pub fn reply_slot_refusals_total() -> u32 {
     unsafe { zpico_reply_slot_refusals_total() }
+}
+
+/// Every fragmented sample this PROCESS's transport dropped in reassembly,
+/// summed over every session.
+///
+/// zenoh-pico reassembles a fragmented sample into a buffer of
+/// `NROS_ZENOH_FRAG_MAX_BYTES`; a sample whose fragments overflow it is freed
+/// in the read loop on a success return, so it reaches no subscriber and no
+/// call anywhere returns an error for it. This is the one count of such a
+/// loss. A subscription with end-to-end protection also sees each one as a
+/// sequence gap on the next sample it does receive (`IntegrityStatus::gap`).
+///
+/// **Zero is a statement**: nothing was dropped in reassembly. Saturates at
+/// `u32::MAX`; never reset.
+pub fn defrag_drops_total() -> u32 {
+    unsafe { zpico_defrag_drops_total() }
 }
 
 // ============================================================================

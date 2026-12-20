@@ -1776,6 +1776,9 @@ impl Session for ZenohSession {
                 "drive_io error: {e:?}"
             );
         }
+        // GitHub #7298 -- a sample the drive just dropped in reassembly
+        // returned success, so say so once.
+        announce_defrag_drops();
         // GitHub #6832 -- no wake for "the drive did something". A message it
         // delivered has already woken whoever it is for, or the session when
         // nobody claims it (`wake_entity_or_session`). What is left is link
@@ -2230,6 +2233,35 @@ fn endpoints_are_point_to_point(properties: &[(&str, &str)]) -> bool {
         }
     }
     any
+}
+
+/// GitHub #7298 -- one line on the image's own console, the first time the
+/// transport drops a fragmented sample in reassembly.
+///
+/// zenoh-pico frees a sample whose fragments overflow its reassembly buffer
+/// on a success return, so the subscriber it was for simply never sees it and
+/// nothing else reports it. [`crate::defrag_drops_total`] counts every such
+/// drop; this names the first one and the knob that decides it, once per
+/// process, so a loss nobody polls for still reaches a log. `nros_log`, never
+/// `println!` (issue 0589).
+fn announce_defrag_drops() {
+    use portable_atomic::{AtomicBool, Ordering};
+    static ANNOUNCED: AtomicBool = AtomicBool::new(false);
+    if ANNOUNCED.load(Ordering::Relaxed) {
+        return;
+    }
+    let dropped = crate::zpico::defrag_drops_total();
+    if dropped == 0 || ANNOUNCED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    nros_log::log_warn!(
+        nros_log::get_logger("nros_rmw_zenoh"),
+        "the transport dropped {} fragmented sample(s) it could not reassemble: a sample \
+         larger than the reassembly buffer (NROS_ZENOH_FRAG_MAX_BYTES) reaches no \
+         subscriber and returns no error. Raise the buffer to the largest sample this image \
+         receives; `nros_rmw_zenoh::defrag_drops_total()` counts every drop",
+        dropped
+    );
 }
 
 #[cfg(test)]
