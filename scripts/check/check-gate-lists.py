@@ -435,13 +435,28 @@ def tree_key() -> str | None:
     return h.hexdigest()[:24]
 
 
+def _unit_cache_trailer(body: str) -> str:
+    """The entry's last line: its line count and the sha256 of everything
+    before it. A rename is atomic, but without an fsync a crash can leave a
+    renamed file TRUNCATED, and a truncated listing parses as a shorter one,
+    which a gate would then judge as complete. The trailer turns any such
+    entry into a miss."""
+    import hashlib
+
+    return f"#end {body.count(chr(10))} {hashlib.sha256(body.encode()).hexdigest()}\n"
+
+
 def unit_cache_load(root: Path, key: str, name: str) -> list[tuple[str, set[str]]] | None:
     try:
         text = (root / key / f"{name}.units").read_text()
     except OSError:
         return None
+    body, sep, trailer = text[:-1].rpartition("\n")
+    body = body + sep
+    if not text.endswith("\n") or not sep or trailer + "\n" != _unit_cache_trailer(body):
+        return None  # truncated, or written by a version without the trailer
     units = []
-    for line in text.splitlines():
+    for line in body.splitlines():
         unit, _, caps = line.partition("\t")
         units.append((unit, set(c for c in caps.split(",") if c)))
     return units or None
@@ -454,7 +469,8 @@ def unit_cache_store(root: Path, key: str, name: str, units) -> None:
             d.mkdir(parents=True, exist_ok=True)
             unit_cache_prune(root, keep=d)
         tmp = d / f".{name}.{os.getpid()}.tmp"
-        tmp.write_text("".join(f"{u}\t{','.join(sorted(c))}\n" for u, c in units))
+        body = "".join(f"{u}\t{','.join(sorted(c))}\n" for u, c in units)
+        tmp.write_text(body + _unit_cache_trailer(body))
         os.replace(tmp, d / f"{name}.units")
     except OSError:
         pass  # a cache that cannot be written is only a slower run
@@ -1040,6 +1056,16 @@ def self_test() -> None:
             "selftest: another tree's listing was read")
         assert unit_cache_load(root, "k1", "other") is None, (
             "selftest: one gate's listing was read for another")
+        # Self-checking: an entry cut short anywhere (a crash after an
+        # unsynced rename) is a miss, never a shorter listing.
+        entry = root / "k1" / "g.units"
+        whole = entry.read_text()
+        for cut in range(len(whole)):
+            entry.write_text(whole[:cut])
+            assert unit_cache_load(root, "k1", "g") is None, (
+                f"selftest: an entry truncated to {cut} of {len(whole)} chars was read")
+        entry.write_text(whole)
+        assert unit_cache_load(root, "k1", "g") == computed, "selftest: the restored entry missed"
         # Bounded: a new key keeps itself and the newest others, no more
         # than UNIT_CACHE_KEEP directories in all.
         import os as _os
