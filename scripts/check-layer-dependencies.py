@@ -232,6 +232,9 @@ def main(argv: list[str]) -> int:
     # into a comment.
     if _self_test(quiet=True):
         return 1
+    import cargo_workspaces
+
+    cargo_workspaces.self_test(quiet=True)  # its cache, which `_load` reads through
     pkgs, lmap, ratchet = _load()
     if mode == "--list":
         for crate, src, dep, dst, kind in edges(pkgs, ROOT):
