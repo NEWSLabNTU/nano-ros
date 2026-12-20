@@ -50,6 +50,9 @@ UNCLAIMED_OK = {
     # Cortex-M3 run (`eigen-embedded-qemu`) runs where a host provisions it.
     "qemu": "no gate lane provisions the pinned QEMU; `just check eigen-embedded-qemu` runs by name where `nros setup --tool qemu` has",
     "tiarmclang": "TI Arm Clang is licence-gated and never fetched, so no lane's image carries it yet; `just check tiarmclang-image` runs by name where TI_ARM_CLANG_ROOT names an install",
+    # GitHub #7298 — a vcan0 interface needs root to create, and no runner
+    # image is privileged to.
+    "vcan": "a vcan0 SocketCAN interface needs root to create, so no lane provides one; `just check zenoh-pico-fork-can-test` runs by name on a host that has it",
 }
 
 SKIP_CALL = re.compile(r"\bnros_check_(skip|unverified)\b")

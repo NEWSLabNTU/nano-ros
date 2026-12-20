@@ -590,8 +590,9 @@ zpico-connect-eintr:
 # `Z_FEATURE_TX_SPLIT_LOCK` on, the way every nano-ros image builds the fork.
 # The define goes in CMAKE_C_FLAGS: the fork's CMake has no cache variable for
 # it, so a `-D` of the bare name reaches no compile. Without it the test
-# compiles to a stub printing `SKIP:` and exiting 0, so this gate refuses that
-# output (and anything short of `all checks passed`) as a failure: a green
+# compiles to a stub printing `NOT RUN:` and exiting 77 (it exited 0 until
+# #7298), so this gate refuses that exit and that output (and anything short of
+# `all checks passed`) as a failure: a green
 # here means every case ran. Recorded skip only where the source, cmake or a
 # C compiler is missing. Host build of the library plus one test, ~5 s cold.
 [private]
@@ -636,7 +637,7 @@ zpico-tx-split-lock:
     # nor a tool error read as a miss.
     _nl=$'\n'
     case "$_nl$out$_nl" in
-        *"${_nl}SKIP:"*) _ran=no ;;
+        *"${_nl}z_tx_split_lock_order_test: NOT RUN:"*) _ran=no ;;
         *"${_nl}all checks passed${_nl}"*) _ran=yes ;;
         *) _ran=no ;;
     esac
@@ -644,6 +645,36 @@ zpico-tx-split-lock:
         echo "FAIL: the test did not run its cases (Z_FEATURE_TX_SPLIT_LOCK did not reach the compile?); NOT VERIFIED" >&2
         exit 1
     fi
+
+# GitHub #7298 -- the zenoh-pico fork's own tests for nano-ros's patches, BUILT
+# AND RUN with the features they exercise. Every test a patch adds or extends
+# carries the ctest label `nano-ros` on the fork's patch line; this runs
+# `ctest -L nano-ros` and fails on any failure, any skip (a test that cannot
+# run returns 77, which ctest reports as skipped, never passed) and an empty
+# set, then checks that every test source the patches touch is labelled.
+# z_can_link_test needs a vcan0 interface, so it is its own unit below.
+[private]
+[group('needs:submodules')]
+[group('needs:cmake')]
+[group('needs:cc')]
+[metadata("topic", "rmw")]
+[metadata("issue", "#7298")]
+[metadata("guideline", "none", "the fork's own tests (#7298); no guideline states it")]
+zenoh-pico-fork-tests:
+    @bash scripts/check/check-zenoh-pico-fork-tests.sh
+
+# GitHub #7298 -- the fork's CAN link test, which needs a `vcan0` SocketCAN
+# interface; only root can create one, so no lane claims it.
+[private]
+[group('needs:submodules')]
+[group('needs:cmake')]
+[group('needs:cc')]
+[group('needs:vcan')]
+[metadata("topic", "rmw")]
+[metadata("issue", "#7298")]
+[metadata("guideline", "none", "the fork's own tests (#7298); no guideline states it")]
+zenoh-pico-fork-can-test:
+    @bash scripts/check/check-zenoh-pico-fork-tests.sh --can
 
 [metadata("topic", "rmw")]
 [metadata("guideline", "GL-0065")]
