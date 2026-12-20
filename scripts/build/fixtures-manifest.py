@@ -22,6 +22,7 @@ the profile is added by the caller; word-split <cargo-args> into an argv array.
 
 import argparse
 import os
+import copy
 import functools
 import re
 import subprocess
@@ -834,7 +835,7 @@ def west_compile_check_rmw(entry):
         bringup, _, image = nros_image.partition(":")
         sys_toml = SCRIPT_ROOT / entry.get("dir", "") / "src" / bringup / "system.toml"
         if sys_toml.is_file():
-            doc = _system_toml.load(sys_toml)
+            doc = _load_system_toml(sys_toml)
             for table in (
                 (doc.get("image") or {}).get(image) or {},
                 doc.get("image_defaults") or {},
@@ -1774,17 +1775,49 @@ def _require_dir(entry, path, label):
         _fail(entry, f"missing {label}: {path}")
 
 
+# One parse per file per run. `validate-workspaces` read the same few
+# `system.toml`s and manifests once per workspace row (3149 expansions of a
+# handful of files for 646 rows), and the tree does not change during a run.
+# A failure is cached too and raised again at every read, and each read gets
+# its own copy, so a caller that edits what it read edits nothing shared.
+_TOML_CACHE: dict = {}
+
+
+def _read_plain_toml(path):
+    with open(path, "rb") as f:
+        return tomllib.load(f)
+
+
+def _cached_toml(path, reader):
+    key = (reader, str(Path(path).resolve()))
+    hit = _TOML_CACHE.get(key)
+    if hit is None:
+        try:
+            hit = (True, reader(Path(path)))
+        except Exception as exc:  # re-raised below, at this read and every later one
+            hit = (False, exc)
+        _TOML_CACHE[key] = hit
+    ok, value = hit
+    if not ok:
+        raise value
+    return copy.deepcopy(value)
+
+
+def _load_system_toml(path):
+    """`_system_toml.load`, once per file per run."""
+    return _cached_toml(path, _system_toml.load)
+
+
 def _load_toml(entry, path):
     # Issue 2587 -- a `system.toml` is read expanded (its `include = [..]`
     # fragments merged), through the one Python reader.
     if Path(path).name == "system.toml":
         try:
-            return _system_toml.load(Path(path))
+            return _load_system_toml(Path(path))
         except _system_toml.SystemTomlError as exc:
             _fail(entry, str(exc))
     try:
-        with open(path, "rb") as f:
-            return tomllib.load(f)
+        return _cached_toml(path, _read_plain_toml)
     except tomllib.TOMLDecodeError as exc:
         _fail(entry, f"{path}: invalid TOML: {exc}")
 
@@ -1891,13 +1924,21 @@ _RMW_PROVIDES = re.compile(r'<nano_ros_provides\s+kind="rmw"\s+name="([^"]+)"\s*
 
 def _tracked(prefix):
     """Tracked files under `prefix` (repo-relative), as repo-relative strings."""
+    repo, files = _tracked_cached(prefix)
+    return repo, list(files)
+
+
+# One `git ls-files` per prefix per run: `validate-workspaces` asked for the
+# same few prefixes once per workspace row (700 processes for 646 rows).
+@functools.lru_cache(maxsize=None)
+def _tracked_cached(prefix):
     repo = Path(__file__).resolve().parents[2]
     out = subprocess.run(
         ["git", "-C", str(repo), "ls-files", "-z", "--", prefix],
         check=True,
         capture_output=True,
     ).stdout.decode()
-    return repo, [f for f in out.split("\0") if f]
+    return repo, tuple(f for f in out.split("\0") if f)
 
 
 def _in_tree_rmw_crates():
@@ -1907,6 +1948,13 @@ def _in_tree_rmw_crates():
     `<nano_ros_provides kind="rmw">` and the sibling `nros-rmw.toml`'s
     `[rmw.provides.cargo] crate`), never listed here.
     """
+    return dict(_in_tree_rmw_crates_cached())
+
+
+# The tree does not change during a run, and every workspace row asked
+# (601 scans of `packages/rmw` for 646 rows): one scan per run.
+@functools.lru_cache(maxsize=None)
+def _in_tree_rmw_crates_cached():
     repo, files = _tracked("packages/rmw")
     crates = {}
     for f in files:
@@ -2308,7 +2356,7 @@ def image_features(entry):
     if not path.is_file():
         return None
     try:
-        doc = _system_toml.load(path)
+        doc = _load_system_toml(path)
     except _system_toml.SystemTomlError as exc:
         _fail(entry, str(exc))
     return list(((doc.get("image") or {}).get(image) or {}).get("node_features") or [])
