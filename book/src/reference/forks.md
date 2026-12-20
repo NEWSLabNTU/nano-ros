@@ -34,11 +34,11 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | | |
 | --- | --- |
 | Upstream base | `1.10.1` (merge base [e1ab223a28aa](https://github.com/eclipse-zenoh/zenoh-pico/commit/e1ab223a28aaebb5dec1e70d98eab152332f777a)) |
-| Commits on top | 114 |
+| Commits on top | 116 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 136, +12536/−335 |
+| Files changed | 136, +12617/−342 |
 
-**Pinned commit:** `7c06226ae00ea3cad62851addfbc03a78e7461e9`
+**Pinned commit:** `73a52bae1d08114f6b4bd023b42c9cd67f2e4c86`
 
 ### Commits on top of upstream
 
@@ -158,12 +158,14 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | [0c53bf8382](https://github.com/jerry73204/zenoh-pico/commit/0c53bf8382052435f9a0589302b390dfb176c0a0) | feat(net): a publisher with only local matches writes locally only |
 | [0e2e784bf4](https://github.com/jerry73204/zenoh-pico/commit/0e2e784bf4ef2c699b5339d1f268c70415a2a0d5) | feat(transport): count the fragmented messages dropped in reassembly |
 | [7c06226ae0](https://github.com/jerry73204/zenoh-pico/commit/7c06226ae00ea3cad62851addfbc03a78e7461e9) | test: a nano-ros test that cannot run reports SKIPPED, never PASSED |
+| [d14bcd6a38](https://github.com/jerry73204/zenoh-pico/commit/d14bcd6a38dc6a508176ab3f409268f18a4901fa) | fix(session): a single-threaded reopen makes one bounded attempt per wake |
+| [73a52bae1d](https://github.com/jerry73204/zenoh-pico/commit/73a52bae1d08114f6b4bd023b42c9cd67f2e4c86) | fix(session): an embedding states which reopen runs in the caller's spin |
 
 Reproduce:
 
 ```bash
 base=1.10.1
-head=jerry73204:zenoh-pico:7c06226ae00ea3cad62851addfbc03a78e7461e9
+head=jerry73204:zenoh-pico:73a52bae1d08114f6b4bd023b42c9cd67f2e4c86
 gh api "repos/eclipse-zenoh/zenoh-pico/compare/$base...$head" --jq '.ahead_by'
 ```
 

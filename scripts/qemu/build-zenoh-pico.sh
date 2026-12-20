@@ -143,6 +143,13 @@ cat > "$BUILD_DIR/zenoh-config/zenoh_generic_config.h" << 'EOF'
 #define Z_RUNTIME_IDLE_READ_TASK_SLEEP 1
 #endif
 #endif
+#ifndef Z_REOPEN_SINGLE_ATTEMPT
+#if Z_FEATURE_MULTI_THREAD == 1 && !defined(ZENOH_THREADX)
+#define Z_REOPEN_SINGLE_ATTEMPT 0
+#else
+#define Z_REOPEN_SINGLE_ATTEMPT 1
+#endif
+#endif
 #define Z_FEATURE_PUBLICATION 1
 #define Z_FEATURE_ADVANCED_PUBLICATION 0
 #define Z_FEATURE_SUBSCRIPTION 1

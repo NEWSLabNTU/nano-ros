@@ -308,3 +308,104 @@ fn socket_inodes(root: u32) -> BTreeSet<String> {
         })
         .collect()
 }
+
+// GitHub #7203.
+/// One reconnect attempt's budget in a single-threaded zenoh-pico build
+/// (`Z_REOPEN_ATTEMPT_BUDGET_MS`, the socket receive timeout), in µs.
+const REOPEN_ATTEMPT_BUDGET_US: u64 = 100_000;
+/// The longest `spin_once(10 ms)` may take while the router is unreachable:
+/// one reconnect attempt, with room for the connect and the teardown around
+/// its handshake (measured on 118: about 145 ms against a peer that never
+/// answers). Before the fix one spin held the whole connect budget, 10 s.
+const OUTAGE_SPIN_CEILING_US: u64 = 2 * REOPEN_ATTEMPT_BUDGET_US;
+
+// GitHub #7203.
+/// A single-threaded (CALLER-mode) spin keeps its period while the router is
+/// down: the session's reconnect makes one bounded attempt per wake, re-armed
+/// every second, instead of holding `spin_once` for its whole connect budget.
+/// Every other callback, timer and deadline of the image runs on that spin.
+///
+/// The probe spins `spin_once(10 ms)` and reports, every 500 ms, its longest
+/// spin and how many took over four periods. Two seconds in the router is
+/// killed; for 1.5 s its port refuses, then a listener takes it that accepts
+/// every connect and answers nothing (a router coming back, the case in which
+/// an attempt waits for its handshake). Both bounds hold over the outage: no
+/// spin over [`OUTAGE_SPIN_CEILING_US`], and at most one long spin a second.
+#[rstest]
+fn single_thread_spin_keeps_its_period_while_the_router_is_down(
+    zenohd_unique: ZenohRouter,
+    zenoh_stress_test_single_thread_binary: PathBuf,
+) {
+    require_zenohd();
+    let mut router = Some(zenohd_unique);
+    let (locator, port) = {
+        let r = router.as_ref().expect("the router");
+        (r.locator(), r.port())
+    };
+    let mut cmd = Command::new(&zenoh_stress_test_single_thread_binary);
+    cmd.env("NROS_LOCATOR", &locator)
+        .env("MODE", "spin-probe")
+        .env("SPIN_MS", "10")
+        .env("DURATION_SECS", "9");
+    let mut probe = ManagedProcess::spawn_image(cmd, "single-thread-spin-probe").expect("start");
+    probe
+        .wait_for_output_pattern(
+            nros_tests::output::STRESS_ZENOH_SPIN_PROBE_READY,
+            Duration::from_secs(20),
+        )
+        .expect("the probe opens its session");
+    std::thread::sleep(Duration::from_secs(2));
+    drop(router.take());
+    std::thread::sleep(Duration::from_millis(1500));
+    let silent = std::net::TcpListener::bind(("127.0.0.1", port))
+        .unwrap_or_else(|e| nros_tests::unmet!("bind a silent listener on {port}: {e}"));
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for c in silent.incoming().flatten() {
+            held.push(c);
+        }
+    });
+    let out = probe.collect_until(
+        nros_tests::output::STRESS_ZENOH_SPIN_PROBE_DONE,
+        Duration::from_secs(30),
+    );
+    // (t_ms, max_us, long) per window.
+    let windows: Vec<(u64, u64, u64)> = out
+        .lines()
+        .filter_map(|l| {
+            let rest = l.split("SPIN_PROBE: t_ms=").nth(1)?;
+            let mut w = rest.split_whitespace();
+            let t = w.next()?.parse().ok()?;
+            let m = w.next()?.strip_prefix("max_us=")?.parse().ok()?;
+            let n = w.next()?.strip_prefix("long=")?.parse().ok()?;
+            Some((t, m, n))
+        })
+        .collect();
+    eprintln!("spin-probe windows (t_ms, max_us, long): {windows:?}");
+    let first_t = windows.first().map_or(0, |w| w.0);
+    let outage: Vec<&(u64, u64, u64)> = windows
+        .iter()
+        .filter(|(t, _, _)| *t >= first_t + 2_000)
+        .collect();
+    // The premise: the silent phase was reached and an attempt waited in it.
+    // Without one, the bounds below say nothing about a handshake.
+    assert!(
+        outage.len() >= 10 && outage.iter().any(|(_, m, _)| *m > 40_000),
+        "no spin in the outage waited on a handshake, so the silent listener was never \
+         reached:\n{out}"
+    );
+    let worst = outage.iter().map(|w| w.1).max().unwrap_or(0);
+    assert!(
+        worst <= OUTAGE_SPIN_CEILING_US,
+        "with the router down a spin_once(10 ms) took up to {worst} us, over the \
+         {OUTAGE_SPIN_CEILING_US} us ceiling of one reconnect attempt: the reconnect holds \
+         the spin.\n{out}"
+    );
+    for pair in outage.windows(2) {
+        assert!(
+            pair[0].2 + pair[1].2 <= 1,
+            "more than one long spin within a second ({pair:?}): the reconnect retries \
+             inside the spin instead of once a wake.\n{out}"
+        );
+    }
+}

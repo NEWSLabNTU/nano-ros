@@ -647,6 +647,59 @@ fn run_sink() {
     );
 }
 
+// GitHub #7203.
+/// How long each `spin_once(SPIN_MS)` takes while the router comes and goes.
+/// The executor holds one subscription, so its session has a declaration to
+/// replay on reconnect. Every 500 ms it prints the longest spin of the last
+/// window and how many spins in it took longer than `LONG_US` (default four
+/// spin periods): `SPIN_PROBE: t_ms=<since start> max_us=<longest> long=<n>`.
+/// At the end it prints `SPIN_PROBE_DONE: spins=<n>`.
+fn run_spin_probe() {
+    let spin = std::time::Duration::from_millis(env_u64("SPIN_MS", 10));
+    let secs = env_u64("DURATION_SECS", 10);
+    let long = std::time::Duration::from_micros(env_u64("LONG_US", 4 * spin.as_micros() as u64));
+    let config = ExecutorConfig::from_env().node_name("bench_spin_probe");
+    nros_platform_cffi::log::init_default_if_none();
+    nros_rmw_zenoh::register().expect("Failed to register RMW backend");
+    let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
+    let mut node = executor
+        .create_node("bench_spin_probe")
+        .expect("create node");
+    let _sub = node
+        .create_polling_subscription_raw_sized::<64>(
+            "/nros_spin_probe",
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
+        )
+        .expect("probe subscription");
+    println!("Ready: spin-probe");
+    let start = Instant::now();
+    let mut window = Instant::now();
+    let mut worst = std::time::Duration::ZERO;
+    let mut longs = 0u32;
+    let mut spins = 0u64;
+    while start.elapsed() < std::time::Duration::from_secs(secs) {
+        let t0 = Instant::now();
+        executor.spin_once(spin);
+        let took = t0.elapsed();
+        worst = worst.max(took);
+        longs += u32::from(took > long);
+        spins += 1;
+        if window.elapsed() >= std::time::Duration::from_millis(500) {
+            println!(
+                "SPIN_PROBE: t_ms={} max_us={} long={}",
+                start.elapsed().as_millis(),
+                worst.as_micros(),
+                longs
+            );
+            worst = std::time::Duration::ZERO;
+            longs = 0;
+            window = Instant::now();
+        }
+    }
+    println!("SPIN_PROBE_DONE: spins={spins}");
+}
+
 fn main() {
     let mode = std::env::var("MODE").unwrap_or_else(|_| "talker".to_string());
     match mode.as_str() {
@@ -656,9 +709,10 @@ fn main() {
         "pong" => run_pong(),
         "source" => run_source(),
         "sink" => run_sink(),
+        "spin-probe" => run_spin_probe(),
         other => {
             eprintln!(
-                "Unknown MODE={}, expected talker, listener, ping, pong, source or sink",
+                "Unknown MODE={}, expected talker, listener, ping, pong, source, sink or spin-probe",
                 other
             );
             std::process::exit(1);
