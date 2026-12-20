@@ -433,6 +433,17 @@ features = ["platform-posix", "link-ivc", "link-rpmsg"]
 targets = ["point_to_point_peer"]
 env = { NROS_ZENOH_MAX_SESSIONS = "2" }
 
+# GitHub #7298 -- a sample past the receiver's reassembly buffer: counted, and
+# a gap on the next protected sample. Its own lane because the buffer is built
+# small (512 B) so a 2000-byte sample overflows it, and the unicast batch smaller
+# still (256 B): a sample that fits one batch is never fragmented at all.
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-rmw-zenoh"
+features = ["platform-posix", "link-ivc", "safety-e2e"]
+targets = ["oversize_sample_drop"]
+env = { NROS_ZENOH_MAX_SESSIONS = "2", NROS_ZENOH_FRAG_MAX_BYTES = "512", NROS_ZENOH_BATCH_UNICAST_BYTES = "256" }
+
 # Issue 0779 — the last three. `c-stub-test` needed real repairs, not just a
 # flag: its abi_layout_check.c had not compiled since phase-321 W2.e moved the
 # crate, and c_stub_platform asserted a call count for a trait that had shrunk.

@@ -1075,6 +1075,17 @@ mod cbindgen_stubs {
         0 // stub: not available
     }
 
+    /// Every fragmented message this process's transport dropped in
+    /// reassembly, summed over every session: a sample whose fragments
+    /// overflowed the reassembly buffer (NROS_ZENOH_FRAG_MAX_BYTES), and, in a
+    /// build without fragmentation, every fragment. Such a sample reaches no
+    /// subscriber and returns no error anywhere, so this is the one place it is
+    /// counted. Saturates at UINT32_MAX; never reset.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn zpico_defrag_drops_total() -> u32 {
+        0 // stub: not available
+    }
+
     /// The PURE half of the reply-slot
     /// allocation: pick a free slot and account for a refusal. Split out like
     /// `zpico_entry_at` so the accounting is testable without a session.

@@ -11,6 +11,7 @@
 #include "zpico.h"
 #include <zenoh-pico.h>
 #include <zenoh-pico/session/query.h>
+#include <zenoh-pico/transport/transport.h>
 #include <zenoh-pico/api/olv_macros.h>
 #include "zpico_config_keys.h"
 /* The platform ABI: `nros_platform_task_attr_t` for the executor task's
@@ -4877,6 +4878,11 @@ int32_t zpico_reply_slot_declines(zpico_session_t* session, int32_t queryable_ha
  */
 uint32_t zpico_reply_slot_refusals_total(void) {
     return g_reply_slot_refusals_total;
+}
+
+uint32_t zpico_defrag_drops_total(void) {
+    size_t n = _z_transport_defrag_drops();
+    return n > (size_t)UINT32_MAX ? UINT32_MAX : (uint32_t)n;
 }
 
 int32_t zpico_reply_slot_take_announcement(zpico_session_t* session, int32_t queryable_handle) {
