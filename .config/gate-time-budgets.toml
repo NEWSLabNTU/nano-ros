@@ -51,6 +51,11 @@ cpu_s = 29
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
+name = "fast::check::codegen-size-bound-golden"
+cpu_s = 13
+reason = "GitHub #7275: 12.1 s hosted, 12.6 s cold here; the 10 s default sat below it"
+
+[[gate]]
 name = "fast::check::comment-names"
 cpu_s = 13
 reason = "already this slow when the budget landed; lower it as it is fixed"
@@ -67,8 +72,8 @@ reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
 name = "fast::check::default-gates-run-somewhere"
-cpu_s = 8
-reason = "already this slow when the budget landed; lower it as it is fixed"
+cpu_s = 13
+reason = "GitHub #7275: 11.6-14.9 s of CPU through `just` at load 8-9 (the 8 s it had was a wall time of the script alone)"
 
 [[gate]]
 name = "fast::check::disk-floor"
