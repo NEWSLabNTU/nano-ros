@@ -7190,8 +7190,8 @@ impl<'s> Executor<'s> {
     /// is not reordered.
     ///
     /// [`NodeError::InvalidSchedContextBinding`] for a handle that names no
-    /// live callback, or for a set of more than 255 callbacks; nothing is
-    /// bound then.
+    /// live callback, a callback listed twice, a set of more than 255
+    /// callbacks, or a 256th set while 255 are bound; nothing is bound then.
     pub fn bind_precedence(&mut self, order: &[HandleId]) -> Result<(), NodeError> {
         if order.len() > u8::MAX as usize {
             return Err(NodeError::InvalidSchedContextBinding);
@@ -7214,9 +7214,10 @@ impl<'s> Executor<'s> {
                 return Err(NodeError::InvalidSchedContextBinding);
             }
         }
-        let used = self.slot_tags.iter().map(|t| t.prec_set).max().unwrap_or(0);
-        let set = used
-            .checked_add(1)
+        // The lowest set id no live callback holds, so an emptied set's id is
+        // taken again: the limit is 255 sets bound at once, not 255 calls.
+        let set = (1..=u8::MAX)
+            .find(|&id| self.slot_tags.iter().all(|t| t.prec_set != id))
             .ok_or(NodeError::InvalidSchedContextBinding)?;
         for (pos, &h) in order.iter().enumerate() {
             let i = self.live_slot(h);
@@ -15682,14 +15683,12 @@ impl<'s> Executor<'s> {
                     // earliest queued member always runs). A job on an EDF
                     // context is not reordered.
                     let i = job.desc_idx as usize;
-                    match Self::precedence_first(s.slot_tags, fifo.queued(), i) {
-                        Some(k) => {
-                            fifo.remove(k);
-                            let _ = fifo.insert_at(level, job);
-                            next = Some(super::types::ActiveJob {
-                                sort_key: k as u32,
-                                desc_idx: k as super::types::DescIdx,
-                            });
+                    match Self::precedence_first(s.slot_tags, fifo.queued(), i)
+                        .and_then(|k| fifo.remove(k))
+                    {
+                        Some((_, first)) => {
+                            fifo.restore(level, job);
+                            next = Some(first);
                         }
                         None => next = Some(job),
                     }
