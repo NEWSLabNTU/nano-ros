@@ -25,7 +25,8 @@
 //! promise and never run it. A hop provably over its `within` refuses,
 //! naming every term. A timer whose release jitter this target does not
 //! state is an unknown term, never 0 ms (the rule [`crate::ftti_budget`]'s
-//! release wait follows, #6636), so its hop is reported unknown and not
+// The release-wait rule above is nano-ros #6636.
+//! release wait follows), so its hop is reported unknown and not
 //! judged; so is a path that states no `max_latency_ms`.
 //!
 //! A path that `reads:` the subscription without being triggered by it
@@ -85,10 +86,10 @@ fn same_ref(a: &str, b: &str) -> bool {
 /// counterpart of rlm's `consequence::reaction_start`, which reads a
 /// contract's `PathDecl` where this reads the resolved `PathContract`.
 ///
-/// A model written before the path's `trigger` was carried (rlm design
-/// issue 0052) has none; then a non-empty `input` is the trigger, the rule
-/// the checker resolves a contract's legacy `input:` by
-/// (`PathDecl::effective_trigger`).
+// The `trigger` field came with rlm design issue 0052.
+/// A model written before the path's `trigger` was carried has none; then
+/// a non-empty `input` is the trigger, the rule the checker resolves a
+/// contract's legacy `input:` by (`PathDecl::effective_trigger`).
 pub fn reaction_start(path: &PathContract, subscriber: &str) -> ReactionStart {
     let trigger = match &path.trigger {
         None if !path.input.is_empty() => EffectiveTrigger::Input(path.input.clone()),
