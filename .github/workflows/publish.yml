@@ -3,8 +3,11 @@
 #   job       was          publishes
 #   deploy    docs.yml     the user book, nano-ros Internals and the API docs,
 #                          to NEWSLabNTU.github.io/nano-ros-book
-#   ci-base   images.yml   ghcr.io/newslabntu/nano-ros-ci
-#   zephyr    images.yml   ghcr.io/newslabntu/nano-ros-zephyr-ci
+#   ci-base   images.yml   ghcr.io/<owner>/nano-ros-ci
+#   zephyr    images.yml   ghcr.io/<owner>/nano-ros-zephyr-ci
+#   starter   (dispatch)   ghcr.io/<owner>/nano-ros-starter, through starter-image.yml
+#
+# <owner> is the account that owns this repository, lowercased (GitHub #7344).
 #
 # One file because nothing forces them apart: both run on a push to `main`
 # and on dispatch, neither runs pull-request code, and neither is a required
@@ -31,7 +34,8 @@
 #   - zephyr  : ci-base + the Zephyr SDK layer, the `container:` for the nightly
 #               Zephyr jobs. See ci/docker/zephyr-ros/Dockerfile.
 #
-# GHCR repo names must be lowercase; the owner (NEWSLabNTU) is mixed-case.
+# GHCR repo names must be lowercase and the owner need not be, so each image
+# job's first step lowercases `GITHUB_REPOSITORY_OWNER` into `IMAGE`.
 
 name: publish
 
@@ -92,7 +96,16 @@ on:
         description: "What to publish: the book, or an image (the zephyr one is 30 min)"
         type: choice
         default: docs
-        options: [docs, ci-base, zephyr, both-images]
+        options: [docs, ci-base, zephyr, both-images, all-images]
+      # GitHub #7344: `all-images` also builds both starter images, through
+      # starter-image.yml, from this released store version (its `nros-<ver>`
+      # tag must exist). It is how one dispatch re-publishes every image under
+      # a new owner after the repository moves.
+      starter_version:
+        description: "with all-images: the released store version the starter images install, e.g. 0.6.0-nros9"
+        required: false
+        default: ""
+        type: string
 
 # Every job reads the repository; the image jobs add `packages: write`.
 permissions:
@@ -162,7 +175,7 @@ jobs:
     if: >-
       ${{ (github.event_name == 'push' && needs.changes.outputs.ci_base == 'true')
           || (github.event_name == 'workflow_dispatch'
-              && contains(fromJSON('["ci-base","both-images"]'), inputs.job)) }}
+              && contains(fromJSON('["ci-base","both-images","all-images"]'), inputs.job)) }}
     runs-on: ubuntu-latest
     # Longest green run 23.7 min (n=27); twice that, rounded up.
     timeout-minutes: 50
@@ -193,10 +206,16 @@ jobs:
       # has to be, because this tag does not exist in the registry until this
       # workflow has run on `main` at least once. Switching a `container:` in
       # the same commit would reference an image that is not there yet.
-      IMAGE: ghcr.io/newslabntu/nano-ros-ci
+      IMAGE_NAME: nano-ros-ci
       TAG: humble
     steps:
       - uses: actions/checkout@v4
+      - name: Name the image in the current owner's registry
+        # GitHub #7344: a push goes to the account that owns this repository,
+        # lowercased (registry names are lowercase, account names need not be,
+        # and no GitHub expression lowercases). `IMAGE_NAME` is the image's own
+        # name; check-workflow-just-provisioning maps it to its Dockerfile.
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME" >> "$GITHUB_ENV"
       - name: Derive the content tag
         id: ctag
         # Over EVERY file the image bakes, not just the Dockerfile: a
@@ -280,7 +299,7 @@ jobs:
     if: >-
       ${{ (github.event_name == 'push' && needs.changes.outputs.zephyr == 'true')
           || (github.event_name == 'workflow_dispatch'
-              && contains(fromJSON('["zephyr","both-images"]'), inputs.job)) }}
+              && contains(fromJSON('["zephyr","both-images","all-images"]'), inputs.job)) }}
     runs-on: ubuntu-latest
     # Longest green run 31.2 min (n=11); twice that, rounded up.
     timeout-minutes: 65
@@ -343,10 +362,16 @@ jobs:
       # by `ci/docker/zephyr-ros/prune-zephyr-sdk.sh`, whose log line gives the
       # size before and after. Consumers are schedule/dispatch-only, so moving
       # them in the same commit has the r3 note's slack.
-      IMAGE: ghcr.io/newslabntu/nano-ros-zephyr-ci
+      IMAGE_NAME: nano-ros-zephyr-ci
       TAG: humble-sdk0.16.9-r9
     steps:
       - uses: actions/checkout@v4
+      - name: Name the image in the current owner's registry
+        # GitHub #7344: a push goes to the account that owns this repository,
+        # lowercased (registry names are lowercase, account names need not be,
+        # and no GitHub expression lowercases). `IMAGE_NAME` is the image's own
+        # name; check-workflow-just-provisioning maps it to its Dockerfile.
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME" >> "$GITHUB_ENV"
       # The same CONTENT tag ci-base carries, for the same reason and now for a
       # sharper one (phase-466). `-rN` is hand-bumped, so it moves only when
       # somebody remembers; and because it is also overwritable, a lane that is
@@ -416,6 +441,24 @@ jobs:
             ${{ env.IMAGE }}:${{ env.TAG }}-${{ steps.ctag.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # GitHub #7344: the starter images, on an `all-images` dispatch only. A
+  # release builds them itself (release-nros.yml calls the same workflow);
+  # this is for re-publishing them under a new owner without a release.
+  starter:
+    name: build + push ${{ matrix.target }} ${{ inputs.starter_version }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.job == 'all-images' && inputs.starter_version != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [starter, starter-zephyr]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/starter-image.yml
+    with:
+      version: ${{ inputs.starter_version }}
+      target: ${{ matrix.target }}
 
   deploy:
     needs: changes

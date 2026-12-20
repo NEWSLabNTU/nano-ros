@@ -23,7 +23,10 @@
 # `--dry-run` does 1 to 4 and prints what 5 would do.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="${NROS_STARTER_IMAGE_REPO:-ghcr.io/newslabntu/nano-ros-starter}"
+# GitHub #7344: the current owner's registry in a workflow (lowercased; the
+# account name need not be), today's owner anywhere else.
+owner="${GITHUB_REPOSITORY_OWNER:-newslabntu}"
+IMAGE="${NROS_STARTER_IMAGE_REPO:-ghcr.io/${owner,,}/nano-ros-starter}"
 DRY=0
 [ "${1:-}" = --dry-run ] && DRY=1
 

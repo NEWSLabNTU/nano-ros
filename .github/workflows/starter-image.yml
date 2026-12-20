@@ -1,6 +1,7 @@
 # The starter image -- RFC-0127 D6, phase-551 W4.
 #
-# `ghcr.io/newslabntu/nano-ros-starter`, public (RFC-0127 Q1, ruled
+# `ghcr.io/<owner>/nano-ros-starter` (the repository's owner, lowercased;
+# GitHub #7344), public (RFC-0127 Q1, ruled
 # 2026-11-12). Built by the RELEASE, never by hand from a session or a laptop:
 # `release-nros.yml` calls this workflow after it has published `nros-<ver>`,
 # so the image installs the asset that release just published and bakes the
@@ -108,7 +109,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/newslabntu/nano-ros-starter
+  IMAGE_NAME: nano-ros-starter
 
 jobs:
   build:
@@ -123,6 +124,18 @@ jobs:
       contents: read
       packages: write
     steps:
+      - name: Name the image in the current owner's registry
+        # GitHub #7344: a push goes to the account that owns this repository,
+        # lowercased (registry names are lowercase, account names need not be,
+        # and no GitHub expression lowercases). `IMAGE_NAME` is the image's own
+        # name; check-workflow-just-provisioning maps it to its Dockerfile.
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME" >> "$GITHUB_ENV"
+      - name: Name the image in the current owner's registry
+        # GitHub #7344: a push goes to the account that owns this repository,
+        # lowercased (registry names are lowercase, account names need not be,
+        # and no GitHub expression lowercases). `IMAGE_NAME` is the image's own
+        # name; check-workflow-just-provisioning maps it to its Dockerfile.
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           # The release's tree, not main's: its index and its install.sh. On a

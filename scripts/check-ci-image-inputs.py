@@ -23,7 +23,7 @@ Issue 1868 added three such files to ci-base at once (and 1760 one to both
 images); this gate is what keeps the next one from needing a reader to
 remember all four.
 
-Images and their Dockerfiles are DERIVED from `publish.yml` (a job's `IMAGE:`
+Images and their Dockerfiles are DERIVED from `publish.yml` (a job's `IMAGE_NAME:`
 env against its `docker/build-push-action` `file:`), never listed here.
 
 Run:  python3 scripts/check-ci-image-inputs.py
@@ -85,7 +85,9 @@ def audit(read):
 
     failures, images = [], 0
     for name, job in jobs.items():
-        image = (job.get("env") or {}).get("IMAGE")
+        # GitHub #7344: a job names its image by its own name (`IMAGE_NAME`);
+        # the owner's registry is added at run time.
+        image = (job.get("env") or {}).get("IMAGE_NAME")
         steps = job.get("steps") or []
         build = [s for s in steps if "build-push-action" in (s.get("uses") or "")]
         if not image or not build:

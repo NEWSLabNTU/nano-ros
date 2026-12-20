@@ -360,7 +360,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -450,7 +450,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -878,7 +878,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1024,7 +1024,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1267,7 +1267,7 @@ jobs:
     # The self-hosted runner IS a container (unprivileged, no Docker), so it
     # cannot start a job container: an EMPTY image means "no container".
     container:
-      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}
+      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'newslabntu') || '' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1584,7 +1584,7 @@ jobs:
     # The self-hosted runner IS a container (unprivileged, no Docker), so it
     # cannot start a job container: an EMPTY image means "no container".
     container:
-      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}
+      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'newslabntu') || '' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1823,7 +1823,7 @@ jobs:
     # cannot start a job container: the image is empty there and the steps run
     # in the runner's own image. An EMPTY image means "no container".
     container:
-      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}
+      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'newslabntu') || '' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -2098,7 +2098,7 @@ jobs:
     # cannot start a job container: the image is empty there and the steps run
     # in the runner's own image. An EMPTY image means "no container".
     container:
-      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}
+      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'newslabntu') || '' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -2329,7 +2329,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}
+      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'newslabntu') || '' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -2549,7 +2549,7 @@ jobs:
     # cannot start a job container: the image is empty there and the steps run
     # in the runner's own image. An EMPTY image means "no container".
     container:
-      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && 'ghcr.io/newslabntu/nano-ros-ci:humble' || '' }}
+      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name)) && format('ghcr.io/{0}/nano-ros-ci:humble', vars.NROS_IMAGE_OWNER || 'newslabntu') || '' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -2837,7 +2837,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -3046,7 +3046,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -3118,7 +3118,7 @@ jobs:
       # Issue 2412 — the prune step deletes superseded `main` cache entries.
       actions: write
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -3452,7 +3452,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -3559,7 +3559,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -3630,7 +3630,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -3700,7 +3700,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -3786,7 +3786,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}

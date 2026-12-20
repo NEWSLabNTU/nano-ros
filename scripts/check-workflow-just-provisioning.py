@@ -50,7 +50,7 @@ Three arms, and they do NOT carry the same evidence — the gate reports which
 one answered, for the reason issue 1043 records about FAIL / NOT VERIFIED / OK:
 
   * **container** — CHECKED. The image's Dockerfile is read, and the mapping
-    from image name to Dockerfile is DERIVED from `publish.yml` (its `IMAGE:`
+    from image name to Dockerfile is DERIVED from `publish.yml` (its `IMAGE_NAME:`
     env against its `docker/build-push-action` `file:`/`context:`), never
     authored here, so a new image cannot drift the map toward OK.
 
@@ -89,6 +89,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 from workflow_commands import REPO, command_lines, invoke_re, load_workflows  # noqa: E402
 from runner_route import parse_image, parse_runs_on  # noqa: E402
+from ci_image_ref import canonical, image_name  # noqa: E402
 
 JUST = invoke_re(("just",))
 
@@ -160,7 +161,9 @@ def image_dockerfiles():
     doc = yaml.safe_load((REPO / ".github" / "workflows" / "publish.yml").read_text())
     out = {}
     for job in (doc.get("jobs") or {}).values():
-        image = (job.get("env") or {}).get("IMAGE")
+        # GitHub #7344: a job names its image by its own name; the owner is
+        # added at run time (the current owner's registry).
+        image = (job.get("env") or {}).get("IMAGE_NAME")
         if not image:
             continue
         for step in job.get("steps") or []:
@@ -180,8 +183,11 @@ def image_provides_just(image, dockerfiles):
     `True` only when the Dockerfile that builds it is in the tree AND installs
     `just`. An image we do not build is `None` — unknown, not fine.
     """
-    name = image.split("@")[0].rsplit(":", 1)[0]
-    df = dockerfiles.get(name)
+    image = canonical(image)
+    # Keyed by the image's own name: publish.yml pushes to the current owner
+    # and workflows pull from `NROS_IMAGE_OWNER` (GitHub #7344).
+    name = image_name(image)
+    df = dockerfiles.get(name) if image.startswith("ghcr.io/") else None
     if df is None:
         return None, f"{image} is not built by publish.yml — cannot verify"
     path = REPO / df
@@ -274,7 +280,7 @@ def audit(docs):
                 continue
 
             container = job.get("container") or {}
-            image = container.get("image") if isinstance(container, dict) else container
+            image = canonical(container.get("image") if isinstance(container, dict) else container)
 
             m = re.fullmatch(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}", image) \
                 if isinstance(image, str) else None

@@ -102,7 +102,7 @@ jobs:
     # Longest green run 10.3 min (n=40); twice that, rounded up.
     timeout-minutes: 25
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
