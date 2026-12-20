@@ -239,13 +239,26 @@ def tracked() -> list[str]:
 
 def first_words(compiled) -> re.Pattern:
     """A prefilter over every row: each `use` pattern's match contains its
-    row's FIRST old word, with a non-word, non-hyphen character (or the line's
-    edge) on both sides (`nros ws …`, `"${_nros}" ws …`, `["ws", …`). A line
-    with none of them cannot match any row, so the per-row regexes, 2 of them
+    row's FIRST old word, with a non-word, non-hyphen character after it
+    (`nros ws …`, `"${_nros}" ws …`, `["ws", …`). A line with none of them
+    cannot match any row, so the per-row regexes, 2 of them
     for each of ~40 rows, never run on it. That was 140 CPU-seconds on the
     fast line's hosted runner (phase-489); measured equal on 3740 hits."""
     words = sorted({r["old"].split()[0] for r, _use, _beside in compiled})
-    return re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, words)) + r")(?![\w-])")
+    w = "(?:" + "|".join(map(re.escape, words)) + r")(?![\w-])"
+    # Narrower than "the word, anywhere": every `use` alternative puts the
+    # first word after `nros ` (the command line and `<code>` rows), after
+    # whitespace following a `$` earlier on the line (`"${_nros}" ws`,
+    # `"$(nros_bin)" init`), or between quotes (a Python argv list). The bare
+    # word list let ~107k lines through (`board`, `config`, `setup` are common
+    # words) for ~40 rows of regexes each.
+    return re.compile(r"\bnros " + w + r"|\$[^\n]*\s" + w + r"""|["']""" + w)
+
+
+# What can start a branch of `rust_string_spans`: a comment opener, a quote,
+# or a raw string's `r` (`str.isalnum` before it is `\w` before it).
+_RUST_SPAN_NEXT = re.compile(r'/[/*]|\'|"|(?<!\w)r#*"')
+_RUST_STR_STOP = re.compile(r'["\\]')
 
 
 def rust_string_spans(text: str) -> list[tuple[int, int]]:
@@ -256,6 +269,12 @@ def rust_string_spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     i, n = 0, len(text)
     while i < n:
+        # Jump to the next offset where a branch below can fire; every other
+        # offset only did `i += 1`.
+        nxt = _RUST_SPAN_NEXT.search(text, i)
+        if nxt is None:
+            break
+        i = nxt.start()
         c = text[i]
         if text.startswith("//", i):
             j = text.find("\n", i)
@@ -286,8 +305,15 @@ def rust_string_spans(text: str) -> list[tuple[int, int]]:
                 i += 1
         elif c == '"':
             j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
+            while j < n:
+                k = _RUST_STR_STOP.search(text, j)
+                if k is None:
+                    j = n
+                    break
+                j = k.start()
+                if text[j] != "\\":
+                    break
+                j += 2
             spans.append((i + 1, j))
             i = j + 1
         else:
@@ -296,30 +322,44 @@ def rust_string_spans(text: str) -> list[tuple[int, int]]:
 
 
 def line_uses(rel: str, text: str, compiled, pre) -> list[tuple[int, str, str]]:
-    """Every `(line number, old spelling, line)` use in one file's text."""
+    """Every `(line number, old spelling, line)` use in one file's text.
+
+    The prefilter runs once over the whole text, and only the lines it hits
+    are read: its edges are "not a word character or hyphen", which a newline
+    satisfies exactly as a line's edge does, and no first word holds a
+    newline, so it hits the same lines as one search per line did. A Rust
+    file's string spans are worked out only if some line is a candidate."""
+    literals_only = rel.endswith(".rs") and rel.startswith(RUST_LITERALS_ONLY)
     spans = None
-    if rel.endswith(".rs") and rel.startswith(RUST_LITERALS_ONLY):
-        spans = rust_string_spans(text)
     out = []
-    off = 0
-    for n, line in enumerate(text.split("\n"), 1):
-        if pre.search(line):
-            for r, use, beside in compiled:
-                if beside.search(line):
+    seen = -1  # start offset of the last line read
+    line_no, counted_to = 1, 0
+    for p in pre.finditer(text):
+        off = text.rfind("\n", 0, p.start()) + 1
+        if off == seen:
+            continue
+        seen = off
+        end = text.find("\n", off)
+        line = text[off:] if end < 0 else text[off:end]
+        line_no += text.count("\n", counted_to, off)
+        counted_to = off
+        if literals_only and spans is None:
+            spans = rust_string_spans(text)
+        for r, use, beside in compiled:
+            if beside.search(line):
+                continue
+            hit = False
+            for m in use.finditer(line):
+                if not counts(r, m):
                     continue
-                hit = False
-                for m in use.finditer(line):
-                    if not counts(r, m):
-                        continue
-                    pos = off + m.start()
-                    if spans is not None and not any(a <= pos < b for a, b in spans):
-                        continue
-                    hit = True
-                    break
-                if hit:
-                    out.append((n, r["old"], line))
-                    break
-        off += len(line) + 1
+                pos = off + m.start()
+                if spans is not None and not any(a <= pos < b for a, b in spans):
+                    continue
+                hit = True
+                break
+            if hit:
+                out.append((line_no, r["old"], line))
+                break
     return out
 
 
@@ -391,11 +431,13 @@ def self_test() -> None:
         "`nros explain NROS-0042` is now `nros code show NROS-0042`": [],
     }.items():
         assert uses(line, ac) == want, f"self-test: {line!r}: {uses(line, ac)}"
+        assert not want or first_words(ac).search(line), f"self-test: prefilter skips {line!r}"
     assert rewrite('  explain: nros explain ${_code}")', ac) == '  explain: nros code show ${_code}")'
     assert rewrite("see `nros explain NROS-0042`.", ac) == "see `nros code show NROS-0042`."
     uc = compile_rows([{"old": "config explain --platform", "new": "knob list --platform",
                         "tier": "user", "unless": ["--get", "--platforms-dir"]}])
     assert uses("nros config explain --platform posix", uc) == ["config explain --platform"]
+    assert first_words(uc).search("nros config explain --platform posix")
     assert uses("nros config explain --platform posix --get log.max_level", uc) == []
     assert uses('"${_nros}" config explain --platform "$p" --platforms-dir d', uc) == []
     assert dev_rows([{"old": "dev rmw dispatch --known"}, {"old": "ws providers"}]) == \
