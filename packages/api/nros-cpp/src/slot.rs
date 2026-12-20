@@ -1,6 +1,6 @@
-// GitHub #5980 -- the FFI under C++'s owned `rclcpp::Slot` (`<rclcpp/slot.hpp>`).
+// GitHub #5980 -- the FFI under C++'s owned `nros_slot::Slot` (`<nros/slot.hpp>`).
 //! The C++ owned slot's FFI: claim, release, and the slot's bytes, by class
-//! and index. `rclcpp::Slot` in `<rclcpp/slot.hpp>` is the move-only owner built
+//! and index. `nros_slot::Slot` in `<nros/slot.hpp>` is the move-only owner built
 //! on these; nothing else should call them.
 
 use core::ffi::c_void;
@@ -58,7 +58,7 @@ pub extern "C" fn nros_cpp_slot_release(cls: u32, index: u32) {
     }
 }
 
-/// Count a release through an empty `rclcpp::Slot` (a use after move).
+/// Count a release through an empty `nros_slot::Slot` (a use after move).
 #[unsafe(no_mangle)]
 pub extern "C" fn nros_cpp_slot_released_empty() {
     slot_pool::released_empty();

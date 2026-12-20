@@ -1,24 +1,26 @@
 // Owned slots from the core slot pool, for C++.
 //
 // A slot is a fixed-size buffer from one of the pool's two size classes.
-// `rclcpp::Slot` owns one: it cannot be copied, moving it hands ownership on and
-// leaves the source empty, and the slot goes back to the pool when its owner
-// is destroyed, wherever that is. Using an empty `Slot` (moving from it or
-// reading its data) is a bug, counted in every build (`rclcpp::Slot::misuses()`).
+// `nros_slot::Slot` owns one: it cannot be copied, moving it hands ownership on
+// and leaves the source empty, and the slot goes back to the pool when its
+// owner is destroyed, wherever that is. Using an empty `Slot` (moving from it
+// or reading its data) is a bug, counted in every build
+// (`nros_slot::Slot::misuses()`). C++ counts it rather than asserting, as C and
+// Rust debug builds do, because Zephyr's minimal C++ library has no <cassert>.
 //
 // This is an extension surface for board code and the device companion
 // package, not part of the ROS user API. Size each class with the image's
 // `[image.<id>.knobs.slot]` knobs; a class whose count is 0 (the default) has
 // no slot to claim.
-#ifndef RCLCPP_SLOT_HPP
-#define RCLCPP_SLOT_HPP
+#ifndef NROS_SLOT_HPP
+#define NROS_SLOT_HPP
 
 #include <cstddef>
 #include <cstdint>
 
 #include "rclcpp/detail/nros_cpp_ffi.h"
 
-namespace rclcpp {
+namespace nros_slot {
 
 /// The size class a slot is claimed from.
 enum class SlotClass : uint32_t {
@@ -117,6 +119,6 @@ class Slot {
     uint32_t index_ = kNone;
 };
 
-} // namespace rclcpp
+} // namespace nros_slot
 
-#endif // RCLCPP_SLOT_HPP
+#endif // NROS_SLOT_HPP
