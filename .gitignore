@@ -151,6 +151,7 @@ nros-sdk.lock
 # Issue 2641 -- nros-c / nros-cpp with trace-callbacks, for the trace-marker probes.
 /target-check-cpp-trace/
 /target-check-c-trace/
+/target-check-c-device-acceptance/
 
 # Per-RMW example build dirs (target-xrce/ etc.) — build output, never committed
 examples/**/target-*/

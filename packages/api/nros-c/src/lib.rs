@@ -559,6 +559,15 @@ macro_rules! rmw_modules {
     };
 }
 
+// Phase 579 W4 -- the device acceptance matrix's Rust halves (test-only).
+// cbindgen ignores `cfg`s it has no mapping for (`[defines]` maps none), so
+// the gate alone kept nothing out of the shipped header: the marker does.
+#[cfg(feature = "device-acceptance")]
+/// The device acceptance matrix's test hooks: never in a header.
+///
+/// cbindgen:ignore
+mod device_acceptance;
+
 #[cfg(not(cbindgen))]
 rmw_modules! {
     mod action;
