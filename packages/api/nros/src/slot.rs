@@ -4,7 +4,7 @@
 //!
 //! A device job takes its input in a slot and gives it back when the job is
 //! done, which may be on another thread than the one that claimed it. A
-//! [`Slot`] is that ownership: it is not `Clone` or `Copy`, so handing it to a
+//! [`Slot`](crate::slot::Slot) is that ownership: it is not `Clone` or `Copy`, so handing it to a
 //! job moves it, and the compiler refuses a use after the move. The slot goes
 //! back to the pool when the last owner drops it, wherever that is.
 //!
