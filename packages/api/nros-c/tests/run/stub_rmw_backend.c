@@ -244,6 +244,29 @@ static rmw_ret_t stub_publisher_get_actual_qos(const rmw_publisher_t* publisher,
     return NROS_RMW_RET_OK;
 }
 
+/* GitHub #7083 -- a gid per publisher, so a probe can see two publishers
+ * named apart and one named the same way twice. Derived from the topic name
+ * (FNV-1a, 8 bytes) with byte 15 set, so it is never the all-zero "not
+ * reported" gid and does not move when the publisher's storage relocates. */
+static bool s_gid_supported = true;
+
+static rmw_ret_t stub_get_gid_for_publisher(const rmw_publisher_t* publisher, rmw_gid_t* gid) {
+    if (!s_gid_supported) return NROS_RMW_RET_UNSUPPORTED;
+    if (publisher == NULL || gid == NULL || publisher->topic_name == NULL) {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    }
+    uint64_t h = 1469598103934665603ull;
+    for (const char* c = publisher->topic_name; *c != '\0'; ++c) {
+        h ^= (uint8_t)*c;
+        h *= 1099511628211ull;
+    }
+    memset(gid, 0, sizeof(*gid));
+    for (int i = 0; i < 8; ++i)
+        gid->data[i] = (uint8_t)(h >> (8 * i));
+    gid->data[15] = 1;
+    return NROS_RMW_RET_OK;
+}
+
 static rmw_ret_t stub_destroy_publisher(rmw_publisher_t* publisher) {
     (void)publisher;
     if (publisher != NULL && accept_destroy(publisher->backend_data)) return NROS_RMW_RET_OK;
@@ -916,6 +939,10 @@ void nros_stub_rmw_set_entity_wake_supported(bool supported) {
     s_entity_wake_supported = supported;
 }
 
+void nros_stub_rmw_set_gid_supported(bool supported) {
+    s_gid_supported = supported;
+}
+
 bool nros_stub_rmw_invoke_entity_wake(int kind) {
     rmw_event_callback_t cb = s_entity_cb[kind];
     if (cb == NULL) return false;
@@ -1023,6 +1050,7 @@ static const nros_rmw_vtable_t STUB_VTABLE = {
     .drive_io = stub_drive_io,
     .create_publisher = stub_create_publisher,
     .destroy_publisher = stub_destroy_publisher,
+    .get_gid_for_publisher = stub_get_gid_for_publisher,
     .publish = stub_publish,
     .create_subscription = stub_create_subscription,
     .destroy_subscription = stub_destroy_subscription,

@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 1
+reason = "GitHub #7083: nros_cpp_publisher_local_gid, an extern \"C\" entry point C++ calls to mint a local publisher gid (one raw copy into the caller-placed 24-byte buffer, width checked first)."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "GitHub #7083: nros_cpp_publisher_local_gid, an extern \"C\" entry point C++ calls to mint a local publisher gid (one raw copy into the caller-placed 24-byte buffer, width checked first)."

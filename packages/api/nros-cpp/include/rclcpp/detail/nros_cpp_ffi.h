@@ -4368,6 +4368,26 @@ nros_cpp_ret_t nros_cpp_publisher_get_gid(const void *storage,
                                           size_t gid_capacity);
 
 /**
+ * A gid unique within THIS image, for a publisher whose backend reports none
+ * ([`nros_cpp_publisher_get_gid`] answered `NROS_CPP_RET_UNSUPPORTED`).
+ *
+ * It is what C++'s upstream-shaped `get_gid()` returns there, so that ported
+ * code keying a map on gids keeps two publishers apart. Bytes 0..4 are a
+ * creation counter starting at 1 (little-endian) and the rest zero, so it is
+ * never the all-zero "not reported" gid. Unique within one image only: two
+ * images can mint the same one, so it must never be compared with a gid from
+ * the wire. The caller marks it with the `"nros_local"` implementation
+ * identifier for that reason.
+ *
+ * * `NROS_CPP_RET_OK` — 24 bytes written
+ * * `NROS_CPP_RET_INVALID_ARGUMENT` — NULL `out_gid`, or `gid_capacity < 24`
+ *
+ * # Safety
+ * `out_gid` must be writable for `gid_capacity` bytes.
+ */
+nros_cpp_ret_t nros_cpp_publisher_local_gid(uint8_t *out_gid, size_t gid_capacity);
+
+/**
  * The QoS profile this publisher is ACTUALLY running.
  *
  * `rmw_publisher_get_actual_qos`: what the backend GRANTED, which differs

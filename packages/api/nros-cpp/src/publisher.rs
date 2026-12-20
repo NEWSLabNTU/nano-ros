@@ -870,6 +870,46 @@ pub unsafe extern "C" fn nros_cpp_publisher_get_gid(
     }
 }
 
+/// The image's counter for [`nros_cpp_publisher_local_gid`]. `portable_atomic`,
+/// never `core::sync::atomic` (issue 2206): a CAS-less target gets the backend
+/// its image chooses, and one that chooses none is refused at build time.
+static LOCAL_GID_COUNTER: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+
+/// A gid unique within THIS image, for a publisher whose backend reports none
+/// ([`nros_cpp_publisher_get_gid`] answered `NROS_CPP_RET_UNSUPPORTED`).
+///
+/// It is what C++'s upstream-shaped `get_gid()` returns there, so that ported
+/// code keying a map on gids keeps two publishers apart. Bytes 0..4 are a
+/// creation counter starting at 1 (little-endian) and the rest zero, so it is
+/// never the all-zero "not reported" gid. Unique within one image only: two
+/// images can mint the same one, so it must never be compared with a gid from
+/// the wire. The caller marks it with the `"nros_local"` implementation
+/// identifier for that reason.
+///
+/// * `NROS_CPP_RET_OK` — 24 bytes written
+/// * `NROS_CPP_RET_INVALID_ARGUMENT` — NULL `out_gid`, or `gid_capacity < 24`
+///
+/// # Safety
+/// `out_gid` must be writable for `gid_capacity` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_publisher_local_gid(
+    out_gid: *mut u8,
+    gid_capacity: usize,
+) -> nros_cpp_ret_t {
+    if out_gid.is_null() || gid_capacity < nros_rmw::PUBLISHER_GID_SIZE {
+        return NROS_CPP_RET_INVALID_ARGUMENT;
+    }
+    let n = LOCAL_GID_COUNTER.fetch_add(1, portable_atomic::Ordering::Relaxed) + 1;
+    let mut gid = [0u8; nros_rmw::PUBLISHER_GID_SIZE];
+    gid[..4].copy_from_slice(&n.to_le_bytes());
+    // SAFETY: the caller guarantees `out_gid` is writable for `gid_capacity`
+    // bytes, checked above to be at least the gid's width.
+    unsafe {
+        core::ptr::copy_nonoverlapping(gid.as_ptr(), out_gid, nros_rmw::PUBLISHER_GID_SIZE);
+    }
+    NROS_CPP_RET_OK
+}
+
 /// The QoS profile this publisher is ACTUALLY running.
 ///
 /// `rmw_publisher_get_actual_qos`: what the backend GRANTED, which differs

@@ -1266,6 +1266,10 @@ template <typename M> class LifecyclePublisher : public SimpleManagedEntity {
     ::rclcpp::Result get_subscription_count(::rclcpp::Executor& executor, size_t* out_count) const {
         return pub_.get_subscription_count(executor, out_count);
     }
+    /// The zero-argument form, upstream's; see `rclcpp::Publisher<M>`'s.
+    size_t get_subscription_count() const { return pub_.get_subscription_count(); }
+    /// `get_gid()` — upstream's form; see `rclcpp::Publisher<M>`'s.
+    const ::rmw_gid_t& get_gid() const { return pub_.get_gid(); }
 
 #if defined(NROS_CPP_HAS_SHARED_PTR) // hosted-family: shared-ptr-interop
     /// Upstream's `publish(std::unique_ptr<M, D>)` (Nav2's

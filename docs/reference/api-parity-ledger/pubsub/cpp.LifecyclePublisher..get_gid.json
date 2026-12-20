@@ -1,0 +1,5 @@
+{
+  "key": "cpp:LifecyclePublisher::get_gid",
+  "verdict": "extension",
+  "why": "upstream has it through inheritance (`LifecyclePublisher` derives from `rclcpp::Publisher`, which derives from `PublisherBase::get_gid`), so the per-class extractor finds no member of its own. Ours WRAPS the publisher instead of deriving from it and forwards the call, because upstream's `const rmw_gid_t& get_gid() const` is what ported code keys maps on (Autoware's `PublishedTimePublisher`). Same answer as `cpp:Publisher::get_gid`: read once at creation, stable for the publisher's life, all-zero where the backend reports no gid. FILED HERE, not in `lifecycle/`, because the topic classifier keys on the NAME (same observation as `cpp:LifecyclePublisher::LifecyclePublisher<MessageT, Alloc>`)."
+}

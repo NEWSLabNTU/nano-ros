@@ -1728,6 +1728,10 @@ class Node {
     template <typename F>
     node_interfaces::OnSetParametersCallbackHandle::SharedPtr
     add_on_set_parameters_callback(F callback);
+    /// Upstream's `rclcpp::Node::OnSetParametersCallbackHandle`, the spelling a
+    /// node's member declares (`rclcpp::Node::OnSetParametersCallbackHandle::
+    /// SharedPtr handle_;`).
+    using OnSetParametersCallbackHandle = node_interfaces::OnSetParametersCallbackHandle;
     /// `remove_on_set_parameters_callback(handle)` — unregister early.
     void
     remove_on_set_parameters_callback(const node_interfaces::OnSetParametersCallbackHandle* handle);
