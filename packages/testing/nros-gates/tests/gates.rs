@@ -163,23 +163,43 @@ fn self_test() -> ExitCode {
             bad.push("a malformed family verdict was read");
         }
     }
-    // GitHub #7184 -- the test that ran a family records the rule's own
-    // time, and the family's run goes to the family's own record.
-    let ran = family_usage_records(
-        "fast::check::fam#r",
-        (200, 50),
-        Some((32_600, 2_500, 2_000)),
-    );
-    if ran.first() != Some(&("fast::check::fam#r".to_string(), 200, 50)) {
-        bad.push("the rule that ran its family recorded the family's time as its own");
+    // GitHub #7184 -- a family rule records its OWN time, and the family's
+    // run is its own record. The end-to-end shape: a family run directory
+    // as run_family_rule leaves it, read by a test that did NOT run the
+    // family (a later nextest invocation over the same cached verdicts).
+    // A `[group('units')]` gate is a family only when it has a module under
+    // scripts/check/families/; any other units gate runs each unit as its
+    // own process, whose record already holds its whole cost, so it has no
+    // family run and owes no family record.
+    let fake = dir.join("fake-root");
+    let _ = std::fs::create_dir_all(fake.join("scripts/check/families"));
+    let _ = std::fs::write(fake.join("scripts/check/families/fam.py"), "RULES = []\n");
+    if family_of(&fake, "check::fam").as_deref() != Some("fam") {
+        bad.push("a gate with a family module was not run as a family");
     }
-    if ran.get(1) != Some(&("fast::check::fam".to_string(), 32_600, 500)) || ran.len() != 2 {
-        bad.push("a family's run was not recorded once, under the family's name");
+    if family_of(&fake, "check::units-gate").is_some() {
+        bad.push("a units gate with no family module was run as a family");
     }
-    if family_usage_records("fast::check::fam#r", (200, 50), None)
-        != [("fast::check::fam#r".to_string(), 200, 50)]
-    {
-        bad.push("a rule that only read its verdict recorded more than its own time");
+    let fam = dir.join("family-fam");
+    let _ = std::fs::create_dir_all(&fam);
+    let _ = std::fs::write(fam.join("r"), "ok\t200\t50\n");
+    let reader = family_usage_records("fast::check::fam#r", (200, 50), &fam);
+    if reader.is_empty() || reader[0] != ("fast::check::fam#r".to_string(), 200, 50) {
+        bad.push("a family rule did not record its own time");
+    }
+    if !reader.is_empty() && reader.len() != 1 {
+        bad.push("a family rule recorded a family run that left no usage");
+    }
+    let _ = std::fs::write(fam.join(FAMILY_USAGE), "32600\t500\n");
+    let reader = family_usage_records("fast::check::fam#r", (200, 50), &fam);
+    if reader.first() != Some(&("fast::check::fam#r".to_string(), 200, 50)) {
+        bad.push("the rule beside a family run recorded the family's time as its own");
+    }
+    if reader.get(1) != Some(&("fast::check::fam".to_string(), 32_600, 500)) || reader.len() != 2 {
+        bad.push(
+            "a rule test that read a cached family run wrote no family record, so a \
+             later nextest invocation over the same run left the family's cost in no record",
+        );
     }
     if !red(precondition_in(n, t, None)) {
         bad.push("no NROS_GATE_PRECONDITIONS passed");
@@ -698,27 +718,40 @@ fn parse_verdict(text: &str) -> Option<(Verdict, u128, u128, &str)> {
     f.next().is_none().then_some((ok, wall, cpu, body))
 }
 
+/// Where a family run leaves its own usage, beside the rules' verdicts:
+/// `<wall_ms>\t<cpu_ms>`, the family's wall and the CPU no rule's verdict
+/// accounts for (start-up and shared work).
+const FAMILY_USAGE: &str = ".family-usage";
+
+/// The family run's own usage, as [`FAMILY_USAGE`] in `out` holds it.
+fn read_family_usage(out: &Path) -> Option<(u128, u128)> {
+    let text = std::fs::read_to_string(out.join(FAMILY_USAGE)).ok()?;
+    let (wall, cpu) = text.trim().split_once('\t')?;
+    Some((wall.parse().ok()?, cpu.parse().ok()?))
+}
+
 /// The usage records one family rule test writes (GitHub #7184). A rule's
 /// record is its OWN time, from its verdict, whichever test ran the family:
 /// the test that ran it used to record the family's whole wall under the
 /// rule's name, so whichever rule nextest happened to start first read as
 /// slow against that rule's own hosted median, and the wall judge refused a
-/// PR at random. The family's whole run is its own record instead,
-/// `<tier>::check::<family>`, written once, by the test that ran it: the
-/// family's wall, and the CPU no rule's verdict accounts for (start-up and
-/// shared work), so the records still sum to the family's real cost.
-/// `shared` is `(family wall, family cpu, the rules' summed cpu)`.
-fn family_usage_records(
-    name: &str,
-    rule: (u128, u128),
-    shared: Option<(u128, u128, u128)>,
-) -> Vec<(String, u128, u128)> {
-    let mut out = vec![(name.to_string(), rule.0, rule.1)];
-    if let Some((fwall, fcpu, rules_cpu)) = shared {
+/// PR at random. The family's whole run is its own record,
+/// `<tier>::check::<family>`, from the run's [`FAMILY_USAGE`] file, so the
+/// records still sum to the family's real cost.
+///
+/// EVERY rule test writes the family record, not only the one that ran the
+/// family (same name, same values, so the writes agree). A record written
+/// once by the runner is lost whenever the run's verdicts outlive the usage
+/// directory: a second `nextest-gates` invocation in the same lane run wipes
+/// the directory and then only reads the cached verdicts, so no test of it
+/// runs the family and the family's cost was in no record.
+fn family_usage_records(name: &str, rule: (u128, u128), out: &Path) -> Vec<(String, u128, u128)> {
+    let mut records = vec![(name.to_string(), rule.0, rule.1)];
+    if let Some((fwall, fcpu)) = read_family_usage(out) {
         let family = name.split_once('#').map_or(name, |(f, _)| f);
-        out.push((family.to_string(), fwall, fcpu.saturating_sub(rules_cpu)));
+        records.push((family.to_string(), fwall, fcpu));
     }
-    out
+    records
 }
 
 fn run_family_rule(root: &Path, name: &str, target: &str, family: &str, rule: &str) -> ExitCode {
@@ -740,7 +773,6 @@ fn run_family_rule(root: &Path, name: &str, target: &str, family: &str, rule: &s
     // The first rule test to get here runs the family; the rest wait on the
     // lock, then read. `.done` is written last, so a run that died midway is
     // run again by the next test rather than read half-written.
-    let mut shared: Option<(u128, u128)> = None;
     if !done.is_file() {
         if prune {
             prune_family_runs(root, &dir);
@@ -752,10 +784,21 @@ fn run_family_rule(root: &Path, name: &str, target: &str, family: &str, rule: &s
         let cpu_before = children_cpu_ms();
         let started = Instant::now();
         let code = run_with(root, name, target, None, Some(&out));
-        shared = Some((
-            started.elapsed().as_millis(),
-            children_cpu_ms().saturating_sub(cpu_before),
-        ));
+        let fwall = started.elapsed().as_millis();
+        let fcpu = children_cpu_ms().saturating_sub(cpu_before);
+        let rules_cpu: u128 = std::fs::read_dir(&out)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .filter_map(|t| parse_verdict(&t).map(|v| v.2))
+            .sum();
+        // Before `.done`: a test that sees `.done` finds the family's usage.
+        let _ = std::fs::write(
+            out.join(FAMILY_USAGE),
+            format!("{fwall}\t{}\n", fcpu.saturating_sub(rules_cpu)),
+        );
         let note = if code == ExitCode::SUCCESS {
             String::new()
         } else {
@@ -781,18 +824,7 @@ fn run_family_rule(root: &Path, name: &str, target: &str, family: &str, rule: &s
         ));
     };
     print!("{body}");
-    let shared = shared.map(|(fwall, fcpu)| {
-        let rules_cpu: u128 = std::fs::read_dir(&out)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-            .filter_map(|t| parse_verdict(&t).map(|v| v.2))
-            .sum();
-        (fwall, fcpu, rules_cpu)
-    });
-    for (n, w, c) in family_usage_records(name, (wall, cpu), shared) {
+    for (n, w, c) in family_usage_records(name, (wall, cpu), &out) {
         record_usage(&n, w, c);
     }
     match ok {
