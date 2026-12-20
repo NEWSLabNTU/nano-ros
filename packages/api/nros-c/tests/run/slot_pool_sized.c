@@ -52,7 +52,7 @@ static int s_failures = 0;
     } while (0)
 
 /* ---- 5. Contention ---------------------------------------------------------- */
-/* Two threads claim and release the small class as fast as they can. A claim
+/* Three threads claim and release the small class as fast as they can. A claim
  * that finds a free slot and loses every race for it returns
  * RCLC_RET_SLOT_CONTENDED (-22); whether that happens in a given run depends
  * on the scheduler, so no run can be made to produce one. What this asserts

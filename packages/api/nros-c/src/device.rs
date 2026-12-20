@@ -105,7 +105,7 @@ use nros_device::{
 ///
 /// # Safety
 /// `slot` is null or points to a slot handle.
-// Phase 579 W4 (#5981), the slot view agreed with W3b (#5980).
+// GitHub #5981, the slot view agreed with #5980.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nros_device_slot_view(
     slot: *const crate::slot::nros_slot_t,
