@@ -2260,7 +2260,7 @@ mod tests {
         assert_eq!(p.provenance["runner"], METHOD);
         assert_eq!(
             qemu_line(&p).unwrap().argv("K").join(" "),
-            "-cpu cortex-m3 -machine mps2-an385 -nographic -icount shift=auto \
+            "-cpu cortex-m3 -machine mps2-an385 -display none -icount shift=auto \
              -semihosting-config enable=on,target=native -nic user,model=lan9118 -kernel K"
         );
     }

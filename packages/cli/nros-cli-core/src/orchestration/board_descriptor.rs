@@ -4410,7 +4410,7 @@ entry_kind = "zephyr-staticlib"
         assert_eq!(
             d.cargo_runner().as_deref(),
             Some(
-                "qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -icount shift=auto \
+                "qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -display none -icount shift=auto \
                  -semihosting-config enable=on,target=native -nic user,model=lan9118 -kernel"
             )
         );
@@ -4428,7 +4428,7 @@ entry_kind = "zephyr-staticlib"
         assert_eq!(
             f.boards[0].cargo_runner().as_deref(),
             Some(
-                "qemu-system-arm -machine mps3-an536 -nographic \
+                "qemu-system-arm -machine mps3-an536 -display none \
                  -semihosting-config enable=on,target=native -kernel"
             )
         );
@@ -4562,14 +4562,14 @@ entry_kind = "zephyr-staticlib"
                 .and_then(BoardDescriptor::cargo_runner)
                 .unwrap_or_else(|| panic!("{name}: no [board.run.qemu]"))
         };
-        let mps2 = "qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -icount \
+        let mps2 = "qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -display none -icount \
                     shift=auto -semihosting-config enable=on,target=native -nic \
                     user,model=lan9118 -kernel";
         assert_eq!(line("mps2-an385-baremetal"), mps2);
         assert_eq!(line("mps2-an385-freertos"), mps2);
         assert_eq!(
             line("mps3-an536-freertos"),
-            "qemu-system-arm -machine mps3-an536 -nographic -icount shift=auto \
+            "qemu-system-arm -machine mps3-an536 -display none -icount shift=auto \
              -semihosting-config enable=on,target=native -nic user,model=lan9118 -kernel"
         );
         let fvp = cat

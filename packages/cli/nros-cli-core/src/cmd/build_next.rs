@@ -1139,7 +1139,7 @@ mod tests {
                 "run".to_string(),
                 format!(
                     "/store/sdk/qemu/11.0/bin/qemu-system-arm -cpu cortex-m3 -machine mps2-an385 \
-                     -nographic -icount shift=auto -semihosting-config enable=on,target=native \
+                     -display none -icount shift=auto -semihosting-config enable=on,target=native \
                      -nic user,model=lan9118 -kernel {art}"
                 )
             )]
@@ -1342,7 +1342,7 @@ mod tests {
         assert_eq!(
             s.commands[0].1,
             "/store/sdk/qemu/11.0/bin/qemu-system-arm -cpu cortex-m3 -machine mps2-an385 \
-             -nographic -icount shift=auto -semihosting-config enable=on,target=native \
+             -display none -icount shift=auto -semihosting-config enable=on,target=native \
              -nic user,model=lan9118 -kernel \
              /leaf/build/mps2-an385-freertos/cmake/c_talker"
         );

@@ -534,7 +534,7 @@ fn a_cross_image_carries_its_triple_in_the_settings_file_not_on_the_command_line
     // `[board.run.qemu]`, so `cargo run --config <this file>` still boots it.
     assert!(
         settings.contains(
-            "runner = \"qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic \
+            "runner = \"qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -display none \
              -icount shift=auto -semihosting-config enable=on,target=native \
              -nic user,model=lan9118 -kernel\""
         ),

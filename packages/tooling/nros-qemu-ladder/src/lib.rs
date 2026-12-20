@@ -323,8 +323,10 @@ impl Line {
 ///   and `mac`) or `mcast` (with `net_mcast` and `mac`).
 /// * otherwise the board descriptor's `[board.run.qemu]` facts, rendered in
 ///   one fixed order: `qemu-system-<system> [-cpu <cpu>] -machine <machine>
-///   -nographic [-icount <icount>] [-semihosting-config <semihosting>]
+///   <console> [-icount <icount>] [-semihosting-config <semihosting>]
 ///   [-nic <nic>] [-smp <smp>] -kernel`. `system` and `machine` are required.
+///   `<console>` is `-display none` when the plan states `semihosting` and
+///   `-nographic` otherwise ([`console_args`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanLine {
     /// `qemu-system-<arch>`.
@@ -378,6 +380,27 @@ impl Board {
     #[must_use]
     pub fn from_word(w: &str) -> Option<Board> {
         Board::ALL.into_iter().find(|b| b.word() == w)
+    }
+}
+
+/// How a plan line connects the guest's console to the host.
+///
+/// A semihosting console (`semihosting` stated) gets `-display none`: no
+/// stdio chardev, so QEMU never touches its stdout. The guest's `:tt` writes
+/// are a plain `write(1, ..)` in QEMU's semihosting layer, and `-nographic`'s stdio
+/// mux makes fd 1 `O_NONBLOCK`, so a write that met a full pipe failed with
+/// `EAGAIN` and the guest dropped the line and ran on. With fd 1 left
+/// blocking, a full pipe stalls the guest instead, and nothing is lost. The
+/// UART is unused on such a board: with no display, QEMU's default serial port
+/// is `null`, and a `-serial` the caller adds still becomes `serial0`.
+///
+/// Any other board keeps `-nographic`, whose stdio mux IS its console.
+#[must_use]
+pub fn console_args(semihosting: bool) -> &'static [&'static str] {
+    if semihosting {
+        &["-display", "none"]
+    } else {
+        &["-nographic"]
     }
 }
 
@@ -453,7 +476,12 @@ fn plan_line_unmonitored(
     if let Some(cpu) = args.get("cpu") {
         v.extend(["-cpu".to_string(), cpu.clone()]);
     }
-    v.extend(["-machine".to_string(), machine, "-nographic".to_string()]);
+    v.extend(["-machine".to_string(), machine]);
+    v.extend(
+        console_args(args.contains_key("semihosting"))
+            .iter()
+            .map(|a| (*a).to_string()),
+    );
     for (key, flag) in [
         ("icount", "-icount"),
         ("semihosting", "-semihosting-config"),
@@ -875,7 +903,7 @@ mod tests {
         assert_eq!(l.exe, "qemu-system-arm");
         assert_eq!(
             l.argv("k").join(" "),
-            "-cpu cortex-m3 -machine mps2-an385 -nographic -icount shift=auto \
+            "-cpu cortex-m3 -machine mps2-an385 -display none -icount shift=auto \
              -semihosting-config enable=on,target=native -nic user,model=lan9118 -kernel k"
         );
         // Issue 2379 -- a multi-core board's `-smp` (qemu_cortex_a53 smp),
