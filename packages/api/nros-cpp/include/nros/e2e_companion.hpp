@@ -1,4 +1,5 @@
 // Receive E2E companion frames from stock ROS 2 publishers, in a C++ node.
+// Include <nros/e2e_companion.hpp>; it is not part of <rclcpp/rclcpp.hpp>.
 //
 // The C++ face of <rclc/e2e_companion.h>. A stock ROS 2 publisher protected
 // by the companion library sends each message of a protected topic again as a
@@ -13,8 +14,8 @@
 // calls return `ErrorCode::Unsupported`. A polling subscription on a listed
 // topic is refused: its buffer has no room for the frame. The header uses no
 // standard library.
-#ifndef NROS_RCLCPP_E2E_COMPANION_HPP
-#define NROS_RCLCPP_E2E_COMPANION_HPP
+#ifndef NROS_E2E_COMPANION_HPP
+#define NROS_E2E_COMPANION_HPP
 
 #include <stddef.h>
 #include <stdint.h>
@@ -23,8 +24,8 @@
 
 #include "rclc/e2e_companion.h"
 
-namespace rclcpp {
-namespace e2e_companion {
+namespace nros_e2e {
+namespace companion {
 
 /// One topic received as companion frames: a fully resolved topic and the
 /// Data ID its frames carry.
@@ -42,10 +43,10 @@ using FaultCallback = void (*)(const Fault* fault, void* context);
 /// string literals). `count == 0` clears the table.
 ///
 /// ```cpp
-/// static const rclcpp::e2e_companion::Topic topics[] = {
+/// static const nros_e2e::companion::Topic topics[] = {
 ///     {"/planning/scenario_planning/trajectory", 0x0101},
 /// };
-/// rclcpp::e2e_companion::set_table(topics, 1);
+/// nros_e2e::companion::set_table(topics, 1);
 /// ```
 inline ::rclcpp::Result set_table(const Topic* topics, size_t count) {
     return ::rclcpp::Result(static_cast<int32_t>(rclc_e2e_companion_set_table(topics, count)));
@@ -64,7 +65,7 @@ inline ::rclcpp::Result set_fault_callback(FaultCallback callback, void* context
         static_cast<int32_t>(rclc_e2e_companion_set_fault_callback(callback, context)));
 }
 
-} // namespace e2e_companion
-} // namespace rclcpp
+} // namespace companion
+} // namespace nros_e2e
 
-#endif // NROS_RCLCPP_E2E_COMPANION_HPP
+#endif // NROS_E2E_COMPANION_HPP
