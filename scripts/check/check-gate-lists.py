@@ -59,6 +59,7 @@ registry-parsing ratchet had, minus the registry.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -393,12 +394,96 @@ def parse_units(name: str, stdout: str) -> list[tuple[str, set[str]]]:
     return units
 
 
+# A unit listing is a `just` start-up per gate (about 1 s), and one fast-lane
+# run asked for the same ~16 listings five times: the harness's two nextest
+# listings, then lane-contracts, lane-step-duplicates and
+# default-gates-run-somewhere. One gate's listing is cached per TREE, so each is
+# computed once and every caller reads the same answer:
+# - the key is HEAD, the full `git diff HEAD`, every untracked file that is not
+#   ignored (path and content), and PATH (a lister runs tools it finds there);
+#   a different key is a different directory, so a stale entry is never read;
+# - one file per gate, so a reader that asks only some gates (a lane listing)
+#   never leaves an incomplete set for another: a missing entry is computed;
+# - a failed listing is not cached, so it stays a red at every ask;
+# - `NROS_GATE_UNIT_CACHE=0` bypasses it.
+UNIT_CACHE_ROOT = REPO / "build" / "gates" / "unit-cache"
+
+
+@functools.lru_cache(maxsize=None)
+def tree_key() -> str | None:
+    """The tree a unit listing was made from, or None when git cannot say."""
+    import hashlib
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", "-C", str(REPO), *args], check=True,
+                              capture_output=True).stdout
+
+    try:
+        h = hashlib.sha256()
+        h.update(git("rev-parse", "HEAD"))
+        h.update(git("diff", "HEAD", "--binary"))
+        for rel in git("ls-files", "-o", "--exclude-standard", "-z").split(b"\0"):
+            if not rel:
+                continue
+            h.update(b"\0untracked\0" + rel + b"\0")
+            f = REPO / os.fsdecode(rel)
+            if f.is_file() and not f.is_symlink():
+                h.update(f.read_bytes())
+        h.update(b"\0PATH\0" + os.environ.get("PATH", "").encode())
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return h.hexdigest()[:24]
+
+
+def unit_cache_load(root: Path, key: str, name: str) -> list[tuple[str, set[str]]] | None:
+    try:
+        text = (root / key / f"{name}.units").read_text()
+    except OSError:
+        return None
+    units = []
+    for line in text.splitlines():
+        unit, _, caps = line.partition("\t")
+        units.append((unit, set(c for c in caps.split(",") if c)))
+    return units or None
+
+
+def unit_cache_store(root: Path, key: str, name: str, units) -> None:
+    d = root / key
+    try:
+        if not d.is_dir():
+            d.mkdir(parents=True, exist_ok=True)
+            # Bounded: another tree's listings are never read again.
+            import shutil
+            import time
+            for old in root.iterdir():
+                if old != d and old.is_dir() and time.time() - old.stat().st_mtime > 86400:
+                    shutil.rmtree(old, ignore_errors=True)
+        tmp = d / f".{name}.{os.getpid()}.tmp"
+        tmp.write_text("".join(f"{u}\t{','.join(sorted(c))}\n" for u, c in units))
+        os.replace(tmp, d / f"{name}.units")
+    except OSError:
+        pass  # a cache that cannot be written is only a slower run
+
+
 def gate_units(name: str) -> list[tuple[str, set[str]]] | None:
     """The units a `[group('units')]` gate lists, each with the capabilities
     it needs beyond the gate's own (a lister line is `<unit>` or
     `<unit>\tneeds:<cap>[,<cap>]`), or None when it cannot list them. `None`
     makes the gate ONE test, which then fails when run for the same reason, so
-    a broken lister is a red and never a dropped gate."""
+    a broken lister is a red and never a dropped gate. Cached per tree (see
+    `UNIT_CACHE_ROOT`)."""
+    key = tree_key() if os.environ.get("NROS_GATE_UNIT_CACHE", "1") != "0" else None
+    if key is not None:
+        hit = unit_cache_load(UNIT_CACHE_ROOT, key, name)
+        if hit is not None:
+            return hit
+    units = _list_gate_units(name)
+    if units is not None and key is not None:
+        unit_cache_store(UNIT_CACHE_ROOT, key, name, units)
+    return units
+
+
+def _list_gate_units(name: str) -> list[tuple[str, set[str]]] | None:
     env = dict(os.environ, NROS_GATE_LIST_UNITS="1")
     env.pop("NROS_GATE_UNIT", None)
     p = subprocess.run(
@@ -924,6 +1009,22 @@ def self_test() -> None:
     # A missing baseline fails, or the ratchet disappears the moment someone
     # deletes the file.
     assert ratchet({"alpha"}, None), "selftest: a missing baseline passed"
+    # The unit cache gives the answer the lister gives: what is stored from a
+    # parsed listing is what a later read returns, caps included, and a read
+    # under another tree's key is a miss, never that tree's listing.
+    import tempfile
+    computed = parse_units("g", "plain\nwith-caps\tneeds:zeta,alpha\n")
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        assert unit_cache_load(root, "k1", "g") is None, "selftest: an empty cache hit"
+        unit_cache_store(root, "k1", "g", computed)
+        assert unit_cache_load(root, "k1", "g") == computed, (
+            f"selftest: the cached listing differs from the computed one: "
+            f"{unit_cache_load(root, 'k1', 'g')} != {computed}")
+        assert unit_cache_load(root, "k2", "g") is None, (
+            "selftest: another tree's listing was read")
+        assert unit_cache_load(root, "k1", "other") is None, (
+            "selftest: one gate's listing was read for another")
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--weight"]:
