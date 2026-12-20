@@ -210,7 +210,7 @@ reads = "nuttx-rust-triple (upstream's tools/Rust.mk triple table)"
 [[provision.submodule]]
 path = "third-party/eigen/eigen"
 tiers = ["fast", "build"]
-reads = "cmake-ament-surface (find_package(Eigen3)), cpp-runtime (the Eigen probe), ported-upstream (the pin's checkout)"
+reads = "cmake-ament-surface (find_package(Eigen3)), cpp-runtime (the Eigen probe), eigen-embedded, eigen-embedded-qemu, ported-upstream (the pin's checkout)"
 
 [[provision.submodule]]
 path = "third-party/dds/cyclonedds"

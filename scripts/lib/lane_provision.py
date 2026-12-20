@@ -20,6 +20,12 @@ Usage:
   lane_provision.py submodules [--tiers <tier>...]
                                 print one path per line: every row, or the rows
                                 whose `tiers` meet the given ones
+  lane_provision.py submodules --read-by <gate>...
+                                the rows whose `reads` names one of the gates,
+                                for a job that runs gates BY NAME rather than a
+                                lane (GitHub #7074). A gate no row names is an
+                                error, never an empty list: `git submodule update`
+                                given no paths updates every submodule
   lane_provision.py lane <name> print `tiers: ...` and `claims: ...` for a lane
   lane_provision.py plan <lane> [--ci]
                                 the lane's provisioning in run order, one step a
@@ -32,6 +38,7 @@ Usage:
   lane_provision.py --self-test
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -77,6 +84,24 @@ def submodules(decl, tiers=None):
     if tiers:
         rows = [r for r in rows if set(r["tiers"]) & set(tiers)]
     return [r["path"] for r in rows]
+
+
+def names_gate(reads, gate):
+    """Whether a row's `reads` names `gate` as a whole recipe name (not
+    `cpp-runtime` inside `cpp-runtime-scoped`)."""
+    return re.search(r"(?<![\w-])" + re.escape(gate) + r"(?![\w-])", reads) is not None
+
+
+def submodules_read_by(decl, gates):
+    """Paths of the rows whose `reads` names any of `gates`, in table order.
+    A gate no row names raises: the caller asked for what that gate reads,
+    and an empty answer would provision nothing while reading as done."""
+    rows = submodule_rows(decl)
+    unnamed = [g for g in gates if not any(names_gate(r["reads"], g) for r in rows)]
+    if unnamed:
+        raise ProvisionError(
+            f"no [[provision.submodule]] row's `reads` names {', '.join(unnamed)}")
+    return [r["path"] for r in rows if any(names_gate(r["reads"], g) for g in gates)]
 
 
 def lane(decl, name):
@@ -196,6 +221,19 @@ def self_test():
     case("a tier keeps the rows that name it", submodules(decl, ["fast"]) == ["a", "c"])
     case("two tiers keep the union", submodules(decl, ["fast", "build"]) == ["a", "b", "c"])
     case("a lane's tiers and claims", lane(decl, "fast") == (["fast"], ["submodules"]))
+    named = {"provision": {"submodule": [
+        {"path": "e", "tiers": ["build"], "reads": "cpp-runtime (a probe), other"},
+        {"path": "f", "tiers": ["build"], "reads": "cpp-runtime-scoped"},
+    ]}}
+    case("--read-by keeps the rows that name the gate",
+         submodules_read_by(named, ["cpp-runtime"]) == ["e"])
+    case("--read-by does not match a longer recipe name",
+         submodules_read_by(named, ["cpp-runtime-scoped"]) == ["f"])
+    try:
+        submodules_read_by(named, ["cpp-headers"])
+        case("negative control: --read-by a gate no row names is refused", False)
+    except ProvisionError:
+        case("negative control: --read-by a gate no row names is refused", True)
     # Negative controls: a row the readers would silently drop is an error.
     for desc, broken in (
         ("a row with no reason", {"path": "d", "tiers": ["fast"]}),
@@ -256,6 +294,10 @@ def main(argv):
     try:
         if argv[:1] == ["submodules"]:
             tiers = None
+            if argv[1:2] == ["--read-by"] and len(argv) > 2:
+                for p in submodules_read_by(load(), argv[2:]):
+                    print(p)
+                return 0
             if argv[1:2] == ["--tiers"]:
                 tiers = argv[2:]
             elif len(argv) > 1:
