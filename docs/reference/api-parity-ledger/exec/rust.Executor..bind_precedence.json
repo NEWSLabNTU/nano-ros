@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::bind_precedence",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "#7317 / RFC-0155 D10 case 12 -- bind one precedence set: registered callbacks in the order they dispatch when released in the same pass, so a data-flow producer runs before its consumer whatever their rank or registration order. rclcpp and rclrs dispatch in registration order with no precedence. Refused with `NodeError::InvalidSchedContextBinding` for a dead or repeated handle, or under a trigger or semantics that would not honour it. No FFI form yet; the build-emitted table that calls it is #7317's step 2."
+}

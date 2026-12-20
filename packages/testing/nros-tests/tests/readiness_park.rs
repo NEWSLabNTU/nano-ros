@@ -545,6 +545,155 @@ fn a_message_published_by_an_earlier_timer_is_taken_before_a_later_timer() {
     );
 }
 
+// GitHub #7317.
+/// The producer-consumer pair of the test above, registered in either order,
+/// with or without a precedence set `[a's timer, b's timer]`. Returns the
+/// first six callbacks run.
+fn producer_consumer_log(consumer_first: bool, precedence: bool) -> Vec<&'static str> {
+    use std::sync::Arc;
+    KIND.store(NROS_RMW_READINESS_NOTIFY as u8, Ordering::SeqCst);
+    LOOPBACK.store(0, Ordering::SeqCst);
+    ON_MESSAGE.store(0, Ordering::SeqCst);
+    let mut exec = open("readiness_park_stub_loopback", &VTABLE_LOOPBACK);
+    let log: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let register_producer = |exec: &mut Executor<'static>| {
+        let a = exec.node_builder("a").build().expect("node a");
+        let publisher = exec
+            .node_mut(a)
+            .create_publisher_raw("/a_to_b", "T", "H")
+            .expect("publisher");
+        let l = log.clone();
+        exec.register_timer(nros_node::TimerDuration::from_millis(20), move || {
+            l.lock().unwrap().push("a publishes");
+            publisher
+                .publish_serialized(&[0, 1, 0, 0])
+                .expect("publish");
+        })
+        .expect("timer a")
+    };
+    let register_consumer = |exec: &mut Executor<'static>| {
+        let b = exec.node_builder("b").build().expect("node b");
+        let l = log.clone();
+        exec.node_mut(b)
+            .subscription("/a_to_b")
+            .generic("T", "H")
+            .qos(nros_node::QoSProfile::default())
+            .rx_buffer::<64>()
+            .build(move |_: &[u8]| l.lock().unwrap().push("b takes"))
+            .expect("subscription b");
+        let l = log.clone();
+        exec.register_timer(nros_node::TimerDuration::from_millis(20), move || {
+            l.lock().unwrap().push("b's timer")
+        })
+        .expect("timer b")
+    };
+    let (a_timer, b_timer) = if consumer_first {
+        let b = register_consumer(&mut exec);
+        (register_producer(&mut exec), b)
+    } else {
+        let a = register_producer(&mut exec);
+        (a, register_consumer(&mut exec))
+    };
+    if precedence {
+        exec.bind_precedence(&[a_timer, b_timer])
+            .expect("bind the precedence set");
+    }
+
+    let start = Instant::now();
+    while log.lock().unwrap().len() < 6 && start.elapsed() < Duration::from_secs(2) {
+        exec.spin_once(Duration::from_millis(50));
+    }
+    let log = log.lock().unwrap();
+    log.iter().take(6).copied().collect()
+}
+
+// GitHub #7317.
+/// RFC-0155 D10 case 12's runtime premise (P-precedence) on one worker
+/// thread: with the precedence set `[a's timer, b's timer]`, the producer's
+/// timer runs before the consumer's in the pass where both are due, whichever
+/// was registered first, so b's timer reads the sample published in the same
+/// release, not the one from a period before.
+#[test]
+fn a_precedence_set_runs_the_producer_first_in_either_registration_order() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = [
+        "a publishes",
+        "b takes",
+        "b's timer",
+        "a publishes",
+        "b takes",
+        "b's timer",
+    ];
+    for consumer_first in [false, true] {
+        let log = producer_consumer_log(consumer_first, true);
+        assert_eq!(
+            log, fresh,
+            "consumer registered first: {consumer_first}: b's timer must read the sample a \
+             published in the same release"
+        );
+    }
+    // Negative control: the consumer registered first, with no set, runs its
+    // timer first and reads the previous release's sample. This is what the
+    // set changes, so the case above is not passing for another reason.
+    let log = producer_consumer_log(true, false);
+    assert_eq!(
+        log.first(),
+        Some(&"b's timer"),
+        "with no precedence set, registration order should run b's timer first: {log:?}"
+    );
+}
+
+// GitHub #7317.
+/// A precedence set is refused, and binds nothing, where it could not be
+/// honoured or has no single order: a callback listed twice, a handle naming
+/// no live callback, or a trigger whose failure fires timers in a slot-order sweep.
+#[test]
+fn a_precedence_set_that_cannot_be_honoured_is_refused() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    KIND.store(NROS_RMW_READINESS_NOTIFY as u8, Ordering::SeqCst);
+    // A handle to a third slot, which the executor below never fills.
+    let gone = {
+        let mut other = open(STUB_WITH_WAKE_SLOT, &VTABLE_WITH_WAKE_SLOT);
+        let mut last = None;
+        for _ in 0..3 {
+            last = Some(
+                other
+                    .register_timer(nros_node::TimerDuration::from_millis(20), || {})
+                    .expect("timer"),
+            );
+        }
+        last.expect("three timers")
+    };
+    let mut exec = open(STUB_WITH_WAKE_SLOT, &VTABLE_WITH_WAKE_SLOT);
+    let t1 = exec
+        .register_timer(nros_node::TimerDuration::from_millis(20), || {})
+        .expect("timer 1");
+    let t2 = exec
+        .register_timer(nros_node::TimerDuration::from_millis(20), || {})
+        .expect("timer 2");
+
+    assert_eq!(
+        exec.bind_precedence(&[t1, t1]),
+        Err(NodeError::InvalidSchedContextBinding),
+        "a callback listed twice"
+    );
+    assert_eq!(
+        exec.bind_precedence(&[t1, gone]),
+        Err(NodeError::InvalidSchedContextBinding),
+        "a handle naming no live callback"
+    );
+    exec.set_trigger(Trigger::All);
+    assert_eq!(
+        exec.bind_precedence(&[t1, t2]),
+        Err(NodeError::InvalidSchedContextBinding),
+        "Trigger::All sweeps timers in slot order when it fails"
+    );
+    // Control: the same set binds under the default trigger.
+    exec.set_trigger(Trigger::Any);
+    assert_eq!(exec.bind_precedence(&[t1, t2]), Ok(()));
+}
+
 #[test]
 fn a_waitable_session_wakes_the_park_with_no_wake_callback() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
