@@ -93,7 +93,17 @@ def boards(root: Path = REPO) -> list[Board]:
 
     The key is the board's first name that no other board also claims, so
     `nros new --board <key>` resolves to this board: `threadx` is an alias on
-    both ThreadX boards."""
+    both ThreadX boards.
+
+    Read once per process and root, like `_board_tree`: a manifest read asked
+    13 times, re-parsing every descriptor each time (~290 TOML parses, about
+    a third of every `fixtures-manifest.py` start). A fresh list each call;
+    the `Board`s are frozen."""
+    return list(_boards(Path(root)))
+
+
+@functools.lru_cache(maxsize=None)
+def _boards(root: Path) -> tuple[Board, ...]:
     entries: list[tuple[Path, list[str], int]] = []
     for f in sorted(_tracked_in(root / BOARDS_REL, root, name="nros-board.toml")):
         if "examples" in f.relative_to(root / BOARDS_REL).parts:
@@ -105,11 +115,11 @@ def boards(root: Path = REPO) -> list[Board]:
     for _, names, _ in entries:
         for n in names:
             claims[n] = claims.get(n, 0) + 1
-    return [
+    return tuple(
         Board(pkg, next((n for n in names if claims[n] == 1), names[0]),
               frozenset(names), count > 1)
         for pkg, names, count in entries
-    ]
+    )
 
 
 def holds_tracked_files(d: Path, root: Path = REPO) -> bool:
