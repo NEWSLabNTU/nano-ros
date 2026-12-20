@@ -6,6 +6,9 @@
 // controller computes. Negative controls, measured: swapping `x` and `w` in
 // `fromMsg(Quaternion)` fails the yaw cases; dropping `out.w` from
 // `toMsg(Quaternion)` fails the round trip.
+//
+// `just check ported-upstream-parity` builds this same file, unchanged,
+// against the ROS 2 install's own tf2 and tf2_geometry_msgs.
 
 #include <cmath>
 #include <cstdio>

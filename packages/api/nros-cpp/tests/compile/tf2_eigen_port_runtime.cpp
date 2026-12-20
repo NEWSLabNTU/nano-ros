@@ -3,10 +3,9 @@
 //
 // Built two ways by `just check cpp-runtime`: stock Eigen, and with the
 // embedded defaults header force-included (EIGEN_NO_MALLOC and friends), so a
-// conversion that allocated would abort. With NROS_TF2_EIGEN_UPSTREAM defined
-// it builds against ROS Humble's own tf2_eigen and messages instead, which is
-// how parity with upstream was measured (it needs /opt/ros/humble, so the
-// lane does not run that mode).
+// conversion that allocated would abort. `just check ported-upstream-parity`
+// builds this same file, unchanged, against the ROS 2 install's own tf2_eigen
+// and messages, so every value here is also checked against upstream.
 
 #include <cmath>
 #include <cstdio>
