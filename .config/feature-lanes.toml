@@ -242,6 +242,12 @@ class = "config"
 config = "ClockHalt"
 reason = "`halt` with `clock.source = \"sntp,platform\"` and no server: on a port with no wall clock nothing answers, so the image stops at boot naming the sources — same messages, never sent unstamped"
 
+# GitHub #6820.
+[knob.NROS_EXECUTOR_MEASURE_WHOLE_TAIL]
+class = "config"
+config = "MeasureWholeTail"
+reason = "`1` makes the executor hold its lock across a pass's whole tail instead of giving it up between pieces, so an urgent level waits for every piece: the negative control of PassTailHandoff, measurement only and refused by the real-time analysis"
+
 [knob.NROS_LINK_IP]
 class = "config"
 config = "Serial"

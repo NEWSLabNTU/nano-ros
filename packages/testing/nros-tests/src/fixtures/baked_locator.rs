@@ -241,6 +241,31 @@ mod tests {
         matrix::{Lang, PlatformId, Workload},
     };
 
+    // GitHub #6820.
+    /// The pass-tail handoff rows bake their ports: the positive on its
+    /// cell's, the negative control on its aux slot.
+    #[test]
+    fn pass_tail_handoff_rows_dial_their_ports() {
+        let root = crate::project_root();
+        for (id, want) in [
+            (
+                "pass-tail-handoff-freertos",
+                port_of(
+                    PlatformId::FreertosMps2,
+                    Lang::Rust,
+                    Workload::PassTailHandoff,
+                ),
+            ),
+            (
+                "pass-tail-handoff-freertos-whole",
+                crate::alloc::PASS_TAIL_HANDOFF_WHOLE_PORT,
+            ),
+        ] {
+            let loc = baked_locator_in(&root, id).unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert_eq!(locator_port(&loc), Some(want), "{id}: bakes `{loc}`");
+        }
+    }
+
     /// Every embedded RealtimeSchedTasks row bakes its cell's allocator port. Static:
     /// reads the manifest and the bringups, needs no fixture. The rows are named
     /// here because a manifest row carries no workload.

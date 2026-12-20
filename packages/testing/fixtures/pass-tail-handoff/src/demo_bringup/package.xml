@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>demo_bringup</name>
+  <version>0.1.0</version>
+  <description>The pass-tail handoff measurement: an urgent timer against two slow ticks on a less urgent level, on FreeRTOS on MPS2-AN385, with the executor's lock released between pieces and, in a second image, held across the whole tail.</description>
+  <maintainer email="dev@example.com">Developer</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>urgent_pkg</exec_depend>
+  <exec_depend>piece_a_pkg</exec_depend>
+  <exec_depend>piece_b_pkg</exec_depend>
+  <export>
+    <build_type>nros_cargo</build_type>
+  </export>
+</package>

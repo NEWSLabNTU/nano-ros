@@ -190,6 +190,11 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             low_number_is_high: true,
         },
         // FreeRTOS: fixed-priority only; SMP core affinity; high = high.
+        // GitHub #6820 -- its recursive mutex wakes the highest-priority
+        // waiter at the give and lets it preempt there, so a release between
+        // two pieces of a pass tail hands the executor's lock to the urgent
+        // waiter on the same core. Pinned by
+        // `freertos_pass_tail_hands_the_lock_to_an_urgent_waiter`.
         "freertos" => SchedCaps {
             edf: false,
             reservation: false,
@@ -197,7 +202,7 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             affinity: true,
             n_priorities: 16,
             n_cores: None,
-            same_core_lock_handoff: false,
+            same_core_lock_handoff: true,
             low_number_is_high: false,
         },
         // ThreadX: native preemption-threshold; SMP core exclude

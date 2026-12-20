@@ -1,0 +1,8 @@
+/generated/
+/build/
+/build-*/
+/target/
+/target-*/
+/Cargo.lock
+# `nros configure` writes the central patch include here.
+/.cargo/

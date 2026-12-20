@@ -1,0 +1,17 @@
+[package]
+name = "urgent_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Pass-tail handoff: the urgent 10 ms timer that reports its worst wait."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "urgent_pkg::Urgent"
+name = "urgent"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = ["alloc", "log", "rmw-cffi", "macros"] }
+log = "0.4"

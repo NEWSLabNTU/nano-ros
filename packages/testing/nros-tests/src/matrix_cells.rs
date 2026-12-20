@@ -673,6 +673,15 @@ const CELLS_GENERATED: &[Cell] = &[
     // reachable and called by nothing, so the boot-sched_task fix on this board was
     // reasoned onto Rust rather than measured. This cell measures it.
     cell(FreertosMps2, Rust, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
+    // GitHub #6820 -- the executor's lock is handed to an urgent waiter between
+    // two pieces of a less urgent level's pass tail: the `handoff` image of
+    // `packages/testing/fixtures/pass-tail-handoff`, which
+    // `tests/freertos_pass_tail_handoff_e2e.rs` runs.
+    cell(FreertosMps2, Rust, Zenoh, PassTailHandoff, Workspace, Runtime),
+    // GitHub #6820 -- its negative control: the `handoff_whole` image, built with
+    // `executor.measure_whole_tail`, holds the lock across the whole tail. Run by
+    // the same test, never alone.
+    cell(FreertosMps2, Rust, Zenoh, PassTailHandoff, Workspace, Runtime).with(&[Config::MeasureWholeTail]),
     cell(FreertosMps2, Cpp, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
     cell(FreertosMps2, C, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
     // GitHub #7064 — levels-cpp's three preemption levels on the FreeRTOS POSIX

@@ -480,6 +480,16 @@ filter = "binary(violation_channel_e2e) and test(zephyr_cortex_m_cpp_violation_c
 success-output = "final"
 junit.store-success-output = true
 
+# GitHub #6820 -- the pass-tail handoff boots two images in turn, each until
+# its urgent level has run 1500 ticks (about 75 s under `-icount shift=auto`),
+# so it needs more than the default. Its two worst waits print on every run and
+# are kept in junit on PASS, so a drift toward the bounds is visible.
+[[profile.default.overrides]]
+filter = "binary(freertos_pass_tail_handoff_e2e) and test(freertos_pass_tail_hands_the_lock_to_an_urgent_waiter)"
+slow-timeout = { period = "120s", terminate-after = 3 }
+success-output = "final"
+junit.store-success-output = true
+
 [[profile.default.overrides]]
 filter = "binary(zenoh_integration) and test(declares_keep_running_across_a_reconnect)"
 slow-timeout = { period = "45s", terminate-after = 3 }

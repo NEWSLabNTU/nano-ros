@@ -1,0 +1,17 @@
+[package]
+name = "piece_a_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Pass-tail handoff: one 20 ms tick of the less urgent level."
+
+[lib]
+path = "src/lib.rs"
+
+[package.metadata.nros.node]
+class = "piece_a_pkg::PieceA"
+name = "piece_a"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = ["alloc", "log", "rmw-cffi", "macros"] }
+log = "0.4"

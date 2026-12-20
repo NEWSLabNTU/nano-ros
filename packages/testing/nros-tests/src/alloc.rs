@@ -302,6 +302,12 @@ pub const TRACE_CAPTURE_AN536_PORT: u16 = aux_port(PlatformId::FreertosMps2, 5);
 /// beside the image above.
 pub const TRACE_CAPTURE_AN536_SMALL_RING_PORT: u16 = aux_port(PlatformId::FreertosMps2, 6);
 
+/// GitHub #6820 -- the pass-tail handoff's negative control, the image that
+/// holds the executor's lock across the whole tail
+/// (`packages/testing/fixtures/pass-tail-handoff`, image `handoff_whole`). A
+/// slot of its own, so it runs beside its positive on [`port_of`].
+pub const PASS_TAIL_HANDOFF_WHOLE_PORT: u16 = aux_port(PlatformId::FreertosMps2, 7);
+
 /// Does this cell's image BAKE its isolation values at build time?
 ///
 /// Native cells are ephemeral (runtime ports, `unique_ros_domain_id`); every
@@ -471,6 +477,7 @@ mod tests {
             FREERTOS_ISR_WAKE_PORT,
             FREERTOS_C_ISR_WAKE_PORT,
             FREERTOS_C_LOGGING_PORT,
+            PASS_TAIL_HANDOFF_WHOLE_PORT,
             THREADX_ISR_WAKE_PORT,
             NUTTX_ISR_WAKE_PORT,
             BAREMETAL_ISR_WAKE_PORT,

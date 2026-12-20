@@ -1,0 +1,67 @@
+# GitHub #6820 -- the pass-tail handoff measurement. A 10 ms timer on the
+# urgent level waits for the executor's lock while the less urgent level runs
+# its pass tail: two components whose ticks each run 20 ms. The executor gives
+# the lock up between two pieces of a tail, and on FreeRTOS the release hands
+# it to the urgent waiter, so the urgent level waits for one piece. The second
+# image holds the lock across the whole tail (`executor.measure_whole_tail`),
+# the negative control, and waits for both.
+
+[system]
+name = "pass_tail_handoff"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "system.launch.xml"
+
+[[component]]
+pkg = "urgent_pkg"
+class = "urgent_pkg::Urgent"
+name = "urgent"
+group_tasks = { urgent = "high" }
+
+[[component]]
+pkg = "piece_a_pkg"
+class = "piece_a_pkg::PieceA"
+name = "piece_a"
+group_tasks = { piece_a = "low" }
+
+[[component]]
+pkg = "piece_b_pkg"
+class = "piece_b_pkg::PieceB"
+name = "piece_b"
+group_tasks = { piece_b = "low" }
+
+# Raw FreeRTOS priorities, below the transport band (4): bigger is more urgent.
+[tasks.high]
+class = "real_time"
+spin_period = "1000us"
+[tasks.high.freertos]
+priority = 3
+
+[tasks.low]
+spin_period = "10000us"
+[tasks.low.freertos]
+priority = 2
+
+# The lock released between pieces. Its router is on
+# `alloc::port_of(FreertosMps2, Rust, PassTailHandoff)` (= 7843).
+[image.handoff]
+board = "freertos"
+panic = "own"
+locator = "tcp/10.0.2.2:7843"
+
+# The same image holding the lock across the whole tail: measurement only, and
+# refused by the real-time analysis. Its router is on
+# `alloc::PASS_TAIL_HANDOFF_WHOLE_PORT` (= 8170), so it runs beside the image
+# above.
+[image.handoff_whole]
+board = "freertos"
+panic = "own"
+locator = "tcp/10.0.2.2:8170"
+
+[image.handoff_whole.knobs.executor]
+measure_whole_tail = true
+
+# A QEMU user network can drop a handshake frame under host load; the budget
+# retries until the router answers.
+[board_config."mps2-an385-freertos"]
+connect_timeout_ms = 10000
