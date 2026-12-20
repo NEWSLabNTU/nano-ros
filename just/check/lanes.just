@@ -6316,7 +6316,7 @@ device-libs-probe:
 #
 # Builds into a dedicated `target-embedded/` (CARGO_TARGET_DIR) so the
 # thumbv7 artifacts never share cargo's per-target-dir build lock with the
-# host clippy — letting `check-workspace-all` run the two concurrently.
+# host clippy, and the two do not evict each other's units.
 [private]
 [metadata("tier", "post-build", "cross-compiles the workspace for thumbv7; minutes")]
 [metadata("topic", "compile-lanes")]

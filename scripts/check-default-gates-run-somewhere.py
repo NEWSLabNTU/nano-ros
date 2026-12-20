@@ -180,8 +180,8 @@ EXEMPT_NO_PLACEMENT: "dict[str, tuple]" = {
     "deny": ("by-hand", "developer lane (RFC-0104 D8): needs cargo-deny and the network"),
     "ivc-fsp": ("by-hand", "GitHub #7180: needs NVIDIA's Orin SPE FSP tree (NV_SPE_FSP_DIR), "
                 "which no runner carries"),
-    "workspace-embedded": ("caller", "the embedded half of `workspace-all`, run beside its host half",
-                           "just/check/lanes.just", "just check workspace-embedded &"),
+    "workspace-embedded": ("caller", "the embedded half of `workspace-all`, run before its host half",
+                           "just/check/lanes.just", "just check workspace-embedded || rc=1"),
     "submodule-drift": ("caller", "the first probe of `check-tier-preconditions`",
                         "scripts/check-tier-preconditions.sh", "bash scripts/check-submodule-drift.sh"),
     "island-shaped-workspace": ("caller", "phase-567 W4: the tail of `workspace-all`'s body",
