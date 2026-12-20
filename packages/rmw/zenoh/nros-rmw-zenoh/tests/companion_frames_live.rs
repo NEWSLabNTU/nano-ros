@@ -13,7 +13,8 @@
 mod support;
 
 use nros_rmw::{
-    Publisher, QoSProfile, Session as _, SessionMode, TopicInfo, Transport, TransportConfig,
+    Publisher, QoSProfile, Session as _, SessionMode, Subscription as _, TopicInfo, Transport,
+    TransportConfig,
     companion::{CompanionFault, FrameFault, Header, TOPIC_PREFIX, receive_bytes, set_fault_hook},
 };
 use nros_rmw_zenoh::ZenohTransport;
@@ -163,4 +164,64 @@ fn a_companion_subscription_delivers_valid_frames_and_reports_the_rest_in_order(
         "both refusals reported, in arrival order, against the original topic"
     );
     set_fault_hook(None);
+}
+
+/// The same receiver opened through the C vtable (`nros-rmw-cffi`), which is
+/// how an executor reaches the backend: the companion Data ID must cross it,
+/// or the backend opens an ordinary subscription on the companion topic and
+/// hands up frames nobody can decode -- nothing delivered, nothing reported.
+// GitHub #7325, reported by the L4 interop run on the executor path.
+#[test]
+fn a_companion_subscription_through_the_c_vtable_unwraps_its_frames() {
+    let router = router();
+    let locator = router.locator();
+    let _turn = support::session_turn();
+    nros_rmw_zenoh::register().expect("register the zenoh backend");
+    let topic = "/companion_cffi/trajectory";
+    let companion = format!("{TOPIC_PREFIX}{topic}");
+    let mut rx =
+        nros_rmw_cffi::CffiSession::open(&locator, /* client */ 0, 0, "companion_rx", "")
+            .expect("open the receiving session through the C vtable");
+    let config = TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: "companion_tx",
+        namespace: "",
+        domain_id: 0,
+    };
+    let mut tx = ZenohTransport::open(&config).expect("open the sending session");
+    let sub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported")
+        .with_rx_buffer_hint(receive_bytes(64))
+        .with_companion_data_id(DATA_ID);
+    let mut sub = rx
+        .create_subscription(&sub_topic, QoSProfile::default())
+        .expect("the companion subscription");
+    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported");
+    let publisher = tx
+        .create_publisher(&pub_topic, QoSProfile::default())
+        .expect("the companion publisher");
+    let mut buf = [0u8; 256];
+    let mut counter = 0u8;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "no message came out of a companion frame through the C vtable in 10 s"
+        );
+        publisher
+            .publish_raw(&uint8_multi_array(&frame(DATA_ID, counter, &payload(0x5A))))
+            .unwrap();
+        counter = counter.wrapping_add(1);
+        let _ = rx.drive_io(50);
+        let _ = tx.drive_io(10);
+        if let Ok(Some(n)) = sub.take_serialized(&mut buf) {
+            assert_eq!(
+                &buf[..n],
+                payload(0x5A).as_slice(),
+                "the message, unwrapped"
+            );
+            break;
+        }
+    }
 }

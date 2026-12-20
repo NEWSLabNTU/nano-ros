@@ -103,8 +103,8 @@ inline SubState* as_state(const rmw_subscription_t* s) {
 
 } // namespace
 
-/// `options` is unused, and issue 0958 is why that is a decision rather than an
-/// omission.
+/// `options` is unused apart from `e2e_companion`, which is refused below, and
+/// issue 0958 is why the rest is a decision rather than an omission.
 ///
 /// `rmw_subscription_options_t::rx_buffer_hint` tells a backend how many bytes a
 /// receive buffer needs for this type, so a size-classing backend (zenoh-pico)
@@ -134,8 +134,13 @@ rmw_ret_t subscription_create(const rmw_node_t* node,
                               const rmw_message_type_support_t* type_support,
                               const char* topic_name, uint32_t /*domain_id*/,
                               const rmw_qos_profile_t* qos,
-                              const rmw_subscription_options_t* /*options — see above*/,
+                              const rmw_subscription_options_t* options /* see above */,
                               rmw_subscription_t* out) {
+    /* GitHub #7325 -- this backend does not verify E2E companion frames, so it
+     * refuses a companion subscription rather than open it as an ordinary one
+     * (`rmw_subscription_options_t.e2e_companion`). */
+    if (options != nullptr && options->e2e_companion != 0u) return NROS_RMW_RET_UNSUPPORTED;
+
     /* phase-406 W1 — one argument in, two locals out, so the body below is
        unchanged. A NULL type support is INVALID_ARGUMENT rather than an
        empty type: the identity is what the entity is keyed on, and one

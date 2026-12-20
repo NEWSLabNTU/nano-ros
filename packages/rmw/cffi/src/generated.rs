@@ -255,6 +255,8 @@ pub struct rmw_subscription_options_t {
     pub rx_buffer_hint: u32,
     #[doc = " The rate this subscription\n  DECLARED it can take, `arrival_curve.rate_hz`, in millihertz. `0` =\n  undeclared, which is what every caller that names nothing passes, so\n  the field took the old `_reserved[4]` bytes and the struct is the same\n  8 bytes it was.\n\n  - ADVISORY, like `rx_buffer_hint`. A backend MAY ignore it. zenoh does:\n    its enforcement point 1 is the router's downsampling rule, which a\n    deployment step installs, so the device has nothing to ask for.\n  - The XRCE backend asks the agent for\n    `max_bytes_per_second = rate_hz x rx_buffer_hint`, and only when that\n    is safe to ask for: `rate_hz >= 1` (the agent's token bucket holds\n    one second of the rate, and a sample bigger than the bucket stops the\n    stream for good), a non-zero `rx_buffer_hint`, and a product that\n    fits the wire field's `uint16_t`. Otherwise it asks for everything,\n    as before, and logs why.\n  - IT PACES, IT DOES NOT FILTER. The agent takes a sample and then waits\n    for tokens, so what arrives is up to one period (`1 / rate_hz`) old,\n    plus more for every sample the agent-side reader's history holds.\n    Measured for the ingress budget: median age 104 ms at depth 1 for a 10 Hz\n    declaration, against 0.2 ms unpaced."]
     pub arrival_rate_mhz: u32,
+    #[doc = " The subscription receives E2E companion frames: each sample arrives\n  wrapped in a frame on the companion topic, and the backend unwraps and\n  verifies it before handing back the original message. `0` = an\n  ordinary subscription, which every caller that names nothing passes.\n  Otherwise `NROS_RMW_E2E_COMPANION_PRESENT | data_id`, where `data_id`\n  (the low 16 bits) is the Data ID the frames must carry; the present bit\n  is separate because `0` is a valid Data ID.\n\n  - NOT advisory: a backend that does not verify companion frames MUST\n    refuse the subscription (`NROS_RMW_RET_UNSUPPORTED`). Opening it as an\n    ordinary subscription would hand the caller frames it cannot decode,\n    so it would receive nothing and say nothing."]
+    pub e2e_companion: u32,
 }
 #[doc = " Per-process RMW session — the entity returned by `vtable->create_session`.\n\n Carries the node identity (used for diagnostics + wire-level\n topic-key derivation in some backends) plus the opaque\n backend-private state.\n\n The 8-byte `_reserved` slot is sized for a forthcoming\n `vtable: const struct nros_rmw_vtable_t *` field that later\n multi-instance work will land here. Backends and runtime keep\n these bytes zero."]
 #[repr(C)]
@@ -1195,6 +1197,7 @@ pub const RMW_INET_ADDRSTRLEN: i32 = 48;
 pub const NROS_RMW_DURATION_INFINITE_MS: i64 = 4294967295;
 pub const NROS_RMW_DURATION_BEST_AVAILABLE_MS: i64 = 4294967294;
 pub const RMW_SESSION_MAX_PROPERTIES: i32 = 16;
+pub const NROS_RMW_E2E_COMPANION_PRESENT: i32 = 65536;
 pub const NROS_RMW_QOS_POLICY_RELIABILITY: i32 = 1;
 pub const NROS_RMW_QOS_POLICY_DURABILITY_VOLATILE: i32 = 2;
 pub const NROS_RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL: i32 = 4;

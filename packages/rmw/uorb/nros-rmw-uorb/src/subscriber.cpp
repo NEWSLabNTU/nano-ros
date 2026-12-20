@@ -122,7 +122,12 @@ int sub_copy(SubscriberState* state, void* buf) {
 rmw_ret_t
 subscription_create(const rmw_node_t* node, const rmw_message_type_support_t* /*type_support*/,
                     const char* topic_name, uint32_t /*domain_id*/, const rmw_qos_profile_t* qos,
-                    const rmw_subscription_options_t* /*options*/, rmw_subscription_t* out) {
+                    const rmw_subscription_options_t* options, rmw_subscription_t* out) {
+    /* GitHub #7325 -- this backend does not verify E2E companion frames, so it
+     * refuses a companion subscription rather than open it as an ordinary one
+     * (`rmw_subscription_options_t.e2e_companion`). */
+    if (options != nullptr && options->e2e_companion != 0u) return NROS_RMW_RET_UNSUPPORTED;
+
     // Phase 376 W5/B1 — the entity is created ON ITS NODE, as upstream does.
     // The node carries the route to its session (our `context`).
     if (node == nullptr) return NROS_RMW_RET_INVALID_ARGUMENT;
