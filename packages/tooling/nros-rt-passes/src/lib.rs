@@ -1053,7 +1053,9 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "served-release" | "merge-release" | "topic-rate" | "rmw-locks" | "rmw-lock-io"
         | "self-suspension" | "interrupts" | "queue-depth" | "level-order" | "tick"
         | "transport-delay" | "wake-granularity" | "monitor-check-cost" | "clock-offset"
-        | "startup" | "mode-change" | "pass-tail-lock" | "wake-rate" => Diag::RtPremiseUnstated,
+        | "startup" | "mode-change" | "pass-tail-lock" | "wake-rate" | "session-reconnect" => {
+            Diag::RtPremiseUnstated
+        }
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

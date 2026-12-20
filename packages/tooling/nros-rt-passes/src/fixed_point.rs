@@ -1416,6 +1416,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
         link_callback,
         session_deadline_us,
         session_deadline_unrated,
+        reconnect,
     ) = match &rir.session_drive {
         Some(SessionDrive::Caller {
             c,
@@ -1424,6 +1425,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
             link_callback,
             session_deadline_us,
             session_deadline_unrated,
+            reconnect,
         }) => (
             c.clone(),
             fact.clone(),
@@ -1432,6 +1434,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
             *link_callback,
             *session_deadline_us,
             session_deadline_unrated.clone(),
+            reconnect.clone(),
         ),
         Some(SessionDrive::Task) => return BTreeMap::new(),
         None => (
@@ -1439,6 +1442,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
             "the session drive cost the RMW's `[[rmw.realtime.rx]]` server names".to_string(),
             None,
             rta::drain_period_unknown(&[]),
+            None,
             None,
             None,
             None,
@@ -1457,6 +1461,7 @@ fn drain_loads(rir: &nros_rt_ir::Rir, drained: &BTreeSet<usize>) -> BTreeMap<usi
                     link_callback,
                     session_deadline_us,
                     session_deadline_unrated: session_deadline_unrated.clone(),
+                    reconnect: reconnect.clone(),
                 },
             )
         })

@@ -162,6 +162,12 @@ link_callback = true
 session_deadline = { knob = "xrce.heartbeat_ms" }
 describes = { submodule = "packages/rmw/xrce/xrce-sys/micro-xrce-dds-client", pin = "bdfa28090efc8c0e89aa5c95cdf0878c8289a18b" }
 
+# GitHub #7203 -- the drive never reopens a session. An Agent that forgot it
+# is latched (`session_lost`, issue 2576) and reported to the application as
+# `SessionLost`, which re-opens it outside the drain.
+[rmw.realtime.reconnect]
+never = "a lost Agent session is latched and reported to the application, which re-opens it outside the drain"
+
 [[rmw.realtime.tx]]
 kind = "queue"
 depth = { knob = "xrce.stream_history" }

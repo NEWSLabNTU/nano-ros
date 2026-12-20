@@ -1010,6 +1010,7 @@ fn caller_on(c_us: Option<u64>, gaps: &[Option<u64>]) -> Option<SessionDrive> {
         link_callback: None,
         session_deadline_us: None,
         session_deadline_unrated: None,
+        reconnect: Some(rta::SessionReconnect::Off),
     })
 }
 
@@ -1128,8 +1129,29 @@ fn an_unstated_drive_is_the_boot_workers() {
         "an unstated drive is read as the boot worker's, with no cost: {v:?}"
     );
     // The same verdicts as the boot worker with no stated cost, but for the
-    // fact the reason names.
-    let stated = iterate(&drained(1_000, caller(None))).unwrap();
+    // fact the reason names. Nor is an unknown backend's reopen stated
+    // (GitHub #7203).
+    let unstated_reconnect = caller(None).map(|d| match d {
+        SessionDrive::Caller {
+            c,
+            fact,
+            sessions,
+            link_callback,
+            session_deadline_us,
+            session_deadline_unrated,
+            ..
+        } => SessionDrive::Caller {
+            c,
+            fact,
+            sessions,
+            link_callback,
+            session_deadline_us,
+            session_deadline_unrated,
+            reconnect: None,
+        },
+        other => other,
+    });
+    let stated = iterate(&drained(1_000, unstated_reconnect)).unwrap();
     assert_eq!(
         fp.verdicts
             .iter()

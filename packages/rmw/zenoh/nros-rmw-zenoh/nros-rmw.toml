@@ -724,6 +724,28 @@ link_callback = true
 session_deadline = { expr = "3333" }
 session_deadline_unrated = "the lease check, paced on the peer's announced lease, which no fact states"
 
+# GitHub #7203 -- a lost link is reopened by a future of the session's own,
+# which on a caller-driven build runs inside the executor's drain. The pinned
+# fork makes ONE attempt per wake there (`_z_client_reopen_task_fn`, single
+# threaded), bounded by `Z_REOPEN_ATTEMPT_BUDGET_MS` = `Z_CONFIG_SOCKET_TIMEOUT`,
+# and arms the next one second after it ends. Its connect and handshake share
+# that budget (every port's `nros_platform_tcp_open_within` bounds the
+# connect), and the handshake gives up after at most one more receive already
+# started, so the wait is at most two socket timeouts; `zpico.c` refuses a build whose zenoh-pico lacks the
+# patch or sets the budget apart from the socket timeout, so this row cannot
+# claim a bound the build does not have. The connect, a failed attempt's
+# teardown and a good one's replay are the board's `overhead`. Measured on
+# Linux (`single_thread_spin_keeps_its_period_while_the_router_is_down`):
+# 143-148 ms per attempt against a peer that accepts and never answers, at a
+# 100 ms socket timeout. A deadline that cannot sit beside one attempt wants the
+# session drive on a worker or level of its own; a budget below what an attempt
+# costs does not shorten the attempt.
+[rmw.realtime.reconnect]
+when = "knob.zenoh.auto_reconnect"
+attempt = { expr = "2 * knob.zenoh.socket_timeout_ms" }
+overhead = { board = "zenoh.reconnect_overhead" }
+rearm = { expr = "1000" }
+
 # tx[0] -- the write batch. With tx batching on, a publication is encoded
 # into the transport's batch and leaves when the batch is flushed: by the
 # `zpico_flush` task every `zenoh.tx_batch_flush_ms` on a multi-threaded,

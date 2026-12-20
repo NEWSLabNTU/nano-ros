@@ -2517,6 +2517,7 @@ mod tests {
                         // XRCE's heartbeat knob at its default.
                         session_deadline_us: Some(100_000),
                         session_deadline_unrated: None,
+                        reconnect: Some(nros_orchestration_ir::rta::SessionReconnect::Off),
                     },
                 }),
                 "{rmw}"

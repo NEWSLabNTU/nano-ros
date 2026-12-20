@@ -227,6 +227,16 @@ pub struct RmwBoardFacts {
     /// section rests on the network.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write: Option<WriteSemantics>,
+    // GitHub #7203.
+    /// On a board whose executor drives the sessions itself, the cost of one
+    /// session reopen attempt beyond the handshake wait the backend bounds
+    /// from the build's knobs: the connect, the teardown of a failed attempt
+    /// and the replay after a good one. The backend's
+    /// `[rmw.realtime.reconnect]` names it as
+    /// `{ board = "<backend>.reconnect_overhead" }`; unstated, it is a gap
+    /// naming that fact. See [`TimingProfile::reconnect_overhead`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnect_overhead_us: Option<u64>,
 }
 
 // GitHub #6767.
@@ -676,6 +686,21 @@ impl TimingProfile {
         })
     }
 
+    // GitHub #7203.
+    /// The overhead of one session reopen attempt the board fact `fact`
+    /// (`<backend>.reconnect_overhead`) names, from
+    /// [`RmwBoardFacts::reconnect_overhead_us`], with the profile's evidence.
+    /// `None` when `fact` is not such a fact or the profile does not state it.
+    #[must_use]
+    pub fn reconnect_overhead(&self, fact: &str) -> Option<crate::rta::Term> {
+        let backend = fact.strip_suffix(".reconnect_overhead")?;
+        let us = self.rmw.as_ref()?.get(backend)?.reconnect_overhead_us?;
+        Some(crate::rta::Term {
+            us,
+            evidence: self.term_evidence(),
+        })
+    }
+
     /// The run a measured fact of this profile holds under: its run record
     /// (`source = "measured"`, a `run`, and `conditions` from a hardware
     /// runner). `None` when any part is missing: then nothing in the profile
@@ -868,6 +893,21 @@ impl SystemTiming {
 
 #[cfg(test)]
 mod tests {
+    // GitHub #7203.
+    #[test]
+    fn a_reopen_attempts_overhead_is_the_boards_per_backend() {
+        let p = profile(&format!(
+            "{BOARD}[rmw.zenoh]\nreconnect_overhead_us = 48000\n"
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            p.reconnect_overhead("zenoh.reconnect_overhead")
+                .map(|t| t.us),
+            Some(48_000)
+        );
+        assert_eq!(p.reconnect_overhead("xrce.reconnect_overhead"), None);
+        assert_eq!(p.reconnect_overhead("zenoh.drive_io_cost"), None);
+    }
     use super::*;
 
     fn profile(toml_body: &str) -> Result<TimingProfile, toml::de::Error> {

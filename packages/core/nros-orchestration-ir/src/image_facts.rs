@@ -146,6 +146,20 @@ impl ImageFacts {
             };
             *c = profile.drain_cost(&facts);
         }
+        // GitHub #7203: a reopen attempt's overhead, from the same profile.
+        if let Some(crate::rta::SessionDrive::Caller {
+            reconnect:
+                Some(crate::rta::SessionReconnect::Attempt {
+                    overhead: overhead @ None,
+                    fact,
+                    ..
+                }),
+            ..
+        }) = &mut drive
+            && let Some(profile) = &self.timing
+        {
+            *overhead = profile.reconnect_overhead(fact);
+        }
         drive
     }
 }
@@ -691,6 +705,7 @@ mod tests {
             link_callback: None,
             session_deadline_us: None,
             session_deadline_unrated: None,
+            reconnect: Some(crate::rta::SessionReconnect::Off),
         };
         let costed = |timing: Option<&str>, drive: SessionDrive| {
             ImageFacts {
@@ -786,6 +801,7 @@ mod tests {
                     link_callback: None,
                     session_deadline_us: None,
                     session_deadline_unrated: None,
+                    reconnect: Some(crate::rta::SessionReconnect::Off),
                 }),
                 executors: Some(BTreeMap::from([
                     (

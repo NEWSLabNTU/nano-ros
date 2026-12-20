@@ -179,6 +179,21 @@ static void _threadx_printk(const char* fmt, ...) {
 #define ZPICO_DRIVE_CALLER 1
 #endif
 
+/* GitHub #7203 -- nros-rmw-zenoh's descriptor bounds a caller-driven
+ * session's reopen attempt (`[rmw.realtime.reconnect]`) at two socket
+ * timeouts. That holds only with the pinned fork's single-attempt reopen,
+ * whose budget is the socket timeout: refuse a build where either is not so,
+ * rather than let the analysis rest on a bound the image does not have. */
+#if Z_FEATURE_AUTO_RECONNECT == 1 && defined(ZPICO_DRIVE_CALLER)
+#if !defined(Z_REOPEN_ATTEMPT_BUDGET_MS) || !defined(Z_REOPEN_SINGLE_ATTEMPT) ||                   \
+    Z_REOPEN_SINGLE_ATTEMPT != 1
+#error                                                                                             \
+    "zenoh-pico lacks the single-attempt reopen nros-rmw-zenoh's reconnect bound rests on; build the pinned fork"
+#endif
+_Static_assert(Z_REOPEN_ATTEMPT_BUDGET_MS == Z_CONFIG_SOCKET_TIMEOUT,
+               "nros-rmw-zenoh's reconnect bound reads one attempt's budget as the socket timeout");
+#endif
+
 // Issue 2105 -- THREAD mode's executor checks its timers (lease, keep-alive,
 // query timeout) only when the blocking receive returns, so that receive MUST
 // time out. Zephyr honours `SO_RCVTIMEO` only under CONFIG_NET_CONTEXT_RCVTIMEO,

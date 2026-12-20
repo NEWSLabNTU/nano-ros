@@ -610,6 +610,35 @@ impl ResolvedRmwIn {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             (ms.is_finite() && ms > 0.0).then(|| (ms * 1000.0).floor() as u64)
         });
+        // GitHub #7203. A build whose switch turns reconnection off is
+        // `Off`; a row whose bound or re-arm nobody states is `None`, as no
+        // row is, and the analysis names it.
+        let reconnect = p.reconnect.as_ref().and_then(|r| {
+            use nros_orchestration_ir::rta::SessionReconnect;
+            if r.never.is_some() || r.when.as_ref().is_some_and(|w| w.holds(fact) == Ok(false)) {
+                return Some(SessionReconnect::Off);
+            }
+            let ms = |param: &Param| match param {
+                Param::Knob(key) => fact(&format!("knob.{key}")),
+                // Refused when the descriptor is parsed.
+                Param::Board(_) => None,
+                Param::Expr(e) => e.value(fact).ok(),
+            };
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let us = |ms: Option<f64>| {
+                ms.filter(|ms| ms.is_finite() && *ms >= 0.0)
+                    .map(|ms| (ms * 1000.0).ceil() as u64)
+            };
+            let Some(Param::Board(key)) = &r.overhead else {
+                return None;
+            };
+            Some(SessionReconnect::Attempt {
+                base_us: us(ms(r.attempt.as_ref()?))?,
+                overhead: board(key),
+                fact: key.clone(),
+                rearm_us: us(ms(r.rearm.as_ref()?)).filter(|t| *t > 0)?,
+            })
+        });
         let (c, fact) = match p.rx_poll_cost(fact) {
             Some(Param::Board(key)) => (board(key), key.clone()),
             Some(Param::Knob(key)) => (stated(fact(&format!("knob.{key}"))), format!("knob.{key}")),
@@ -632,6 +661,7 @@ impl ResolvedRmwIn {
             link_callback: p.link_callback,
             session_deadline_us,
             session_deadline_unrated: p.session_deadline_unrated.clone(),
+            reconnect,
         })
     }
 
