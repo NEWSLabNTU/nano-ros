@@ -1733,6 +1733,72 @@ fn refuse_if_moved_when(on: bool, before: &Option<String>, digest: &Path) -> Res
 /// "census sized by the contract it checks", one road over).
 pub(crate) const LEAF_CENSUS_HOST_ENV: &str = "NROS_LEAF_CENSUS_HOST";
 
+/// GitHub #7296 -- the executor tables a census host's BOOT refuses on, at a
+/// constant floor.
+///
+/// The census binary is the image's own entry, so before it records anything
+/// it opens each sched task's executor, installs the contract-monitor tables
+/// the entry bakes, and registers every node. Each of those tables is sized
+/// from the sizing descriptor on a firmware build, and the census host build
+/// names no descriptor (`NROS_LEAF_CENSUS_HOST`), so it took the crate
+/// default instead: an image whose contract has 15 age rows refused at
+/// `install_monitors` against the default 8, and its sched task failed before
+/// its first node, so no census was taken and the board image could not be
+/// sized. The construction floors in
+/// `metadata_probe_cmake::construction_capacity_env` cover what a component's
+/// constructor registers; these cover what the entry's boot does around it.
+///
+/// Constants, for the same reason those are: the census host runtime is
+/// shared between takes, keyed on its cargo inputs, so a per-image number
+/// would give every image its own runtime. 64 is the executor's callback
+/// ceiling (`PROBE_EXECUTOR_MAX_CBS`): an age row watches one subscription,
+/// which holds a callback slot, so the age table cannot usefully exceed it;
+/// the rate rows, sched contexts and nodes have no tighter bound to hand and
+/// take the same headroom.
+/// None of them changes what the census records: a larger table holds the
+/// same entities.
+///
+/// `census_host_floors_every_descriptor_sized_executor_table` holds this list
+/// to `nros-node`'s build script: every executor knob it sizes from the
+/// descriptor is floored here or named in
+/// `CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS` with the reason it cannot stop a
+/// census.
+pub(crate) const CENSUS_HOST_BOOT_TABLE_FLOORS: [(&str, usize); 4] = [
+    (
+        "NROS_EXECUTOR_MAX_MONITORS",
+        crate::orchestration::metadata_probe_cmake::PROBE_EXECUTOR_MAX_CBS,
+    ),
+    (
+        "NROS_EXECUTOR_MAX_AGE_MONITORS",
+        crate::orchestration::metadata_probe_cmake::PROBE_EXECUTOR_MAX_CBS,
+    ),
+    (
+        "NROS_EXECUTOR_MAX_SC",
+        crate::orchestration::metadata_probe_cmake::PROBE_EXECUTOR_MAX_CBS,
+    ),
+    (
+        "NROS_EXECUTOR_MAX_NODES",
+        crate::orchestration::metadata_probe_cmake::PROBE_EXECUTOR_MAX_CBS,
+    ),
+];
+
+/// GitHub #7296 -- the `nros-node` knobs sized from the descriptor that the
+/// census host leaves at their build default, each with why that cannot stop
+/// a census. Read only by that test, which is what holds it.
+#[cfg(test)]
+pub(crate) const CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS: [(&str, &str); 2] = [
+    (
+        "NROS_EXECUTOR_ACTION_CLIENTS",
+        "with no descriptor it defaults to `NROS_EXECUTOR_MAX_CBS`, which the construction \
+         floor sets, so every callback slot is budgeted at the action-client size",
+    ),
+    (
+        "NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES",
+        "a receive buffer, not a table: it refuses no registration, and the census exits \
+         before the first spin takes a sample",
+    ),
+];
+
 /// The environment every census host build runs under: the producer marker,
 /// and the construction-capacity floor the metadata probe uses too
 /// (`metadata_probe_cmake::construction_capacity_env`).
@@ -1747,6 +1813,11 @@ pub(crate) const LEAF_CENSUS_HOST_ENV: &str = "NROS_LEAF_CENSUS_HOST";
 pub(crate) fn census_host_env() -> Vec<(&'static str, String)> {
     std::iter::once((LEAF_CENSUS_HOST_ENV, "1".to_string()))
         .chain(crate::orchestration::metadata_probe_cmake::construction_capacity_env())
+        .chain(
+            CENSUS_HOST_BOOT_TABLE_FLOORS
+                .iter()
+                .map(|(k, v)| (*k, v.to_string())),
+        )
         // A compact image's log format would stop the host build: the host
         // has no `.nros_log` placement (`PROBE_LOG_FORMAT`).
         .chain(std::iter::once({
@@ -4360,6 +4431,76 @@ mod base_paths_flag_tests {
 
 #[cfg(test)]
 mod tests {
+    /// GitHub #7296 -- every executor knob `nros-node` sizes from the sizing
+    /// descriptor reaches the census host, which names none: floored in
+    /// `census_host_env`, or named as unable to stop a census.
+    ///
+    /// The set is READ from the build script (each `env_usize_described`
+    /// call), never listed here, so a table that gains a descriptor field
+    /// later fails this test until its census-host answer is written.
+    #[test]
+    fn census_host_floors_every_descriptor_sized_executor_table() {
+        let build_rs =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../core/nros-node/build.rs");
+        let text = std::fs::read_to_string(&build_rs)
+            .unwrap_or_else(|e| panic!("read {}: {e}", build_rs.display()));
+        let mut described = std::collections::BTreeSet::new();
+        for (at, _) in text.match_indices("env_usize_described(") {
+            let rest = &text[at + "env_usize_described(".len()..];
+            let rest = rest.trim_start();
+            // The `fn` definition's parameter list is not a call.
+            let Some(lit) = rest.strip_prefix('"') else {
+                continue;
+            };
+            let name = &lit[..lit.find('"').expect("closing quote")];
+            described.insert(name.to_string());
+        }
+        assert!(
+            described.contains("NROS_EXECUTOR_MAX_AGE_MONITORS")
+                && described.contains("NROS_EXECUTOR_MAX_CBS"),
+            "the build-script reader found the descriptor-sized knobs: {described:?}"
+        );
+        let env = super::census_host_env();
+        let floored = |k: &str| env.iter().any(|(ek, _)| *ek == k);
+        let unfloored: Vec<_> = described
+            .iter()
+            .filter(|k| {
+                !floored(k)
+                    && !super::CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS
+                        .iter()
+                        .any(|(n, _)| n == k)
+            })
+            .collect();
+        assert!(
+            unfloored.is_empty(),
+            "nros-node sizes {unfloored:?} from the sizing descriptor, which the census host \
+             build does not name: floor each in CENSUS_HOST_BOOT_TABLE_FLOORS, or say in \
+             CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS why it cannot stop a census"
+        );
+        // Each exemption names a knob the build script still reads, and none
+        // is also floored.
+        for (k, _) in super::CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS {
+            assert!(described.contains(k), "stale exemption {k}");
+            assert!(!floored(k), "{k} is both floored and exempted");
+        }
+    }
+
+    /// GitHub #7296 -- the case reported: a contract with 15 age rows and 7
+    /// rate rows boots on the census host, whose tables are floored above
+    /// both, never at the crate default 8.
+    #[test]
+    fn the_census_host_holds_more_monitor_rows_than_the_crate_default() {
+        let env = super::census_host_env();
+        let get = |k: &str| {
+            env.iter()
+                .find(|(ek, _)| *ek == k)
+                .map(|(_, v)| v.parse::<usize>().unwrap())
+                .unwrap_or_else(|| panic!("{k} not stated on the census host"))
+        };
+        assert!(get("NROS_EXECUTOR_MAX_AGE_MONITORS") >= 15);
+        assert!(get("NROS_EXECUTOR_MAX_MONITORS") >= 7);
+    }
+
     // GitHub #7040
     /// `refuse` yields the typed refusal configure sorts by; `warn` passes.
     #[test]
