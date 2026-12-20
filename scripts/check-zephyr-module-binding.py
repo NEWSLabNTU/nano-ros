@@ -67,6 +67,7 @@ Run: python3 scripts/check-zephyr-module-binding.py [--list] [--selftest]
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
@@ -330,6 +331,15 @@ def logical_commands(text: str):
 
 def offenders(root: str):
     """(offences, harvested) — offences are (path, lineno, command)."""
+    bad, harvested = _offenders(root)
+    return list(bad), list(harvested)
+
+
+# The tree scan is a pure function of the tree, and every run asks it twice:
+# the self-test's "a Rust handoff is in the harvest" check, then main. Once
+# per root per process.
+@functools.lru_cache(maxsize=None)
+def _offenders(root: str):
     bad = []
     harvested = []
     for path in iter_files(root):
@@ -354,7 +364,7 @@ def offenders(root: str):
             if not is_offence(cmd, path, text):
                 continue
             bad.append((path, lineno, " ".join(cmd.split())))
-    return bad, harvested
+    return tuple(bad), tuple(harvested)
 
 
 def carries_assembled_flags(cmd: str) -> bool:
