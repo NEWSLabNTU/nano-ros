@@ -48,11 +48,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/NEWSLabNTU/nano-ros"
-Repository = "https://github.com/NEWSLabNTU/nano-ros"
-Documentation = "https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/cli/colcon-cargo-ros2#readme"
-Issues = "https://github.com/NEWSLabNTU/nano-ros/issues"
-Changelog = "https://github.com/NEWSLabNTU/nano-ros/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/nano-ros-project/nano-ros"
+Repository = "https://github.com/nano-ros-project/nano-ros"
+Documentation = "https://github.com/nano-ros-project/nano-ros/tree/main/packages/cli/colcon-cargo-ros2#readme"
+Issues = "https://github.com/nano-ros-project/nano-ros/issues"
+Changelog = "https://github.com/nano-ros-project/nano-ros/blob/main/CHANGELOG.md"
 
 [project.entry-points."colcon_core.package_augmentation"]
 "nros" = "colcon_nano_ros.nros_augmentation:NrosBindingAugmentation"

@@ -172,6 +172,6 @@ nano-ros publisher's CRC is invisible to it.
 
 ## Design background
 
-- [RFC-0028](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0028-e2e-safety-protocol-integration.md):
+- [RFC-0028](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0028-e2e-safety-protocol-integration.md):
   the E2E safety protocol, the threat model and the future extensions
   (freshness, source authentication, watchdog supervision).

@@ -5,7 +5,7 @@ A changelog fragment named `NNNN.<type>.md` carries an issue number: an old
 docs/issues id, or (since phase-596 moved issues to GitHub) a GitHub issue
 number. Release notes cite neither. towncrier renders that number through
 `[tool.towncrier] issue_format`, and the old format turned it into a link to
-`github.com/NEWSLabNTU/nano-ros/issues/NNNN`: an unrelated GitHub item (the
+`github.com/nano-ros-project/nano-ros/issues/NNNN`: an unrelated GitHub item (the
 0.6.0 notes linked `2041` to a PR about something else). A bare `#NNNN` is no
 better, since a reader cannot tell which numbering it is in. So the format
 must render nothing, and CHANGELOG.md must hold no such link: release notes
@@ -126,7 +126,7 @@ def readings() -> int:
     return 0
 
 
-OLD = 'issue_format = "[#{issue}](https://github.com/NEWSLabNTU/nano-ros/issues/{issue})"'
+OLD = 'issue_format = "[#{issue}](https://github.com/nano-ros-project/nano-ros/issues/{issue})"'
 
 
 def self_test() -> int:
@@ -139,7 +139,7 @@ def self_test() -> int:
         ("the repo's format passes", not config_problems(pyproject)),
         ("a CHANGELOG link", bool(changelog_problems(
             # Split so check-prose-issue-refs does not read the fixture as a citation.
-            "- x. ([#1](https://github.com/NEWSLabNTU/nano-ros/" "issues/1))"))),
+            "- x. ([#1](https://github.com/nano-ros-project/nano-ros/" "issues/1))"))),
         ("a CHANGELOG without one", not changelog_problems("- x.\n")),
     ]
     cmd = towncrier()

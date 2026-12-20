@@ -35,7 +35,7 @@ The binding generator is part of the `nros` CLI and provides:
 
    Install a release; `install.sh` puts `nros` in `~/.nros/bin`:
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
    export PATH="$HOME/.nros/bin:$PATH"
    ```
    See [Installation](../start/install.md) for the full
@@ -284,7 +284,7 @@ structural bound, so it needs the named trait. There is no `Result`: `nros`'s
 
 ## Examples
 
-Each [example on GitHub](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples)
+Each [example on GitHub](https://github.com/nano-ros-project/nano-ros/tree/main/examples)
 is a workspace that carries its own bringup and resolves on its own, so it
 builds wherever it lives. Build each from its own root:
 
@@ -391,14 +391,14 @@ submodule is retired); cmake auto-resolves it from
 ### Usage
 
 For a complete example, see the features workspace,
-[`examples/workspaces/features`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/features):
+[`examples/workspaces/features`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/features):
 its `custom_msgs` package defines a message, and `c_reading_talker_pkg` and
 `c_reading_listener_pkg` use the generated C bindings. The custom-message
 feature demo is a node package there, with its own image row.
 
 ## Design background
 
-- [RFC-0067: environment-invariant message dependency identity](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0067-env-invariant-msg-dep-identity.md)
-- [RFC-0130: one ROS 2 CMake build](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0130-one-ros-cmake-build.md) (supersedes RFC-0048)
-- [RFC-0122](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md): behaviour bringups, single-node witnesses, and cadence-backed CI.
+- [RFC-0067: environment-invariant message dependency identity](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0067-env-invariant-msg-dep-identity.md)
+- [RFC-0130: one ROS 2 CMake build](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0130-one-ros-cmake-build.md) (supersedes RFC-0048)
+- [RFC-0122](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md): behaviour bringups, single-node witnesses, and cadence-backed CI.
   Feature demos as node packages of the features workspace.

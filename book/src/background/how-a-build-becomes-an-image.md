@@ -218,20 +218,20 @@ covers the API side.
 
 ## Design background
 
-- [RFC-0072](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0072-rtos-integration-nano-ros-is-a-guest.md):
+- [RFC-0072](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0072-rtos-integration-nano-ros-is-a-guest.md):
   your build owns compiling and linking; nano-ros owns the shell and the
   host-time code generation; the bringup never reaches the device.
-- [RFC-0065](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0065-colcon-like-workspace-builder.md):
+- [RFC-0065](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0065-colcon-like-workspace-builder.md):
   the five stages, and the driver chosen by the board.
-- [RFC-0120](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0120-nros-configure-one-resolver.md):
+- [RFC-0120](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0120-nros-configure-one-resolver.md):
   `nros configure`, the one resolver every road calls before its host
   configure.
-- [RFC-0072](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0072-rtos-integration-nano-ros-is-a-guest.md):
+- [RFC-0072](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0072-rtos-integration-nano-ros-is-a-guest.md):
   an existing RTOS project keeps its own build tool; a project started with
   `nros new` builds through `nros build`.
-- [RFC-0054](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md):
+- [RFC-0054](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md):
   C headers as the one source of the ABI.
-- [RFC-0121](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md):
+- [RFC-0121](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md):
   the workspace layout and the generated entry.
-- [RFC-0122](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md):
+- [RFC-0122](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md):
   behaviour bringups and the copy-out examples.

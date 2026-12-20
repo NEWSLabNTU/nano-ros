@@ -137,7 +137,7 @@ NROS_ASSERT_DECLARED_QOS(::std_msgs::msg::String::TYPE_NAME, "/chatter", kChatte
 ## Example
 
 The `features` workspace's QoS pair, in
-[`examples/workspaces/features`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/features).
+[`examples/workspaces/features`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/features).
 A Rust talker publishes `/qos_chatter` as transient-local with `KEEP_LAST(5)`,
 and the zenoh backend sizes its retention ring from the deepest transient-local
 depth the contract declares, so a late joiner receives the last five samples.
@@ -213,7 +213,7 @@ has to state the same fact as the override.
 
 - [Size an image from its contract](size-an-image-from-its-contract.md): what
   the declared depths size, and how to see it.
-- [Contract format reference](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md#qos):
+- [Contract format reference](https://github.com/nano-ros-project/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md#qos):
   every `qos` key, generated from the grammar this release pins.
 - [QoS, status events, and discovery](../rmw/qos-status-events.md): the QoS
   policies at run time.

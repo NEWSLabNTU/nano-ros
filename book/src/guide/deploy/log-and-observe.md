@@ -302,7 +302,7 @@ max_level = "info"
 ```
 
 The logging demos, one node package per language, are in
-[`examples/workspaces/features`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/features).
+[`examples/workspaces/features`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/features).
 
 ## If it doesn't work
 
@@ -326,4 +326,4 @@ The logging demos, one node package per language, are in
 
 ## Design background
 
-- [RFC-0102: logger hierarchy](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0102-logger-hierarchy.md)
+- [RFC-0102: logger hierarchy](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0102-logger-hierarchy.md)

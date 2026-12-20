@@ -445,7 +445,7 @@ subscription, which a nano-ros node does not make by design (W11), as on
 zenoh. That line is allowed by name.
 
 Found on the way, outside this audit's questions:
-- [#5414](https://github.com/NEWSLabNTU/nano-ros/issues/5414): once, with the
+- [#5414](https://github.com/nano-ros-project/nano-ros/issues/5414): once, with the
   undersized pool above, the Agent died with SIGSEGV while the client retried
   a failed endpoint create.
 - `ros2 param set` on a DDS side sometimes answered `Node not found`: a CLI
@@ -775,8 +775,8 @@ Done:
 
 ### W18 — A Cyclone workspace image has none of the default node interfaces
 
-  ([#5410](https://github.com/NEWSLabNTU/nano-ros/issues/5410))
-- **Issue:** [#5410](https://github.com/NEWSLabNTU/nano-ros/issues/5410)
+  ([#5410](https://github.com/nano-ros-project/nano-ros/issues/5410))
+- **Issue:** [#5410](https://github.com/nano-ros-project/nano-ros/issues/5410)
 
 Found by W16. The Cyclone builds of the rust workspace images (listener,
 service server) create no parameter services, no `/rosout` publisher and no

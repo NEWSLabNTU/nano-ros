@@ -102,7 +102,7 @@ REGISTRY = ROOT / "packages/boards/board-support.toml"
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
 WORKFLOWS = ROOT / ".github/workflows"
 
-DEFAULT_REPO = "NEWSLabNTU/nano-ros"
+DEFAULT_REPO = "nano-ros-project/nano-ros"
 DEFAULT_BRANCH = "main"
 
 # How many CONCLUSIVE outcomes make a record. Five is what

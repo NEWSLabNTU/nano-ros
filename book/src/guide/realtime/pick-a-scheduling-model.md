@@ -143,7 +143,7 @@ rate-monotonic assignment, EDF, priority inversion) belongs to
 
 ## Example
 
-[`examples/workspaces/realtime-rust/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/realtime-rust)
+[`examples/workspaces/realtime-rust/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/realtime-rust)
 runs a 10 ms control node on `high` and a 100 ms telemetry node on `low`, with
 sched-task tables for Linux, FreeRTOS, NuttX, ThreadX and Zephyr in one
 `system.toml`. Its `realtime-c` and `realtime-cpp` siblings do the same in C
@@ -214,7 +214,7 @@ nros run demo_bringup:linux
 
 ## Design background
 
-- [RFC-0015: RTOS orchestration](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0015-rtos-orchestration.md)
-- [RFC-0053: ThreadX multi-tier execution](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0053-threadx-multi-tier-execution.md)
-- [RFC-0079: priority is allocated, not authored](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0079-priority-is-allocated-not-authored.md)
-- [RFC-0002: RT execution model (timer overrun policy)](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0002-rt-execution-model.md)
+- [RFC-0015: RTOS orchestration](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0015-rtos-orchestration.md)
+- [RFC-0053: ThreadX multi-tier execution](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0053-threadx-multi-tier-execution.md)
+- [RFC-0079: priority is allocated, not authored](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0079-priority-is-allocated-not-authored.md)
+- [RFC-0002: RT execution model (timer overrun policy)](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0002-rt-execution-model.md)

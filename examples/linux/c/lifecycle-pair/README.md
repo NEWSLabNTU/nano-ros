@@ -1,7 +1,7 @@
 # `lifecycle-pair` — linux / c
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 Two managed nodes in one image, `/lc_alpha` and `/lc_beta`. Each has its
 own lifecycle services and state machine, so `ros2 lifecycle` drives one
@@ -45,4 +45,4 @@ Board, RMW, domain and capability axes: `src/c_lifecycle_pair_bringup/system.tom
 (`[image.*]` + `[system]`). No build command carries any of
 them.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

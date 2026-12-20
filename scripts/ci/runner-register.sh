@@ -53,7 +53,7 @@
 #   --check           resolve and report everything, contact nothing that
 #                     changes state, register nothing. Exit 0 = ready to
 #                     register, 1 = something would stop it.
-#   --repo OWNER/REPO default NEWSLabNTU/nano-ros (or $NROS_RUNNER_REPO)
+#   --repo OWNER/REPO default nano-ros-project/nano-ros (or $NROS_RUNNER_REPO)
 #   --dir PATH        runner install dir; default $HOME/actions-runner
 #   --name NAME       runner name — REQUIRED (or NROS_RUNNER_NAME); no default,
 #                     because the name IS the registration (scripts/lib/runner-name.sh)
@@ -82,7 +82,7 @@ CHECK=0
 # for an agent to run.
 NO_SERVICE=1
 labels=""
-gh_repo="${NROS_RUNNER_REPO:-NEWSLabNTU/nano-ros}"
+gh_repo="${NROS_RUNNER_REPO:-nano-ros-project/nano-ros}"
 runner_dir="${NROS_RUNNER_DIR:-$HOME/actions-runner}"
 runner_name="${NROS_RUNNER_NAME:-}"
 runner_work="${NROS_RUNNER_WORK:-}"

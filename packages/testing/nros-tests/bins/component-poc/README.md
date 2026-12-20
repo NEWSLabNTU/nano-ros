@@ -6,7 +6,7 @@ machinery the generated entry owns, so it lives with the test bins; a user
 image declares its nodes in `system.toml` + a launch file instead (see
 `examples/workspaces/features`). Kept as a build fixture.
 
-Standalone: nothing above this directory is required ([RFC-0026](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+Standalone: nothing above this directory is required ([RFC-0026](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -38,4 +38,4 @@ Board, RMW, domain and locator: `src/component_poc_bringup/system.toml`
 (`[image.linux]` + `[system]`, RFC-0098 D3/D5). No build command carries any
 of them.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

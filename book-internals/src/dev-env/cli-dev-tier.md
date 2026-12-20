@@ -52,7 +52,7 @@ for an actual project, because a leaf also needs its generated build settings.
 
 `--generate-config` (alias `--config`), `--nano-ros-path` and `--nano-ros-git`
 still parse and are **legacy**. They wrote a leaf `.cargo/config.toml` — the
-file [RFC-0098](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md)
+file [RFC-0098](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md)
 retired. The patch rows now live in the generated
 `build/<image>/nros-cargo.toml` that `nros sync` writes, alongside the board's
 cargo settings and the image's derived `[env]`, and cargo reads that through

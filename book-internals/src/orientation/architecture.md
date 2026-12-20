@@ -1,7 +1,7 @@
 # Architecture
 
 The whole-system design is written once, in
-[`docs/design/ARCHITECTURE.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/ARCHITECTURE.md).
+[`docs/design/ARCHITECTURE.md`](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/ARCHITECTURE.md).
 That document narrates the system end to end and links into the RFC behind
 each part. This page is a reading order for it, not a second copy.
 
@@ -9,26 +9,26 @@ each part. This page is a reading order for it, not a second copy.
 
 1. **The layers.** Application, nano-ros core, RMW backend, platform. Each
    layer can be swapped on its own.
-   [RFC-0001](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0001-architecture-overview.md)
+   [RFC-0001](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0001-architecture-overview.md)
    has the crate stack and the directory map.
 2. **The feature axes.** RMW × platform × ROS edition (ARCHITECTURE §2,
-   [RFC-0005](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0005-rmw-layer-design.md),
-   [RFC-0006](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0006-portable-rmw-platform-interface.md)).
+   [RFC-0005](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0005-rmw-layer-design.md),
+   [RFC-0006](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0006-portable-rmw-platform-interface.md)).
 3. **How an image is built.** There are three roads (cargo, CMake, west), and
    each carries knobs to the compiler differently:
-   [`book-internals/src/pipeline/canonical-build-path.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/book-internals/src/pipeline/canonical-build-path.md).
+   [`book-internals/src/pipeline/canonical-build-path.md`](https://github.com/nano-ros-project/nano-ros/blob/main/book-internals/src/pipeline/canonical-build-path.md).
    `nros configure` is the single resolver every road calls
-   ([RFC-0120](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0120-nros-configure-one-resolver.md)).
+   ([RFC-0120](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0120-nros-configure-one-resolver.md)).
 4. **How an image runs.** A target is a launcher or flasher, a console and a
    link, executed from one RunPlan
-   ([RFC-0118](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0118-target-execution-model.md)).
+   ([RFC-0118](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0118-target-execution-model.md)).
 5. **What a board is.** A board is a descriptor plus a registry row. Every
    support claim is generated from the registry
-   ([RFC-0114](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0114-board-support-registry-primitives.md)).
+   ([RFC-0114](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0114-board-support-registry-primitives.md)).
 6. **The CLI's shape.** A user tier and an `nros dev` tier
-   ([RFC-0117](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0117-cli-command-tiers.md)),
+   ([RFC-0117](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0117-cli-command-tiers.md)),
    extended by runner and command packages
-   ([RFC-0119](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0119-cli-extension-packages.md)).
+   ([RFC-0119](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0119-cli-extension-packages.md)).
 
 The user-facing view of the same system, with fewer moving parts, is the
 Book's [How a build becomes an image](../../background/how-a-build-becomes-an-image.html#the-layers-in-an-image).

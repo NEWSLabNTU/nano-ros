@@ -133,12 +133,12 @@ for the mechanics.
 
 - [The `rv-virt-threadx` board's support evidence](../../reference/board-support-levels.md#threadx-qemu-riscv64).
 - Copy-out talker:
-  [`examples/rv-virt-threadx/rust/talker/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/rv-virt-threadx/rust/talker).
+  [`examples/rv-virt-threadx/rust/talker/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/rv-virt-threadx/rust/talker).
   The other roles are the `riscv_threadx_*` image rows of the language
   workspaces, `examples/workspaces/{rust,c,cpp}`.
 - The board crate:
-  [`packages/boards/nros-board-threadx-qemu-riscv64/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/boards/nros-board-threadx-qemu-riscv64).
+  [`packages/boards/nros-board-threadx-qemu-riscv64/`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/boards/nros-board-threadx-qemu-riscv64).
 
 ## Design background
 
-- [RFC-0053: ThreadX multi-tier execution](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0053-threadx-multi-tier-execution.md)
+- [RFC-0053: ThreadX multi-tier execution](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0053-threadx-multi-tier-execution.md)

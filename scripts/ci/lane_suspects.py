@@ -42,7 +42,7 @@ import re
 import subprocess
 import sys
 
-REPO = os.environ.get("NROS_QUEUE_REPO", "NEWSLabNTU/nano-ros")
+REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
 BRANCH = "main"
 # How far back a red lane looks for its last green run, and how many suspects it
 # looks up a pull request for (one API call each).

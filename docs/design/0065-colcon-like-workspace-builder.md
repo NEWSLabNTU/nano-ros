@@ -457,7 +457,7 @@ pub use ros_launch_manifest_model::system_config::DeployBlock as DeployTarget;
 ```
 
 `[deploy.*]` is not ours. It is an upstream `#[serde(deny_unknown_fields)]` type
-from `NEWSLabNTU/ros-launch-manifest` (git tag v0.1.11), so a field added there
+from `nano-ros-project/ros-launch-manifest` (git tag v0.1.11), so a field added there
 must land in another repository first — the wall RFC-0078 already hit and
 documented in `cargo_metadata_schema.rs`.
 

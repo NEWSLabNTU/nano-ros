@@ -1,7 +1,7 @@
 # `typed-carrier` — qemu-armv7a-nuttx / c
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## What this shows
 
@@ -33,7 +33,7 @@ nros build qemu-armv7a-nuttx
 ## Run
 
 Cross-built. SDK env comes from `source activate.sh` in the checkout;
-QEMU / flashing steps live in the [qemu-armv7a-nuttx README](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/qemu-armv7a-nuttx/README.md).
+QEMU / flashing steps live in the [qemu-armv7a-nuttx README](https://github.com/nano-ros-project/nano-ros/blob/main/examples/qemu-armv7a-nuttx/README.md).
 
 ## Config
 
@@ -42,4 +42,4 @@ Board, RMW, domain and locator:
 `[system]`). No build command carries any of them, and the
 package names no board.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

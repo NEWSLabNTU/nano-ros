@@ -42,7 +42,7 @@ scope, so without the variable `--apply` refuses.
     board-create.py --apply               # create what is missing on an existing board
     board-create.py --verify              # read the board back, probe a no-op write; exit 1 if anything is off
     board-create.py --self-test
-    (--owner NEWSLabNTU --repo nano-ros --title "nano-ros work" are the defaults;
+    (--owner nano-ros-project --repo nano-ros --title "nano-ros work" are the defaults;
      --owner is the BOARD's owner, a user or an organization, and --repo-owner,
      default --owner, the repository's: when they differ the board is created
      unlinked, #6210)
@@ -64,7 +64,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from board_gql import PERMISSION_HINT, board_gql  # noqa: E402
 
-OWNER = "NEWSLabNTU"
+OWNER = "nano-ros-project"
 REPO = "nano-ros"
 TITLE = "nano-ros work"
 
@@ -463,7 +463,7 @@ def _self_test_reads() -> list[tuple[str, bool]]:
          cross_ids["cross"] and cross_calls == ["create", "by-number 9"]),
         ("the same owner spelled in another case is not another account",
          not _ids({"repositoryOwner": {"id": "O"}, "repository": {"id": "R"}},
-                  "NEWSLabNTU", "newslabntu")["cross"]),
+                  "nano-ros-project", "Nano-ROS-Project")["cross"]),
     ]
 
 

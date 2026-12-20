@@ -69,7 +69,7 @@ the same build.
 
 USERS who only want the tool need no checkout and no cargo:
 
-  curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
 
 That installs a released binary into ~/.nros and fronts it at ~/.nros/bin/nros.
 
@@ -245,7 +245,7 @@ build_in_tree_cli() {
     # merge; a checkout without it is incomplete or predates that merge.
     if [[ ! -f "${REPO_ROOT}/packages/cli/Cargo.toml" ]]; then
         echo "bootstrap: packages/cli/Cargo.toml not found — this checkout is incomplete or older than the in-tree CLI." >&2
-        echo "bootstrap: update it (git pull) or clone it again: git clone https://github.com/NEWSLabNTU/nano-ros.git" >&2
+        echo "bootstrap: update it (git pull) or clone it again: git clone https://github.com/nano-ros-project/nano-ros.git" >&2
         return 1
     fi
     ensure_cli_submodules || return 1

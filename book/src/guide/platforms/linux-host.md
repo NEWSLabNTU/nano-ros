@@ -162,4 +162,4 @@ on that machine or name a reachable one in `NROS_LOCATOR`. The checklist in
 
 ## Design background
 
-- [RFC-0075: zenoh router provenance](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)
+- [RFC-0075: zenoh router provenance](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)

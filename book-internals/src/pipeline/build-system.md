@@ -140,7 +140,7 @@ and `just <plat> test|test-all|ci`. `<plat>` = target families
 
 Per-fixture build options (features, `--target-dir`, env, per-RMW variants,
 cmake `-D` defs, cross target) live in **one manifest**,
-[`examples/fixtures.toml`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/fixtures.toml),
+[`examples/fixtures.toml`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/fixtures.toml),
 consumed by **both** the build recipes and the test-all staleness probe — so the
 build and the probe use identical options (no feature-thrash).
 

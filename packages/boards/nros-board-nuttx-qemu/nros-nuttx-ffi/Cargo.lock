@@ -842,7 +842,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-derive"
 version = "0.37.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
 dependencies = [
  "ros-launch-manifest-model",
  "ros-launch-manifest-sched",
@@ -852,7 +852,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-model"
 version = "0.37.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
 dependencies = [
  "indexmap",
  "ros-launch-manifest-sched",
@@ -866,7 +866,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-rlx"
 version = "0.37.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
 dependencies = [
  "sha2",
  "unicode-normalization",
@@ -875,7 +875,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-sched"
 version = "0.37.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
 dependencies = [
  "ros-launch-manifest-types",
  "serde",
@@ -886,7 +886,7 @@ dependencies = [
 [[package]]
 name = "ros-launch-manifest-types"
 version = "0.37.0"
-source = "git+https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.63#3825b5b815d13cc1054fe867022112df2377684b"
 dependencies = [
  "ros-launch-manifest-rlx",
  "serde",

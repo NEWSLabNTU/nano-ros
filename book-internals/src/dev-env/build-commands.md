@@ -158,7 +158,7 @@ nros = { features = ["rmw-zenoh", "platform-bare-metal", "link-tcp", "link-udp-u
 > you declare the backend once in `system.toml` (`[system].rmw` /
 > `[image.<id>].rmw`) and the toolchain sets the cargo feature; the
 > feature is what the build uses, not the user-facing selector. See
-> [RFC-0031](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0031-rmw-selection-and-lowering.md).
+> [RFC-0031](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0031-rmw-selection-and-lowering.md).
 
 ## TLS Transport
 

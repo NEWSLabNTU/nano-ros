@@ -7,5 +7,17 @@
 # Blob ids: `git hash-object ci/nano-ros-sdk/<path>` for the seed, and
 # `gh api repos/NEWSLabNTU/nano-ros-sdk/contents/<path> --jq .sha` for live.
 #
-# Empty: every seed change issue 3153 made was published (nano-ros-sdk
-# 652f9ab05c and 405c7f341d).
+# The seed changes issue 3153 made were all published (nano-ros-sdk 652f9ab05c
+# and 405c7f341d).
+
+[[pending]]
+path = ".github/workflows/build-tool.yml"
+seed_blob = "0e047a93a3e05e32b6913c9c079e6727eba89632"
+live_blob = "6ad0be4d409a62e4c10e9002ada164705df45388"
+reason = "The index URL names nano-ros-project, where nano-ros moved (#7334). The live copy's old URL still redirects."
+
+[[pending]]
+path = "scripts/build-qemu.sh"
+seed_blob = "4458c9a2bcfea09c5416864eb75e5b7874130fc6"
+live_blob = "f1200aafd2d7bc8af775b704e4f79e54a0a6487e"
+reason = "The index URL names nano-ros-project, where nano-ros moved (#7334). The live copy's old URL still redirects."

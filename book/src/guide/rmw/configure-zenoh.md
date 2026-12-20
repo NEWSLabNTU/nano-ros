@@ -288,5 +288,5 @@ data: 'Hello World: 3'
 
 ## Design background
 
-- [RFC-0075: zenoh router provenance and the unstable seam](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)
-- [RFC-0109: network config layers](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0109-network-config-layers.md)
+- [RFC-0075: zenoh router provenance and the unstable seam](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)
+- [RFC-0109: network config layers](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0109-network-config-layers.md)

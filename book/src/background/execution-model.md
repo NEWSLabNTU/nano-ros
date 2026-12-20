@@ -316,15 +316,15 @@ describes the model nano-ros departs from.
 
 ## Design background
 
-- [RFC-0002](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0002-rt-execution-model.md):
+- [RFC-0002](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0002-rt-execution-model.md):
   the executor's scheduling contexts, and the twelve scenarios the model
   answers.
-- [RFC-0108](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0108-executor-preemption-levels.md):
+- [RFC-0108](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0108-executor-preemption-levels.md):
   preemption levels, how they are derived and the budget enforcer.
-- [RFC-0079](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0079-priority-is-allocated-not-authored.md):
+- [RFC-0079](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0079-priority-is-allocated-not-authored.md):
   priority is allocated, not authored.
-- [RFC-0113](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md):
+- [RFC-0113](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md):
   every supported way to run nano-ros keeps the real-time promise; the
   dispatch strategies.
-- [RFC-0053](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0053-threadx-multi-tier-execution.md):
+- [RFC-0053](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0053-threadx-multi-tier-execution.md):
   ThreadX multi-tier execution.

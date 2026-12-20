@@ -6,7 +6,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Board facts shared by board runtimes and build scripts: the image network text, the CAN frame row, the FreeRTOS scheduling defaults and the ThreadX pool size."
 authors = ["nano-ros contributors"]
-repository = "https://github.com/NEWSLabNTU/nano-ros"
+repository = "https://github.com/nano-ros-project/nano-ros"
 keywords = ["nano-ros", "board", "no-std"]
 categories = ["no-std"]
 

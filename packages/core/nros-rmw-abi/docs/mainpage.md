@@ -124,7 +124,7 @@ the failure site through the platform's `printk` equivalent.
 
 ## See also
 
-- The [Custom RMW Backend porting guide](https://github.com/NEWSLabNTU/nano-ros/blob/main/book/src/extending/custom-rmw.md)
+- The [Custom RMW Backend porting guide](https://github.com/nano-ros-project/nano-ros/blob/main/book/src/extending/custom-rmw.md)
   — step-by-step walkthrough, factory pattern, lifecycle.
-- The [`nros-rmw-cffi` source tree](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/cffi)
+- The [`nros-rmw-cffi` source tree](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/cffi)
   — header + library sources for this vtable.

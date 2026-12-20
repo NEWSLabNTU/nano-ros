@@ -228,9 +228,9 @@ any allocation symbol in it. The shipped examples all enable `alloc`.
 
 ## Design background
 
-- [RFC-0100](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0100-rmw-agnostic-sizing-model.md):
+- [RFC-0100](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0100-rmw-agnostic-sizing-model.md):
   the sizing model: pool sizes derived from what an image declares.
-- [RFC-0034](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0034-platform-layer-split.md):
+- [RFC-0034](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0034-platform-layer-split.md):
   the platform layer split, and the platform's allocator.
-- [RFC-0113](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md):
+- [RFC-0113](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md):
   why no async runtime drives the executor.

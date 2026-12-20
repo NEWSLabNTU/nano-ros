@@ -210,5 +210,5 @@ no batching.
 
 ## Design background
 
-- [RFC-0049: hierarchical platform and board config](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0049-hierarchical-platform-board-config.md)
-- [RFC-0103: one owner per fact](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0103-one-owner-per-fact.md)
+- [RFC-0049: hierarchical platform and board config](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0049-hierarchical-platform-board-config.md)
+- [RFC-0103: one owner per fact](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0103-one-owner-per-fact.md)

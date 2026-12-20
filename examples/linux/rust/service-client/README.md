@@ -1,7 +1,7 @@
 # `service-client` — linux / rust
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -32,4 +32,4 @@ Board, RMW, domain and locator: `src/native_service_client_bringup/system.toml`
 them, and `src/native_service_client/Cargo.toml` names no board crate: the generated
 entry states the board, its RMW backend and its features.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

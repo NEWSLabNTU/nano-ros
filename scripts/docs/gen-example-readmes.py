@@ -117,7 +117,7 @@ def canonical_leaves() -> list[pathlib.Path]:
     return sorted(set(leaves))
 
 
-GH = "https://github.com/NEWSLabNTU/nano-ros/blob/main"
+GH = "https://github.com/nano-ros-project/nano-ros/blob/main"
 
 
 def deploy_target(leaf: pathlib.Path) -> str | None:

@@ -940,7 +940,7 @@ never inlines logic.
 ### 1. Branch protection + merge queue
 
 ```sh
-OWNER=NEWSLabNTU REPO=nano-ros
+OWNER=nano-ros-project REPO=nano-ros
 
 # Required checks are the HOSTED lanes only. L3 runs inside the queue and
 # reports through the merge_group run, so it must NOT be listed here.
@@ -982,7 +982,7 @@ queue tests the speculated trunk instead.
 # usage: runner-register.sh <label>[,<label>...]
 set -euo pipefail
 LABELS="${1:?labels required}"
-OWNER=NEWSLabNTU REPO=nano-ros
+OWNER=nano-ros-project REPO=nano-ros
 
 scripts/ci/runner-doctor.sh "$LABELS"      # refuse to lie about capabilities
 

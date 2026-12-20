@@ -121,7 +121,7 @@ name = "listener"
 
 ## Example
 
-[`examples/linux/rust/listener`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/linux/rust/listener)
+[`examples/linux/rust/listener`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/linux/rust/listener)
 is a single-node Rust workspace whose bringup, `src/native_listener_bringup`,
 has no `launch/`. Its `system.toml` holds the `[[component]]` row from the
 Rust tab above and an `[image.linux]`, and its `system.contract.yaml` is the
@@ -161,5 +161,5 @@ message a 1 Hz talker publishes.
 - [Size an image from its contract](size-an-image-from-its-contract.md): what
   the counts size, and how to measure the result.
 - [Declare QoS in a contract](declare-qos-in-a-contract.md).
-- [Contract format reference](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md):
+- [Contract format reference](https://github.com/nano-ros-project/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md):
   every contract key, generated from the grammar this release pins.

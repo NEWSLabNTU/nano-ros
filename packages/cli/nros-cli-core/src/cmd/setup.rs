@@ -2754,7 +2754,7 @@ pub(crate) const INDEX_FILE: &str = "nros-sdk-index.toml";
 /// the same thing for the same reason: the scheme restriction below holds for
 /// the URL we chose and not for one the operator typed.
 pub(crate) const DEFAULT_INDEX_URL: &str =
-    "https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/nros-sdk-index.toml";
+    "https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/nros-sdk-index.toml";
 
 /// The store's copy of the index — `<store>/fetch/nros-sdk-index.toml`.
 ///

@@ -34,7 +34,7 @@
 
 set -uo pipefail
 
-REPO="${NROS_QUEUE_REPO:-NEWSLabNTU/nano-ros}"
+REPO="${NROS_QUEUE_REPO:-nano-ros-project/nano-ros}"
 BRANCH="${NROS_QUEUE_BRANCH:-main}"
 
 # The decision. Pure text in, verdict out, so it is testable without a network.

@@ -39,7 +39,7 @@ The contract grammar refuses any key it does not list:
 at '<path>': unknown key in `qos` — did you mean `depth`? An unrecognised key used to be discarded in silence, which deleted whatever it was meant to declare
 ```
 
-Correct the spelling; the [contract format reference](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md)
+Correct the spelling; the [contract format reference](https://github.com/nano-ros-project/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md)
 lists every key. An endpoint key holding a `/` is refused the same way:
 
 ```text
@@ -164,7 +164,7 @@ never ran a node this image starts, so nothing was compared for it.
 ## Example
 
 The C++ workspace in
-[`examples/workspaces/cpp`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/cpp)
+[`examples/workspaces/cpp`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/cpp)
 declares both its nodes in `src/demo_bringup/launch/system.contract.yaml`.
 Delete the listener from it:
 
@@ -213,5 +213,5 @@ row.
 
 - [Declare QoS in a contract](declare-qos-in-a-contract.md): the compile-time
   and boot-time QoS checks for each language.
-- [Contract format reference](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md):
+- [Contract format reference](https://github.com/nano-ros-project/ros-launch-manifest/blob/v0.3.12/docs/format-reference.md):
   every contract key, generated from the grammar this release pins.

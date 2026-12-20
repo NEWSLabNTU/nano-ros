@@ -5,10 +5,10 @@
   "description": "Lightweight ROS 2 client for embedded RTOS (Zephyr, FreeRTOS, NuttX, ThreadX, bare-metal). no_std Rust core with C and C++ bindings.",
   "keywords": "ros2, ros, robotics, zenoh, dds, xrce-dds, embedded, no_std",
   "license": "MIT OR Apache-2.0",
-  "homepage": "https://github.com/NEWSLabNTU/nano-ros",
+  "homepage": "https://github.com/nano-ros-project/nano-ros",
   "repository": {
     "type": "git",
-    "url": "https://github.com/NEWSLabNTU/nano-ros.git"
+    "url": "https://github.com/nano-ros-project/nano-ros.git"
   },
   "_frameworks_comment": "Arduino was advertised here with no implementation behind it (no library.properties, no glue) — removed (#171). espidf removed on the same precedent (no PIO/IDF test lane). Re-add only alongside a real integration.",
   "frameworks": ["zephyr"],

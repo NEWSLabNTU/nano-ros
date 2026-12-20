@@ -10,7 +10,7 @@
 #   4. this recipe is built against every release by a probe
 #      (scripts/probe/verify-starter-recipe.sh).
 #
-# The published starter is ghcr.io/newslabntu/nano-ros-starter:<ver>
+# The published starter is ghcr.io/nano-ros-project/nano-ros-starter:<ver>
 # (RFC-0127 D6); name a version, never `latest`, so the build is reproducible.
 # Until the first release publishes it, STARTER names a locally built tag:
 # scripts/ci/starter-image.sh --tag nano-ros-starter:local

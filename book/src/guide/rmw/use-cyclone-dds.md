@@ -139,7 +139,7 @@ registry, not written here:
    ```
 
    Copy
-   [`examples/zephyr/rust/talker/src/zephyr_talker_node_bringup/prj-cyclonedds.conf`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/zephyr/rust/talker/src/zephyr_talker_node_bringup/prj-cyclonedds.conf)
+   [`examples/zephyr/rust/talker/src/zephyr_talker_node_bringup/prj-cyclonedds.conf`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/zephyr/rust/talker/src/zephyr_talker_node_bringup/prj-cyclonedds.conf)
    beside `system.toml`. Its lines that matter for Cyclone are
    `CONFIG_NET_IPV4_IGMP=y`, the `CONFIG_NET_PKT_*` and `CONFIG_NET_BUF_*`
    counts, and `CONFIG_HEAP_MEM_POOL_SIZE`, with `CONFIG_NET_SOCKETS_POLL_MAX=8`
@@ -216,5 +216,5 @@ ros2 topic echo /chatter std_msgs/msg/String --qos-reliability best_effort
 
 ## Design background
 
-- [RFC-0031: RMW selection and lowering](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0031-rmw-selection-and-lowering.md)
-- [RFC-0109: network config layers](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0109-network-config-layers.md)
+- [RFC-0031: RMW selection and lowering](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0031-rmw-selection-and-lowering.md)
+- [RFC-0109: network config layers](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0109-network-config-layers.md)

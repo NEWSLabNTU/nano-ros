@@ -7,8 +7,8 @@ The `nros` CLI lives in-tree at `packages/cli/` as a **sub-workspace**
 `just setup-cli` → `packages/cli/target/release/nros`, then put on
 `PATH` by the activate file. See also:
 
-- [Phase 218 roadmap doc](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/roadmap/archived/phase-218-merge-cli-into-monorepo.md)
-- [Phase 218 design spec](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/superpowers/specs/2026-06-04-cli-monorepo-merge-design.md)
+- [Phase 218 roadmap doc](https://github.com/nano-ros-project/nano-ros/blob/main/docs/roadmap/archived/phase-218-merge-cli-into-monorepo.md)
+- [Phase 218 design spec](https://github.com/nano-ros-project/nano-ros/blob/main/docs/superpowers/specs/2026-06-04-cli-monorepo-merge-design.md)
 
 ## Why sub-workspace, not root member
 
@@ -58,5 +58,5 @@ when intentionally bisecting a CLI mismatch.
 ## See also
 
 - [Build System & Caching](../pipeline/build-system.md)
-- [SDK Tiers](https://github.com/NEWSLabNTU/nano-ros/blob/main/book-internals/src/dev-env/sdk-tiers.md)
+- [SDK Tiers](https://github.com/nano-ros-project/nano-ros/blob/main/book-internals/src/dev-env/sdk-tiers.md)
 - [Environment Variables](../../reference/environment-variables.html)

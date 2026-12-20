@@ -65,7 +65,7 @@ lists the knobs.
 
 A bringup built for several backends states one image per RMW and picks one
 at build time. The copy-out C talker,
-[`examples/zephyr/c/talker/src/nros_zephyr_talker_c_bringup/system.toml`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/zephyr/c/talker/src/nros_zephyr_talker_c_bringup/system.toml),
+[`examples/zephyr/c/talker/src/nros_zephyr_talker_c_bringup/system.toml`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/zephyr/c/talker/src/nros_zephyr_talker_c_bringup/system.toml),
 does this:
 
 ```toml
@@ -278,8 +278,8 @@ one. An application that owns its
 
 - [The `native_sim` board's support evidence](../../reference/board-support-levels.md#zephyr-native-sim).
 - The module's Kconfig, every `CONFIG_NROS*` symbol:
-  [`zephyr/Kconfig`](https://github.com/NEWSLabNTU/nano-ros/blob/main/zephyr/Kconfig).
+  [`zephyr/Kconfig`](https://github.com/nano-ros-project/nano-ros/blob/main/zephyr/Kconfig).
 - Copy-out talkers:
-  [`examples/zephyr/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/zephyr),
+  [`examples/zephyr/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/zephyr),
   one per language. The other roles are the `zephyr_*` image rows of the
   language workspaces, `examples/workspaces/{rust,c,cpp}`.

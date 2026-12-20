@@ -87,5 +87,5 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = [
     # ros-launch-manifest is a git-TAG dependency (one tag across the tree).
-    "https://github.com/NEWSLabNTU/ros-launch-manifest.git",
+    "https://github.com/nano-ros-project/ros-launch-manifest.git",
 ]

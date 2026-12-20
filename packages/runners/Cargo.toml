@@ -31,8 +31,8 @@ members = [
 authors = ["Lin Hsiang-Jui <jerry73204@gmail.com>"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/NEWSLabNTU/nano-ros"
-homepage = "https://github.com/NEWSLabNTU/nano-ros"
+repository = "https://github.com/nano-ros-project/nano-ros"
+homepage = "https://github.com/nano-ros-project/nano-ros"
 rust-version = "1.87"
 
 [workspace.dependencies]

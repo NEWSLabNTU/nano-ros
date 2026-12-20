@@ -307,5 +307,5 @@ chase a host package.
 
 ## Design background
 
-- [RFC-0054: C headers as the ABI single source of truth](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md)
-- [RFC-0075: zenoh router provenance and the unstable seam](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)
+- [RFC-0054: C headers as the ABI single source of truth](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0054-c-header-abi-ssot.md)
+- [RFC-0075: zenoh router provenance and the unstable seam](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)

@@ -145,16 +145,16 @@ step, run `nros configure`. Never edit what either command writes under
 
 - [The `threadx-linux` board's support evidence](../../reference/board-support-levels.md#threadx-linux).
 - Copy-out talkers:
-  [`examples/threadx-linux/rust/talker/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/threadx-linux/rust/talker)
+  [`examples/threadx-linux/rust/talker/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/threadx-linux/rust/talker)
   and
-  [`examples/threadx-linux/c/talker/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/threadx-linux/c/talker).
+  [`examples/threadx-linux/c/talker/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/threadx-linux/c/talker).
   The listener, service and action are the `threadx_*` image rows of the
   language workspaces, `examples/workspaces/{rust,c,cpp}`.
 - The board crate:
-  [`packages/boards/nros-board-threadx-linux/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/boards/nros-board-threadx-linux).
+  [`packages/boards/nros-board-threadx-linux/`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/boards/nros-board-threadx-linux).
 - [Scheduling wiring matrix](../../reference/matrices/sched-matrix.md):
   ThreadX's priority levels beside the other platforms'.
 
 ## Design background
 
-- [RFC-0053: ThreadX multi-tier execution](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0053-threadx-multi-tier-execution.md)
+- [RFC-0053: ThreadX multi-tier execution](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0053-threadx-multi-tier-execution.md)

@@ -169,5 +169,5 @@ and the [rclcpp documentation](https://docs.ros.org/en/humble/p/rclcpp/).
 
 ## Design background
 
-- [RFC-0113](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md):
+- [RFC-0113](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md):
   one wait serves every platform and RMW; why there is no `Future` path.

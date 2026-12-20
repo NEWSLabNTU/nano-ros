@@ -40,7 +40,7 @@ The full account of the differences is in
    and `rosdep`:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
    export PATH="$HOME/.nros/bin:$PATH"
    nros setup linux --rmw zenoh
    ```
@@ -182,5 +182,5 @@ nodes directly.
 
 ## Design background
 
-- [RFC-0075: zenoh router provenance](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)
-- [RFC-0098: generated leaf build config](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md)
+- [RFC-0075: zenoh router provenance](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)
+- [RFC-0098: generated leaf build config](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md)

@@ -189,5 +189,5 @@ ros2 bag play my_bag --clock
 
 ## Design background
 
-- [RFC-0021: blocking API rules](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0021-blocking-api-rules.md)
-- [RFC-0052: system model and RTOS mapper (runtime monitors)](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0052-system-model-rtos-mapper.md)
+- [RFC-0021: blocking API rules](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0021-blocking-api-rules.md)
+- [RFC-0052: system model and RTOS mapper (runtime monitors)](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0052-system-model-rtos-mapper.md)

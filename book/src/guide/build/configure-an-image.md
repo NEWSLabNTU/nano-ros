@@ -369,9 +369,9 @@ fn main() -> ! {
 
 ## Design background
 
-- [RFC-0004: configuration and transports](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0004-configuration-and-transports.md)
-- [RFC-0098: generated leaf build config](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md)
-- [RFC-0031: RMW selection and lowering](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0031-rmw-selection-and-lowering.md)
-- [RFC-0109: network config layers](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0109-network-config-layers.md)
-- [RFC-0103: one owner per fact](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0103-one-owner-per-fact.md)
-- [RFC-0120: one resolver for every build road](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0120-nros-configure-one-resolver.md)
+- [RFC-0004: configuration and transports](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0004-configuration-and-transports.md)
+- [RFC-0098: generated leaf build config](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md)
+- [RFC-0031: RMW selection and lowering](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0031-rmw-selection-and-lowering.md)
+- [RFC-0109: network config layers](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0109-network-config-layers.md)
+- [RFC-0103: one owner per fact](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0103-one-owner-per-fact.md)
+- [RFC-0120: one resolver for every build road](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0120-nros-configure-one-resolver.md)

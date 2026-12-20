@@ -134,7 +134,7 @@ program name and share the one `libnros_c.a`.
 
 The staging script stages the shell only. A bringup with several components
 is built with `nros build` and an `[image.<id>]`, as in
-[`examples/workspaces/rust`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/workspaces/rust/src/demo_bringup/system.toml).
+[`examples/workspaces/rust`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/workspaces/rust/src/demo_bringup/system.toml).
 
 ## Read the run plan
 
@@ -188,13 +188,13 @@ configuration. Everything else: [Troubleshoot](../deploy/troubleshoot.md).
   [`qemu-armv7a-nuttx`](../../reference/board-support-levels.md#nuttx-arm),
   [`rv-virt-nuttx`](../../reference/board-support-levels.md#nuttx-riscv).
 - The integration shell and its Kconfig:
-  [`integrations/nuttx/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/integrations/nuttx).
+  [`integrations/nuttx/`](https://github.com/nano-ros-project/nano-ros/tree/main/integrations/nuttx).
 - Copy-out talkers, one per language:
-  [`examples/qemu-armv7a-nuttx/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/qemu-armv7a-nuttx).
+  [`examples/qemu-armv7a-nuttx/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/qemu-armv7a-nuttx).
   The other roles are the `nuttx_*` and `riscv_nuttx_*` image rows of the
   language workspaces, `examples/workspaces/{rust,c,cpp}`.
 
 ## Design background
 
-- [RFC-0122](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md):
+- [RFC-0122](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md):
   behaviour bringups, single-node witnesses, and cadence-backed CI.

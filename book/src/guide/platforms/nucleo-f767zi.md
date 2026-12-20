@@ -125,9 +125,9 @@ board.
 - [The board's support evidence](../../reference/board-support-levels.md#nucleo-f767zi-zephyr):
   its status, twin and breadth.
 - The board package and its descriptor:
-  [`packages/boards/nros-board-nucleo-f767zi-zephyr/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/boards/nros-board-nucleo-f767zi-zephyr).
+  [`packages/boards/nros-board-nucleo-f767zi-zephyr/`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/boards/nros-board-nucleo-f767zi-zephyr).
 - [Flash a real board](flash-a-real-board.md): every board's hardware row.
 
 ## Design background
 
-- [RFC-0115: emulator-first board policy](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0115-emulator-first-board-policy.md)
+- [RFC-0115: emulator-first board policy](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0115-emulator-first-board-policy.md)

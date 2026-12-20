@@ -38,7 +38,7 @@ ROOT = HERE.parent
 PAGE = ROOT / "book" / "src" / "background" / "what-nano-ros-guarantees.md"
 LEDGER = "docs/design/guarantees.toml"
 RESOLVER = "scripts/check_guarantees.py"
-REPO_URL = "https://github.com/NEWSLabNTU/ros-launch-manifest"
+REPO_URL = "https://github.com/nano-ros-project/ros-launch-manifest"
 
 
 def _load(name: str, path: pathlib.Path):

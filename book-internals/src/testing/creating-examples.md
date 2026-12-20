@@ -20,7 +20,7 @@ A cross-RMW gateway is not a separate category: it is a workspace whose
 held hand-written gateways was deleted in phase-477 — no lane built them.
 
 The `<plat>` × `<lang>` coverage matrix (RMW chosen at build time) is authoritative in
-[`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+[`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).
 Intentionally empty cells (PX4 Rust, …) are listed
 in the same file; do not fill them without lifting the underlying
 constraint.
@@ -76,7 +76,7 @@ reads that file through `--config`. After adding or renaming nros deps or msg
 because everything it wrote is build output. This is what makes the copy-out
 promise real: a copied example re-runs `nros configure` at its new location.
 
-[RFC-0098]: https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md
+[RFC-0098]: https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md
 
 The canonical invocation from inside the example directory:
 
@@ -157,7 +157,7 @@ board crate in `Cargo.toml`. `nros configure` refuses a board crate that
 disagrees with the image's board, naming both, and a unit test walks every
 in-tree leaf for it. The leaves outside this shape BY SHAPE are listed with
 their reasons in `leaf_settings::NOT_ON_THE_ADAPTER`; see
-[issue 1305](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/archived/1305-single-package-board-crate-dep-not-generated.md).
+[issue 1305](https://github.com/nano-ros-project/nano-ros/blob/main/docs/issues/archived/1305-single-package-board-crate-dep-not-generated.md).
 Phase-531 W7 step 3 retired the leaf's own generated
 `<pkg>_nros_selection` package, which used to carry the board crate.
 
@@ -192,7 +192,7 @@ way a user chooses. A bare cross configure still passes `-DCMAKE_TOOLCHAIN_FILE`
 hand (or uses `nros setup presets` + `cmake --preset <board>`); `nros build` in the leaf
 maps the board to its toolchain file and runs the same configure into
 `build/<image>/cmake`
-([issue 1296](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/archived/1296-nros-build-c-leaf-bringup-name-mismatch.md), resolved).
+([issue 1296](https://github.com/nano-ros-project/nano-ros/blob/main/docs/issues/archived/1296-nros-build-c-leaf-bringup-name-mismatch.md), resolved).
 
 A single-package C/C++ leaf needs **no `nros configure`**: its message bindings are a
 CMake-time output, so a clean copy outside the checkout configures and builds
@@ -205,7 +205,7 @@ The other shape — a standalone CMake project pulling nano-ros in by path with
 leaves and the `examples/templates/` recipes use, and is the right shape for an
 out-of-tree consumer that owns its whole `CMakeLists.txt`. Its cache-variable
 contract is in
-[`docs/reference/c-api-cmake.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/reference/c-api-cmake.md).
+[`docs/reference/c-api-cmake.md`](https://github.com/nano-ros-project/nano-ros/blob/main/docs/reference/c-api-cmake.md).
 
 `nano_ros_link_rmw` emits the strong-stub `nros_app_register_backends()`
 that calls every linked RMW's `nros_rmw_<x>_register()` symbol — the
@@ -330,7 +330,7 @@ runner scripts — live in the [Platform Guides](../../../book/src/guide/platfor
 
 - [Build inside an existing CMake or vendor tree](../../guide/build/existing-cmake-or-vendor-tree.html#add-nano-ros-to-a-cmake-tree)
 - [Message Generation](../../reference/message-generation.html)
-- [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md)
+- [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md)
   — coverage matrix + intentionally-empty cells
-- [`examples/templates/multi-package-workspace/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/templates/multi-package-workspace)
+- [`examples/templates/multi-package-workspace/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/templates/multi-package-workspace)
   — copy-out workspace template (three languages, one bringup each)

@@ -70,7 +70,7 @@ argument for not shipping it inside a binary rather than for versioning it.
 
 ## `nano-ros` has no releases, so this is greenfield
 
-`gh release list` on `NEWSLabNTU/nano-ros` is **empty**. `scripts/install.sh`
+`gh release list` on `nano-ros-project/nano-ros` is **empty**. `scripts/install.sh`
 resolves assets from a release stream that has never been published.
 
 There is therefore no installed base, no migration and no compatibility promise
@@ -284,7 +284,7 @@ $ nros pin 0.8.0 ; nros build
 ### The contributor
 
 ```console
-$ git clone https://github.com/NEWSLabNTU/nano-ros    # NOT --recurse-submodules
+$ git clone https://github.com/nano-ros-project/nano-ros    # NOT --recurse-submodules
 $ cd nano-ros && ./scripts/bootstrap.sh               # scoped, shallow (D10)
 $ direnv allow && just ci gate
 ```

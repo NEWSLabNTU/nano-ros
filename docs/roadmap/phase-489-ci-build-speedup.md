@@ -892,7 +892,7 @@ beyond job logs.
 **Acceptance:** `newslab-server-241`'s L3 median within 25 % of the other
 
 **Moot (2026-11-03).** `newslab-server-241` is no longer registered as a
-runner (`gh api repos/NEWSLabNTU/nano-ros/actions/runners` lists only
+runner (`gh api repos/nano-ros-project/nano-ros/actions/runners` lists only
 `nano-ros-runner-newslab-118-server`), so there is no slow runner left to
 diagnose and its acceptance cannot be measured. Closed without a fix. The
 history above stays, because a re-registered host should be measured against it

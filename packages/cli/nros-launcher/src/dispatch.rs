@@ -278,7 +278,7 @@ pub fn fetch(
              \x20   pinned by: {}\n\
              This `nros` ships no installer, so it cannot fetch it. Install that \
              version and build again:\n\
-             \x20   curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh \
+             \x20   curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh \
              | sh -s -- --version {version}",
             pin_path.display()
         );

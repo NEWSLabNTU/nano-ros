@@ -46,4 +46,4 @@ ships from the board crate via [`nros-smoltcp`](../../drivers/net/nros-smoltcp).
 
 - [Add a platform](../../../book/src/extending/add-a-platform.md)
 - CLAUDE.md "smoltcp Multicast" pitfalls
-- Source on GitHub: <https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-mps2-an385>
+- Source on GitHub: <https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-mps2-an385>

@@ -54,4 +54,4 @@ may-fail, unsupported-fallback) is documented at length in the
 - [Platform API Design](../../../book-internals/src/platform/platform-api-design.md)
 - [`nros-platform-cffi`](../nros-platform-cffi) — C vtable for porters
   staying in C.
-- Source on GitHub: <https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/platform/nros-platform-api>
+- Source on GitHub: <https://github.com/nano-ros-project/nano-ros/tree/main/packages/platform/nros-platform-api>

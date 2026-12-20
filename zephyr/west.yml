@@ -6,7 +6,7 @@
 #   manifest:
 #     remotes:
 #       - name: nano-ros
-#         url-base: https://github.com/NEWSLabNTU
+#         url-base: https://github.com/nano-ros-project
 #     projects:
 #       - name: nano-ros
 #         remote: nano-ros

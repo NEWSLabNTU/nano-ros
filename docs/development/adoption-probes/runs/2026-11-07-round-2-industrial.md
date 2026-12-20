@@ -124,7 +124,7 @@ Times are host local (+08:00).
 - 08:56:32. Installed the ROS apt source per docs.ros.org. The `api.github.com` lookup for the latest `ros-apt-source` was rate-limited and returned an empty `.deb` (`dpkg-deb: error: unexpected end of file`). This is a problem with the ROS docs, not with nano-ros. I read the version (1.3.0) from the releases redirect instead.
 - 08:57:27 to 08:58:45. `apt-get install ros-jazzy-ros-base ros-jazzy-rmw-zenoh-cpp` succeeded.
 - 08:58:52. Install step 1: the host packages installed fine.
-- 08:59:16. Install step 2: `curl … install.sh | sh` printed `nros-install: installed 0.6.0-nros7` from `https://github.com/NEWSLabNTU/nano-ros/releases/latest/download/nros-linux-x86_64.tar.zst`.
+- 08:59:16. Install step 2: `curl … install.sh | sh` printed `nros-install: installed 0.6.0-nros7` from `https://github.com/nano-ros-project/nano-ros/releases/latest/download/nros-linux-x86_64.tar.zst`.
 - 08:59. `nros version` printed `nros 0.6.0`, `codegen version 21`, `play_launch 8d2c78d4…` and `ros-launch-manifest v0.3.12`.
 - 08:59:26 to 09:01:58 (2.5 min). `nros setup mps2-an385-baremetal --rmw zenoh` printed `ready; locked in /home/dev/nros-sdk.lock`. It installed:
   - rustup 1.29.1 with Rust 1.99.0 (`1.99.0-x86_64-unknown-linux-gnu`, "latest update on 2026-10-01"), plus the target `thumbv7m-none-eabi`;

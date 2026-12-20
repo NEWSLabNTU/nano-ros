@@ -1,5 +1,5 @@
 BLOCKERS (both fixed in `5e24268d1`)
-1. **`west.yml` snippet lacks `revision:`** — west defaults to `master`, but `NEWSLabNTU/nano-ros` only has `main`. `west update` fails verbatim with `fatal: couldn't find remote ref master`. Same defect in the in-tree `zephyr/west.yml` comment-block snippet (lines 9–14) that users copy out. Fixed in both the doc snippet + the in-tree fragment: `revision: main` added with a one-line comment explaining why.
+1. **`west.yml` snippet lacks `revision:`** — west defaults to `master`, but `nano-ros-project/nano-ros` only has `main`. `west update` fails verbatim with `fatal: couldn't find remote ref master`. Same defect in the in-tree `zephyr/west.yml` comment-block snippet (lines 9–14) that users copy out. Fixed in both the doc snippet + the in-tree fragment: `revision: main` added with a one-line comment explaining why.
 2. **No Zephyr-pinning parent manifest shown** — doc explicitly said imported `zephyr/west.yml` is manifest-only and Zephyr must be in the parent manifest, but the parent manifest the doc showed didn't pin Zephyr. Verbatim copy-paste could not bootstrap Zephyr. Fixed: added explicit `zephyr` remote + project entry (`url-base: https://github.com/zephyrproject-rtos`, `revision: v3.7.0` for 3.7 LTS, `import: true` for Zephyr's own modules).
 
 MISSING STEPS (also fixed)

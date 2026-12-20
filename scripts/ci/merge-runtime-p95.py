@@ -201,7 +201,7 @@ def main():
     ap = argparse.ArgumentParser(
         description="Per-shard runtime of the merge-runtime measurement workflow.")
     ap.add_argument("--days", type=int, default=7)
-    ap.add_argument("--repo", default="NEWSLabNTU/nano-ros")
+    ap.add_argument("--repo", default="nano-ros-project/nano-ros")
     ap.add_argument("--budget-min", type=float, default=20.0)
     ap.add_argument("--event", default="workflow_dispatch",
                     help="the run event to read (the workflow is dispatch-only)")
