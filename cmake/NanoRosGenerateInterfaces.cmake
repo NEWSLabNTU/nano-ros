@@ -664,7 +664,8 @@ function(nros_generate_interfaces target)
       # targets. Empty when nothing was pinned (in-tree, or the user chose).
       nros_rust_toolchain_env(_ffi_toolchain_env)
       # issue 2400 W2 -- bitcode + C frames for the stack-floor CHECK, as the
-      # Corrosion imports get through nros_stack_floor_cargo_env().
+      # Corrosion imports get through nros_stack_floor_cargo_env(); the path
+      # map walk on or off (GitHub #7272).
       nros_stack_floor_cargo_env_list(_ffi_stack_floor_env)
       set(_ffi_env "")
       if(NOT _NROS_FFI_ENV STREQUAL "" OR NOT _ffi_toolchain_env STREQUAL ""

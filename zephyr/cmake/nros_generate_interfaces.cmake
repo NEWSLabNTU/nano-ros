@@ -685,7 +685,8 @@ targets = [\"${NROS_RUST_TARGET}\"]
   # call above re-reads NROS_BOARD_FACTS_ENV as the board's facts alone, which
   # drops the Zephyr lane's stack-floor rows, so this archive's own functions
   # and the compiler_builtins `-Zbuild-std` compiles into it had no frame and
-  # the walk refused (issue 2460). Empty when the floor is off.
+  # the walk refused (issue 2460). With the floor off it carries the path map
+  # alone (GitHub #7272).
   nros_stack_floor_cargo_env_list(_ffi_stack_floor_env)
   set(_ffi_env "")
   if(NOT _NROS_FFI_ENV STREQUAL "" OR NOT _ffi_stack_floor_env STREQUAL "")

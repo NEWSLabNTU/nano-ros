@@ -234,6 +234,21 @@ stack-floor-compiler-cache:
     fi
     NROS_TEST_SCCACHE="$sccache" ./tests/stack-floor-compiler-cache-tests.sh
 
+# GitHub #7272 -- the checkout-path map (issue 3027) applies to every build the
+# stack-floor walk could measure, walk ON or OFF. The map moves code (131 of
+# 4,653 runtime functions on the FreeRTOS island image), so while it rode the
+# walk alone the floors were measured on an image `NROS_STACK_FLOOR=OFF` did
+# not ship. Reads the module's own rows: FreeRTOS cargo and Zephyr Rust/cc-rs,
+# OFF (map only) and ON (walk flags plus the same map); a configured OFF image's
+# C compiles carry the map and it gets `<image>.gdbinit`. Host compiler, ~2 s.
+[group('needs:cmake')]
+[group('needs:cc')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#7272")]
+[metadata("guideline", "none", "a configure-speed test of one module's flag rows")]
+stack-floor-path-map:
+    ./tests/stack-floor-path-map-tests.sh
+
 # Issue 2092 -- a SECOND Rust staticlib in one image (the Zephyr C++ message-FFI
 # archive, whole-archived beside `libnros_cpp.a`) must keep its own surface strong
 # and weaken every other global, or the compiler-rt intrinsics both archives
