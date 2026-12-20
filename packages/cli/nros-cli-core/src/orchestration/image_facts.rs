@@ -396,10 +396,11 @@ pub fn knob_value(
             None => default()?,
         },
     };
-    match stated.trim() {
-        "0" | "false" | "FALSE" | "off" | "OFF" | "n" | "N" => Some(0.0),
-        "true" | "TRUE" | "on" | "ON" | "y" | "Y" => Some(1.0),
-        v => v.parse().ok(),
+    // A number is its value; a switch spelling reads by the registry's one
+    // table (`knob_switch`), the one a build script reads it by.
+    match stated.trim().parse::<f64>() {
+        Ok(v) => Some(v),
+        Err(_) => nros_zephyr_build::knob_switch(&stated).map(|on| if on { 1.0 } else { 0.0 }),
     }
 }
 
@@ -960,6 +961,27 @@ pub fn image_facts_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // GitHub #6820 -- 142's review: the analysis reads the measurement switch
+    // as nros-node's build script does, on every spelling the registry takes.
+    #[test]
+    fn the_measurement_switch_reads_as_the_build_script_reads_it() {
+        let rows = |v: &str| {
+            std::collections::BTreeMap::from([(
+                "NROS_EXECUTOR_MEASURE_WHOLE_TAIL".to_string(),
+                v.to_string(),
+            )])
+        };
+        let none = |_: &str| None;
+        for v in [
+            "0", "false", "FALSE", "off", "OFF", "n", "N", "1", "true", "on", "y", "Y",
+        ] {
+            let analysis = knob_value("executor.measure_whole_tail", Some(&rows(v)), &none)
+                .is_some_and(|x| x != 0.0);
+            let build = nros_zephyr_build::knob_switch(v).unwrap_or(false);
+            assert_eq!(analysis, build, "{v:?}");
+        }
+    }
 
     #[test]
     fn a_component_states_its_observed_executor_settings_and_nothing_else() {

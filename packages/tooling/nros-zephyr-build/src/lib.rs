@@ -1522,6 +1522,21 @@ fn dotconfig_str(kconfig_key: &str) -> Option<String> {
 /// For a Kconfig bool that is not a registry knob (phase-593 W1:
 /// `CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM`), which [`knob`] cannot read.
 #[must_use]
+// GitHub #6820 -- the one spelling table for a stated switch, so a build
+// script that reads a knob and the analysis that reads the same knob
+// (`nros-cli-core`'s `knob_value`) agree on every spelling.
+/// A knob's stated value read as a switch: `0`, `false`, `off`, `n` (either
+/// case) are off; `1`, `true`, `on`, `y` (either case) are on; any other
+/// number is on unless it is 0. `None` for anything else, including an empty
+/// value.
+pub fn knob_switch(stated: &str) -> Option<bool> {
+    match stated.trim() {
+        "0" | "false" | "FALSE" | "off" | "OFF" | "n" | "N" => Some(false),
+        "1" | "true" | "TRUE" | "on" | "ON" | "y" | "Y" => Some(true),
+        v => v.parse::<f64>().ok().map(|n| n != 0.0),
+    }
+}
+
 pub fn kconfig_enabled(kconfig_key: &str) -> bool {
     dotconfig_str(kconfig_key).is_some_and(|v| v == "y")
 }
@@ -1559,6 +1574,20 @@ fn kconfig_raw(body: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    // GitHub #6820.
+    #[test]
+    fn a_switch_reads_every_spelling_the_same_way() {
+        for off in ["0", "false", "FALSE", "off", "OFF", "n", "N", " 0 ", "0.0"] {
+            assert_eq!(knob_switch(off), Some(false), "{off:?}");
+        }
+        for on in ["1", "true", "TRUE", "on", "ON", "y", "Y", "2"] {
+            assert_eq!(knob_switch(on), Some(true), "{on:?}");
+        }
+        for neither in ["", "yes-please", "maybe"] {
+            assert_eq!(knob_switch(neither), None, "{neither:?}");
+        }
+    }
+
     /// phase-581 W3 — the catalog fallthrough: a package knob's Kconfig symbol
     /// and retired spellings come from `catalog.toml`, and a set retired
     /// spelling is refused naming the canonical one.

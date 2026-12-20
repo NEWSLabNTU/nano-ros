@@ -830,7 +830,10 @@ pub fn lower(
     .with_executors(facts.executors.as_ref().map(|c| {
         let mut by_node = nros_orchestration_ir::rta::with_port_handoff(
             &nros_orchestration_ir::rta::executors_by_node(model, c),
-            caps.same_core_lock_handoff && schedule.cores.n_cores.unwrap_or(1) <= 1,
+            nros_orchestration_ir::rta::port_handoff_applies(
+                caps.same_core_lock_handoff,
+                schedule.cores.n_cores,
+            ),
         );
         // GitHub #6820: an image built for measurement holds its lock across
         // the whole tail, which the probe does not report.
