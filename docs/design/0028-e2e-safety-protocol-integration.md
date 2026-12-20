@@ -14,7 +14,7 @@ superseded-by: null
 
 > Date: 2026-02-14
 > Prerequisite: `docs/research/safety-critical-platform-study.md`
-> Status: Implemented by phase-35 (`docs/roadmap/archived/phase-35-safety-hardening.md`, Complete), on zenoh only. §7 records what was built (amended 2026-11-13).
+> Status: Implemented by phase-35 (`docs/roadmap/archived/phase-35-safety-hardening.md`, Complete), on zenoh only. §7 records what was built (amended 2026-11-13; companion frames from stock ROS 2 publishers added 2026-12-20).
 
 ## 1. Problem Statement
 
@@ -440,6 +440,87 @@ acceptance checks it still receives a version 2 frame.
 `0`. W2 lets a subscription and a publisher state a Data ID. W3 makes the
 contract's Data ID the default. W4 is docs and a two-process check. W1 alone
 changes the wire, so the wire changes once.
+
+### Companion frames from stock ROS 2 publishers (2026-12-20)
+
+GitHub #7325, requested by the L4 port. A stock ROS 2 node (rclcpp on
+`rmw_cyclonedds_cpp` or `rmw_zenoh_cpp`) carries no nano-ros E2E header, and
+the island it talks to may run no router and no gateway node. play_launch
+ships a library preloaded into such a node that publishes, for every message
+of a protected topic `T`, a **companion frame** on `/si/e2e` + `T`. nano-ros
+verifies those frames in its transport. The wire format is fixed by that
+library and tested on both sides against one vector file (play_launch
+`src/play_launch_e2e/tests/vectors/e2e_companion.json`, copied unchanged into
+`nros-rmw/tests/vectors/`).
+
+**The frame.** The companion topic carries `std_msgs/msg/UInt8MultiArray`
+with an empty layout and T's QoS; its `data` is a 19-byte big-endian header
+and T's CDR payload as `rmw_serialize` emits it:
+
+| Offset | Field       | Type | Meaning                                                   |
+|-------:|-------------|------|-----------------------------------------------------------|
+| 0      | `data_id`   | u16  | the interface's Data ID                                    |
+| 2      | `counter`   | u8   | per companion publisher; from 0, +1 a frame, wraps 255→0   |
+| 3      | `length`    | u32  | payload bytes                                              |
+| 7      | `timestamp` | u64  | `CLOCK_REALTIME` at publish, ns since the Unix epoch       |
+| 15     | `crc`       | u32  | CRC-32/ISO-HDLC over bytes 0..15, then the payload         |
+| 19     | payload     |      | T's CDR, encapsulation header first                        |
+
+Two differences from nano-ros's own frames, both fixed by the sender:
+
+- **The Data ID is a wire field**, covered by the CRC, not an implicit seed
+  (ruling (c) above). An intact frame for another interface is therefore told
+  apart from a corrupted one: `wrong_data_id` and `crc_mismatch` are separate
+  verdicts.
+- **The counter is 8 bits.** A counter one past the expected one is in order;
+  up to 127 past it, the frames between were lost; further on, the frame is
+  old (repeated or reordered) and does not move the expectation. A frame from
+  another publisher GID starts the sequence again with `publisher_changed` and
+  no loss counted. A frame that is refused (below) does not move it either.
+
+The CRC, the freshness floor, `frame_age_ms` and `judged_against` are the
+same functions nano-ros's own frames use (`nros_rmw::safety`), so an age that
+cannot be judged is `late` under a bound here too.
+
+**The verdicts**, in the order they are checked: `short_header` (under 19
+bytes, or a received message that is not an empty-layout `UInt8MultiArray`),
+`length_mismatch` (cut or padded), `crc_mismatch`, `wrong_data_id`; then, for
+a frame with a message, `repeated`, `lost:n` and `late` in its
+`IntegrityStatus` (`duplicate`, `gap`, `late`), with `publisher_changed` and
+`crc_valid = Some(true)`.
+
+**Where it runs.** `nros_rmw::companion` is the verifier: pure, no I/O, no
+allocation. A subscription on a topic declared as received through companion
+frames (see below) is opened by `open_subscription` on the companion topic,
+typed as `UInt8MultiArray`, with `TopicInfo::companion_data_id` set and its
+receive hint and slot grown by the wrapper and the header (35 bytes). The
+backend's take paths unwrap each frame, verify it and hand back T's CDR in the
+caller's buffer, so the executor deserialises T and calls the application's
+callback on T: application code does not change. A validated (`.safety()`)
+subscription gets the verdict in its `IntegrityStatus`; a plain one gets the
+message. On zenoh this is in `ZenohSubscriber`; a companion subscription has
+no in-place dispatch. Other backends are not wired yet (Cyclone is next).
+
+**No silent drop.** A frame with no message to deliver (the four refusals) is
+counted per subscription, logged (the first, then every 64th) and passed to
+the process's fault hook (`nros_rmw::companion::set_fault_hook`), with the
+original topic and the reason. The hook runs **inside the subscription's own
+take**, on the executor's dispatch of that subscription, before the take moves
+on to the next frame. So a refusal is reported in arrival order: after the
+messages delivered before it and before those after it, on the same thread.
+The L4 port raises its E2E fault event from the hook.
+
+**Where the carrier and Data ID are declared.** Open, for the user to rule.
+Proposed: the contract's endpoint row (`e2e: {carrier: companion, data_id}`),
+so one row feeds both the sending library's table and the receiving
+subscription. The alternative is nano-ros's overlay (`nros.toml` /
+`system.toml`). Until it is ruled, an image states its companion topics in
+code (`nros_node::companion::set_companion_table`), which the declaration
+will feed.
+
+**Not done yet.** The companion type's hash under Jazzy (the key expression
+names it; Humble's is `TypeHashNotSupported`); Cyclone; the C and C++ fault
+hook; receive sizing from T's stated bound in the sizing descriptor.
 
 ### Feature wiring
 

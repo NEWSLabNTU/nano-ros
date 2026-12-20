@@ -47,11 +47,27 @@ const CRC32_TABLE: [u32; 256] = {
 /// assert_eq!(crc32(b"123456789"), 0xCBF43926);
 /// ```
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFF_FFFF;
+    crc32_finish(crc32_update(CRC32_INIT, data))
+}
+
+/// The running state of a CRC-32/ISO-HDLC computation before any byte.
+///
+/// With [`crc32_update`] and [`crc32_finish`], the CRC of bytes fed in pieces
+/// (a header, then a payload elsewhere): `crc32(a ‖ b)` equals
+/// `crc32_finish(crc32_update(crc32_update(CRC32_INIT, a), b))`.
+pub const CRC32_INIT: u32 = 0xFFFF_FFFF;
+
+/// Feed `data` to a running CRC-32/ISO-HDLC state.
+pub fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
     for &byte in data {
         let index = ((crc ^ byte as u32) & 0xFF) as usize;
         crc = (crc >> 8) ^ CRC32_TABLE[index];
     }
+    crc
+}
+
+/// The CRC of every byte fed to a running state.
+pub const fn crc32_finish(crc: u32) -> u32 {
     crc ^ 0xFFFF_FFFF
 }
 

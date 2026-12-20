@@ -26345,3 +26345,58 @@ mod declared_inventory_enforcement {
             .expect("no first-spin check");
     }
 }
+
+/// GitHub #7325 -- a subscription on a topic the companion table names goes to
+/// the companion topic, typed as the companion message, with room for the
+/// wrapper and the frame header; any other topic is untouched.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_companion_topic_is_subscribed_through_its_companion_frames() {
+    use crate::companion::{CompanionTable, CompanionTopic, set_companion_table};
+    static TABLE: CompanionTable = CompanionTable {
+        topics: &[CompanionTopic {
+            topic: "/companion_test/trajectory",
+            data_id: 0x0101,
+        }],
+    };
+    set_companion_table(&TABLE);
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    let nid = exec.node_builder("n1").build().unwrap();
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    for topic in ["/companion_test/trajectory", "/companion_test/other"] {
+        exec.node_mut(nid)
+            .create_generic_subscription_with_integrity_and_rx_hint(
+                topic,
+                type_name,
+                "",
+                Some(100),
+                |_: &[u8], _: &nros_rmw::IntegrityStatus| {},
+            )
+            .unwrap();
+    }
+    let s = exec.session();
+    assert_eq!(
+        s.created_hash("/si/e2e/companion_test/trajectory")
+            .as_deref(),
+        Some(crate::companion::COMPANION_TYPE_HASH),
+        "the companion topic was subscribed"
+    );
+    assert!(
+        s.created_hash("/companion_test/trajectory").is_none(),
+        "the original topic was not"
+    );
+    assert!(
+        s.created_hash("/companion_test/other").is_some(),
+        "a topic the table does not name is subscribed as itself"
+    );
+    let hints = s.rx_hints.borrow().clone();
+    let hint = |name: &str| hints.iter().find(|(n, _)| n == name).map(|(_, h)| *h);
+    assert_eq!(
+        hint("/si/e2e/companion_test/trajectory"),
+        Some(nros_rmw::companion::receive_bytes(
+            crate::config::DEFAULT_RX_BUF_SIZE.max(100)
+        )),
+        "the hint makes room for the wrapper and the header"
+    );
+    assert_eq!(hint("/companion_test/other"), Some(100));
+}

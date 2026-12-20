@@ -89,6 +89,13 @@ log = { workspace = true, optional = true }
 
 [dev-dependencies]
 nros-ghost-types = { path = "../../verification/nros-ghost-types" }
+# GitHub #7325 -- the companion-frame vector file is JSON.
+serde_json = "1"
+
+# GitHub #7325 -- every case of play_launch's companion-frame vector file.
+[[test]]
+name = "companion_vectors"
+required-features = ["safety-e2e"]
 
 [lints]
 workspace = true

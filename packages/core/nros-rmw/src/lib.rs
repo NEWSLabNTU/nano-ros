@@ -56,6 +56,10 @@ pub mod type_descriptor;
 #[cfg(feature = "safety-e2e")]
 pub mod safety;
 
+// GitHub #7325 -- E2E companion frames from stock ROS 2 publishers.
+#[cfg(feature = "safety-e2e")]
+pub mod companion;
+
 // Phase 108 — status-event surface.
 pub use event::{
     CountStatus, DeadlineMissedStatus, EventCallback, EventKind, EventPayload,

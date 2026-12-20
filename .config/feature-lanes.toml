@@ -306,6 +306,13 @@ crate = "nros-rmw-metadata"
 features = ["census-param-store-test"]
 targets = ["imperative_param_census", "imperative_timer_census", "probe_launch_seeds", "param_watch_rust_harness", "callback_group_census"]
 
+# GitHub #7325 -- every case of play_launch's companion-frame vectors.
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-rmw"
+features = ["safety-e2e"]
+targets = ["companion_vectors"]
+
 # Issue 0779 — the FILE-CFG half: crate-level `#![cfg(feature = "lending")]`,
 # which cargo BUILDS with the feature off, so nextest ran zero tests and called
 # it green. Both files had stopped compiling a phase earlier.
@@ -353,6 +360,16 @@ tolerant = true
 # its "accepted" half needs a session, so a router.
 targets = ["status_events_matrix", "matched_events_live", "in_process_graph", "lifecycle_group", "connect_budget",
            "session_config_keys"]
+
+# GitHub #7325 -- E2E companion frames over a live session (needs a router).
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-rmw-zenoh"
+features = ["platform-posix", "safety-e2e"]
+tolerant = true
+# Two sessions in one process: the sending one stands in for the stock node.
+env = { NROS_ZENOH_MAX_SESSIONS = "2" }
+targets = ["companion_frames_live"]
 
 # Issue 0972 — a MODULE, not a test file: `nros-c`'s `mod node` is inside
 # `rmw_modules!` (`#[cfg(feature = "rmw-cffi")]`), and `test-unit` activates no
