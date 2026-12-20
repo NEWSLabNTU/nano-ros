@@ -1057,6 +1057,13 @@ struct MessageInfoSlot {
     integrity_valid: portable_atomic::AtomicBool,
     #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
     integrity: UnsafeCell<nros_rmw::IntegrityStatus>,
+    // GitHub #7383 -- a Rust backend's refused frame, handed over the same
+    // way as `integrity`: the take reports `taken` with no bytes and this
+    // says why.
+    #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+    refusal_valid: portable_atomic::AtomicBool,
+    #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+    refusal: UnsafeCell<Option<nros_rmw::companion::FrameFault>>,
 }
 
 impl MessageInfoSlot {
@@ -1079,6 +1086,10 @@ impl MessageInfoSlot {
                 age_ms: None,
                 late: false,
             }),
+            #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+            refusal_valid: portable_atomic::AtomicBool::new(false),
+            #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+            refusal: UnsafeCell::new(None),
         }
     }
 }
@@ -1283,6 +1294,29 @@ fn take_cffi_integrity_status(key: usize) -> Option<nros_rmw::IntegrityStatus> {
     Some(unsafe { *slot.integrity.get() })
 }
 
+/// GitHub #7383 -- record that the take just answered for `key` refused a
+/// frame, and why.
+#[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+pub(crate) fn store_cffi_refusal(key: usize, fault: nros_rmw::companion::FrameFault) {
+    let Some(slot) = get_or_insert_message_info_slot(key) else {
+        return;
+    };
+    // SAFETY: same per-subscriber handoff as `store_cffi_integrity_status`.
+    unsafe {
+        *slot.refusal.get() = Some(fault);
+    }
+    slot.refusal_valid.store(true, Ordering::Release);
+}
+
+#[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+fn take_cffi_refusal(key: usize) -> Option<nros_rmw::companion::FrameFault> {
+    let slot = lookup_message_info_slot(key)?;
+    if !slot.refusal_valid.swap(false, Ordering::AcqRel) {
+        return None;
+    }
+    unsafe { *slot.refusal.get() }
+}
+
 fn clear_cffi_message_info(key: usize) {
     let Some(slot) = lookup_message_info_slot(key) else {
         return;
@@ -1292,6 +1326,7 @@ fn clear_cffi_message_info(key: usize) {
     {
         slot.validate_requested.store(false, Ordering::Release);
         slot.integrity_valid.store(false, Ordering::Release);
+        slot.refusal_valid.store(false, Ordering::Release);
     }
     slot.key.store(0, Ordering::Release);
 }
@@ -5631,23 +5666,43 @@ impl nros_rmw::Subscription for CffiSubscription {
         &mut self,
         buf: &mut [u8],
     ) -> Result<Option<(usize, nros_rmw::IntegrityStatus)>, Self::Error> {
+        // GitHub #7383 -- a refused frame is skipped here, as it always was;
+        // `take_validated_event` is the take that reports it.
+        loop {
+            match self.take_validated_event(buf)? {
+                None => return Ok(None),
+                Some(nros_rmw::ValidatedTake::Message { len, status }) => {
+                    return Ok(Some((len, status)));
+                }
+                Some(nros_rmw::ValidatedTake::Refused(_)) => {}
+            }
+        }
+    }
+
+    #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+    fn take_validated_event(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<nros_rmw::ValidatedTake>, Self::Error> {
         let key = self.backend_data as usize;
         request_cffi_integrity_status(key);
-        self.take_serialized(buf).map(|opt| {
-            opt.map(|len| {
-                (
-                    len,
-                    take_cffi_integrity_status(key).unwrap_or(nros_rmw::IntegrityStatus {
-                        gap: 0,
-                        duplicate: false,
-                        crc_valid: None,
-                        publisher_changed: false,
-                        age_ms: None,
-                        late: false,
-                    }),
-                )
-            })
-        })
+        let Some(len) = self.take_serialized(buf)? else {
+            return Ok(None);
+        };
+        // A Rust backend answers a refused frame with `taken` and the reason
+        // in the side channel; a C backend refuses none.
+        if let Some(fault) = take_cffi_refusal(key) {
+            return Ok(Some(nros_rmw::ValidatedTake::Refused(fault)));
+        }
+        let status = take_cffi_integrity_status(key).unwrap_or(nros_rmw::IntegrityStatus {
+            gap: 0,
+            duplicate: false,
+            crc_valid: None,
+            publisher_changed: false,
+            age_ms: None,
+            late: false,
+        });
+        Ok(Some(nros_rmw::ValidatedTake::Message { len, status }))
     }
 
     fn take_sequence(

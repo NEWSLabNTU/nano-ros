@@ -4106,6 +4106,23 @@ pub trait Subscription {
         })
     }
 
+    /// Like [`take_validated`](Self::take_validated), but a frame refused
+    /// before it yielded a message is returned as
+    /// [`ValidatedTake::Refused`](crate::ValidatedTake::Refused), in arrival
+    /// order, rather than skipped. `take_validated` skips such frames.
+    ///
+    /// Default: [`take_validated`](Self::take_validated), so a backend that
+    /// refuses no frame needs nothing more.
+    // GitHub #7383.
+    #[cfg(feature = "safety-e2e")]
+    fn take_validated_event(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<crate::ValidatedTake>, Self::Error> {
+        self.take_validated(buf)
+            .map(|opt| opt.map(|(len, status)| crate::ValidatedTake::Message { len, status }))
+    }
+
     /// Register an async waker to be notified when data arrives.
     ///
     /// Called from `Future::poll()` implementations to store the waker.

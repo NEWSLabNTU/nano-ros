@@ -2103,20 +2103,34 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                 if shape == DeclaredSubscriptionShape::BufferedRawSafety {
                     let cell_s = self.cell.clone();
                     let cb_s = cb_id_owned.clone();
+                    // GitHub #7383 -- the topic a refusal names.
+                    let topic_s = id_str(entity_name)?;
                     executor
                         .node_mut(node)
-                        .create_generic_subscription_with_integrity_and_rx_hint(
+                        .create_generic_subscription_with_integrity_events_and_rx_hint(
                             entity_name,
                             metadata.type_name,
                             metadata.type_hash,
                             metadata.rx_bound,
-                            move |payload: &[u8], status: &nros_node::IntegrityStatus| {
-                                dispatch_into_cell_with_integrity(
-                                    cell_s.view(),
-                                    &cb_s,
-                                    payload,
-                                    status,
-                                );
+                            move |event: nros_node::SafetyEvent<'_>| match event {
+                                nros_node::SafetyEvent::Message { payload, status } => {
+                                    dispatch_into_cell_with_integrity(
+                                        cell_s.view(),
+                                        &cb_s,
+                                        payload,
+                                        status,
+                                    );
+                                }
+                                // A refused frame reaches the node in its place
+                                // among the messages (maintainer ruling
+                                // 2026-12-21: by default, no opt-in).
+                                nros_node::SafetyEvent::Refused { fault, refused } => {
+                                    dispatch_refusal_into_cell(
+                                        cell_s.view(),
+                                        &cb_s,
+                                        &crate::node::Refusal::new(&topic_s, fault, refused),
+                                    );
+                                }
                             },
                         )
                         .map_err(decl_err_from_node)?;
@@ -2656,6 +2670,23 @@ fn dispatch_into_cell_with_integrity(
     let resolver = CellResolver { cell };
     let mut ctx = CallbackCtx::new_with_integrity(payload, &resolver, status);
     // W4c — param store for a `.safety()` subscription callback too.
+    #[cfg(feature = "param-store")]
+    ctx.set_param_server(cell.view_param_server(), cell.view_param_node());
+    cell.try_with_slot_mut(&mut |slot| slot.dispatch(cb_id, &mut ctx));
+}
+
+/// GitHub #7383 -- dispatch a frame a protected subscription refused into the
+/// component's `on_callback`: no message, the refusal read via
+/// `CallbackCtx::refusal()`.
+#[cfg(feature = "safety-e2e")]
+fn dispatch_refusal_into_cell(
+    cell: &dyn CellView,
+    cb_id: &str,
+    refusal: &crate::node::Refusal<'_>,
+) {
+    cell.note_dispatch(false);
+    let resolver = CellResolver { cell };
+    let mut ctx = CallbackCtx::new_with_refusal(&resolver, refusal);
     #[cfg(feature = "param-store")]
     ctx.set_param_server(cell.view_param_server(), cell.view_param_node());
     cell.try_with_slot_mut(&mut |slot| slot.dispatch(cb_id, &mut ctx));

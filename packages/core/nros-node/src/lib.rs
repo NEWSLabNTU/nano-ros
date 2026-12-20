@@ -330,6 +330,9 @@ pub use nros_core::{
 // Re-export safety types when feature is enabled
 #[cfg(feature = "safety-e2e")]
 pub use nros_rmw::{IntegrityStatus, SafetyValidator};
+// GitHub #7383 -- one safety subscription dispatch: a message or a refusal.
+#[cfg(feature = "safety-e2e")]
+pub use executor::SafetyEvent;
 // Issue 2947: the root namespace has one spelling, `/`.
 pub use nros_rmw::{ROOT_NAMESPACE, canonical_namespace, same_namespace};
 

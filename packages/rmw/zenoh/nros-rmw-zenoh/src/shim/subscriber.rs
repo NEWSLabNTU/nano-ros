@@ -1739,7 +1739,6 @@ impl ZenohSubscriber {
 }
 
 impl ZenohSubscriber {
-    #[cfg(feature = "safety-e2e")]
     /// GitHub #7325 -- take the next companion frame that carries a message:
     /// its payload (the original message's CDR) moved to the front of `buf`,
     /// its length, its integrity status and its message info. A frame with no
@@ -1754,36 +1753,79 @@ impl ZenohSubscriber {
     ) -> Result<Option<(usize, nros_rmw::IntegrityStatus, Option<MessageInfo>)>, TransportError>
     {
         loop {
-            let Some((len, info)) = self.take_with_info(buf)? else {
-                return Ok(None);
-            };
-            let Some(state) = self.companion.as_mut() else {
-                return Err(TransportError::DeserializationError);
-            };
-            let frame = match nros_rmw::companion::frame_in(&buf[..len]) {
-                Ok(r) => r,
-                Err(fault) => {
-                    state.refuse(fault);
-                    continue;
+            match self.take_companion_event(buf)? {
+                None => return Ok(None),
+                Some((nros_rmw::ValidatedTake::Message { len, status }, info)) => {
+                    return Ok(Some((len, status, info)));
                 }
-            };
-            let source = info
-                .as_ref()
-                .map(|i| nros_rmw::pad_publisher_gid(&i.publisher_gid));
-            let verdict =
-                state
-                    .verifier
-                    .verify(&buf[frame.clone()], source, super::wall_clock_ns(), None);
-            match verdict {
-                Ok((payload, status)) => {
-                    let off = payload.as_ptr() as usize - buf.as_ptr() as usize;
-                    let n = payload.len();
-                    buf.copy_within(off..off + n, 0);
-                    return Ok(Some((n, status, info)));
-                }
-                Err(fault) => state.refuse(fault),
+                Some((nros_rmw::ValidatedTake::Refused(_), _)) => {}
             }
         }
+    }
+
+    /// GitHub #7383 -- take the next companion frame, whether or not it
+    /// carries a message. A frame with a message is returned as
+    /// [`ValidatedTake::Message`](nros_rmw::ValidatedTake::Message), its
+    /// payload moved to the front of `buf`; a refused one as
+    /// [`ValidatedTake::Refused`](nros_rmw::ValidatedTake::Refused), after it
+    /// is counted, logged and reported to the fault hook. `Ok(None)` when the
+    /// ring is empty.
+    #[cfg(feature = "safety-e2e")]
+    fn take_companion_event(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<(nros_rmw::ValidatedTake, Option<MessageInfo>)>, TransportError> {
+        let Some((len, info)) = self.take_with_info(buf)? else {
+            return Ok(None);
+        };
+        let Some(state) = self.companion.as_mut() else {
+            return Err(TransportError::DeserializationError);
+        };
+        let frame = match nros_rmw::companion::frame_in(&buf[..len]) {
+            Ok(r) => r,
+            Err(fault) => {
+                state.refuse(fault);
+                return Ok(Some((nros_rmw::ValidatedTake::Refused(fault), info)));
+            }
+        };
+        let source = info
+            .as_ref()
+            .map(|i| nros_rmw::pad_publisher_gid(&i.publisher_gid));
+        let verdict =
+            state
+                .verifier
+                .verify(&buf[frame.clone()], source, super::wall_clock_ns(), None);
+        match verdict {
+            Ok((payload, status)) => {
+                let off = payload.as_ptr() as usize - buf.as_ptr() as usize;
+                let n = payload.len();
+                buf.copy_within(off..off + n, 0);
+                Ok(Some((
+                    nros_rmw::ValidatedTake::Message { len: n, status },
+                    info,
+                )))
+            }
+            Err(fault) => {
+                state.refuse(fault);
+                Ok(Some((nros_rmw::ValidatedTake::Refused(fault), info)))
+            }
+        }
+    }
+
+    // GitHub #7383.
+    /// [`take_validated`](Self::take_validated), with a
+    /// refused companion frame returned in arrival order rather than skipped.
+    /// A subscription that is not a companion one refuses no frame.
+    #[cfg(feature = "safety-e2e")]
+    pub fn take_validated_event(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<nros_rmw::ValidatedTake>, TransportError> {
+        if self.companion.is_some() {
+            return self.take_companion_event(buf).map(|r| r.map(|(t, _)| t));
+        }
+        self.take_validated(buf)
+            .map(|r| r.map(|(len, status)| nros_rmw::ValidatedTake::Message { len, status }))
     }
 
     /// Try to receive a validated message with E2E integrity status.
@@ -2206,6 +2248,14 @@ impl Subscription for ZenohSubscriber {
     ) -> Result<Option<(usize, nros_rmw::IntegrityStatus)>, Self::Error> {
         // Delegate to the inherent safety validation method
         ZenohSubscriber::take_validated(self, buf)
+    }
+
+    #[cfg(feature = "safety-e2e")]
+    fn take_validated_event(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<nros_rmw::ValidatedTake>, Self::Error> {
+        ZenohSubscriber::take_validated_event(self, buf)
     }
 
     fn deserialization_error(&self) -> Self::Error {

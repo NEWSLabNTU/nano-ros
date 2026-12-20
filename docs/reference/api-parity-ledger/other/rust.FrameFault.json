@@ -1,0 +1,5 @@
+{
+  "key": "rust:FrameFault",
+  "verdict": "extension",
+  "why": "why an E2E companion frame from a stock ROS 2 publisher carries no message: short header, length mismatch, CRC mismatch, or another interface's Data ID. Re-exported from `nros` as `RefusalReason`. E2E is nano-ros's own; ROS 2 has no counterpart."
+}

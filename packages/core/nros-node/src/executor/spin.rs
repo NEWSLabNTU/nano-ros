@@ -11519,6 +11519,45 @@ impl<'s> Executor<'s> {
     where
         F: FnMut(&[u8], &nros_rmw::IntegrityStatus) + 'static,
     {
+        // GitHub #7383 -- a refused frame reaches no callback of this shape;
+        // the backend still counts, logs and reports it to the fault hook.
+        let mut callback = callback;
+        self.register_subscription_buffered_raw_safety_events_on::<_, RX_BUF>(
+            node_id,
+            topic_name,
+            type_name,
+            type_hash,
+            qos,
+            backend_hint,
+            move |event: super::types::SafetyEvent<'_>| {
+                if let super::types::SafetyEvent::Message { payload, status } = event {
+                    callback(payload, status);
+                }
+            },
+        )
+    }
+
+    /// [`Self::register_subscription_buffered_raw_safety_on`], with a frame
+    /// refused before it yielded a message also passed to the callback, in
+    /// arrival order (`FnMut(SafetyEvent<'_>)`). Used by the declarative
+    /// runtime, so a protected subscription's node sees a refusal where it
+    /// happened rather than nothing.
+    // GitHub #7383.
+    #[cfg(feature = "safety-e2e")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_subscription_buffered_raw_safety_events_on<F, const RX_BUF: usize>(
+        &mut self,
+        node_id: super::node_record::NodeId,
+        topic_name: &str,
+        type_name: &str,
+        type_hash: &str,
+        qos: QoSProfile,
+        backend_hint: Option<usize>,
+        callback: F,
+    ) -> Result<HandleId, NodeError>
+    where
+        F: FnMut(super::types::SafetyEvent<'_>) + 'static,
+    {
         use super::arena::{
             SubBufferedRawSafetyEntry, sub_buffered_raw_safety_has_data,
             sub_buffered_raw_safety_try_process,
@@ -11564,6 +11603,7 @@ impl<'s> Executor<'s> {
                     buffer,
                     callback,
                     max_latency_ms,
+                    refused: 0,
                 },
             );
         }

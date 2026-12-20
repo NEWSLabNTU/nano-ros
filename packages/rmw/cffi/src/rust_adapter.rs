@@ -1254,11 +1254,21 @@ unsafe extern "C" fn take_trampoline<R: RustBackend>(
     // SAFETY (all four writes below): both pointers checked non-null above.
     #[cfg(feature = "safety-e2e")]
     if crate::take_cffi_integrity_request(key) {
-        return match Subscription::take_validated(s, slice) {
-            Ok(Some((n, status))) => {
+        return match Subscription::take_validated_event(s, slice) {
+            Ok(Some(nros_rmw::ValidatedTake::Message { len: n, status })) => {
                 crate::store_cffi_integrity_status(key, status);
                 unsafe {
                     *out_len = n;
+                    *taken = true;
+                }
+                NROS_RMW_RET_OK
+            }
+            // GitHub #7383 -- a refused frame: taken, no bytes, and the
+            // reason in the side channel the Rust caller reads.
+            Ok(Some(nros_rmw::ValidatedTake::Refused(fault))) => {
+                crate::store_cffi_refusal(key, fault);
+                unsafe {
+                    *out_len = 0;
                     *taken = true;
                 }
                 NROS_RMW_RET_OK

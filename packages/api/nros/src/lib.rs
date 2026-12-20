@@ -381,6 +381,9 @@ pub use node::{
     NodeDeclError, NodeOptions, NodeParameter, NodePublisher, NodeResult, NodeRuntime,
     NodeServiceClient, NodeServiceServer, NodeSubscription, NodeTimer, TickCtx,
 };
+// GitHub #7383 -- a protected subscription's refused frame.
+#[cfg(feature = "safety-e2e")]
+pub use node::{Refusal, RefusalReason};
 // phase-483 W3 — the component API registers into a live executor, so it
 // exists where the executor does.
 #[cfg(feature = "rmw-cffi")]

@@ -1,0 +1,5 @@
+{
+  "key": "rust:Refusal::topic",
+  "verdict": "extension",
+  "why": "the subscription's topic, as declared. See `rust:Refusal`."
+}

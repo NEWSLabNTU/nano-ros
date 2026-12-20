@@ -175,6 +175,27 @@ impl IntegrityStatus {
     }
 }
 
+/// One validated take: a message with its [`IntegrityStatus`], or a frame
+/// refused before it yielded one.
+///
+/// Returned by [`Subscription::take_validated_event`](crate::Subscription::take_validated_event).
+/// Only E2E companion frames are refused (see [`companion`](crate::companion));
+/// a nano-ros frame whose CRC fails is still a [`Message`](Self::Message), with
+/// `crc_valid == Some(false)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidatedTake {
+    /// A message: its length in the caller's buffer and its integrity status.
+    Message {
+        /// Payload bytes written to the start of the caller's buffer.
+        len: usize,
+        /// The message's integrity status.
+        status: IntegrityStatus,
+    },
+    /// A frame with no message to deliver, and why. It did not move the
+    /// subscription's counter.
+    Refused(crate::companion::FrameFault),
+}
+
 /// The earliest source timestamp, in ns since the Unix epoch, that counts as
 /// a wall-clock stamp: 2020-01-01T00:00:00Z.
 ///

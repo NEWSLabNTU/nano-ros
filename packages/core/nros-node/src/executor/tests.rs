@@ -26553,3 +26553,97 @@ fn without_e2e_a_companion_topic_is_refused() {
             .is_none()
     );
 }
+
+/// GitHub #7383 -- a safety subscription registered for events sees every
+/// refused frame in its place among the messages, each with its reason and
+/// the subscription's running count; one registered with the plain
+/// `(payload, status)` callback still sees the messages alone.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_safety_subscription_sees_refused_frames_in_arrival_order() {
+    use crate::executor::SafetyEvent;
+    use nros_rmw::companion::FrameFault;
+
+    #[derive(Debug, PartialEq)]
+    enum Seen {
+        Message(i32),
+        Refused(FrameFault, u32),
+    }
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    let queue_three = |exec: &mut Executor<'static>| {
+        let meta = exec.entries[0].as_ref().unwrap();
+        let sub = unsafe {
+            &*((exec.arena.as_ptr() as *const u8).add(meta.offset) as *const MockSubscriber)
+        };
+        let (d, n) = encode_test_msg(1);
+        sub.load(d, n);
+        sub.load_refusal(FrameFault::CrcMismatch);
+        let (d, n) = encode_test_msg(2);
+        sub.load(d, n);
+        sub.load_refusal(FrameFault::ShortHeader { received: 3 });
+        let (d, n) = encode_test_msg(3);
+        sub.load(d, n);
+    };
+    let spin_all = |exec: &mut Executor<'static>| {
+        for _ in 0..8 {
+            exec.spin_once(core::time::Duration::from_millis(0));
+        }
+    };
+
+    let seen = alloc::rc::Rc::new(core::cell::RefCell::new(alloc::vec::Vec::new()));
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    let nid = exec.node_builder("n1").build().unwrap();
+    let rec = seen.clone();
+    exec.node_mut(nid)
+        .create_generic_subscription_with_integrity_events_and_rx_hint(
+            "/events",
+            type_name,
+            "",
+            None,
+            move |event: SafetyEvent<'_>| match event {
+                SafetyEvent::Message { payload, .. } => {
+                    let m = i32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]);
+                    rec.borrow_mut().push(Seen::Message(m));
+                }
+                SafetyEvent::Refused { fault, refused } => {
+                    rec.borrow_mut().push(Seen::Refused(fault, refused));
+                }
+            },
+        )
+        .unwrap();
+    queue_three(&mut exec);
+    spin_all(&mut exec);
+    assert_eq!(
+        *seen.borrow(),
+        alloc::vec![
+            Seen::Message(1),
+            Seen::Refused(FrameFault::CrcMismatch, 1),
+            Seen::Message(2),
+            Seen::Refused(FrameFault::ShortHeader { received: 3 }, 2),
+            Seen::Message(3),
+        ],
+        "every frame, refusals in their place, counted"
+    );
+
+    // The `(payload, status)` shape: the messages, no refusal.
+    let plain = alloc::rc::Rc::new(core::cell::RefCell::new(alloc::vec::Vec::new()));
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    let nid = exec.node_builder("n1").build().unwrap();
+    let rec = plain.clone();
+    exec.node_mut(nid)
+        .create_generic_subscription_with_integrity_and_rx_hint(
+            "/plain",
+            type_name,
+            "",
+            None,
+            move |payload: &[u8], _: &nros_rmw::IntegrityStatus| {
+                rec.borrow_mut().push(i32::from_le_bytes([
+                    payload[4], payload[5], payload[6], payload[7],
+                ]));
+            },
+        )
+        .unwrap();
+    queue_three(&mut exec);
+    spin_all(&mut exec);
+    assert_eq!(*plain.borrow(), alloc::vec![1, 2, 3]);
+}
