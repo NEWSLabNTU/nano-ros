@@ -17,6 +17,7 @@ gate:
 nets: []
 incidents:
 - 1758
+- "#7284"
 since: 2026-12
 ---
 
@@ -40,3 +41,9 @@ test that passes on absence (issue 1758).
 Flag a precondition mapped to no setup step, a fixture the build does not
 produce, a probe before the scope check, a NOT VERIFIED reported as a pass.
 The audit's own test is to run the chain (README § Auditing, "Chain probe").
+
+A dependency a gate needs, Cargo crates for an offline `cargo metadata`
+included, is provided by provisioning: pre-installed in the runner image
+(GL-0129) or fetched by `nros setup`. It is never fetched privately inside one
+lane's script, which leaves every other lane with the same gap, and a NOT
+VERIFIED routed through the skip ledger is not the fix (issue #7284).
