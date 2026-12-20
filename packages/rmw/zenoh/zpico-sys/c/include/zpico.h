@@ -418,6 +418,12 @@ typedef void (*ZpicoQueryCallback)(const char *keyexpr,
  * the acceptance test asserts is zero. Never reset.
  */
 /**
+ * Every fragmented message this process's transport dropped in
+ * reassembly, over every session: a sample past the reassembly buffer
+ * (`NROS_ZENOH_FRAG_MAX_BYTES`) reaches no subscriber and returns no
+ * error, so this is the one count of it. Saturates; never reset.
+ */
+/**
  * The PURE half of the reply-slot
  * allocation, exported like `zpico_entry_at` / `zpico_graph_set_apply` so
  * the accounting is reachable from a host test with no session, no router
