@@ -40,6 +40,42 @@ use core::{
 pub mod generated;
 pub use generated::*;
 
+// GitHub #7325 -- `rmw_subscription_options_t.e2e_companion`, both ways: `0`
+// for none, else the present bit plus the Data ID (`0` is a valid Data ID).
+pub(crate) fn e2e_companion_to_c(data_id: Option<u16>) -> u32 {
+    data_id.map_or(0, |id| {
+        NROS_RMW_E2E_COMPANION_PRESENT as u32 | u32::from(id)
+    })
+}
+
+// Read by the backend side, `rust_adapter` (behind `alloc`), and the test.
+#[cfg(any(feature = "alloc", test))]
+pub(crate) fn e2e_companion_from_c(field: u32) -> Option<u16> {
+    (field & NROS_RMW_E2E_COMPANION_PRESENT as u32 != 0).then_some((field & 0xFFFF) as u16)
+}
+
+#[cfg(test)]
+mod e2e_companion_field_tests {
+    use super::*;
+
+    #[test]
+    fn the_companion_data_id_round_trips_through_the_c_field() {
+        for id in [None, Some(0u16), Some(0x0101), Some(0xFFFF)] {
+            assert_eq!(e2e_companion_from_c(e2e_companion_to_c(id)), id, "{id:?}");
+        }
+        assert_eq!(
+            e2e_companion_to_c(None),
+            0,
+            "an ordinary subscription is all zero"
+        );
+        assert_ne!(
+            e2e_companion_to_c(Some(0)),
+            0,
+            "Data ID 0 is still a companion"
+        );
+    }
+}
+
 use nros_rmw::{
     ClientTrait, GraphEndpointInfo, GraphEntityKind, MessageInfo, Publisher, QoSDurabilityPolicy,
     QoSHistoryPolicy, QoSLivelinessPolicy, QoSProfile, QoSReliabilityPolicy,
@@ -3410,6 +3446,9 @@ impl Session for CffiSession {
             rx_buffer_hint: topic.rx_buffer_hint.min(u32::MAX as usize) as u32,
             // phase-519 W3 — the declared arrival rate (RFC-0074).
             arrival_rate_mhz: topic.arrival_rate_mhz,
+            // GitHub #7325 -- a companion subscription must reach the backend as
+            // one; carried as the present bit plus the Data ID.
+            e2e_companion: e2e_companion_to_c(topic.companion_data_id),
         };
 
         let mut sub_state = CffiSubscription {

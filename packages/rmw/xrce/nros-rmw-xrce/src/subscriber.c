@@ -111,6 +111,10 @@ static rmw_ret_t xrce_subscription_create_locked(const rmw_node_t* node,
        empty type: the identity is what the entity is keyed on, and one
        created without it matches nothing and reports nothing. */
     if (type_support == NULL) return NROS_RMW_RET_INVALID_ARGUMENT;
+    /* GitHub #7325 -- this backend does not verify E2E companion frames, so it
+     * refuses a companion subscription rather than open it as an ordinary one
+     * (`rmw_subscription_options_t.e2e_companion`). */
+    if (options != NULL && options->e2e_companion != 0u) return NROS_RMW_RET_UNSUPPORTED;
     const char* type_name = type_support->type_name;
     const char* type_hash = type_support->type_hash;
     (void)type_name;

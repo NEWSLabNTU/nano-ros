@@ -896,7 +896,23 @@ typedef struct rmw_subscription_options_t {
      *    Measured for the ingress budget: median age 104 ms at depth 1 for a 10 Hz
      *    declaration, against 0.2 ms unpaced. */
     uint32_t arrival_rate_mhz;
+    /** The subscription receives E2E companion frames: each sample arrives
+     *  wrapped in a frame on the companion topic, and the backend unwraps and
+     *  verifies it before handing back the original message. `0` = an
+     *  ordinary subscription, which every caller that names nothing passes.
+     *  Otherwise `NROS_RMW_E2E_COMPANION_PRESENT | data_id`, where `data_id`
+     *  (the low 16 bits) is the Data ID the frames must carry; the present bit
+     *  is separate because `0` is a valid Data ID.
+     *
+     *  - NOT advisory: a backend that does not verify companion frames MUST
+     *    refuse the subscription (`NROS_RMW_RET_UNSUPPORTED`). Opening it as an
+     *    ordinary subscription would hand the caller frames it cannot decode,
+     *    so it would receive nothing and say nothing. */
+    uint32_t e2e_companion;
 } rmw_subscription_options_t;
+
+/** The present bit of `rmw_subscription_options_t.e2e_companion`. */
+#define NROS_RMW_E2E_COMPANION_PRESENT 0x10000u
 
 /* ---- Standard QoS profile constants ---- */
 /*
