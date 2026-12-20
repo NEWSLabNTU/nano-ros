@@ -1487,12 +1487,24 @@ different reactions, or the reaction names a node path the model does not
 have. A sched task has one reaction, so the build cannot honour both
 statements.
 
+It also means the reaction cannot run as the contract states it. Either the
+violation would never start the named path, or the path's hop is provably over
+the subscriber's `within`. A path is started by the violation when the
+subscription triggers it, when it is a timer path that reads the input, or
+when it is an input path that `reads:` it. A path the silent input triggers
+cannot react to that input's silence under mechanism `application`. The hop
+is the path's `max_latency`, plus the wait for its next release: one timer
+period plus the release jitter for a timer path.
+
 ### What to do
 
 The message names the nodes, the sched task and both statements. Make the
 contract's `on_violation` and the sched task's `deadline_policy` agree, put
 nodes that need different reactions on their own sched tasks, or correct the
-node path.
+node path. For a reaction that cannot start, name the path that evaluates
+the input, often its node's timer path, and state its release jitter in the
+target's platform file. For a hop over `within`, shorten a term or relax
+`within`.
 
 The refusal's `help` line, unless the site gives a more specific one:
 

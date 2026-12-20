@@ -65,6 +65,10 @@ pub mod derive;
 pub mod clock_offset;
 pub mod executor_sizing;
 /// A hazard's FTTI checked against what the image runs.
+// GitHub #7291 (rlm K34) -- a subscriber's fault reaction:
+// how the violation starts its path (triggered or polled) and the hop
+// `within` bounds.
+pub mod fault_reaction;
 pub mod ftti_budget;
 pub mod ftti_realized;
 pub mod horizons;

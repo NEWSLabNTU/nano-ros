@@ -8,7 +8,7 @@ answers about one system arise (rlm's design issue 52).
 
 The same holds for the contract-level checks the roads make first (the
 contract's QoS, each hazard's FTTI, the S1 stop, the fault reaction): every
-road calls `nros_rt_driver::check_contract`, which runs all four in one order
+road calls `nros_rt_driver::check_contract`, which runs them all in one order
 and codes their refusals, so a road neither picks which it runs nor prints an
 uncoded refusal (GitHub #6326). The blocking-call rule's checks, once the
 road knows its levels, go through `nros_rt_driver::check_calls` the same way.
@@ -34,7 +34,7 @@ CALL = re.compile(r"\bderive_sched_tasks_\w+\s*\(")
 # GitHub #6326: the blocking-call rule's two checks go through the driver's
 # `check_calls` since M1's third PR, as the contract checks go through
 # `check_contract`.
-L1_CHECKS = r"(?:qos_agreement|ftti_budget|callback_record|violation_agreement|blocking_calls)"
+L1_CHECKS = r"(?:qos_agreement|ftti_budget|callback_record|violation_agreement|blocking_calls|fault_reaction)"
 CHECKED = r"(?:check_model|unbounded_calls)"
 CHECK = re.compile(
     r"\b" + L1_CHECKS + r"::" + CHECKED + r"\s*\("

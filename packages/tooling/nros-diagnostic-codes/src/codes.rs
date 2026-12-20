@@ -486,8 +486,9 @@ diagnostics! {
     /// The contract's `on_violation` reaction and the sched task table's
     /// `deadline_policy` disagree, two nodes on one sched task ask for
     /// different reactions, or the reaction names no node path. One sched
-    /// task has one reaction, so the build cannot honour both. History:
-    /// phase-462 W2.
+    /// task has one reaction, so the build cannot honour both. Or the
+    /// reaction path is one the violation never starts, or its hop is over
+    /// the subscriber's `within` (rlm K34). History: phase-462 W2, #7291.
     0051 ContractFaultReactionDisagreement {
         title: "a contract's fault reaction cannot be baked as stated",
         surfaces: [Cli, BuildScript],
