@@ -125,7 +125,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
     - core crate `nros-core` selects **43 of 74**: 40 that the unit lane runs
       (`nros`, `nros-node`, `nros-rmw`, every board and RMW backend…), plus
       `nros-tests` and the two xrce-cffi shims, which the unit lane excludes.
-  - The self-test (`just check quick-scope`) checks the closure on a graph
+  - The self-test (rule `quick-scope` of `just check tool-tests`) checks the closure on a graph
     shaped like ours: a leaf selects itself, a core crate selects everything
     that reaches it, and two seeds union. Its negative control runs the same
     cases with `package(=x)`, which must fail the core case. A mutant

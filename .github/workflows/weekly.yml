@@ -210,7 +210,7 @@ jobs:
   # every pull request on a compiler nobody chose, which is issue 1447 itself.
   # Three properties keep it out of the merge path, and each is one edit away
   # from being lost, so `scripts/ci/next-stable-delta.py --selftest` (a fast-tier
-  # gate, `just check next-stable-advisory`) refuses a change to any of them:
+  # gate, rule `next-stable-advisory` of `just check tool-tests`) refuses a change to any of them:
   #
   #   1. TRIGGERS: `schedule` + `workflow_dispatch` only. No `pull_request`, no
   #      `merge_group`, no `push` — so no check run ever attaches to a PR head or

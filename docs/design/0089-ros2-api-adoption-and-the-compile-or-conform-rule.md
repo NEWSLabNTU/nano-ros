@@ -851,7 +851,8 @@ home namespace as foreign. So the tool was fixed, not the header.
 `scripts/api-parity.py` now roots every C++ translation unit at `OUR_CPP_ROOTS =
 {nros, rclcpp, rclcpp_action, rclcpp_lifecycle}` — the vocabulary we ship, both
 halves of it. Three properties, each pinned by `--self-test`
-(`just check api-parity-ledger`):
+(rule `api-parity-ledger` of
+`just check tool-tests`):
 
 * a name **we** declare in `rclcpp::` correlates as OURS, on the native surface;
 * a name **upstream** declares that our headers do not still correlates

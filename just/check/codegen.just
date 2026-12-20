@@ -825,25 +825,6 @@ bounds-fragment-configure:
     fi
     NROS_CLI="$_cli" ./tests/cmake-bounds-fragment-configure-tests.sh
 
-# Issue 1824 — the generated config header a leaf compiles against is the
-# copy PLACED from the `$OUT_DIR` of the cargo run this build made, and nothing
-# else. `mirror-generated-header.sh` used to CHOOSE between the leaf's corrosion
-# copy and the shared `$CARGO_TARGET_DIR` side channel, and each rule of that
-# choice was a fix for the last (0805 → 0978 → 0987 → 1904): a copy that is
-# PRESENT is not one that is CURRENT. The self-test pins that the placed source
-# is the only one, that a missing one is an error, that a pre-1824 command is
-# refused, and the write-if-changed + run-marker semantics.
-#
-# The self-test is in the script so the rule and its cases live together; it
-# stages temp dirs only (no cargo, no cmake, milliseconds), so it belongs on the
-# fast line.
-[private]
-[metadata("topic", "codegen")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-1824")]
-mirror-header-precedence:
-    @bash scripts/build/mirror-generated-header.sh --self-test
-
 # RFC-0067 D1 / phase-333 W2 — a generated message crate must be referenced as a
 # PATH dep, never by registry name. Replaces the interim `check-msg-dep-redirect`,
 # which could only assert that SOME `[patch.crates-io]` redirect existed up the

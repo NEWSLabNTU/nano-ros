@@ -1,0 +1,1 @@
+The self-tests of the repo's own build, CI, release and bench tools run as one gate, `just check tool-tests`, in one process. Each old gate is a rule with its own verdict, as `fast::check::tool-tests#<old name>`; an old gate that ran several tools is now one rule per tool. Run one rule with `NROS_GATE_UNIT=<rule> just check tool-tests`.

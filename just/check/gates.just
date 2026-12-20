@@ -657,17 +657,3 @@ store-pins:
 [metadata("guideline", "none", "a host provisioning resolver, not a source-tree rule")]
 sccache-resolve:
     @bash scripts/check/check-sccache-resolve.sh
-
-# Issues 3124/3125: the gate's token pool and job count come from the CPUs
-# nothing else is using, measured once at the gate's start and inherited by
-# every lane; a busy host gets a warning naming its top consumers by user and
-# command only, and a refusal only under NROS_GATE_MAX_LOAD. This runs the
-# sizing's negative controls: an inherited size is never shrunk by the gate's
-# own lanes, an explicit choice is never overridden. Buildless, under a second.
-[group("hygiene")]
-[metadata("topic", "gate-meta")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-3124")]
-[metadata("guideline", "none", "a host-sizing self-test, not a source-tree rule")]
-gate-host-share:
-    @python3 scripts/build/gate-host-share.py --self-test

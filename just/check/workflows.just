@@ -117,17 +117,6 @@ gate-tier:
     @python3 scripts/ci/gate-tier.py --self-test
     @bash tests/gate-tier-diff-tests.sh
 
-# #5199 — `just ci quick`'s scope: which packages a diff touches, and
-# every case that must take the full gate instead (a script, a workspace-wide
-# input, a submodule pin, a path outside every package). Buildless.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "#5199")]
-[metadata("guideline", "GL-0159")]
-quick-scope:
-    @python3 scripts/ci/quick-scope.py --self-test
-
 # A tracked YAML file names no mapping key twice. PyYAML keeps the last
 # duplicate silently, and GitHub refuses a workflow that has one: on
 # 2026-11-15 a rebase left `gate.yml`'s `changes` job with two `permissions:`
@@ -603,12 +592,6 @@ runner-token-argv:
 starter-image-context:
     @python3 scripts/check/check-starter-image-context.py
 
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("family", "tool-tests")]
-runner-doctor-sdk-resolution:
-    @bash scripts/ci/runner-doctor.sh --self-test
-
 # issue 1094 — `runner-sweep` must evict the least recently WRITTEN entry, not
 # the one with the oldest directory inode. A cargo `--target-dir` writes several
 # levels down, so a shared fixture group's dir mtime freezes near creation while
@@ -654,17 +637,6 @@ runner-sweep-hardlink:
 [metadata("issue", "docs-2210")]
 runner-bootstrap-src-sync:
     @bash tests/runner-bootstrap-src-sync-tests.sh
-
-# issue 1365 clause 2 — `just runner-wait-triage` names WHY a self-hosted job is
-# still queued (no runner / offline / busy / idle beside the waiter). Its live
-# half needs repository admin and the network, so only the classifier's
-# self-test runs here. Pure, <1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-1365")]
-runner-wait-triage:
-    @python3 scripts/ci/runner-wait-triage.py --selftest
 
 # issue 1365 — a lane GitHub cancelled because no runner claimed it for 24 h
 # reddens its coverage job instead of printing `cancelled` over a green one; a
@@ -1024,23 +996,6 @@ workflow-indexed-apt:
 workflow-just-provisioning:
     @python3 scripts/check-workflow-just-provisioning.py
 
-# issue 1642 — the advisory "try the next stable" lane must stay OUT of the merge
-# path. It runs the lint gates under an UNPINNED toolchain, so the day it gated a
-# merge it would re-create issue 1447: every pull request blocked on a compiler
-# nobody chose. Three properties keep it out, each a one-line edit from lost and
-# none of which would fail anything on the day it was lost: `weekly.yml` (job `next-stable`) is
-# triggered on `schedule`/`workflow_dispatch` only, it is a separate file from
-# `gate.yml` (whose `ci-ok` job is the required `CI` context), and no job in it is
-# named `CI` (the ruleset requires that context by bare name). Also checks the
-# lane's gate list is still run by gate.yml, and the diagnostic parser against
-# the three tools #1536 measured. Pure text, no build, no network.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-1642")]
-next-stable-advisory:
-    @python3 scripts/ci/next-stable-delta.py --selftest
-
 # `just lane-health`'s classifier and its lane HARVEST, offline. The report
 # itself needs `gh` and the network, so it is a verb and never a gate; what CAN
 # be held still is that the harvest reads `.github/workflows/` (and keeps a
@@ -1121,22 +1076,6 @@ workflow-repo-env:
 workflow-checkout-before-repo-path:
     @python3 scripts/check-workflow-checkout-before-repo-path.py
 
-# issue 1843 — `queue-notify`'s two decisions, as pure classifiers: did this
-# failed merge-group run carry a failed REQUIRED context (an ejection), and is
-# the failing check red across pull requests (INFRA). The first posted
-# "Ejected" for every non-required `queue` red; the second had no gate at all.
-# phase-567 W5b adds the third: which pull requests a red advisory L3 build
-# contained (the merge-group ref chain), and the advisory comment each gets.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-1843")]
-queue-notify-decision:
-    @bash scripts/ci/queue-ejected.sh --selftest
-    @bash scripts/ci/queue-triage.sh --selftest
-    @python3 scripts/ci/queue-batch.py --selftest
-    @bash scripts/ci/queue-l3-advisory.sh --selftest
-
 # issue 2469 — live-peer's intermediates release: every root reached and
 # reported (a mawk exponent once stopped it after the first), build-script
 # executables released, what the cells and probes read kept.
@@ -1145,18 +1084,6 @@ queue-notify-decision:
 [metadata("issue", "docs-2469")]
 release-fixture-intermediates:
     @bash scripts/ci/release-fixture-intermediates.sh
-
-# issues 1081 + 1841 — `just setup` brings play_launch to its recorded pin. A
-# DIRTY off-pin submodule is refused in a developer tree (it may be work) and
-# discarded in a CI job (`GITHUB_ACTIONS=true`: a persistent self-hosted
-# workspace's residue, which refused every L3 job after #2038's pin bump).
-# The selftest builds both states in throwaway repositories.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-1081")]
-cli-submodule-sync:
-    @bash scripts/lib/sync-cli-submodule.sh --selftest
 
 # A job that can run on a self-hosted runner uses `!cancelled()`, never
 # `always()`: `always()` starts the job on a CANCELLED run too, and holds a
@@ -1443,27 +1370,3 @@ release-nightly:
 [metadata("guideline", "none", "RFC-0148 D8's lane triage; no guideline states it yet")]
 lane-triage:
     @python3 scripts/ci/lane-triage.py --gate
-
-# phase-591 W6 -- `host-tests`' build-tier shards are split by
-# `scripts/build/gate-shard.py` from `.config/build-gate-weights.txt`, which
-# `scripts/ci/build-gate-weights.py` measures from the shard jobs' own logs.
-# Both self-tests: the split covers every gate exactly once whatever the
-# weights say, and the measurement parses a real shard log line. ~0.1 s.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "tool-tests")]
-build-gate-shards:
-    @python3 scripts/build/gate-shard.py --self-test
-    @python3 scripts/ci/build-gate-weights.py --self-test
-
-# #6158 -- the advisory red-streak reporter's rule: a streak is 2 consecutive
-# completed runs, posted once per state change, the latest marker per job is
-# the tracking issue's state, a recovery re-arms it. Its self-test runs on the
-# normal path too; this is the buildless, network-free half.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "#6158")]
-[metadata("guideline", "none", "a CI notifier's own rule, not a code convention")]
-advisory-streak:
-    @python3 scripts/ci/advisory-streak.py --self-test

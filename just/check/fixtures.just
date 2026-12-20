@@ -213,73 +213,6 @@ scaffold-builds:
     fi
     bash scripts/check-scaffold-builds.sh
 
-# issue 2239 — the rule both build gates above and below use for their scratch
-# trees outside the checkout (`scripts/build/gate-scratch.sh`). A passing tree
-# goes at once. A failing one is kept until the next run of the same gate and
-# scope. An interrupted one goes on the way out, or at the next run after a
-# SIGKILL. Its negative controls need no CLI or compiler, so this runs on the
-# fast line.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-2239")]
-[metadata("guideline", "GL-0157")]
-gate-scratch:
-    @bash scripts/build/gate-scratch.sh --self-test
-
-# phase-489 — how those two build gates run their units: a few at a time, each
-# reported in unit order with its status (`scripts/build/gate-units.sh`). Its
-# controls need no CLI or compiler, so this runs on the fast line too.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "tool-tests")]
-gate-units:
-    @bash scripts/build/gate-units.sh --self-test
-
-# The count a gate lane prints at its end (`scripts/build/pool-token-leak.py`,
-# run by `nros_pool_own` inside its make recipe): tokens the pool did not get
-# back, next to the gates the harness stopped on a signal. Its controls are a
-# real FIFO counted without taking a byte, the record directory, and each
-# report shape. Buildless, so the fast line.
-[private]
-[metadata("topic", "knobs")]
-[metadata("family", "tool-tests")]
-[metadata("guideline", "none", "a lane's pool reports the tokens it did not get back; no guideline states it yet")]
-pool-token-leak:
-    @python3 scripts/build/pool-token-leak.py --self-test
-
-# issue 2664 — the fixture build refuses a native-simulator image linked with
-# no unwind search table (`scripts/build/zephyr-fixture-run-one.sh`). This is
-# the check's own controls: a sound executable, a header with no table, one
-# indexing 0 FDEs, no header at all, and ld's line found in a log. Needs only
-# a host C compiler, so it runs on the fast line.
-[private]
-[metadata("topic", "fixtures")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-2664")]
-unwind-table:
-    @python3 scripts/build/check-unwind-table.py --self-test
-
-# phase-535 W3 — the rule `workspace-fixtures-build.sh` fans its rows out by:
-# rows that write a common cmake configure, cargo target dir or generated
-# entry are one build unit and stay serial; units run at once. Buildless, so
-# the fast line. `workspace-fixtures-build.sh <platform> --plan` prints the
-# partition over the real manifest.
-[private]
-[metadata("topic", "fixtures")]
-[metadata("family", "tool-tests")]
-workspace-fixture-units:
-    @python3 scripts/build/workspace-fixture-units.py --self-test
-
-# The batch form of the workspace-fixture signature (one shared tool and
-# per-dir manifest pass for many rows) gives each row the bytes its one-row
-# form gives it. Buildless, so the fast line.
-[private]
-[metadata("topic", "fixtures")]
-[metadata("family", "tool-tests")]
-workspace-fixture-signature-batch:
-    @bash scripts/build/workspace-fixture-signature.sh --self-test
-
 # issue 2481 — every `[[workspace_fixture]]` (platform, lang) is reached by a
 # recipe's `workspace-fixtures-build.sh <platform> [lang]` call. A language
 # filter left the bare-metal C/C++ rows built by no lane. Buildless.
@@ -383,16 +316,6 @@ fixture-artifact-dir-inputs:
 [metadata("issue", "docs-1581")]
 image-locator-bake:
     @python3 scripts/check-image-locator-bake.py
-
-# The fixture lane prunes a linked C/C++ image's cargo intermediates (issue
-# 2702), and a row that sets `keep_cargo_intermediates` is never pruned: a gate
-# reads them (re-cut 6 -- the identity budget measured nothing for eight days).
-# The self-test builds both shapes and checks the prune keeps the right one.
-[private]
-[metadata("topic", "fixtures")]
-[metadata("family", "tool-tests")]
-prune-keeps-kept-rows:
-    @bash scripts/build/prune-cargo-intermediates.sh --self-test
 
 # The rows of examples/fixtures.toml include rows DERIVED from the board
 # packages (phase-577 W7) and derived fields (a generated cmake image's
@@ -732,16 +655,6 @@ cffi-tests-serial:
 [metadata("issue", "docs-2004")]
 matrix-summary-visible:
     @python3 scripts/check-matrix-summary-visible.py
-
-# Issue 1899 — a compile the kernel killed prints no diagnostic, so the first
-# error line a failing fixture family shows is a consequence. The excerpt
-# printer counts kills and names them first; this runs its self-test.
-[group("ci")]
-[metadata("topic", "fixtures")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-1899")]
-log-first-errors:
-    @bash scripts/build/log-first-errors.sh --selftest
 
 # phase-373 W1 — every `test()`/`binary()` predicate in .config/nextest.toml must
 # match at least one real test. The `binary()` half is already covered statically

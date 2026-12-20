@@ -6,7 +6,7 @@ status: active
 source: []
 gate:
 - gate-tier
-- quick-scope
+- tool-tests
 nets: []
 incidents: []
 since: 2026-12
