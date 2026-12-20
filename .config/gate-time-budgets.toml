@@ -22,8 +22,8 @@ hosted_cpu_scale = 2.0
 
 [[gate]]
 name = "fast::check::board-examples"
-cpu_s = 80
-reason = "already this slow when the budget landed; lower it as it is fixed"
+cpu_s = 20
+reason = "#6223: 9.7-10.2 s of CPU once configure skips the per-package metadata probes (68 s with them)"
 
 [[gate]]
 name = "fast::check::book-audience"

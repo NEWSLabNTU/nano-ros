@@ -185,11 +185,18 @@ def scaffold(cli: str, role: str, key: str, into: Path) -> Path:
     # a git identity.
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_CONFIG_NOSYSTEM"] = "1"
+    # `--no-metadata` and `--no-provider-index` (#6223): the source-metadata
+    # refresh compiles a host probe per node package, and the provider index is
+    # a cache for later commands. Neither writes a file an example tracks (the
+    # check compares tracked files only, and still matches all 28), but the
+    # probe compiles were this gate's whole cost on a cold runner: 68 s of CPU
+    # against 9.7 s without them, measured, and 212.8 s on the scheduled
+    # tier-1 runner, which refused the fast line over it.
     steps = [
         ([cli, "new", role, "--board", key, "--template", role, "--ros-edition", ROS_EDITION,
           "--lang", language(cli, key)],
          into),
-        ([cli, "configure"], into / role),
+        ([cli, "configure", "--no-metadata", "--no-provider-index"], into / role),
     ]
     for argv, cwd in steps:
         r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
