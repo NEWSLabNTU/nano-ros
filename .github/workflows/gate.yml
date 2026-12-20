@@ -798,6 +798,20 @@ jobs:
           source ./activate.sh
           just check fast
 
+      # Each gate's CPU and wall time, as the nextest harness records them
+      # (GitHub #7128), so a cut can be chosen from hosted numbers rather than
+      # one host's. The job log carries only wall times. A measurement, not an
+      # archive: kept a week, and never able to fail the job.
+      - name: upload gate usage records
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-usage-fast-${{ github.run_attempt }}
+          path: packages/testing/nros-gates/target/nextest/default/gate-usage/
+          if-no-files-found: ignore
+          retention-days: 7
+
       # A pin naming a commit no remote can serve is a repo that builds only on
       # the machine that made it: every clone and every CI run dies at
       # `git submodule update` with `reference is not a tree`, and the
