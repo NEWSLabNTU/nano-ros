@@ -292,7 +292,7 @@ function(_nros_config_header_stamp _out_var _owner)
     # Order only: the mirror targets (and the cargo builds behind them) run
     # first. No FILE input — the stamp re-runs regardless (issue 1783).
     set(_deps "")
-    foreach(_t cargo-build_nros_c cargo-build_nros_cpp
+    foreach(_t cargo-build_nros_c nros_runtime_cargo_build
                nros_c_config_header nros_cpp_config_header
                nros_c_cargo_build nros_cpp_cargo_build)
         if(TARGET ${_t})
@@ -359,4 +359,48 @@ function(_nros_config_header_stamp _out_var _owner)
         endif()
     endforeach()
     set(${_out_var} "${_stamps}" PARENT_SCOPE)
+endfunction()
+
+# nros_runtime_cargo_build_select() — which cargo run is the C++ runtime's.
+#
+# DEFERRED to the end of the top-level configure by packages/api/nros-cpp, the
+# only place it is armed, because the answer is not known when nros-cpp is
+# configured: a workspace with a Rust node synthesises its runtime umbrella
+# (`nros_ws_runtime`, NanoRosRuntimeCrate.cmake) after every package, and the
+# umbrella bundles nros-cpp, so `nros_cpp-static` is then linked by nothing.
+#
+# It used to be built anyway: Corrosion puts every crate's cargo build in
+# `all`, and it was also an ordered prerequisite of the umbrella, so that its
+# build could place the per-build config headers. The umbrella's cargo
+# run compiles the same nros-cpp and nros-c, with the same features, in its own
+# target dir (issue 0616), so a mixed workspace compiled the whole runtime
+# twice: about 30 s serial on a host census build, and half the CPU of a
+# FreeRTOS board build, where the two ran side by side.
+#
+# Now the umbrella places the headers into nros-cpp's placed dir itself
+# (nros_synth_runtime_umbrella), and `nros_runtime_cargo_build`, the target
+# the header mirror and every other "after the C++ runtime's cargo build"
+# edge names, orders on the umbrella's build. Without an umbrella it orders on
+# nros-cpp's, exactly as before, and the shared-cargo-dir witness (issue
+# 0945) is armed on the archive that builds.
+function(nros_runtime_cargo_build_select)
+    if(NOT TARGET nros_runtime_cargo_build)
+        return()
+    endif()
+    if(TARGET cargo-build_nros_ws_runtime)
+        add_dependencies(nros_runtime_cargo_build cargo-build_nros_ws_runtime)
+        # Corrosion creates every `cargo-build_<crate>` with ALL, so an archive
+        # nothing links is still built by a plain `make`/`ninja`. This one is
+        # unlinked here (the umbrella bundles it); take it out of `all`. A
+        # target that does name it (`cmake --build . --target ...`) still can.
+        if(TARGET cargo-build_nros_cpp)
+            set_property(TARGET cargo-build_nros_cpp PROPERTY EXCLUDE_FROM_ALL TRUE)
+        endif()
+        return()
+    endif()
+    add_dependencies(nros_runtime_cargo_build cargo-build_nros_cpp)
+    get_property(_shared GLOBAL PROPERTY NROS_SHARED_CARGO_DIR_FOR_RUNTIME)
+    if(COMMAND nros_assert_shared_cargo_dir_used)
+        nros_assert_shared_cargo_dir_used("${_shared}" nros_cpp-static)
+    endif()
 endfunction()

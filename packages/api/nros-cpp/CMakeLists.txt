@@ -101,6 +101,11 @@ if(_nros_cpp_bm_LINK_PACKAGES)
 else()
     nros_config_header_place(nros_cpp "${_nros_cpp_placed_dir}" nros-cpp nros-c)
 endif()
+# Where this image's headers (and link scripts) are placed, for the workspace
+# runtime umbrella: when it exists it is the cargo run that places them, into
+# this same directory (nros_runtime_cargo_build_select below).
+set_property(GLOBAL PROPERTY NROS_CPP_PLACED_DIR "${_nros_cpp_placed_dir}")
+set_property(GLOBAL PROPERTY NROS_CPP_LINK_SCRIPT_PACKAGES "${_nros_cpp_bm_LINK_PACKAGES}")
 # The preset's definition, so the crate resolves `--profile nros-…` without a
 # `[profile.*]` block of its own. No-op for a user-owned profile.
 nros_cargo_profile_env(nros_cpp-static)
@@ -184,7 +189,15 @@ if(TARGET cargo-build_nros_cpp)
         cpp nros_cpp_config_generated.h)
     nros_config_header_placed(_nros_cpp_placed_c "${_nros_cpp_placed_dir}"
         c nros_config_generated.h)
-    nros_config_header_mirror(nros_cpp_config_header cargo-build_nros_cpp
+    # The cargo run that places the headers is chosen at the end of the
+    # configure: this crate's, or the workspace runtime umbrella's, which
+    # bundles nros-cpp and makes this archive unlinked. Everything that orders
+    # on "the C++ runtime's cargo build" names this target, so an umbrella
+    # workspace does not build the unlinked archive as well.
+    add_custom_target(nros_runtime_cargo_build)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL nros_runtime_cargo_build_select)
+    nros_config_header_mirror(nros_cpp_config_header nros_runtime_cargo_build
         "${_nros_cpp_placed_cpp}" "-" "nros_cpp_config_generated.h"
         "${_nros_cpp_gen_cpp_header}"
         "${_nros_cpp_placed_c}" "-" "nros_config_generated.h"
@@ -269,11 +282,10 @@ if(TARGET cargo-build_nros_cpp)
     endif()
 endif()
 # Issue 0945 item 1 — the witness that cargo built into the shared directory,
-# armed on the crate that builds (nros-c keyed the directory, see there).
-get_property(_nros_cpp_shared_dir GLOBAL PROPERTY NROS_SHARED_CARGO_DIR_FOR_RUNTIME)
-if(COMMAND nros_assert_shared_cargo_dir_used)
-    nros_assert_shared_cargo_dir_used("${_nros_cpp_shared_dir}" nros_cpp-static)
-endif()
+# armed on the crate that builds (nros-c keyed the directory, see there). Armed
+# by nros_runtime_cargo_build_select, at the end of the configure: in a
+# workspace with a runtime umbrella this archive is not built, and a witness on
+# it would build it.
 
 # Phase 241.D3-rev — the C++ umbrella (bundles nros-c + the backend) is the ONLY
 # Rust staticlib on a C++ link line ⇒ `std` once ⇒ no `--allow-multiple-definition`.

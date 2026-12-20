@@ -260,7 +260,8 @@ function(_nros_node_register_apply_config_header_deps_to _tgt)
     endif()
     # Two header-generation flavours, depending on the consuming build:
     #  * Native / examples (add_subdirectory(<repo-root>) → Corrosion): the
-    #    `cargo-build_nros_{c,cpp}` cargo targets + the `nros_{c,cpp}_config_header`
+    #    `cargo-build_nros_c` / `nros_runtime_cargo_build` cargo targets (the
+    #    latter the C++ runtime's, umbrella or not) + the `nros_{c,cpp}_config_header`
     #    OUTPUT-mirror targets (packages/core/nros-{c,cpp}/CMakeLists.txt).
     #  * Zephyr (`zephyr/CMakeLists.txt` → `nros_cargo_build`): the
     #    `nros_{c,cpp}_cargo_build` targets, which emit the per-build header into
@@ -268,7 +269,7 @@ function(_nros_node_register_apply_config_header_deps_to _tgt)
     #    depends on these, but a `nano_ros_node_register` component lib is a
     #    SEPARATE target and otherwise races them → in-tree stub (issue 0088).
     # Guarded by `if(TARGET)`, so each flavour contributes only where it exists.
-    foreach(_dep cargo-build_nros_cpp cargo-build_nros_c
+    foreach(_dep nros_runtime_cargo_build cargo-build_nros_c
                  nros_cpp_config_header nros_c_config_header
                  nros_cpp_cargo_build nros_c_cargo_build)
         if(TARGET ${_dep})

@@ -112,6 +112,10 @@ function(_nros_entity_facts_rekey_shared_cargo_dir)
     nros_knob_key_fields(_knob_fields)
     nros_share_corrosion_cargo_dir(KEY ${_base} ${_knob_fields} ${_facts})
     if(NROS_SHARED_CARGO_DIR)
+        # And for a witness not armed yet: nros_runtime_cargo_build_select
+        # arms nros-cpp's at the end of the configure too, and reads this.
+        set_property(GLOBAL PROPERTY NROS_SHARED_CARGO_DIR_FOR_RUNTIME
+            "${NROS_SHARED_CARGO_DIR}")
         foreach(_t IN ITEMS nros_c-static nros_cpp-static)
             if(TARGET ${_t})
                 get_target_property(_had ${_t} NROS_SHARED_CARGO_DIR)

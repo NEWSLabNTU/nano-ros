@@ -707,7 +707,7 @@ function(nano_ros_auto_add_library name)
         # the compile race, this makes the dependency explicit for consumers
         # that only look at target edges.
         foreach(_cargo_tgt nros_cpp_cargo_build nros_c_cargo_build
-                           cargo-build_nros_cpp cargo-build_nros_c)
+                           nros_runtime_cargo_build cargo-build_nros_c)
             if(TARGET ${_cargo_tgt})
                 add_dependencies(${name} ${_cargo_tgt})
             endif()
