@@ -355,8 +355,8 @@ fn a_generated_type_derives_its_receive_size_on_every_backend() {
         "the default receive size is the type's bound, framed to 4"
     );
     assert_eq!(
-        crate::rmw_type_registry::subscription_rx_hint::<GeneratedMsg>(rx),
-        bound,
+        crate::rmw_type_registry::subscription_rx_hint::<GeneratedMsg>(Some(rx)),
+        Some(bound),
         "the backend hint is the type's own bound"
     );
     assert!(crate::rmw_type_registry::subscription_buffer_ok::<
@@ -432,8 +432,11 @@ fn a_message_info_subscription_is_sized_from_its_type() {
 }
 
 /// The other half: a hand-written type that states no bound keeps exactly
-/// the caller's default, on every backend (phase-380 W4's promise to
-/// `examples/linux/rust/custom-msg`).
+/// the caller's default slot, on every backend (phase-380 W4's promise to
+/// `examples/linux/rust/custom-msg`), and hints the backend only what the
+/// caller stated: nothing, or its explicit size (GitHub #6991). The default
+/// buffer and zenoh's default class are the same 1024 bytes, so the default
+/// case receives what it did.
 #[test]
 fn a_hand_written_type_without_a_bound_keeps_the_default() {
     let rx = crate::config::DEFAULT_RX_BUF_SIZE;
@@ -442,8 +445,12 @@ fn a_hand_written_type_without_a_bound_keeps_the_default() {
         None
     );
     assert_eq!(
-        crate::rmw_type_registry::subscription_rx_hint::<TestMsg>(rx),
-        rx
+        crate::rmw_type_registry::subscription_rx_hint::<TestMsg>(None),
+        None
+    );
+    assert_eq!(
+        crate::rmw_type_registry::subscription_rx_hint::<TestMsg>(Some(8192)),
+        Some(8192)
     );
     assert!(crate::rmw_type_registry::subscription_buffer_ok::<TestMsg>());
 }
