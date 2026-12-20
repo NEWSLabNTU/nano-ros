@@ -778,24 +778,13 @@ jobs:
         # One script for every job that runs a gate lane, driven by the lane's
         # own claims (.config/gate-lanes.toml). This was two copies of a step
         # plus two copies of the history fetch, and they drifted (issue 1483;
-        # issue 2382 is the build lane missing both).
+        # issue 2382 is the build lane missing both). GitHub #7284: it also
+        # fetches the root workspace's crates (the `crates` claim, `nros setup
+        # --crates`), which this job used to do in a step of its own (#7180),
+        # so the fast tier itself stays network-free.
         uses: ./.github/actions/provision-gate-lane
         with:
           lane: fast
-
-      # GitHub #7180 -- `required-features-reachable` (scripts/feature-lanes.py)
-      # resolves the root workspace with `cargo metadata --offline`, and nothing
-      # in this job fetched its crates. Two fast gates did, as a side effect:
-      # `cbindgen-headers` (`cargo run`) and `declared-qos-registration`
-      # (`cargo test`). When they moved to `check-fast-compile` the gate went
-      # NOT VERIFIED, which the fast lane fails. The fetch is stated here
-      # instead of left to another gate's side effect, and the fast tier stays
-      # network-free.
-      - name: Fetch the root workspace's crates (read offline by the fast tier)
-        timeout-minutes: 8
-        run: |
-          source ./activate.sh
-          scripts/ci/net-retry.sh --timeout 300 -- cargo fetch
 
       # phase-543 W6 — the `fast` lane of .config/gate-lanes.toml, through the
       # nextest harness. Its claims are what this image provides; a gate needing
@@ -3300,7 +3289,9 @@ jobs:
         # One script for every job that runs a gate lane, driven by the lane's
         # own claims (.config/gate-lanes.toml). This was two copies of a step
         # plus two copies of the history fetch, and they drifted (issue 1483;
-        # issue 2382 is the build lane missing both).
+        # issue 2382 is the build lane missing both). GitHub #7284: it also
+        # fetches the root workspace's crates (the `crates` claim, `nros setup
+        # --crates`), so the fast tier itself stays network-free.
         uses: ./.github/actions/provision-gate-lane
         with:
           lane: fast

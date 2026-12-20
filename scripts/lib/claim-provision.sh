@@ -179,6 +179,18 @@ claim_cli() {
     just setup-launch-resolve
 }
 
+# --- crates -------------------------------------------------------------------
+# GitHub #7284 -- the root workspace's crates, for the gates that read the
+# crate graph offline (`required-features-reachable`'s `cargo metadata
+# --offline`). Fetched against the CURRENT lock, so a cargo cache baked into an
+# image cannot go stale under it. Needs a CLI, so it runs after `cli`
+# ([provision] order); a no-op when the cache already holds the lock's crates.
+claim_crates() {
+    # shellcheck disable=SC1091
+    source ./activate.sh
+    nros setup --crates
+}
+
 # --- sources ------------------------------------------------------------------
 # The pinned rosidl source clone (`python-entry-provenance`). Needs a CLI, so it
 # runs after `cli` ([provision] order).

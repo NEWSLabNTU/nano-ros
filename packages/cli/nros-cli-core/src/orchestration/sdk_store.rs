@@ -3019,6 +3019,11 @@ fn transient_failure(output: &str) -> Option<Transient> {
         "GnuTLS recv error",
         "TLS connection was non-properly terminated",
         "unexpected disconnect while reading sideband packet",
+        // GitHub #7284 -- curl's own wording, as cargo prints it when a
+        // crate download fails (`[6] Couldn't resolve host name`).
+        "Couldn't resolve host",
+        "Couldn't connect to server",
+        "Timeout was reached",
     ];
     if SERVER.iter().any(|m| output.contains(m)) {
         Some(Transient::ServerOutage)
@@ -3058,7 +3063,7 @@ fn curl_network_exit(output: &str) -> bool {
 /// the seven nights before). A server-side failure is retried until
 /// [`SERVER_OUTAGE_BUDGET`] of waiting is spent (issue 2369: a GitHub release
 /// 504 outlasted the network budget and ejected merge-queue batches).
-fn run_fetch(args: &[&str], mut c: std::process::Command) -> Result<()> {
+pub(crate) fn run_fetch(args: &[&str], mut c: std::process::Command) -> Result<()> {
     let line = args.join(" ");
     let mut wait = FETCH_BACKOFF;
     let mut waited = std::time::Duration::ZERO;

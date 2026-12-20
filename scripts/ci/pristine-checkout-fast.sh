@@ -289,6 +289,35 @@ pristine_selftest() {
 }
 pristine_selftest
 
+# GitHub #7284 -- the `pristine` lane claims `crates` (.config/gate-lanes.toml):
+# the root workspace's crates in the cargo cache, which the fast tier reads
+# offline (`required-features-reachable`). The clone shares this host's cargo
+# cache, so the claim is provisioned the way any host's is, by `nros setup
+# --crates`, from THIS checkout's CLI and against the CLONE's lock (an edited
+# `Cargo.lock` in the overlay is what gets fetched). That is host provisioning,
+# not provisioning the clone: no submodule, CLI or source tree is added to it.
+# A no-op on a warm cache. A failure stops here by name; the lane preflight
+# inside the clone would otherwise refuse the same gap less directly.
+crates_rc=0
+(
+    # shellcheck disable=SC1091
+    NROS_QUIET_ACTIVATE=1 source ./activate.sh >/dev/null 2>&1
+    # shellcheck source=scripts/build/cargo.sh
+    source scripts/build/cargo.sh
+    # This checkout's own CLI, never another tree's found on PATH (issue 1850).
+    cli="$(nros_cli_bin --checkout-only)" || {
+        echo "no \`nros\` CLI built in this checkout: run \`just setup-cli\`" >&2
+        exit 1
+    }
+    "$cli" setup --crates "$clone"
+) > "$tmp/crates.log" 2>&1 || crates_rc=$?
+if [ "$crates_rc" -ne 0 ]; then
+    echo "pristine-checkout: could not provision the clone's \`crates\` claim" >&2
+    echo "  (nros setup --crates, rc=$crates_rc). Its output:" >&2
+    tail -20 "$tmp/crates.log" | sed 's/^/    /' >&2
+    exit 1
+fi
+
 echo "pristine-checkout: running \`just check fast\` in a submodule-free clone of"
 echo "  $(git rev-parse --short HEAD) (+ working-tree edits) at $clone"
 log="$tmp/fast.log"
