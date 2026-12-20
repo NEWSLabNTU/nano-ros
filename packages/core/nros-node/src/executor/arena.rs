@@ -1594,6 +1594,24 @@ fn take_reporting_drop(
     })
 }
 
+/// GitHub #7309 -- `take_validated`, with a refusal reported the way
+/// [`take_reporting_drop`] reports one: the safety (E2E) subscriptions' three
+/// dispatch sites took a validated sample and turned EVERY error into a bare
+/// `DeserializationError`, so a sample too large for the slot was consumed by
+/// the backend and dropped with no line anywhere -- on the subscriptions whose
+/// purpose is to notice a lost sample. The error a caller sees is unchanged.
+#[cfg(feature = "safety-e2e")]
+fn take_validated_reporting_drop(
+    handle: &mut session::RmwSubscriber,
+    slot: &mut [u8],
+) -> Result<Option<(usize, nros_rmw::IntegrityStatus)>, TransportError> {
+    let cap = slot.len();
+    handle.take_validated(slot).map_err(|e| {
+        report_dropped_take(&e, cap, handle.refused_sample_len());
+        TransportError::DeserializationError
+    })
+}
+
 #[cold]
 fn report_dropped_take(err: &TransportError, buf_len: usize, recorded: Option<usize>) {
     let n = DROPPED_TAKES.fetch_add(1, portable_atomic::Ordering::Relaxed);
@@ -2339,7 +2357,7 @@ where
     F: FnMut(&[u8], &nros_rmw::IntegrityStatus),
 {
     let entry = unsafe { &mut *(ptr as *mut SubBufferedRawSafetyEntry<F>) };
-    match entry.handle.take_validated(entry.buffer.as_mut_slice()) {
+    match take_validated_reporting_drop(&mut entry.handle, entry.buffer.as_mut_slice()) {
         // Phase 8 — hooked. One sample per dispatch. A failed validation
         // still delivers the sample WITH its status, so this arm is the only
         // callback path; `Ok(None)` / `Err(_)` fire nothing.
@@ -2404,7 +2422,7 @@ pub(crate) unsafe fn sub_buffered_raw_safety_c_try_process(
 ) -> Result<bool, TransportError> {
     let entry = unsafe { &mut *(ptr as *mut SubBufferedRawSafetyCEntry) };
     let payload = entry.buffer.as_mut_slice();
-    match entry.handle.take_validated(payload) {
+    match take_validated_reporting_drop(&mut entry.handle, payload) {
         // Phase 8 — hooked. One sample per dispatch. The `crc_valid` unpack
         // is executor bookkeeping, not user code, so it stays OUTSIDE the
         // span; the pair brackets only the FFI call.
@@ -3037,7 +3055,7 @@ where
         return Ok(true);
     }
 
-    match entry.handle.take_validated(entry.buffer.as_mut_slice()) {
+    match take_validated_reporting_drop(&mut entry.handle, entry.buffer.as_mut_slice()) {
         // Phase 8 — hooked. One sample per dispatch; both `?`s precede the
         // start hook, and `Ok(None)` / `Err(_)` fire nothing.
         Ok(Some((len, status))) => {
