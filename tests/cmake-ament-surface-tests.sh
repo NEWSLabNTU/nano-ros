@@ -327,6 +327,37 @@ out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/shim" \
 expect "6d. a toolchain whose only C++ library is a cxx-compat shim is refused" \
     "does not compile with this toolchain" "$out"
 
+# 6e. GitHub #7070 -- `find_package(tf2_eigen)` resolves to nano-ros's port,
+#     which carries tf2, Eigen and geometry_msgs, and a consumer reaches it by
+#     its upstream name. Eigen's refusals (6d) are its refusals too.
+d="$WORK/tfe"; mkdir -p "$d"
+cat > "$d/CMakeLists.txt" <<CML
+cmake_minimum_required(VERSION 3.22)
+project(tfeprobe CXX)
+add_library(nros_runtime_stand_in INTERFACE)
+add_library(NanoRos::NanoRosCpp ALIAS nros_runtime_stand_in)
+add_library(geometry_msgs__nano_ros_cpp INTERFACE)
+include("$ROOT/cmake/NanoRosAmentSurface.cmake")
+find_package(tf2_eigen REQUIRED)
+find_package(tf2_eigen REQUIRED)
+add_library(consumer INTERFACE)
+ament_target_dependencies(consumer INTERFACE tf2_eigen)
+get_target_property(_e nros-tf2-eigen INTERFACE_LINK_LIBRARIES)
+get_target_property(_i nros-tf2-eigen INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(_c consumer INTERFACE_LINK_LIBRARIES)
+message(STATUS "tfe LINK=[\${_e}] INC=[\${_i}] consumer LINK=[\${_c}]")
+CML
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/b" 2>&1)" || true
+expect "6e. tf2_eigen carries tf2 and Eigen" "tfe LINK=[tf2::tf2;Eigen3::Eigen;" "$out"
+expect "6e. ...and geometry_msgs" "geometry_msgs__nano_ros_cpp" "$out"
+refute "6e. ...once, however often it is found" \
+    "geometry_msgs__nano_ros_cpp;geometry_msgs__nano_ros_cpp" "$out"
+expect "6e. its include dir is nano-ros's port" "packages/api/nros-tf2-eigen/include" "$out"
+expect "6e. ament_target_dependencies links it by upstream name" \
+    "consumer LINK=[tf2_eigen::tf2_eigen]" "$out"
+out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/zmin" -DCONFIG_CPP=y -DBOARD=mps2/an385 2>&1 | tr -s ' \n' '  ')" || true
+expect "6e. a Zephyr minimal-libcpp image is refused through Eigen" "CONFIG_GLIBCXX_LIBCPP=y" "$out"
+
 fi  # have_cli (cases 1-6)
 
 # 7. The default is asked from the nano-ros root's directory, so the probe
