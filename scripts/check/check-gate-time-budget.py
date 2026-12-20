@@ -36,9 +36,25 @@ mean to trust and uses 1.
 
 Rules, for the fast tier (`fast::...` test names):
 
-  cpu    a gate's CPU over max(2 x budget, budget + 10 s). The budget is
-         the default, or the gate's own `[[gate]]` entry in
-         .config/gate-time-budgets.toml, which carries a reason.
+  cpu    a gate's CPU over max(2 x budget, budget + 10 s), CONFIRMED by
+         measuring that gate again alone. The budget is the default, or the
+         gate's own `[[gate]]` entry in .config/gate-time-budgets.toml, which
+         carries a reason.
+
+A gate's CPU time is not independent of the host's load, whatever
+getrusage suggests: under contention (SMT siblings, shared caches, memory
+bandwidth) the same instructions take more cycles, and gates differ in how
+much. GitHub #7275 measured it twice: `codegen-size-bound-golden` at 28-30 s
+on a busy aarch64 gate host against a 26.8 s limit, and
+`default-gates-run-somewhere` at 18.4 s against 18 s at load ~12, each in
+a gate run of a pull request that did not touch the gate. The run's mean
+(the host factor below) cannot absorb that, because the inflation is
+uneven. So a gate over its limit is run once more, by itself, after the
+lane (`just <target>`, as the harness runs it), and refused only if that
+measurement is over too; one that passes alone is reported as over only
+under load. A real regression costs the same CPU alone, so it is still
+refused. At most MAX_REMEASURE gates are re-run: past that the host or the
+tree is slow as a whole, which the total and the host factor judge.
   total  the tier's summed CPU over `total_cpu_s` x 1.25 (x the scale), when
          the run covered at least 90 % of the gates the total was measured
          over. Off a hosted runner the scale is `hosted_cpu_scale`: the run's
@@ -70,6 +86,7 @@ Usage:
 from __future__ import annotations
 
 import os
+import resource
 import statistics
 import subprocess
 import sys
@@ -96,6 +113,7 @@ TRAILER = "Gate-Budget"
 TIER = "fast::"
 
 CPU_FACTOR, CPU_SLACK_S = 2.0, 10.0
+MAX_REMEASURE = 3
 TOTAL_FACTOR, TOTAL_COVERAGE = 1.25, 0.9
 WALL_FACTOR, WALL_SLACK_S = 3.0, 30.0
 SCALARS = ("default_cpu_s", "total_cpu_s", "wall_cap_s", "hosted_cpu_scale")
@@ -176,16 +194,38 @@ def host_factor(fast: dict, b: Budgets) -> float:
     return min(max(mean / basis, 1.0), b.hosted_cpu_scale)
 
 
-def judge_run(records, b: Budgets, medians, on_hosted: bool) -> tuple[list[str], list[str]]:
-    """(refusals, report lines) for one run's fast-tier records."""
+def judge_run(records, b: Budgets, medians, on_hosted: bool,
+              remeasure=None) -> tuple[list[str], list[str]]:
+    """(refusals, report lines) for one run's fast-tier records.
+
+    `remeasure(name)` runs one gate alone and returns its CPU seconds, or None
+    if it could not be measured; None (the default) refuses on the run alone."""
     fast = {n: v for n, v in records.items() if n.startswith(TIER)}
     bad, report = [], []
     scale = b.hosted_cpu_scale if on_hosted else host_factor(fast, b)
+    over = [n for n, (_, c) in fast.items()
+            if c > cpu_limit(b.gates.get(n, b.default_cpu_s) * scale)]
+    confirm = remeasure is not None and len(over) <= MAX_REMEASURE
     for name, (wall, cpu) in sorted(fast.items()):
         budget = b.gates.get(name, b.default_cpu_s) * scale
-        if cpu > cpu_limit(budget):
-            bad.append("  cpu   %s: %.1f s of CPU, budget %.1f s (refused above %.1f s); "
-                       "wall %.1f s" % (name, cpu, budget, cpu_limit(budget), wall))
+        limit = cpu_limit(budget)
+        if cpu > limit:
+            line = ("  cpu   %s: %.1f s of CPU, budget %.1f s (refused above %.1f s); "
+                    "wall %.1f s" % (name, cpu, budget, limit, wall))
+            alone = remeasure(name) if confirm else None
+            if alone is not None and alone <= limit:
+                report.append("  load  %s: %.1f s of CPU in the run, %.1f s alone (refused "
+                              "above %.1f s): over only under load, not refused"
+                              % (name, cpu, alone, limit))
+                continue
+            if alone is not None:
+                line += "; %.1f s alone too" % alone
+            elif remeasure is not None and not confirm:
+                line += ("; not re-measured: %d gates are over, which is the host or the "
+                         "tree, not load on one gate" % len(over))
+            elif remeasure is not None:
+                line += "; could not be re-measured alone"
+            bad.append(line)
         if wall > b.wall_cap_s:
             bad.append("  cap   %s: %.1f s wall, over the fast line's cap of %.0f s "
                        "(cpu %.1f s)" % (name, wall, b.wall_cap_s, cpu))
@@ -223,6 +263,34 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool) -> tuple[list[str],
     return bad, report
 
 
+def remeasure_gate(name: str) -> float | None:
+    """Run one fast gate alone, as the harness does (`just <target>` from the
+    root, `NROS_GATE_UNIT` for a unit, a TMPDIR of its own, nextest's
+    environment removed), and return its CPU seconds. None if it fails or
+    does not run: then the run's measurement stands."""
+    target = name[len(TIER):]
+    target, _, unit = target.partition("#")
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("NEXTEST") and k not in (
+               "NROS_GATE_RUSAGE_DIR", "NROS_GATE_LIST_UNITS", "NROS_GATE_FAMILY_OUT",
+               "NROS_GATE_UNIT")}
+    if unit:
+        env["NROS_GATE_UNIT"] = unit
+    env["NROS_GATE_TEST"] = name
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    with tempfile.TemporaryDirectory(prefix="nros-budget-remeasure-") as tmp:
+        env["TMPDIR"] = tmp
+        try:
+            rc = subprocess.run(["just", target], cwd=ROOT, env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        except OSError:
+            return None
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    if rc != 0:
+        return None
+    return ((after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime))
+
+
 def remedy() -> str:
     return ("\nA gate on the fast line runs on every push and every pull request. Find what\n"
             "it repeats (a whole-tree walk, a regex over text[i:], a process per file) and\n"
@@ -243,7 +311,7 @@ def records_main(d: Path) -> int:
     if not d.is_dir():
         print("%s: no usage records at %s (the harness wrote none)" % (NAME, d), file=sys.stderr)
         return 1
-    bad, report = judge_run(read_records(d), b, medians, hosted())
+    bad, report = judge_run(read_records(d), b, medians, hosted(), remeasure_gate)
     print("\n".join(report))
     if bad:
         print("%s: FAIL, fast-line gate(s) over budget:\n%s%s"
@@ -451,6 +519,33 @@ def self_test(quiet: bool = False) -> int:
     r = dict(ok, **{"fast::check::big": (90, 85)})
     expect("a listed gate over twice its own budget is refused",
            any("fast::check::big" in x for x in one(r)))
+    # GitHub #7275: a gate over its limit is measured again alone.
+    asked = []
+
+    def alone(value):
+        def f(name):
+            asked.append(name)
+            return value
+        return f
+
+    r = dict(ok, **{"fast::check::b": (25, 25)})
+    bad, rep = judge_run(r, b, med, False, alone(12.0))
+    expect("a gate over only under load is not refused", not bad)
+    expect("...and is reported with both numbers",
+           any(x.startswith("  load  fast::check::b: 25.0 s") and "12.0 s alone" in x
+               for x in rep))
+    expect("...and only the gate over its limit is re-run", asked == ["fast::check::b"])
+    bad, _ = judge_run(r, b, med, False, alone(24.0))
+    expect("a gate over alone too is refused, naming both numbers",
+           any("cpu   fast::check::b: 25.0 s" in x and "24.0 s alone too" in x for x in bad))
+    bad, _ = judge_run(r, b, med, False, alone(None))
+    expect("a gate that cannot be re-measured is refused on the run's number",
+           any("cpu   fast::check::b:" in x and "could not be re-measured" in x for x in bad))
+    many = dict(ok, **{"fast::check::n%d" % i: (25, 25) for i in range(MAX_REMEASURE + 1)})
+    asked.clear()
+    bad, _ = judge_run(many, b, med, False, alone(1.0))
+    expect("past MAX_REMEASURE gates over, none is re-run and all are refused",
+           not asked and sum("not re-measured" in x for x in bad) == MAX_REMEASURE + 1)
     r = dict(ok, **{"fast::check::a": (40, 3)})
     expect("a hosted wall time over 3x the median + 30 s is refused",
            any(x.startswith("  wall  fast::check::a") for x in one(r, hosted_=True)))
