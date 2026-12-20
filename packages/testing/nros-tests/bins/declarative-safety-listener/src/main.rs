@@ -53,6 +53,17 @@ impl ExecutableNode for SafetyListener {
         if cb.as_str() != "on_chatter" {
             return;
         }
+        // GitHub #7383 -- a frame the subscription refused arrives as its own
+        // dispatch, with no message, in its place among the messages.
+        if let Some(r) = ctx.refusal() {
+            info!(
+                "[SAFETY] REFUSED topic={} reason={:?} refused={}",
+                r.topic(),
+                r.reason(),
+                r.refused_so_far()
+            );
+            return;
+        }
         let Ok(msg) = ctx.message::<Int32>() else {
             return;
         };
@@ -86,6 +97,22 @@ impl ExecutableNode for SafetyListener {
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     nros_rmw_zenoh::register().expect("register zenoh backend");
+
+    // GitHub #7383 -- with `NROS_COMPANION_DATA_ID`, `/chatter` is received
+    // as E2E companion frames of that Data ID, as a stock ROS 2 publisher
+    // with the companion library sends them.
+    if let Some(id) = std::env::var("NROS_COMPANION_DATA_ID")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok())
+    {
+        use nros_node::companion::{CompanionTable, CompanionTopic, set_companion_table};
+        let topics: &'static [CompanionTopic] = Box::leak(Box::new([CompanionTopic {
+            topic: "/chatter",
+            data_id: id,
+        }]));
+        set_companion_table(Box::leak(Box::new(CompanionTable { topics })));
+        info!("/chatter is received as E2E companion frames (Data ID {id})");
+    }
 
     let locator = std::env::var("NROS_LOCATOR").unwrap_or_else(|_| "tcp/127.0.0.1:7447".into());
     info!("=== Phase 250 Wave 5 declarative-safety-listener: locator={locator} ===");

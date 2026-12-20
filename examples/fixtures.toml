@@ -2746,6 +2746,7 @@ dir = "packages/testing/nros-tests/bins/qos-override-pubsub"
 # test_declarative_safety_listener_receives_integrity (paired with the safety
 # talker). safety-e2e is a non-optional dep feature of the bin, so no row flag.
 [[fixture]]
+id = "declarative-safety-listener"
 platform = "linux"
 lang = "rust"
 dir = "packages/testing/nros-tests/bins/declarative-safety-listener"
