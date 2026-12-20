@@ -9,7 +9,8 @@
 #
 #   * a stand-in router in a fake prefix, started from that partial
 #     environment, sees the vendor dir FIRST on LD_LIBRARY_PATH;
-#   * the negative control: main's function before this fix, from the same
+#   * the negative control: the function as it was before this fix (a
+#     checked-in copy, tests/fixtures/router-zenohc-pairing/), from the same
 #     environment, does not (so this file can see the defect);
 #   * a prefix with no vendor libzenohc leaves LD_LIBRARY_PATH as it was;
 #   * where `nros_zenohd_bin` resolves a real router, the loader resolves its
@@ -51,17 +52,23 @@ else
     bad "partial environment: the router saw LD_LIBRARY_PATH=$got"
 fi
 
-# Negative control: main's function, before this fix.
-if git -C "$root" show origin/main:scripts/dev/zenohd.sh >"$tmp/zenohd-main.sh" 2>/dev/null \
-    && ! nros_grep_q nros_router_paired_lib_dir "$tmp/zenohd-main.sh"; then
-    got="$(start "$tmp/zenohd-main.sh" "$prefix/lib:/usr/lib")"
+# Negative control: the function as it was before the fix, a checked-in copy
+# (GitHub #7292). It used to be read from `origin/main`, a moving ref: the
+# control then ran only while main lacked the fix, so it skipped on every
+# synced host, and in pristine-checkout's `--local --shared` clone
+# `origin/main` is the source repository's LOCAL main, however old. Read from
+# git history instead, it would skip in every shallow clone, which is every
+# hosted run. A fixture needs neither, so the control runs everywhere.
+before="$root/tests/fixtures/router-zenohc-pairing/router-env-exec-before-fix.sh"
+if nros_grep_q nros_router_paired_lib_dir "$before"; then
+    bad "negative control: $before already pairs, so it is not the function before the fix"
+else
+    got="$(start "$before" "$prefix/lib:/usr/lib")"
     if [[ ":$got:" != *":$vendor:"* ]]; then
         ok "negative control: before the fix the same environment had no vendor dir"
     else
-        bad "negative control: main's function already paired ($got), so this file models nothing"
+        bad "negative control: the function before the fix already paired ($got), so this file models nothing"
     fi
-else
-    echo "  skip negative control: origin/main already carries the fix, or is not here"
 fi
 
 rm "$vendor/libzenohc.so"
