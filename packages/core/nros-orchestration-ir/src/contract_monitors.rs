@@ -41,10 +41,11 @@ pub struct MonitorRow {
     /// Why [`min_rate_tolerance_us`](Self::min_rate_tolerance_us) leaves out
     /// what the analysis charges, when it does: a timer path's release is the
     /// stated jitter plus one kernel tick, and with no `tick_us` in the image's
-    /// timing profile the tolerance is the jitter alone. A gap the
-    /// response-time analysis reports too (its `tick` premise); never a tick
-    /// value guessed. `None` when nothing is left out. Read by the build only:
-    /// the executor's row does not carry it.
+    /// timing profile the tolerance is the jitter alone; never a tick value
+    /// guessed. `None` when nothing is left out. Kept on the row for
+    /// inspection only: no build output prints it, and the report of the
+    /// missing tick is the response-time analysis's `tick` premise, which
+    /// names the same fact. The executor's row does not carry it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub min_rate_note: Option<String>,
     /// W3b.5 — node-path budget (ms) for paths whose output is this
