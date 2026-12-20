@@ -1,6 +1,6 @@
 # nros-platform-posix-c
 
-Native C implementation of the [nano-ros](https://github.com/NEWSLabNTU/nano-ros) canonical platform ABI (`<nros/platform.h>`) for POSIX hosts.
+Native C implementation of the [nano-ros](https://github.com/nano-ros-project/nano-ros) canonical platform ABI (`<nros/platform.h>`) for POSIX hosts.
 
 Reference port — each of the 39 `nros_platform_*` symbols maps to the closest POSIX primitive (`clock_gettime`, `malloc`, `pthread_*`, `nanosleep`, `sched_yield`, …). Behavioural parity with the Rust `PosixPlatform` impl in [`nros-platform-posix`](../nros-platform-posix); the two share the same canonical ABI and **must not be linked into the same binary** (duplicate symbol definitions).
 
@@ -29,4 +29,4 @@ cargo test -p nros-platform-cffi --features posix-c-port --test c_port_posix
 
 ## License
 
-Apache-2.0 or MIT at your option. Part of the [nano-ros](https://github.com/NEWSLabNTU/nano-ros) project.
+Apache-2.0 or MIT at your option. Part of the [nano-ros](https://github.com/nano-ros-project/nano-ros) project.

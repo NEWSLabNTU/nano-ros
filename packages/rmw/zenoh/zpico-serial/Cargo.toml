@@ -12,7 +12,7 @@ description = "Serial (UART) link layer for nros (bare-metal systems)"
 # the example's workspace context. Literal values match the
 # workspace defaults; bump together if those ever change.
 authors = ["Lin Hsiang-Jui <jerry73204@gmail.com>", "NEWSLabNTU"]
-homepage = "https://github.com/NEWSLabNTU/nano-ros"
+homepage = "https://github.com/nano-ros-project/nano-ros"
 documentation = "https://docs.rs/zpico-serial"
 readme = "README.md"
 keywords = ["embedded", "uart", "serial", "zenoh", "no-std"]

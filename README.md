@@ -1,6 +1,6 @@
 # nano-ros
 
-[![CI](https://github.com/NEWSLabNTU/nano-ros/actions/workflows/gate.yml/badge.svg)](https://github.com/NEWSLabNTU/nano-ros/actions/workflows/gate.yml)
+[![CI](https://github.com/nano-ros-project/nano-ros/actions/workflows/gate.yml/badge.svg)](https://github.com/nano-ros-project/nano-ros/actions/workflows/gate.yml)
 [![Book](https://img.shields.io/badge/docs-book-blue)](https://newslabntu.github.io/nano-ros-book/)
 ![ROS 2](https://img.shields.io/badge/ROS%202-Humble%20%7C%20Jazzy-22314E)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
@@ -33,7 +33,7 @@ On Ubuntu 22.04 with [ROS 2 Humble installed](https://newslabntu.github.io/nano-
 talker runs as a program on your machine, no board or emulator needed:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
 export PATH="$HOME/.nros/bin:$PATH"
 sudo apt-get install -y ros-humble-rmw-cyclonedds-cpp
 nros setup linux --rmw cyclonedds

@@ -158,5 +158,5 @@ the [CLI reference](../reference/cli.md):
 
 ## Design background
 
-- [RFC-0119: CLI extension packages](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0119-cli-extension-packages.md): runner and command packages
-- [RFC-0118: target execution model](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0118-target-execution-model.md): the plan a runner receives (D5)
+- [RFC-0119: CLI extension packages](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0119-cli-extension-packages.md): runner and command packages
+- [RFC-0118: target execution model](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0118-target-execution-model.md): the plan a runner receives (D5)

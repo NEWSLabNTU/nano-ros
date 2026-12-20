@@ -1484,14 +1484,14 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
     #[test]
     fn a_cargo_dependency_failure_reports_its_root_cause() {
         let stderr = "\
-    Updating git repository `https://github.com/NEWSLabNTU/ros-launch-manifest.git`
+    Updating git repository `https://github.com/nano-ros-project/ros-launch-manifest.git`
 error: failed to get `ros-launch-manifest-model` as a dependency of package `nros-macros v0.6.0 (/w/packages/core/nros-macros)`
 
 Caused by:
   failed to load source for dependency `ros-launch-manifest-model`
 
 Caused by:
-  Unable to update https://github.com/NEWSLabNTU/ros-launch-manifest.git?tag=v0.1.57
+  Unable to update https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.1.57
 
 Caused by:
   failed to resolve address for github.com: Temporary failure in name resolution; class=Net (12)

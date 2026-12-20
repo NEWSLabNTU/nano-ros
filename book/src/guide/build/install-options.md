@@ -40,7 +40,7 @@ them without `--user` into a virtual environment (`python -m venv
 checksum it cannot verify.
 
 ```sh
-url=https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh
+url=https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh
 # a specific release instead of the newest
 curl -fsSL "$url" | sh -s -- --version 0.6.0-nros4
 # print what would happen, change nothing
@@ -267,13 +267,13 @@ its asset is `nros-<os>-<arch>.tar.zst`, with a `.sha256` beside it. The
 installer's dry run prints the exact URL for a version and this host:
 
 ```sh probe=320 track=installed variant=offline
-curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh \
     | sh -s -- --version 0.6.0-nros7 --dry-run
 ```
 
 ```text
 nros-install: 0.6.0-nros7 for linux-x86_64
-nros-install:   from https://github.com/NEWSLabNTU/nano-ros/releases/download/nros-0.6.0-nros7/nros-linux-x86_64.tar.zst
+nros-install:   from https://github.com/nano-ros-project/nano-ros/releases/download/nros-0.6.0-nros7/nros-linux-x86_64.tar.zst
 ```
 
 Download that file and its `.sha256`, carry both, and install with
@@ -348,5 +348,5 @@ for one build.
 
 ## Design background
 
-- [RFC-0075: zenoh router provenance](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)
-- [RFC-0116: adoption purposes and budgets](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0116-adoption-purposes-and-front-doors.md)
+- [RFC-0075: zenoh router provenance](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0075-zenoh-router-provenance-and-the-unstable-seam.md)
+- [RFC-0116: adoption purposes and budgets](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0116-adoption-purposes-and-front-doors.md)

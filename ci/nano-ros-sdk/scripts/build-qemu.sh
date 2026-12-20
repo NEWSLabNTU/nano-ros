@@ -37,7 +37,7 @@ cd qemu-src
 # when it builds from source. They used to be duplicated here, with a gate in
 # nano-ros diffing this script against a VENDORED COPY of itself — and the copy
 # drifted in five of nine files while the gate watched one line. Read the SSOT.
-index_url="https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/nros-sdk-index.toml"
+index_url="https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/nros-sdk-index.toml"
 configure_line="$(curl -fsSL "$index_url" |
     sed -n '/^\[tool\.qemu\.source\]/,/^\[/p' |
     sed -n 's/^configure *= *"\(.*\)"$/\1/p' | head -1)"

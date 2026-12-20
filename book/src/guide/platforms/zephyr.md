@@ -300,11 +300,11 @@ no guard. `CONFIG_NROS_INIT_DELAY_MS` is the module's start-up delay; your
 - [Heap size](../build/configure-an-image.md#size-the-heap-on-zephyr).
 - [The `mps2-an385-zephyr` board's support evidence](../../reference/board-support-levels.md#mps2-an385-zephyr).
 - The Zephyr module, manifest and Kconfig:
-  [`zephyr/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/zephyr).
+  [`zephyr/`](https://github.com/nano-ros-project/nano-ros/tree/main/zephyr).
 - Copy-out talkers:
-  [`examples/zephyr/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/zephyr).
+  [`examples/zephyr/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/zephyr).
 
 ## Design background
 
-- [RFC-0122](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md):
+- [RFC-0122](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md):
   behaviour bringups, single-node witnesses, and cadence-backed CI.

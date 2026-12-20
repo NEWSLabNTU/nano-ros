@@ -154,7 +154,7 @@ that opts out of the stock node interfaces (`node_interfaces = "none"`) does
 not pay for them because another image beside it keeps them. The price is one
 CMake configure and one runtime build per image.
 
-For example, [`examples/workspaces/c`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/workspaces/c) builds `[image.linux]` to
+For example, [`examples/workspaces/c`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/workspaces/c) builds `[image.linux]` to
 `build/posix-zenoh-linux-demo_bringup-linux/cmake/linux_entry` and its FreeRTOS image to
 `build/freertos-zenoh-mps2-an385-freertos-demo_bringup-freertos/cmake/freertos_entry`. (Node packages
 also build their own executables, under `cmake/pkg/<pkg>/<pkg>`; the *image* is

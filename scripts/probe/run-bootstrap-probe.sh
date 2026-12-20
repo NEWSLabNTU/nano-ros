@@ -165,7 +165,7 @@ under_test="$PROBE_COMMIT"
 # reader's clone is.
 # Two statements, not `a && b`: `set -e` does not stop on a failing left
 # operand of `&&`, so a failed fetch would carry on into the chapter.
-CLONE_SUBST=(--subst $'git clone https://github.com/NEWSLabNTU/nano-ros.git:::probe_clone_at_commit "$PROBE_CLONE_URL" "$PROBE_COMMIT" nano-ros\ngit -C nano-ros switch -q -c main')
+CLONE_SUBST=(--subst $'git clone https://github.com/nano-ros-project/nano-ros.git:::probe_clone_at_commit "$PROBE_CLONE_URL" "$PROBE_COMMIT" nano-ros\ngit -C nano-ros switch -q -c main')
 C_CD_SUBST=()
 # Which `track=` blocks of the book this run reads — how the reader got `nros`.
 BOOK_TRACK=checkout
@@ -296,7 +296,7 @@ if [[ "$PROBE_TRACK" = "installed" ]]; then
     # both are redirected to the mount, and nothing else about the line
     # changes (NROS_INSTALL_URL is install.sh's own documented knob, and the
     # checksum it requires is still checked).
-    CLONE_SUBST=(--subst "curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh:::curl -fsSL file://$RELEASE_MOUNT/install.sh | NROS_INSTALL_URL=file://$RELEASE_MOUNT/$ASSET_NAME sh")
+    CLONE_SUBST=(--subst "curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh:::curl -fsSL file://$RELEASE_MOUNT/install.sh | NROS_INSTALL_URL=file://$RELEASE_MOUNT/$ASSET_NAME sh")
     # The no-checkout + shipped-SDK-root check runs right after the install
     # step, not at the end — see the header of check-installed-sdk-root.sh
     # for the measurement that moved it. Assembled below, once $workdir exists.
@@ -334,7 +334,7 @@ if [[ "$PROBE_TRACK" = "installed" ]]; then
             fi
             UPGRADE_SUBST=(
                 --prelude "$SCRIPT_DIR/upgrade-before.sh"
-                --subst "curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh \\
+                --subst "curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh \\
     | sh -s -- --version $upgrade_page_release:::probe_upgrade_before $upgrade_from
 curl -fsSL file://$RELEASE_MOUNT/install.sh | NROS_INSTALL_URL=file://$RELEASE_MOUNT/$ASSET_NAME sh"
                 --subst "nros pin $upgrade_page_release:::nros pin $upgrade_to"
@@ -651,7 +651,7 @@ if [[ "$PROBE_TRACK" = "installed" ]]; then
         # Issue 2168 — the published release, never this branch's asset (a
         # `PROBE_ASSET` the lane hands every job is ignored here on purpose).
         published="$(nros_published_release_version)"
-        base="https://github.com/NEWSLabNTU/nano-ros/releases/download/nros-$published"
+        base="https://github.com/nano-ros-project/nano-ros/releases/download/nros-$published"
         for f in "$ASSET_NAME" "$ASSET_NAME.sha256"; do
             # Issue 2369: a release 5xx lasts minutes; the same bounded
             # retry as scripts/ci/install-just.sh.

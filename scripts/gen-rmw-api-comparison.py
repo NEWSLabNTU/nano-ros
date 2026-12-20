@@ -794,7 +794,7 @@ def self_test():
 
 
 # Where a `.md` cross-reference points once the page is read outside the book.
-REPO_BLOB = "https://github.com/NEWSLabNTU/nano-ros/blob/main"
+REPO_BLOB = "https://github.com/nano-ros-project/nano-ros/blob/main"
 
 # The standalone page's shell. Deliberately NOT a palette: the comparison table
 # carries its own inside the markdown, keyed on `color-scheme` so it follows the

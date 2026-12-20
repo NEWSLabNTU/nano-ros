@@ -14,8 +14,8 @@ manifest:
   remotes:
     - name: zephyrproject-rtos
       url-base: https://github.com/zephyrproject-rtos
-    - name: NEWSLabNTU
-      url-base: https://github.com/NEWSLabNTU
+    - name: nano-ros-project
+      url-base: https://github.com/nano-ros-project
 
   projects:
     - name: zephyr
@@ -28,7 +28,7 @@ manifest:
           - picolibc
           - net-tools
     - name: nano-ros
-      remote: NEWSLabNTU
+      remote: nano-ros-project
       revision: main
       path: modules/nano-ros
       import:

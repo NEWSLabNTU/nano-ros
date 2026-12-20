@@ -31,8 +31,8 @@ Related reading, in the order it becomes useful:
 Issues labelled [`good first issue`][gfi] and [`help wanted`][hw] are the
 entry points. Both labels exist and are used.
 
-[gfi]: https://github.com/NEWSLabNTU/nano-ros/labels/good%20first%20issue
-[hw]: https://github.com/NEWSLabNTU/nano-ros/labels/help%20wanted
+[gfi]: https://github.com/nano-ros-project/nano-ros/labels/good%20first%20issue
+[hw]: https://github.com/nano-ros-project/nano-ros/labels/help%20wanted
 
 **Claim by commenting on the issue, and wait to be assigned.** Do not skip this.
 
@@ -64,7 +64,7 @@ A question about how to do something is welcome as an issue as well.
 ## 1. Set up
 
 ```sh
-git clone https://github.com/NEWSLabNTU/nano-ros.git
+git clone https://github.com/nano-ros-project/nano-ros.git
 cd nano-ros
 ./scripts/bootstrap.sh        # installs rustup if needed, builds the nros CLI
 source ./activate.sh          # or: direnv allow / source ./activate.fish

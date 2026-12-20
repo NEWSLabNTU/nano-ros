@@ -114,7 +114,7 @@ domain_id = 0
 rmw = "zenoh"
 ```
 
-[`examples/workspaces/rust`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/workspaces/rust/shared/system-defaults.toml)
+[`examples/workspaces/rust`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/workspaces/rust/shared/system-defaults.toml)
 shares one fragment between its five bringups this way. The rules:
 
 | Rule | |
@@ -586,8 +586,8 @@ when the TOML file lists it (yields `OpenSession` at startup).
 
 ## Design background
 
-- [RFC-0004: configuration and transports](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0004-configuration-and-transports.md)
-- [RFC-0065: colcon-like workspace builder](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0065-colcon-like-workspace-builder.md)
-- [RFC-0098: generated leaf build config](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md)
-- [RFC-0109: network config layers](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0109-network-config-layers.md)
-- [RFC-0118: target execution model](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0118-target-execution-model.md)
+- [RFC-0004: configuration and transports](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0004-configuration-and-transports.md)
+- [RFC-0065: colcon-like workspace builder](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0065-colcon-like-workspace-builder.md)
+- [RFC-0098: generated leaf build config](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0098-generated-leaf-build-config.md)
+- [RFC-0109: network config layers](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0109-network-config-layers.md)
+- [RFC-0118: target execution model](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0118-target-execution-model.md)

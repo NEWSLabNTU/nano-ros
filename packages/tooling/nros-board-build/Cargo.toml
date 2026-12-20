@@ -6,7 +6,7 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Host-only helpers board build scripts share: link-feature policy, per-family source and flag builders, the board network resolver and the stated-stack record."
 authors = ["nano-ros contributors"]
-repository = "https://github.com/NEWSLabNTU/nano-ros"
+repository = "https://github.com/nano-ros-project/nano-ros"
 keywords = ["nano-ros", "build", "board"]
 categories = ["development-tools::build-utils"]
 

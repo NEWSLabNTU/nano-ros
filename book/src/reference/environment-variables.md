@@ -386,4 +386,4 @@ on an image, or `CONFIG_<knob>` on Zephyr.
 
 ## Design background
 
-- [RFC-0103: one owner per fact](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0103-one-owner-per-fact.md) — the one source-location ladder, the `NROS_<ID>` knob spelling, and knob-registry rows
+- [RFC-0103: one owner per fact](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0103-one-owner-per-fact.md) — the one source-location ladder, the `NROS_<ID>` knob spelling, and knob-registry rows

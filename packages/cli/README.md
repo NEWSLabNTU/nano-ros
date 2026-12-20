@@ -1,13 +1,13 @@
 # nros-cli
 
-**`nros` — the command-line tool for [nano-ros](https://github.com/NEWSLabNTU/nano-ros), a lightweight ROS 2 client for embedded RTOS.**
+**`nros` — the command-line tool for [nano-ros](https://github.com/nano-ros-project/nano-ros), a lightweight ROS 2 client for embedded RTOS.**
 
 `nros` scaffolds projects, generates message bindings, provisions SDK toolchains,
 resolves launch topologies, checks workspace metadata, and inspects supported
 boards. Platform-native tools build, flash, run, and monitor applications
 (`cargo`, `cmake --build`, `west`, `idf.py`, `probe-rs`, and focused `just`
 recipes). This repo builds the `nros` binary;
-nano-ros itself lives at [NEWSLabNTU/nano-ros](https://github.com/NEWSLabNTU/nano-ros).
+nano-ros itself lives at [nano-ros-project/nano-ros](https://github.com/nano-ros-project/nano-ros).
 
 > `nros` is a **generic tool**: it knows no nano-ros directory layout. All
 > workspace/toolchain knowledge lives in nano-ros's committed
@@ -20,7 +20,7 @@ nano-ros itself lives at [NEWSLabNTU/nano-ros](https://github.com/NEWSLabNTU/nan
 Users install a release and need no checkout:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
 ```
 
 From a nano-ros checkout, the front door builds it instead — installing rustup

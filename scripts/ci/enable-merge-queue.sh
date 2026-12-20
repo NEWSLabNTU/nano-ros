@@ -53,7 +53,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-REPO="${NROS_QUEUE_REPO:-NEWSLabNTU/nano-ros}"
+REPO="${NROS_QUEUE_REPO:-nano-ros-project/nano-ros}"
 BRANCH="${NROS_QUEUE_BRANCH:-main}"
 APPLY=0
 SELF_HOSTED=0

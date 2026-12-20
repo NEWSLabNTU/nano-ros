@@ -421,7 +421,7 @@ def self_test():
         [
             "        run: |",
             "          curl -sSL \\",
-            "            https://github.com/NEWSLabNTU/nano-ros/releases/download/v1/nros-linux.tar.zst \\",
+            "            https://github.com/nano-ros-project/nano-ros/releases/download/v1/nros-linux.tar.zst \\",
             "            -o nros.tar.zst",
         ]
     )

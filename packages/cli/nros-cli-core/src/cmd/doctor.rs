@@ -1494,11 +1494,11 @@ mod tests {
     #[test]
     fn the_container_line_names_a_starter_image_and_where_its_digest_is() {
         let line = container_line_from(
-            Some("ghcr.io/newslabntu/nano-ros-starter:0.6.0-nros9"),
+            Some("ghcr.io/nano-ros-project/nano-ros-starter:0.6.0-nros9"),
             true,
         );
         assert!(
-            line.starts_with("ghcr.io/newslabntu/nano-ros-starter:0.6.0-nros9 "),
+            line.starts_with("ghcr.io/nano-ros-project/nano-ros-starter:0.6.0-nros9 "),
             "{line}"
         );
         assert!(

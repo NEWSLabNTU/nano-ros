@@ -2,7 +2,7 @@
 
 **Tracking:** #5209
 
-Tracking issue: [#5209](https://github.com/NEWSLabNTU/nano-ros/issues/5209).
+Tracking issue: [#5209](https://github.com/nano-ros-project/nano-ros/issues/5209).
 
 Progress: see the tracking issue #5209
 

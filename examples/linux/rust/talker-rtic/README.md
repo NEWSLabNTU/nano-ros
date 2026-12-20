@@ -1,7 +1,7 @@
 # `talker-rtic` — linux / rust
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -33,4 +33,4 @@ them. `src/native_rtic_talker/Cargo.toml` names the board crate it calls into
 (`nros-board-linux`); its RMW and edition features come from the
 `native_rtic_talker_nros_derived` adapter crate `nros build` generates from the bringup.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

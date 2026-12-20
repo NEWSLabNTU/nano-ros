@@ -92,7 +92,7 @@ The box is an ordinary Linux that happens to have ROS. Treat it as one:
 
 ```bash
 distrobox enter ros2
-git clone https://github.com/NEWSLabNTU/nano-ros      # NOT --recurse-submodules
+git clone https://github.com/nano-ros-project/nano-ros      # NOT --recurse-submodules
 cd nano-ros
 . scripts/dev/ros2-box-env.sh      # gives this toolchain its own store
 just setup-cli && just ci gate

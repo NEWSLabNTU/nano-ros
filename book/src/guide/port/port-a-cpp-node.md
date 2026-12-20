@@ -198,7 +198,7 @@ nano-ros has no exceptions, and a few handles observe rather than own.
 
 ## Example
 
-[`examples/templates/cpp-port-minimal-publisher/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/templates/cpp-port-minimal-publisher)
+[`examples/templates/cpp-port-minimal-publisher/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/templates/cpp-port-minimal-publisher)
 vendors the ROS 2 tutorial's `minimal_publisher.cpp` unmodified and builds it
 through the steps above, on Linux and, from its `mps2-an385-freertos/` and
 `zephyr/` directories, on two boards. Its package `CMakeLists.txt` is the
@@ -303,6 +303,6 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
 
 ## Design background
 
-- [RFC-0089: ROS 2 API adoption, and the compile-or-conform rule](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0089-ros2-api-adoption-and-the-compile-or-conform-rule.md)
-- [RFC-0018: C++ API design](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0018-cpp-api-design.md)
-- [RFC-0033: message field capacity](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0033-message-field-capacity-config.md)
+- [RFC-0089: ROS 2 API adoption, and the compile-or-conform rule](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0089-ros2-api-adoption-and-the-compile-or-conform-rule.md)
+- [RFC-0018: C++ API design](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0018-cpp-api-design.md)
+- [RFC-0033: message field capacity](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0033-message-field-capacity-config.md)

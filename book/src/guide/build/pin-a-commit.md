@@ -13,7 +13,7 @@ and `rev` are spelled as in a cargo git dependency:
 version = "0.6.0-nros12"                              # a release
 
 # or one commit of a repository
-git = "https://github.com/NEWSLabNTU/nano-ros"
+git = "https://github.com/nano-ros-project/nano-ros"
 rev = "934784fa410f3ec6c51fc76022e0c79e2e37044c"
 
 # or a nano-ros checkout on this machine

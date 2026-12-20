@@ -129,12 +129,12 @@ CMake tree that is not a nano-ros workspace, see
 
 - [The `mps2-an385-freertos` board's support evidence](../../reference/board-support-levels.md#mps2-an385-freertos).
 - Copy-out talkers, one per language:
-  [`examples/mps2-an385-freertos/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/mps2-an385-freertos).
+  [`examples/mps2-an385-freertos/`](https://github.com/nano-ros-project/nano-ros/tree/main/examples/mps2-an385-freertos).
   The listener, service and action are the `freertos_*` image rows of the
   language workspaces, `examples/workspaces/{rust,c,cpp}`.
 - [Scheduling wiring matrix](../../reference/matrices/sched-matrix.md).
 
 ## Design background
 
-- [RFC-0122](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md):
+- [RFC-0122](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md):
   behaviour bringups, single-node witnesses, and cadence-backed CI.

@@ -107,7 +107,7 @@ spec = importlib.util.spec_from_file_location(
 ebs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ebs)
 steps, expects = ebs.extract_blocks(page)
-IMAGE = "ghcr.io/newslabntu/nano-ros-starter"
+IMAGE = "ghcr.io/nano-ros-project/nano-ros-starter"
 order = []
 for st in sorted(steps, key=lambda s: s["order"]):
     n, body = st["order"], st["body"]

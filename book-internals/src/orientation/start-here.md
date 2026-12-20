@@ -12,16 +12,16 @@ from an installed release, while everything here assumes a checkout.
 | --- | --- |
 | To use nano-ros, or to port it to a board, platform, transport or RMW | the [nano-ros Book](../../start/welcome.html) |
 | How the tree is built, tested, generated and released | this book |
-| Why a decision was made | an RFC in [`docs/design/`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/README.md) |
-| What is being worked on, and its acceptance | a phase doc in [`docs/roadmap/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/docs/roadmap) |
-| A known bug, limitation or piece of tech debt | a [GitHub issue](https://github.com/NEWSLabNTU/nano-ros/issues); [`docs/issues/`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/README.md) holds the files from before the migration, frozen |
+| Why a decision was made | an RFC in [`docs/design/`](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/README.md) |
+| What is being worked on, and its acceptance | a phase doc in [`docs/roadmap/`](https://github.com/nano-ros-project/nano-ros/tree/main/docs/roadmap) |
+| A known bug, limitation or piece of tech debt | a [GitHub issue](https://github.com/nano-ros-project/nano-ros/issues); [`docs/issues/`](https://github.com/nano-ros-project/nano-ros/blob/main/docs/issues/README.md) holds the files from before the migration, frozen |
 
 The three numbered series are **records**. This book is **narrative**: it
 explains how the parts work and links to the record that decided each one,
 without copying it.
 
 The books are split by reader, not by topic
-([RFC-0123](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0123-two-books-by-audience.md)).
+([RFC-0123](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0123-two-books-by-audience.md)).
 When a subject has a user side and a contributor side, each book has its own
 page and the two link to each other. For example, the Book's ROS 2 interop page
 says what to do, and [RMW Internals → Zenoh protocol](../rmw/zenoh-protocol.md)

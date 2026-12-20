@@ -53,7 +53,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Resolved once, up front: a bad size must stop here, not reach `docker run`.
 TMPFS_ARG="$(nros_runner_tmpfs_arg)"
 IMAGE="${NROS_RUNNER_IMAGE:-nano-ros-runner:local}"
-REMOTE="${NROS_RUNNER_REMOTE:-https://github.com/NEWSLabNTU/nano-ros.git}"
+REMOTE="${NROS_RUNNER_REMOTE:-https://github.com/nano-ros-project/nano-ros.git}"
 REF="${NROS_RUNNER_REF:-main}"
 CHECK=0
 LABELS=""

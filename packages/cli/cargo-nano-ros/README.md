@@ -1,6 +1,6 @@
 # cargo-nano-ros
 
-Shared codegen library for [nano-ros](https://github.com/NEWSLabNTU/nano-ros) message generation. The canonical user CLI is `nros`, built from the `nros-cli` crate in this repo.
+Shared codegen library for [nano-ros](https://github.com/nano-ros-project/nano-ros) message generation. The canonical user CLI is `nros`, built from the `nros-cli` crate in this repo.
 
 > **Not published.** This crate is `publish = false`; there is no
 > `cargo install`. To *use* nano-ros, install an `nros` release
@@ -21,4 +21,4 @@ renamed or split.
 
 Licensed under either of [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) or [MIT](https://opensource.org/licenses/MIT) at your option.
 
-Part of the [nano-ros](https://github.com/NEWSLabNTU/nano-ros) project.
+Part of the [nano-ros](https://github.com/nano-ros-project/nano-ros) project.

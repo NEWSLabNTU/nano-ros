@@ -246,8 +246,8 @@ than `rmw_uros_set_custom_transport`
 
 ## Design background
 
-- [RFC-0113](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md):
+- [RFC-0113](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md):
   why there is no async executor.
-- [RFC-0089](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0089-ros2-api-adoption-and-the-compile-or-conform-rule.md):
+- [RFC-0089](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0089-ros2-api-adoption-and-the-compile-or-conform-rule.md):
   adopting the ROS 2 API, and the compile-or-conform rule: a ported line
   either behaves as upstream's or does not compile.

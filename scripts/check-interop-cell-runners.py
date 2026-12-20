@@ -37,7 +37,7 @@ said they did not. Measured 2026-09-06: the ROS-interop exclusion
 coordinate, absent toolchains and `ros_editions`, so the ten native interop
 binaries are in it -- including on `host-tests.yml`'s integration job, which
 runs `just ci tier1` on every push to main inside the
-`ghcr.io/newslabntu/nano-ros-ci:humble` container. (The one exception is
+`ghcr.io/nano-ros-project/nano-ros-ci:humble` container. (The one exception is
 `qos_zephyr_ros2_interop_e2e`: a zephyr coordinate, out of the tier-1 cover.)
 
 The predicate here is a FOCUSED runner, and that is a different thing from

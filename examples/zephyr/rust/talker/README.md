@@ -1,7 +1,7 @@
 # `talker` — zephyr / rust
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -22,7 +22,7 @@ and `mps2_zenoh` targets `mps2/an385`. From the checkout,
 ## Run
 
 Cross-built. SDK env comes from `source activate.sh` in the checkout;
-QEMU / flashing steps live in the [zephyr README](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/zephyr/README.md).
+QEMU / flashing steps live in the [zephyr README](https://github.com/nano-ros-project/nano-ros/blob/main/examples/zephyr/README.md).
 
 ## Config
 
@@ -32,4 +32,4 @@ board is `boards/<board>/prj.conf` in the bringup, and each image's
 `os_config` names its RMW fragments. Switching board is choosing another
 image; no build command names a board.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

@@ -112,6 +112,6 @@ a CI cache step. For a CMake tree that is not a nano-ros workspace, see
 
 - [The `freertos-posix` board's support evidence](../../reference/board-support-levels.md#freertos-posix).
 - The board crate:
-  [`packages/boards/nros-board-freertos-posix/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/boards/nros-board-freertos-posix).
+  [`packages/boards/nros-board-freertos-posix/`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/boards/nros-board-freertos-posix).
 - [Scheduling wiring matrix](../../reference/matrices/sched-matrix.md):
   FreeRTOS's priority levels beside the other platforms'.

@@ -34,7 +34,7 @@ cd my-ws && west update              # clones Zephyr + nano-ros (NOT submodules)
 # 2. The `nros` CLI — INSTALL it, do not build it out of `modules/nano-ros`.
 #    This is your workspace, not a nano-ros checkout: `nros` is a tool you
 #    install once per machine, like `west` itself. See the book's Install page.
-curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
 export PATH="${NROS_HOME:-$HOME/.nros}/bin:$PATH"           # if it says to
 
 # 3. Provisioning (RMW host daemon + transport sources). Run these from the
@@ -77,7 +77,7 @@ see the book.
 
 > **No nano-ros release has been cut yet**, so `install.sh` will tell you so and
 > point you at the book's
-> [Install](https://github.com/NEWSLabNTU/nano-ros/blob/main/book/src/start/install.md)
+> [Install](https://github.com/nano-ros-project/nano-ros/blob/main/book/src/start/install.md)
 > page. Until one exists, the way to obtain `nros` is a *separate* nano-ros
 > checkout with `./scripts/bootstrap.sh` — separate on purpose: a nano-ros
 > checkout's own build is only correct against that checkout, and

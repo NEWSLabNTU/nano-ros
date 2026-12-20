@@ -529,10 +529,10 @@ at the cost of flexibility: ARM Cortex-M only, no dynamic task creation.
 
 ## Design background
 
-- [RFC-0113: RT unified wait](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md)
-- [RFC-0065: colcon-like workspace builder](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0065-colcon-like-workspace-builder.md)
+- [RFC-0113: RT unified wait](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0113-rt-unified-wait.md)
+- [RFC-0065: colcon-like workspace builder](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0065-colcon-like-workspace-builder.md)
   D5: declarative escapes first, `nros materialize` last.
-- [RFC-0121: workspace-first project layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md):
+- [RFC-0121: workspace-first project layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0121-workspace-first-project-layout.md):
   every project is a workspace, and the entry is generated.
 
 ## Derived levels

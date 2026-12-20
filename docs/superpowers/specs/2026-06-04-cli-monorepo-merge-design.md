@@ -153,7 +153,7 @@ colleague's tarball). Catch this loud at codegen time:
           workspace's pinned nros-core version (0.4.0)
 
    fix: install the CLI matching this workspace:
-     cargo install --git https://github.com/NEWSLabNTU/nano-ros \
+     cargo install --git https://github.com/nano-ros-project/nano-ros \
                    --tag v0.4.0 nros-cli
    or use the per-checkout binary at
      ./packages/cli/target/release/nros
@@ -200,7 +200,7 @@ either a ~5s tarball fetch (cache hit) or a ~3-minute source build
 
 `github.com/NEWSLabNTU/nros-cli`:
 1. Final commit: README replaced with redirect notice pointing at
-   `github.com/NEWSLabNTU/nano-ros/tree/main/packages/cli`.
+   `github.com/nano-ros-project/nano-ros/tree/main/packages/cli`.
 2. Archive (read-only) via GitHub repo settings.
 3. Open issues/PRs are migrated to nano-ros with a `cli` label or
    closed with a redirect comment.
@@ -246,7 +246,7 @@ following work-item slice:
 
 **Acceptance criteria:**
 
-A fresh `git clone https://github.com/NEWSLabNTU/nano-ros.git` followed
+A fresh `git clone https://github.com/nano-ros-project/nano-ros.git` followed
 by **either** `direnv allow` **or** `source ./activate.sh` (POSIX) or
 `source ./activate.fish` (fish), then `just setup`, produces a working
 `nros` binary on the user's PATH with **zero curl calls** and **zero

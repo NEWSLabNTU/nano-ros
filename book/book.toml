@@ -39,7 +39,7 @@ command = "python3 ../scripts/mdbook-level-badge.py"
 # (packages/cli/Cargo.toml, [workspace.package] documentation); a test keeps
 # them equal.
 site-url = "/nano-ros-book/"
-git-repository-url = "https://github.com/NEWSLabNTU/nano-ros"
+git-repository-url = "https://github.com/nano-ros-project/nano-ros"
 additional-js = ["mermaid.min.js", "mermaid-init.js", "theme/nros-highlight.js"]
 # Code-block edge for the dark themes; see the file's header.
 additional-css = ["theme/nros.css"]

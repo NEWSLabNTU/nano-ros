@@ -1,7 +1,7 @@
 # `service-server` — rv-virt-threadx / rust
 
 Standalone copy-out example: copy this directory anywhere, nothing above it
-is required ([example directory layout](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
+is required ([example directory layout](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0026-example-directory-layout.md)).
 
 ## Build
 
@@ -20,7 +20,7 @@ nros build rv-virt-threadx               # or rv-virt-threadx-cyclonedds
 ## Run
 
 Cross-built. SDK env comes from `source activate.sh` in the checkout;
-QEMU / flashing steps live in the [rv-virt-threadx README](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/rv-virt-threadx/README.md).
+QEMU / flashing steps live in the [rv-virt-threadx README](https://github.com/nano-ros-project/nano-ros/blob/main/examples/rv-virt-threadx/README.md).
 
 `nros build` prints the image's path and the QEMU command that boots it: the
 package's own executable, `riscv64_threadx_rust_service_server`, under
@@ -34,4 +34,4 @@ Board, RMW, domain and locator: `src/rv_virt_threadx_service_server_bringup/syst
 Switching board is two edits, not one: the `[image.*] board` line
 and the board crate the package names in `Cargo.toml`'s `[dependencies]`.
 
-Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
+Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/nano-ros-project/nano-ros/blob/main/examples/README.md).

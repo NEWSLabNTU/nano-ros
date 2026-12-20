@@ -177,13 +177,13 @@ Per release cycle, the maintainer doing the cut should:
    the release surface; downstreams update their pin.
 6. **First release with the starter image only** (RFC-0127, phase-551):
    `release-nros.yml`'s `starter-image` job pushes
-   `ghcr.io/newslabntu/nano-ros-starter:<ver>`, and GHCR creates that
+   `ghcr.io/nano-ros-project/nano-ros-starter:<ver>`, and GHCR creates that
    package PRIVATE on its first push. An org admin sets it public once, at
-   <https://github.com/orgs/newslabntu/packages/container/nano-ros-starter/settings>
+   <https://github.com/orgs/nano-ros-project/packages/container/nano-ros-starter/settings>
    (Danger Zone > Change visibility > Public). Until then no student can
    pull it, and `host-tests.yml`'s `image-track` stays red and does not move
    `latest` (issue 2459). Later releases inherit the setting. Once an
-   anonymous `docker pull ghcr.io/newslabntu/nano-ros-starter:latest`
+   anonymous `docker pull ghcr.io/nano-ros-project/nano-ros-starter:latest`
    works, delete the "Not published yet" note at the top of
    `book/src/start/starter-image.md`.
 

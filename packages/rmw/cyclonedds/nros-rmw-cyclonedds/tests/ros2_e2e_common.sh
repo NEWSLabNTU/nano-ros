@@ -230,7 +230,7 @@ nros_unique_ros_domain_id() {
 # milliseconds with the cause -- instead of surfacing as a deadline expiring.
 #
 # Measured on host-tests (run 34432822434, and every run that reached these
-# cells since 2026-09-08): `ghcr.io/newslabntu/nano-ros-ci:humble` is `FROM
+# cells since 2026-09-08): `ghcr.io/nano-ros-project/nano-ros-ci:humble` is `FROM
 # ros:humble-ros-base`, and apt satisfies `ros-humble-rmw-implementation`'s
 # `rmw-fastrtps-cpp | rmw-cyclonedds-cpp | rmw-connextdds` with the FIRST
 # alternative, so that image had no `librmw_cyclonedds_cpp.so`. Every `ros2`

@@ -308,7 +308,7 @@ pub fn explain(plan: &Plan) -> String {
              This is the launcher; the toolchain it launches is a separate \
              artifact,\n\
              and this store has none of them yet. Install one:\n\
-             \x20   curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh\n\
+             \x20   curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh\n\
              Then `nros build` in your project.",
             store.display()
         ),

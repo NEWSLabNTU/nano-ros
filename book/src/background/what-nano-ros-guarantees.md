@@ -24,7 +24,7 @@ which part is missing. A property counts as covered only when both runtimes
 it applies to cover it: nano-ros on an RTOS, and play_launch on Linux.
 
 The table is generated from the guarantees ledger of
-[ros-launch-manifest `v0.3.63`](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/v0.3.63/docs/design/guarantees.toml), the release
+[ros-launch-manifest `v0.3.63`](https://github.com/nano-ros-project/ros-launch-manifest/blob/v0.3.63/docs/design/guarantees.toml), the release
 this nano-ros is built against. Every entry names its evidence, and a check
 in each repository fails when that evidence does not exist.
 

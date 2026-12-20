@@ -19,7 +19,7 @@ translation and each analysis attaches, meeting every conventional real-time ana
 into compile errors and warnings. **The user approved the design direction on 2026-12-11.** The RFC stays
 Draft: Q1 is settled by D12; the other decisions, Q2 to Q6 at the end, are still open.
 
-Work: tracked by [#6300](https://github.com/NEWSLabNTU/nano-ros/issues/6300) and its sub-issues.
+Work: tracked by [#6300](https://github.com/nano-ros-project/nano-ros/issues/6300) and its sub-issues.
 
 ## Summary
 
@@ -509,7 +509,7 @@ do. The user ruled every point below on 2026-12-11, taking the recommendation in
     off by both realizers before any code moves.
 
 **The joint note** is on ros-launch-manifest main as
-[the shared timing analysis note](https://github.com/NEWSLabNTU/ros-launch-manifest/blob/76a6cd5/docs/design/shared-timing-analysis.md).
+[the shared timing analysis note](https://github.com/nano-ros-project/ros-launch-manifest/blob/76a6cd5/docs/design/shared-timing-analysis.md).
 It was proposed on 2026-12-11 and revised after the play_launch session's review the same day. **All nine of
 its questions are signed off by both realizers** (2026-12-12, recorded at 76a6cd5): nano-ros for questions 1
 to 6 at 6f6bce1 and 7 to 9 at e041510, play_launch for 1 to 9 at f5de540. The note's hold on moving code is

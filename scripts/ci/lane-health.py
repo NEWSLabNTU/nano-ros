@@ -84,7 +84,7 @@ import re
 import subprocess
 import sys
 
-REPO = os.environ.get("NROS_QUEUE_REPO", "NEWSLabNTU/nano-ros")
+REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
 
 # Issue 2997 -- the one reader of the boards' recent results (also the
 # release recorder's), from scripts/lib.

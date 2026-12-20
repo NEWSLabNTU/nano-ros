@@ -86,7 +86,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 OUT = ROOT / "docs" / "issues" / "MIGRATED.jsonl"
-REPO = "NEWSLabNTU/nano-ros"
+REPO = "nano-ros-project/nano-ros"
 PAUSE_S = 3.0
 BLOB = re.compile(r"/blob/([0-9a-f]{40})/")
 # An item id is any letter and number the plan emits (`W11c`, a checklist's

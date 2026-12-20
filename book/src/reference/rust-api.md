@@ -45,4 +45,4 @@ custom RMW backend or port nano-ros to a new platform; see
 
 - [`nros_rmw`](../api/rust/nros_rmw/index.html): the RMW trait surface.
 - [`nros_platform_api`](../api/rust/nros_platform_api/index.html): the platform abstraction traits.
-- [`nros-rmw-zenoh`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/zenoh/nros-rmw-zenoh): the zenoh-pico backend, in the source tree.
+- [`nros-rmw-zenoh`](https://github.com/nano-ros-project/nano-ros/tree/main/packages/rmw/zenoh/nros-rmw-zenoh): the zenoh-pico backend, in the source tree.

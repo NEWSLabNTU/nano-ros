@@ -2,7 +2,7 @@
 
 What each top-level directory holds. The `packages/` breakdown is kept in one
 place, the "Directory map" in
-[RFC-0001](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0001-architecture-overview.md),
+[RFC-0001](https://github.com/nano-ros-project/nano-ros/blob/main/docs/design/0001-architecture-overview.md),
 and `check-package-directories` checks it against the tree, so it is not
 repeated here.
 
