@@ -1,0 +1,1 @@
+Every rule test of a gate family now writes the family's own timing record from the family run's cached usage, not only the test that ran the family, so the family's shared cost is always in a record the time-budget check reads.
