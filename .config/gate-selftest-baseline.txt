@@ -63,11 +63,9 @@ scripts/ci/codegen-invocation-check.sh
 scripts/ci/dep-chain-check.sh
 scripts/ci/issue-ids-check.sh
 scripts/ci/string-conventions-check.sh
-scripts/dev/clang-format.sh
 scripts/gen-cli-source-dirs.py
 scripts/gen-rmw-feature-matrix.py
 scripts/gen-sched-matrix.py
-scripts/lib/grep-q.sh
 scripts/sdk/check-qemu-configure.sh
 scripts/stack-analysis-c.sh
 scripts/stack-analysis.sh

@@ -203,6 +203,24 @@ def gate_scripts():
         if os.path.isfile(imported):
             with open(imported, encoding="utf8") as fh:
                 text += "\n" + fh.read()
+    found = _recipe_script_refs(text)
+    found |= family_scripts()
+    return sorted(found)
+
+
+# A helper a recipe SOURCES (`source scripts/lib/x.sh`, `. scripts/lib/x.sh`,
+# or its `# shellcheck source=` directive) defines functions for the recipe;
+# it is not a gate the recipe runs, and it has no main of its own to run a
+# selftest from. Counting it made two gates contradict each other:
+# `check-process-deadline` requires `. scripts/lib/deadline.sh` for a bounded
+# process, and this census then demanded a selftest of that library (GitHub
+# #7074, whose QEMU gate hit both).
+SOURCED = re.compile(r"^\s*(?:(?:source|\.)\s+|#\s*shellcheck\s+source=)")
+
+
+def _recipe_script_refs(text):
+    """The scripts the recipes in `text` invoke: every `scripts/**.sh|py` path
+    on a recipe body line, except a sourced library and `scripts/build/**`."""
     lines = text.split("\n")
     found, in_recipe = set(), False
     for line in lines:
@@ -222,10 +240,11 @@ def gate_scripts():
             # counting that as a gate demanded a selftest of a build step.
             if p.startswith("scripts/build/"):
                 continue
+            if SOURCED.match(line):
+                continue
             if os.path.exists(os.path.join(ROOT, p)):
                 found.add(p)
-    found |= family_scripts()
-    return sorted(found)
+    return found
 
 
 def family_scripts(families=None):
@@ -823,6 +842,7 @@ def self_test(quiet=True):
         if got != want:
             fails.append(f"duplicate rule, {desc}: expected {'refused' if want else 'accepted'}")
     fails += _family_reach_cases()
+    fails += _sourced_library_cases()
     if fails:
         for f in fails:
             print(f"check-gate-selftests self-test: FAIL {f}", file=sys.stderr)
@@ -830,6 +850,23 @@ def self_test(quiet=True):
     if not quiet:
         print("check-gate-selftests self-test: OK")
     return 0
+
+
+def _sourced_library_cases():
+    """A sourced library is not a gate script; the gate script beside it is."""
+    fails = []
+    text = ("g:\n"
+            "    #!/usr/bin/env bash\n"
+            "    # shellcheck source=scripts/check-gate-selftests.py\n"
+            "    . scripts/check-gate-selftests.py\n"
+            "    source scripts/check-gate-selftests.py\n"
+            "h:\n"
+            "    @python3 scripts/check-gate-selftests.py\n")
+    if _recipe_script_refs(text) != {"scripts/check-gate-selftests.py"}:
+        fails.append("sourced library: the invoked script was lost")
+    if _recipe_script_refs(text.split("h:")[0]):
+        fails.append("sourced library: a sourced helper counted as a gate script")
+    return fails
 
 
 def _family_reach_cases():
