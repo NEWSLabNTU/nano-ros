@@ -7,7 +7,7 @@ source: []
 gate:
 - kconfig-overridden-values
 - platform-lint
-- board-conf-first
+- cmake-lint
 - zephyr-board-conf-order
 nets: []
 incidents:

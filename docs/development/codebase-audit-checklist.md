@@ -20,7 +20,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0006](../guidelines/0006-cmake-no-cache-pollution.md) | A5 | CMake cache variables are named so they cannot collide | convention | 0 |
 | [GL-0071](../guidelines/0071-no-clang-format-on-cmake-templates.md) | — | Never clang-format `cmake/templates/` | convention | 0 |
 | [GL-0073](../guidelines/0073-cmake-dir-capture-cache-internal.md) | — | A CMake module that captures its own directory uses `CACHE INTERNAL` | convention | 0 |
-| [GL-0074](../guidelines/0074-find-program-paths-not-hints.md) | — | A tool is found once, by one `find_program` that searches | `cmake-find-program-shadowed` | 0 |
+| [GL-0074](../guidelines/0074-find-program-paths-not-hints.md) | — | A tool is found once, by one `find_program` that searches | `cmake-lint` | 0 |
 | [GL-0075](../guidelines/0075-case-normalize-cmake-enum-args.md) | — | Case-normalize enum-like CMake arguments first | convention | 0 |
 | [GL-0076](../guidelines/0076-sources-keyword-after-multivalue.md) | — | Verbs take an explicit `SOURCES` keyword | convention | 0 |
 | [GL-0077](../guidelines/0077-toolchain-files-never-removed.md) | — | A file under `cmake/toolchain/` is never renamed away or deleted | `toolchain-paths-persist` | 0 |
@@ -39,7 +39,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0009](../guidelines/0009-no-unwrap-on-embedded-runtime.md) | B3 | No `unwrap`, `expect` or `panic!` on embedded runtime paths | convention | 0 |
 | [GL-0010](../guidelines/0010-no-dead-code-sprawl.md) | B4 | Dead code is removed, not allowed | convention | 0 |
 | [GL-0011](../guidelines/0011-core-crates-no-std.md) | B5 | Core crates stay `no_std` | `std-census` | 1 |
-| [GL-0012](../guidelines/0012-cpp-headers-freestanding.md) | B5 | C and C++ headers stay freestanding-compatible | `cpp-freestanding-includes` | 0 |
+| [GL-0012](../guidelines/0012-cpp-headers-freestanding.md) | B5 | C and C++ headers stay freestanding-compatible | `cmake-lint` | 0 |
 | [GL-0013](../guidelines/0013-no-magic-numbers.md) | B6 | No magic numbers | convention | 1 |
 | [GL-0014](../guidelines/0014-debug-output-is-level-gated.md) | B7 | Debug output is behind a log level | convention | 1 |
 | [GL-0059](../guidelines/0059-rustfmt-is-nightly.md) | — | Format Rust with nightly `rustfmt` | `excluded-fmt` | 0 |
@@ -48,7 +48,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0069](../guidelines/0069-embedded-cyclone-ddsrt-allocators.md) | — | Embedded Cyclone allocates through `ddsrt_*` | convention | 0 |
 | [GL-0072](../guidelines/0072-zpico-shim-shares-zenoh-config.md) | — | The zpico shim and zenoh-pico build from one generated config | convention | 0 |
 | [GL-0109](../guidelines/0109-capability-requires-not-grants.md) | — | A capability requires what it needs; it never grants it | `feature-contract` | 0 |
-| [GL-0121](../guidelines/0121-read-the-merged-zephyr-config.md) | — | Read Zephyr's merged configuration before editing a conf | `kconfig-overridden-values`, `platform-lint`, `board-conf-first`, `zephyr-board-conf-order` | 0 |
+| [GL-0121](../guidelines/0121-read-the-merged-zephyr-config.md) | — | Read Zephyr's merged configuration before editing a conf | `kconfig-overridden-values`, `platform-lint`, `cmake-lint`, `zephyr-board-conf-order` | 0 |
 | [GL-0130](../guidelines/0130-rustdoc-denies-warnings.md) | — | rustdoc runs with warnings denied, over both scopes | `rustdoc-links`, `rustdoc-workspace` | 0 |
 | [GL-0131](../guidelines/0131-nros-log-not-std-stdio.md) | — | Log through `nros_log`, never Rust `std` stdio, in a `no_std` crate | `no-std-stdio` | 0 |
 | [GL-0132](../guidelines/0132-freertos-fpu-context-on-r-profile.md) | — | FreeRTOS on an A/R-profile port saves the FPU context per task | `platform-lint` | 0 |
