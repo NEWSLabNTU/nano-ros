@@ -73,17 +73,6 @@ tools/*
 # makes `git status` noisy and a blanket `git add` dangerous. Ignore it; it can
 # be deleted at leisure.
 /nros-0.1.0-linux-x86_64.tar.gz
-/target-zpico-build-matrix/
-/target-zpico-drift-gate/
-# Fixture target dir for the posix zenoh build (`build-test-fixtures`).
-/target-zenoh-fixture-posix/
-# issue 0389 — `just test-zpico-multisession` builds the shim at
-# NROS_ZENOH_MAX_SESSIONS=2; its own target dir keeps the default-1 tiers from
-# rebuilding it back and forth on every alternation.
-/target-zpico-multisession/
-# #5565 — its matched-only lane (RFC-0125 D2) builds the shim with the knob on,
-# in its own target dir too.
-/target-zpico-matched-only/
 
 # Per-developer local Claude Code settings
 .claude/settings.local.json
@@ -96,64 +85,14 @@ tools/*
 # project it is theirs to commit; this file never reaches one.
 nros-sdk.lock
 
-# Phase 193 — separate target-dir for concurrent embedded clippy (just check workspace-all)
-/target-embedded/
-
-# Issue 1382 — the second feature shape in `just check compile-smoke` builds in
-# its own target dir, because two shapes resolve two different executor layouts
-# and a shared sizes-header mirror can only hold one of them.
-/target-param-services/
-# Issue 1529 -- the third shape: nros-cpp with the parameter store alone.
-/target-param-store/
-# Issue 1812 -- nros-node param-services with no heap: the carved row and the
-# refused (no store) row, one dir each (`scripts/check-param-services-heap-free.sh`).
-/target-param-heap-free/
-/target-param-heap-free-nostore/
-# issue 2722 -- the derived lint lane (`just check built-feature-sets-clippy`).
-/target-built-feature-sets/
-# Issue 1177 -- nros-c with no std and no alloc, and nros-c's lib test target at
-# its default features, in `just check compile-smoke`.
-/target-nros-c-no-alloc/
-/target-nros-c-test-default/
-/target-param-heap-free-store-only/
-# Issue 2115 -- nros-cpp heap-free (no alloc, carved store), in `just check compile-smoke`.
-/target-nros-cpp-heap-free/
-
-# Issue 1472 — `just check test-targets` runs the tests of workspace-excluded
-# crates in its own target dir. Issue 1491: this line was the one scoped dir
-# `nros_scoped_target_dir` produces that nothing ignored, so a 329 MB tree sat
-# untracked at the repo root; `check-scoped-target-dirs-ignored` now derives
-# the required entries from the call sites instead of trusting this list.
-/target-excluded-tests/
-# check-board-transport-variants (issue 2116): one per dual-transport board.
-/target-board-transport-variants-*/
-/target-feature-sweep/
-# Issue 1824 -- `just test-ignored` builds nros-c to place its config header for
-# rosidl-codegen's heap_compile_check.
-/target-test-ignored-c/
-
-# Issue 1354's five scoped dirs, added the same way: `check-c`, `check-cpp` and
-# the two cpp clippy/embedded probes each build with their own feature set, and
-# `check-census-hooks` probes its own — so each gets a `nros_scoped_target_dir`
-# of its own, and each therefore needs its line here. Derived from the call
-# sites by `check-scoped-target-dirs-ignored`, not remembered.
-/target-check-c/
-/target-check-census-hooks/
-/target-check-census-hooks-no-store/
-/target-check-cpp-ffi-tests/
-/target-check-cpp/
-/target-check-cpp-clippy-zenoh/
-/target-check-cpp-cyclone-embedded/
-# Issue 2023 -- nros-cpp with param-services, for parameter_events_runtime.
-/target-check-cpp-param-services/
-# Issue 2123 -- nros-cpp with bridge, for rclc_init_multi_session_properties_runtime.
-/target-check-cpp-bridge/
-# Issue 2641 -- nros-c / nros-cpp with trace-callbacks, for the trace-marker probes.
-/target-check-cpp-trace/
-# GitHub #7074 -- the Eigen Cortex-M/R links and the QEMU image.
-/target-check-eigen-embedded/
-/target-check-c-trace/
-/target-check-c-device-acceptance/
+# Every scoped cargo target dir at the root: `nros_scoped_target_dir <suffix>`
+# and the fixture builds put cargo scratch at `<checkout>/target-<suffix>/`, a
+# sibling of `target/` that the line above does not cover. One rule for all of
+# them, past and future, including a dir another branch left on disk in a
+# gate slot shared across pull requests, which no per-suffix list in this tree
+# can name. `check-scoped-target-dirs-ignored` checks it through git, and that
+# nothing tracked starts with `target-` at the root.
+/target-*/
 
 # Per-RMW example build dirs (target-xrce/ etc.) — build output, never committed
 examples/**/target-*/

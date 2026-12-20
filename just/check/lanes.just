@@ -2021,8 +2021,8 @@ eigen-embedded-qemu:
 # clippy + syntax probe COMPILE nros-cpp/nros-c → build tier (check-build), NOT
 # the source-free push lane. (The clippy took `rmw-zenoh-cffi` until phase-506
 # W4d deleted it — RFC-0071 D9, the API crates name no backend — so it lints the
-# `rmw-cffi` surface now; its target dir keeps its `-zenoh` name, whose
-# `.gitignore` row `check-scoped-target-dirs-ignored` holds.)
+# `rmw-cffi` surface now; its target dir keeps its `-zenoh` name, which the
+# root `.gitignore`'s `/target-*/` covers.)
 #
 # Issue 2683 -- SPLIT into four build gates, each its own gate test with its
 # own timeout: one test of ~2,450 lines (a head cargo build, three more
@@ -2077,14 +2077,8 @@ cpp-runtime:
     # measured the two directories it left at the repo root).
     #
     # issue 1503 — through `nros_scoped_target_dir`, not string concatenation on
-    # a captured base. The first fix derived these two from `$gen_base` by hand,
-    # which produced the right NAMES and made them invisible to
-    # `check-scoped-target-dirs-ignored`: that gate harvests
-    # `nros_scoped_target_dir <suffix>` CALLS, so the two `.gitignore` rows these
-    # dirs need were correct and unguarded, and a rename of either suffix would
-    # have left a new untracked directory at the repo root with the gate green.
-    # Calling the one spelling before the export gives the same name AND puts
-    # both suffixes back in the gate's harvest.
+    # a captured base: the one spelling, which always yields a root
+    # `target-<suffix>/` that the root `.gitignore`'s `/target-*/` covers.
     gen_cyclone_embedded="$(nros_scoped_target_dir check-cpp-cyclone-embedded)"
     gen_clippy_zenoh="$(nros_scoped_target_dir check-cpp-clippy-zenoh)"
     # issue 2023 -- the `param-services` shape `parameter_events_runtime` links;

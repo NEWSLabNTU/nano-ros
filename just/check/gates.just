@@ -328,13 +328,13 @@ rust-test-lint:
 
 # Issue 1491 — `nros_scoped_target_dir <suffix>` puts a gate's cargo scratch at
 # `target-<suffix>/`, a SIBLING of `target/` that the root `.gitignore`'s
-# `/target/` line does not cover, so each one needs its own entry. That list is
-# AUTHORED and it drifted: `target-excluded-tests` reached 329 MB, untracked, at
-# the repo root — left by a gate on the merge-gating PR lane, which is the
-# `git add -A` hazard CLAUDE.md names. The required entries are DERIVED from the
-# call sites here rather than trusted to the list, and from the
-# `scoped_target_dir` values in `.config/feature-lanes.toml` (#5565: a lane's
-# `target-zpico-matched-only/` was in neither).
+# `/target/` line does not cover. A per-suffix list drifted (`target-excluded-
+# tests` reached 329 MB, untracked, at the repo root), and a list derived from
+# this tree's call sites could not cover a dir another branch left in a shared
+# gate slot, which pristine-checkout's overlay then carried into its clean
+# clone. So the root `.gitignore` holds ONE rule, `/target-*/`, and this gate
+# asks git that any root `target-<x>/` is ignored and that nothing tracked
+# starts with `target-` at the root. Buildless; self-tests on its normal path.
 [private]
 [metadata("topic", "shell-hygiene")]
 [metadata("issue", "docs-1491")]
