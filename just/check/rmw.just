@@ -739,13 +739,6 @@ zenohd-router-skips:
 zenohd-router-overrides:
     @python3 scripts/check-zenohd-router-overrides.py
 
-# Issue 0573 — ZenohRouter must stay the only zenohd spawner.
-[metadata("topic", "rmw")]
-[metadata("family", "rust-test-lint")]
-[metadata("issue", "docs-0573")]
-zenohd-spawn-sites:
-    @bash scripts/check-zenohd-spawn-sites.sh
-
 # phase-206 W3 — the zpico run-time config-key table vs zenoh-pico's config.h.
 #
 # `zp_config_insert(config, Z_CONFIG_<X>_KEY, value)` is zenoh-pico's PRIMARY

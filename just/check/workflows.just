@@ -139,21 +139,6 @@ yaml-duplicate-keys:
 green-gate-run:
     @bash tests/green-gate-run-tests.sh
 
-# issue 1514 — a lane's LABEL must not claim an event its step does not run on.
-#
-# `just check build` is `schedule`/`workflow_dispatch` only, and the job it lives
-# in was named "full on PR" while the header said the compile tier ran on pull
-# requests. Issue 1226's rule in its REPORTING form: two sessions in one day
-# chased `check::build` reds the PR lane would never have shown them, and the
-# label is how a contributor decides whether a red is theirs. Events are MEASURED
-# from the step's own `if:` and the claim is read from the file, so there is no
-# table to drift. Buildless; self-tests both verdicts on the normal path.
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-[metadata("issue", "docs-1514")]
-lane-coverage-labels:
-    @python3 scripts/check-lane-coverage-labels.py
-
 # The zephyr CI image must install every Python module its own checker demands
 # (issue 0878). It did not, so all 21 Zephyr nightly cells failed at
 # `just zephyr setup` before any build — and a uniformly red lane cannot report
@@ -322,21 +307,6 @@ peer-sweep-lanes:
 platform-provider-features:
     @python3 scripts/check-platform-provider-features.py
 
-# Every tier precondition must have a provisioner, and it must be reachable
-# from `just setup <scope>`. `check-tier-preconditions` asserts host facts;
-# `_setup-common` provisions them; nothing kept the two lists in agreement, so
-# the gaps surfaced one 40-minute CI run at a time (issue: host-tests tier1 ->
-# three unmet preconditions -> then clang-format one layer deeper).
-#
-# Classifies each precondition as setup / build / manual and checks the map in
-# BOTH directions, because a map checked one way drifts silently.
-[group("checks")]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-[metadata("guideline", "GL-0036")]
-preconditions-provisioned:
-    @python3 scripts/check-preconditions-provisioned.py
-
 # phase-422 W5 — an indexed tool has ONE producer: `nros setup --tool <name>`.
 #
 # W1 retired two second producers (`install-corrosion`,
@@ -479,31 +449,6 @@ provider-announcements:
 [metadata("topic", "ci-tooling")]
 provider-index:
     @bash packages/testing/nros-tests/tests/provider_index_gate.sh
-
-# Issue 1333 — the sibling of the gate above, one layer in. That one asks WHICH
-# environment a `ros2` peer gets; this one asks whether a graph QUERY is allowed
-# to answer from a daemon that does not share it.
-#
-# ros2cli keys its daemon on `ROS_DOMAIN_ID` alone (`11511 + ROS_DOMAIN_ID`) and
-# reuses whatever is bound to that port. The discovery configuration is NOT in
-# the key, so `CYCLONEDDS_URI` / `FASTRTPS_DEFAULT_PROFILES_FILE` /
-# `ZENOH_SESSION_CONFIG_URI` — the very variables issue 1009 pins the interop bus
-# with, per process, into a tempdir — are taken from whoever started the daemon.
-# Measured on Humble: a daemon primed under an isolating profile answers
-# `ros2 node list` with nothing and `ros2 param list` with `Node not found`, for
-# a node that is live and that the same command finds with `--no-daemon`.
-#
-# The flag was already on 14 query helpers and missing from the 15th, which is
-# the copy-paste failure the "fix the CLASS" rule names; `ros2_query_cmd` is now
-# the one spelling and this gate keeps the next site from going around it.
-# Buildless: greps tracked source, self-testing.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("family", "rust-test-lint")]
-[metadata("issue", "docs-1333")]
-[metadata("guideline", "GL-0143")]
-ros2-daemon-queries:
-    @python3 scripts/check-ros2-daemon-queries.py
 
 # Issues 1723 + 1741 — a deadline on a process must escalate to SIGKILL.
 #
@@ -874,16 +819,6 @@ workflow-pin-baseline:
     @python3 scripts/check-workflow-pin-baseline.py
     @bash tests/pin-baseline-connect-tests.sh
 
-# Every tier RFC-0061 declares must be RUN by some workflow. Two of four were
-# invoked by nothing at all, and a tier nobody runs cannot go red to say so
-# (phase-411).
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-[metadata("guideline", "GL-0035")]
-tier-has-ci-owner:
-    @python3 scripts/check-tier-has-ci-owner.py
-
 # Issue 1500 — a lane that names a gate one of its own steps already runs pays
 # for it twice: the gate runner starts each gate as its own `just` process, so
 # just's once-per-invocation dependency rule does not reach inside `fast`/
@@ -955,29 +890,6 @@ workflow-doctor-after-setup:
 [metadata("guideline", "GL-0040, GL-0124")]
 workflow-indexed-apt:
     @python3 scripts/check-workflow-indexed-apt.py
-
-# phase-466 W2 — a job that runs a `just` recipe must OBTAIN `just`. `probe.yml`
-# is the one lane that cannot run inside `nano-ros-ci` (it drives `docker run`
-# itself), so it is on a bare `ubuntu-latest`, and its first scheduled run died
-# in both jobs in under a second on `just: command not found`, exit 127.
-#
-# This is the one prerequisite the repo cannot assert at RUN time, which is why
-# it is static: every precondition we own is written as a `just` recipe, so
-# `just doctor` needs `just`. `activate.sh` does warn, one line before the fatal
-# error, and calls itself harmless — correctly, since a sourced file cannot know
-# whether a recipe follows.
-#
-# Sibling of `workflow-repo-env` and NOT implied by it: probe.yml DID source the
-# environment. The two share one detector (`scripts/lib/workflow_commands.py`),
-# so neither can drift toward green on a heredoc or a comment.
-#
-# Reach includes `.github/actions/*` — `setup-nros-cli` runs `just` and installs
-# nothing. Pure YAML + Dockerfile text, no network, no build.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-workflow-just-provisioning:
-    @python3 scripts/check-workflow-just-provisioning.py
 
 # `just lane-health`'s classifier and its lane HARVEST, offline. The report
 # itself needs `gh` and the network, so it is a verb and never a gate; what CAN
@@ -1096,19 +1008,6 @@ workflow-runner-isolation:
 workflow-job-timeouts:
     @python3 scripts/check-workflow-job-timeouts.py
 
-# GitHub #6775 -- a job enabled on an event runs at least one of its checking
-# steps there. `test-lane-contracts` ran on every pull request with all its
-# test steps conditioned to the merge group, so a PR got a green check that
-# had run nothing (issue 1226's shape). Reads each `if:` for the event alone;
-# a step that MIGHT run is never a finding.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-[metadata("issue", "#6775")]
-[metadata("guideline", "GL-0057")]
-workflow-steps-run-on-job-events:
-    @python3 scripts/check-workflow-steps-run-on-job-events.py
-
 # The merge queue's self-hosted runners carry `nros-queue` and never
 # `nros-qemu`. Only queue-event jobs may request `nros-queue`, and every
 # scheduled self-hosted job requests `nros-qemu`, so a scheduled run can never
@@ -1128,19 +1027,6 @@ queue-runner-label:
 [metadata("guideline", "none", "a CI job carries what its scripts need; no guideline states it yet")]
 workflow-sparse-imports:
     @python3 scripts/check-workflow-sparse-imports.py
-
-# Issue 1453 — a gate the maintainers DECIDED must gate the merge queue
-# (`template-copy-out`, 2026-10-17) still runs on `merge_group`, still feeds the
-# required `CI` through a `sibling` line, and is not on `pull_request`.
-# `default-gates-run-somewhere` is satisfied by a nightly placement, so moving
-# the job back to `schedule` would undo the decision with every gate green —
-# issue 1226's shape. The selftest mutates a synthetic workflow each way.
-[private]
-[metadata("topic", "gate-meta")]
-[metadata("family", "gate-map")]
-[metadata("issue", "docs-1453")]
-merge-group-gates:
-    @python3 scripts/check-merge-group-gates.py
 
 # Every `strategy.matrix` expands to the jobs it says, for every input
 # combination: base axes, then exclude, then include, as GitHub does. An

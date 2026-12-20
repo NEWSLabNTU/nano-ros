@@ -1158,21 +1158,6 @@ ivc-fsp:
 declared-fact-carriers:
     @python3 scripts/check-declared-fact-carriers.py
 
-# phase-530 W7 (RFC-0120 D5) — a configure takes ONE pass. Issue 1002's
-# fixpoint gate configured until nothing moved; the fixed point that made
-# several passes necessary is deleted, so this asks the stronger question: a
-# second configure with nothing changed moves no resolved knob.
-#
-# Self-test only in the fast tier: the real assertion needs a configured build
-# dir. Point it at one by hand:
-#     python3 scripts/check-knob-one-pass.py <build-dir> --configure "<cmd>"
-[private]
-[metadata("topic", "knobs")]
-[metadata("family", "knob-readers")]
-[metadata("issue", "docs-1002")]
-knob-one-pass:
-    @python3 scripts/check-knob-one-pass.py --self-test
-
 # Issue 1015 — a knob that SIZES A FIXED C ARRAY states its smallest legal
 # value, and the floor is applied by the CONSUMER that names the knob.
 #
@@ -1278,22 +1263,6 @@ c-knob-guard-order:
 [metadata("guideline", "GL-0133")]
 executor-backing-arena-pairing:
     @python3 scripts/check-executor-backing-arena-pairing.py
-
-# A knob is resolved EXACTLY ONCE. phase-412 hit this three times: a knob
-# gained a derivable resolution and kept its old plain one, the second call
-# won, and what it passed was the raw Kconfig value — which for a derivable
-# knob is the `-1` DERIVE SENTINEL, resolved as though someone had stated it.
-# Invisible to every other gate, because the derived value was right and the
-# resolver did run.
-#
-# Branch-aware: two arms of one conditional are not duplicates. Its first real
-# run said they were, and a checker that flags a correct idiom trains people to
-# ignore it.
-[private]
-[metadata("topic", "knobs")]
-[metadata("family", "knob-readers")]
-knob-resolved-once:
-    @python3 scripts/check-knob-resolved-once.py
 
 # phase-400 W8 — a knob migrated into the RFC-0049 ladder has exactly one
 # reader. Retirement is a wave, not a side effect: a mechanism that still
@@ -1739,18 +1708,6 @@ zenoh-platform-macros:
 zephyr-kconfig-symbols:
     @python3 scripts/check-zephyr-kconfig-symbols.py
 
-# issue 0529 — Zephyr's zenoh tx knobs have TWO sources: `zephyr/Kconfig`
-# defaults (forwarded to the C lane by nros_rmw_zenoh.cmake) and
-# `packages/platform/nros-platform-zephyr/nros-platform.toml`'s
-# [knobs.zenoh.tx] (the RFC-0049 ladder, Rust lane). They agree today only by coincidence; this compares them so a
-# divergence is loud. Buildless.
-[private]
-[metadata("topic", "knobs")]
-[metadata("family", "knob-readers")]
-[metadata("issue", "docs-0529")]
-zephyr-knob-agreement:
-    @python3 scripts/check-zephyr-knob-agreement.py
-
 # phase-440 W1 / RFC-0095 D4 — the Zephyr workspace chain has ONE spelling,
 # `scripts/lib/zephyr-workspace.sh`. It had three, and they disagreed: on the
 # 4.4 line `just zephyr` named the 4.4 sibling, `west-fixtures.sh` resolved the
@@ -2026,3 +1983,49 @@ rtos-service-heap:
 [metadata("issue", "docs-2932")]
 host-libc-symbols:
     @python3 scripts/check/check-host-libc-symbols.py
+
+# GitHub #7184 -- the gates that check a knob is resolved in one pass, exactly
+# once, and agrees between its Kconfig and its registry row, as one family.
+# `knob-registry` and `zephyr-kconfig-knobs` stay recipes of their own:
+# generated files (the rendered Kconfig, generated headers and sources) name
+# them, so a rename means regenerating those. Each old gate is a rule of this
+# family (scripts/check/families/knob-readers.py, run by
+# scripts/check/gate_family.py), with its own verdict and nextest id
+# `fast::check::knob-readers#<rule>`. One rule alone: `NROS_GATE_UNIT=<rule>
+# just check knob-readers`. Each rule's own rationale follows, under its name.
+#
+# Rule `knob-one-pass`:
+# phase-530 W7 (RFC-0120 D5) — a configure takes ONE pass. Issue 1002's
+# fixpoint gate configured until nothing moved; the fixed point that made
+# several passes necessary is deleted, so this asks the stronger question: a
+# second configure with nothing changed moves no resolved knob.
+#
+# Self-test only in the fast tier: the real assertion needs a configured build
+# dir. Point it at one by hand:
+#     python3 scripts/check-knob-one-pass.py <build-dir> --configure "<cmd>"
+#
+# Rule `knob-resolved-once`:
+# A knob is resolved EXACTLY ONCE. phase-412 hit this three times: a knob
+# gained a derivable resolution and kept its old plain one, the second call
+# won, and what it passed was the raw Kconfig value — which for a derivable
+# knob is the `-1` DERIVE SENTINEL, resolved as though someone had stated it.
+# Invisible to every other gate, because the derived value was right and the
+# resolver did run.
+#
+# Branch-aware: two arms of one conditional are not duplicates. Its first real
+# run said they were, and a checker that flags a correct idiom trains people to
+# ignore it.
+#
+# Rule `zephyr-knob-agreement`:
+# issue 0529 — Zephyr's zenoh tx knobs have TWO sources: `zephyr/Kconfig`
+# defaults (forwarded to the C lane by nros_rmw_zenoh.cmake) and
+# `packages/platform/nros-platform-zephyr/nros-platform.toml`'s
+# [knobs.zenoh.tx] (the RFC-0049 ladder, Rust lane). They agree today only by coincidence; this compares them so a
+# divergence is loud. Buildless.
+[group('units')]
+[metadata("topic", "knobs")]
+[metadata("family", "knob-readers")]
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0140")]
+knob-readers:
+    @python3 scripts/check/gate_family.py knob-readers

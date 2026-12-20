@@ -11,6 +11,7 @@ gate:
 - hand-kept-config-lists
 - knob-registry
 - knob-single-reader
+- knob-readers
 nets: []
 incidents:
 - 460

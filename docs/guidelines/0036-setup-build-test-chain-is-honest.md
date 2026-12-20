@@ -7,7 +7,7 @@ legacy:
 status: active
 source: []
 gate:
-- preconditions-provisioned
+- gate-map
 - tier-preconditions
 - lane-contracts
 - rust-test-lint

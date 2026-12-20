@@ -245,11 +245,7 @@ freertos-layout-link
 freertos-shell-diagnostics
 gate-cache-keys-agree
 gate-host-lock
-gate-lane-jobs
-gate-lane-preflight
-gate-lane-provisioned
 gate-order
-gate-visibility
 generated-cmake-keywords
 generated-leaf-regenerable
 generated-output-collisions
@@ -269,7 +265,6 @@ image-locator-bake
 image-panic-policy
 infra-queryable-counts
 interface-glob-configure-depends
-interlock-visibility
 interop-cell-runners
 interop-verdict-ledger
 island-shaped-workspace
@@ -284,20 +279,12 @@ kconfig-knob-forwarding
 kconfig-number-defaults
 knob-ends
 knob-env-refusal
-knob-one-pass
-knob-resolved-once
 lane
 lane-arg-spelling
-lane-claims-provisioned
-lane-coverage-labels
 lane-fix-dispatch
 lane-health-selftest
-lane-provisioning-single-source
 lane-scope-consumers
 lane-sibling-scope
-lane-skip-class
-lane-skip-interpreters
-lane-skip-protocol
 lane-step-duplicates
 lane-stop-kills-fanout
 launch-model-boundary
@@ -320,12 +307,10 @@ manifests-parse
 matrix-summary-visible
 max-frame
 mem-report
-merge-group-gates
 message-bound-knobs
 message-crate-identity
 miri-executor-reentry
 msg-dep-is-path
-named-lane-fails
 nested-cargo-build-dir
 nested-cargo-lock-discipline
 nested-workspace-excludes
@@ -425,7 +410,6 @@ release-notes
 release-rehearsal
 report-interlock-coverage
 repr-memory-agreement
-required-contexts-reportable
 required-features-tests
 resolved-seed
 rfc-phase-tracking
@@ -485,7 +469,6 @@ site-config
 size-markers-image
 sizes-header-mirrors
 sizing-descriptor-reader
-skip-marker-matching
 smoke-or-reason
 source-gates
 source-manifest
@@ -531,7 +514,6 @@ west-update-patchset
 workflow-build-one-paths
 workflow-checkout-before-repo-path
 workflow-job-timeouts
-workflow-just-provisioning
 workflow-matrix-expansion
 workflow-pin-baseline
 workflow-repo-env
@@ -566,7 +548,6 @@ zenoh-pthread-pools-derived
 zenoh-source-manifest
 zenohd-resolution-parity
 zenohd-router-skips
-zenohd-spawn-sites
 zephyr-api-cargo-target-dirs
 zephyr-app-regen
 zephyr-board-lines
@@ -579,7 +560,6 @@ zephyr-heap-param-floor
 zephyr-kconfig-knobs
 zephyr-kconfig-stamp
 zephyr-kconfig-symbols
-zephyr-knob-agreement
 zephyr-log-markers-lossless
 zephyr-module-binding
 zephyr-panic-suffix

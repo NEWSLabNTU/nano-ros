@@ -13,7 +13,7 @@ gate:
 - default-gates-run-somewhere
 - lane-contracts
 - gate-selftests
-- workflow-steps-run-on-job-events
+- gate-map
 nets: []
 incidents:
 - 196
