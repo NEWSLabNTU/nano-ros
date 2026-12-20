@@ -338,6 +338,27 @@ fixture-row-readers:
 fixture-binary-names:
     @python3 scripts/check-fixture-binary-names.py
 
+# phase-340 W2 — the preconditions for putting a platform's rows in a SHARED
+# cargo target dir. A group writes into one flat `<profile>/` namespace, and
+# cargo does not hash the final artifact name the way it hashes `deps/`, so two
+# rows in one group producing a binary of the same name overwrite each other
+# and one test silently runs the other's binary. Nothing checked this: the one
+# migrated platform (baremetal) is collision-free by luck, and `linux`
+# — the next candidate — is not.
+#
+# `check-fast`: buildless and source-free (it reads examples/fixtures.toml and
+# the tracked leaf Cargo.tomls, invokes no cargo and no rustc), so it runs green
+# on the pristine per-push checkout the tier is measured against.
+#
+# phase-343 W3 — the gate itself is tripwired. It has been widened twice (W1's
+# row-keyed owners, B1's unhashed LIB artifacts) and both widenings were verified
+# by hand into a commit message, which is not something a later reader can
+# re-run. `fixture_group_collision_gate.sh` collides a binary name and a
+# staticlib name on real leaf manifests and asserts the gate REPORTS each by
+# name — matching the message, not just the exit code, because a malformed
+# perturbation exits non-zero too (the first draft's T2 passed with B1 reverted,
+# on a TOMLDecodeError). Each arm was confirmed to fail when its half of the gate
+# is disabled.
 [private]
 [metadata("topic", "fixtures")]
 fixture-groups:

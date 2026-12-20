@@ -24,7 +24,6 @@ board-cmake-module
 board-descriptor-single-source
 board-examples
 board-facts-delivery
-board-hook-weak-ref
 board-key-family-sites
 board-module-path
 board-name-reach
@@ -60,7 +59,6 @@ c
 c-api-freestanding-headers
 c-api-nros-names
 c-api-upstream-signatures
-c-executor-remove-coverage
 c-fmt
 c-image-one-cargo-run
 c-knob-guard-order
@@ -90,7 +88,6 @@ census-leaves-west-rows
 census-no-conditional-api
 census-prepass-parallel
 census-step
-cffi-cfg-implication
 cffi-swallowed-status
 changelog-audit
 changelog-issue-links
@@ -160,8 +157,6 @@ core-only-predicate
 cpp
 cpp-capability-layout
 cpp-clippy
-cpp-destroy-shape
-cpp-ffi-error-mapping
 cpp-ffi-tests
 cpp-fmt
 cpp-freestanding-mechanisms
@@ -182,7 +177,6 @@ cxx-compat-shim-facilities
 cxx-standard-floor
 cyclone-backend-sources
 cyclonedds-descriptor-cap
-ddsrt-funnel-producers
 declared-fact-carriers
 declared-qos-header
 declared-qos-registration
@@ -262,7 +256,6 @@ generated-output-collisions
 generated-root-profiles
 generated-schema-coverage
 generator-output-glob
-goal-cdr-stripped
 green-gate-run
 hand-written-image-facts
 heap-headroom
@@ -370,7 +363,6 @@ nuttx-shared-tree-headers
 nuttx-state-outside-tree
 offline-build-warmed
 one-producer-per-tool
-opaque-storage-guards
 out-of-tree-board-images
 owned-census-local-msgs
 package-directories
@@ -436,14 +428,12 @@ repr-memory-agreement
 required-contexts-reportable
 required-features-tests
 resolved-seed
-ret-code-citations
 rfc-phase-tracking
 rmw-agnostic
 rmw-api-comparison
 rmw-backend-list
 rmw-choice
 rmw-cyclonedds
-rmw-descriptors
 rmw-doc-slot-names
 rmw-feature-matrix
 rmw-force-link-anchor
@@ -453,7 +443,6 @@ rmw-ret-sign
 rmw-slot-producers
 rmw-slot-table
 rmw-uorb
-rmw-vtable-order
 rmw-xrce
 road-dispatch-platform-family
 roadmap-claims
@@ -487,16 +476,13 @@ scoped-target-dirs-ignored
 sdk-guard-can-fire
 sdk-lock-ignored
 self-pkg-package-xml
-serdes-descriptors
 shared-build-dir
 shared-class-premise
 shared-image-crate-race
 shim-codegen-target
 sidecar-endpoint-keys
-single-rust-staticlib
 site-config
 size-markers-image
-size-markers-unlinked
 sizes-header-mirrors
 sizing-descriptor-reader
 skip-marker-matching
@@ -540,7 +526,6 @@ verdict-cli-refusal
 version-lockstep
 violation-record
 wall-clock-readers
-weak-symbols
 weak-symbols-image
 west-update-patchset
 workflow-build-one-paths

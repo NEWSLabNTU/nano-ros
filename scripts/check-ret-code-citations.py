@@ -56,7 +56,7 @@ by construction (`nros_[a-z0-9_]+`), so no uppercase constant was ever in its
 reach, and it sees only `book/`.
 
 Run:  python3 scripts/check-ret-code-citations.py [--self-test]
-Gate: just check ret-code-citations
+Gate: rule `ret-code-citations` of `just check abi-mirrors`
 """
 
 import re

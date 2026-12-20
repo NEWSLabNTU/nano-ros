@@ -7,9 +7,7 @@ legacy:
 status: active
 source: []
 gate:
-- ffi-struct-mirrors
-- platform-abi-mirror
-- board-abi-mirror
+- abi-mirrors
 nets: []
 incidents: []
 since: 2026-12
