@@ -117,6 +117,9 @@ pub fn delivery_marker(workload: Workload) -> &'static str {
         // Not delivery: the open's own account of giving up, naming its
         // budget (issue 2389). How long it took is the test's.
         Workload::ConnectBudget => output::ZENOH_OPEN_BUDGET_SPENT_PREFIX,
+        // Not delivery: the urgent level's report of its worst wait for the
+        // executor's lock (GitHub #6820). The bound is the test's.
+        Workload::PassTailHandoff => output::PASS_TAIL_HANDOFF_PREFIX,
     }
 }
 

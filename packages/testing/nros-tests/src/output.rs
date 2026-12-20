@@ -1693,6 +1693,12 @@ pub const TYPED_CARRIER_SENT_PREFIX: &str = "[typed_carrier] sent:";
 /// `zephyr_cortex_m_qemu` asserts on it the way an operator reads it.
 pub const BOOT_REPORT_ARENA_EXHAUSTED: &str = "ARENA EXHAUSTED:";
 
+// GitHub #6820.
+/// The urgent level's report in the pass-tail handoff measurement
+/// (`packages/testing/fixtures/pass-tail-handoff`, `urgent_pkg`):
+/// `pass-tail handoff: urgent worst wait <us> us over <n> ticks`.
+pub const PASS_TAIL_HANDOFF_PREFIX: &str = "pass-tail handoff: urgent worst wait ";
+
 /// phase-521 W7 — the idle-wake witness's armed line, printed once its
 /// subscription and timer are registered
 /// (`packages/testing/nros-tests/bins/idle-wake-zephyr-mps2/src/Witness.c`).

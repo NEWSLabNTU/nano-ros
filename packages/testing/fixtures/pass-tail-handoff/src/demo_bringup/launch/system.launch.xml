@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<launch>
+  <node pkg="urgent_pkg" exec="urgent" name="urgent"/>
+  <node pkg="piece_a_pkg" exec="piece_a" name="piece_a"/>
+  <node pkg="piece_b_pkg" exec="piece_b" name="piece_b"/>
+</launch>

@@ -1733,6 +1733,26 @@ at = ["FreertosMps2", "Rust", "Zenoh", "RealtimeSchedTasks", "Workspace"]
 status = 'Runtime'
 
 [[cell]]
+comment = '''
+// GitHub #6820 -- the executor's lock is handed to an urgent waiter between
+// two pieces of a less urgent level's pass tail: the `handoff` image of
+// `packages/testing/fixtures/pass-tail-handoff`, which
+// `tests/freertos_pass_tail_handoff_e2e.rs` runs.
+'''
+at = ["FreertosMps2", "Rust", "Zenoh", "PassTailHandoff", "Workspace"]
+status = 'Runtime'
+
+[[cell]]
+comment = '''
+// GitHub #6820 -- its negative control: the `handoff_whole` image, built with
+// `executor.measure_whole_tail`, holds the lock across the whole tail. Run by
+// the same test, never alone.
+'''
+at = ["FreertosMps2", "Rust", "Zenoh", "PassTailHandoff", "Workspace"]
+status = 'Runtime'
+with = '&[Config::MeasureWholeTail]'
+
+[[cell]]
 at = ["FreertosMps2", "Cpp", "Zenoh", "RealtimeSchedTasks", "Workspace"]
 status = 'Runtime'
 

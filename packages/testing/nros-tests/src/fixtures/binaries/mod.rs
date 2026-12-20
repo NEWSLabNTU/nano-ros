@@ -4479,6 +4479,50 @@ pub fn build_freertos_rust_an536_talker() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
+/// GitHub #6820 — the pass-tail handoff image on FreeRTOS on MPS2-AN385, row
+/// `pass-tail-handoff-freertos`: the executor's lock released between two
+/// pieces of a pass tail.
+pub fn build_pass_tail_handoff_freertos() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            crate::fixtures::baked_locator::assert_row_dials_port(
+                "pass-tail-handoff-freertos",
+                crate::alloc::port_of(
+                    crate::matrix::PlatformId::FreertosMps2,
+                    crate::matrix::Lang::Rust,
+                    crate::matrix::Workload::PassTailHandoff,
+                ),
+            );
+            build_workspace_rust_cross_entry(
+                "pass-tail-handoff-freertos",
+                "thumbv7m-none-eabi",
+                "handoff_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #6820 — its negative control, row
+/// `pass-tail-handoff-freertos-whole`: the same image built with
+/// `executor.measure_whole_tail`, holding the lock across the whole tail.
+pub fn build_pass_tail_handoff_freertos_whole() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            crate::fixtures::baked_locator::assert_row_dials_port(
+                "pass-tail-handoff-freertos-whole",
+                crate::alloc::PASS_TAIL_HANDOFF_WHOLE_PORT,
+            );
+            build_workspace_rust_cross_entry(
+                "pass-tail-handoff-freertos-whole",
+                "thumbv7m-none-eabi",
+                "handoff_whole_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
 /// GitHub #7073 — the trace-capture acceptance image on FreeRTOS on POSIX,
 /// row `trace-capture-freertos-posix`: one timer, one application marker,
 /// the callback trace and its ring on.

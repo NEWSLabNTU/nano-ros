@@ -38,10 +38,10 @@
 //! | lane | selection | cells | coords | cost |
 //! | --- | --- | --- | --- | --- |
 //! | [`CiLane::Tier1`] | host-exec, 1-wise p,w,k,config + pairwise l × r | 34 | 12 | 21 % |
-//! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel cell | 20 | 13 | 22 % |
-//! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 56 | 42 | 72 % |
+//! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel and pass-tail-handoff cells | 23 | 16 | 28 % |
+//! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 57 | 42 | 72 % |
 //! | [`CiLane::Merge`] | every zenoh Example cell, Rust/C/C++, on each host witness board (not a cover) | 54 | 9 | 16 % |
-//! | tier 3 | everything | 311 | 58 | 100 % |
+//! | tier 3 | everything | 313 | 58 | 100 % |
 //!
 //! Added 2026-11-12 (phase-535 W8, RFC-0122 D8): the merge lane. It is not
 //! a rung of the ladder below: it is the set a per-merge cadence on the host
@@ -68,6 +68,13 @@
 //! `clock-board` configuration. Tier 3 went 309 -> 310 cells over the same 58;
 //! the nightly's platform × config cover took it, 55 -> 56 cells; tier 2's
 //! greedy 1-wise cover moved and holds 13 coordinates, not 14 (22 % of 58).
+//!
+//! Re-measured 2026-12-20 (GitHub #6820): the pass-tail handoff cell and its
+//! negative control (`MeasureWholeTail`) joined at an existing coordinate
+//! (freertos, Rust, zenoh), both pinned to tier 2 so it never runs one alone.
+//! The new configuration also enters the 1-wise config axis: tier 2 went
+//! 20 -> 23 cells and 13 -> 16 coordinates, nightly 56 -> 57 cells over the
+//! same 42, merge is unchanged, and tier 3 went 311 -> 313 over the same 58.
 //!
 //! Re-measured 2026-12-19 (GitHub #7143): the mps3-an536 zenoh burst-under-load
 //! interop cell joined at an existing coordinate (freertos, Rust, zenoh). The
@@ -708,10 +715,16 @@ fn realtime_cell_reqs(c: &Cell) -> Vec<Req> {
 /// board's verdicts were taken on, and a 1-wise cover makes no promise about
 /// one cell. Keyed on the consumer, like [`realtime_cell_reqs`].
 fn pinned_tier2_reqs(c: &Cell) -> Vec<Req> {
-    if crate::matrix::consumer_of(c) == Some(crate::matrix::Consumer::ViolationChannel) {
-        vec![format!("3|ViolationChannel={c:?}")]
-    } else {
-        Vec::new()
+    match crate::matrix::consumer_of(c) {
+        Some(crate::matrix::Consumer::ViolationChannel) => {
+            vec![format!("3|ViolationChannel={c:?}")]
+        }
+        // GitHub #6820 -- both images, the handoff and its negative control,
+        // so the lane never runs one without the other.
+        Some(crate::matrix::Consumer::FreertosPassTailHandoff) => {
+            vec![format!("3|PassTailHandoff={c:?}")]
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -1521,8 +1534,8 @@ _tier-build:
         // (lane, cells, coords) exactly as the module docs above state them.
         let documented = [
             (CiLane::Tier1, 34, 12),
-            (CiLane::Tier2, 20, 13),
-            (CiLane::Tier2Nightly, 56, 42),
+            (CiLane::Tier2, 23, 16),
+            (CiLane::Tier2Nightly, 57, 42),
             (CiLane::Merge, 54, 9),
         ];
         for (lane, want_cells, want_coords) in documented {
@@ -1545,8 +1558,8 @@ _tier-build:
         // tier-3 row was only ever checked for its coordinates.
         let total_cells = all_runtime_cells().count();
         assert_eq!(
-            total_cells, 311,
-            "the table's tier-3 cell count (311) is stale; recomputed {total_cells}"
+            total_cells, 313,
+            "the table's tier-3 cell count (313) is stale; recomputed {total_cells}"
         );
         assert_eq!(
             total_coords, 58,

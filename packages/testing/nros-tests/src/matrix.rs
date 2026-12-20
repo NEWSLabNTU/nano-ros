@@ -625,6 +625,16 @@ pub enum Workload {
     /// Its own value because the subject is a FAILURE and how long it takes:
     /// nothing is delivered, and the peer is not a router at all.
     ConnectBudget,
+    /// GitHub #6820 -- the executor's lock is handed to an urgent waiter
+    /// between two pieces of a less urgent level's pass tail
+    /// (`packages/testing/fixtures/pass-tail-handoff`): a 10 ms timer logs its
+    /// worst wait while two 20 ms ticks run on the less urgent level, and the
+    /// test bounds it by one tick.
+    ///
+    /// Its own value because nothing is delivered: the subject is how long an
+    /// urgent level waits for the executor's lock, which no delivery or
+    /// dispatch marker can show.
+    PassTailHandoff,
 }
 
 impl Workload {
@@ -703,6 +713,9 @@ impl Workload {
             // variant offsets are 0/10/20) and zenoh only, so the domain
             // window is irrelevant.
             Workload::ConnectBudget => 25,
+            // GitHub #6820. 43 is free in every band (40..=42 are taken); a
+            // router port of its own, because the image opens a session.
+            Workload::PassTailHandoff => 43,
         }
     }
 
@@ -784,6 +797,11 @@ pub enum Config {
     /// unstamped (issue 2839). Before, `platform` always answered, and `halt`
     /// could never fire on a list that ended in it.
     ClockHalt,
+    /// GitHub #6820 -- the image is built with `executor.measure_whole_tail`:
+    /// the executor holds its lock across a pass's whole tail, so an urgent
+    /// level waits for every piece. The negative control of
+    /// [`Workload::PassTailHandoff`], measurement only.
+    MeasureWholeTail,
 }
 
 impl Config {
@@ -803,6 +821,7 @@ impl Config {
             Config::ClockSntpOnce => "clock-sntp-once",
             Config::ClockBoard => "clock-board",
             Config::ClockHalt => "clock-halt",
+            Config::MeasureWholeTail => "measure-whole-tail",
         }
     }
 }
@@ -1099,6 +1118,10 @@ pub enum Consumer {
     /// `tests/zephyr_connect_budget.rs` -- a zenoh open ends at its connect
     /// budget on native_sim (issue 2389).
     ZephyrConnectBudget,
+    /// `tests/freertos_pass_tail_handoff_e2e.rs` -- the executor's lock is
+    /// handed to an urgent waiter between pieces of a pass tail, and its
+    /// negative control (GitHub #6820).
+    FreertosPassTailHandoff,
     /// `tests/zephyr_ctf_markers.rs` -- a traced native_sim sched-task image's
     /// CTF stream holds the callback markers (issue 2766).
     ZephyrCtfMarkers,
@@ -1161,6 +1184,7 @@ impl Consumer {
         Consumer::ViolationChannel,
         Consumer::Nano2nano,
         Consumer::ZephyrConnectBudget,
+        Consumer::FreertosPassTailHandoff,
         Consumer::ZephyrCtfMarkers,
         Consumer::ZephyrClockResolve,
         Consumer::LinuxBoardClock,
@@ -1213,6 +1237,7 @@ impl Consumer {
             Consumer::ViolationChannel => "violation_channel_e2e",
             Consumer::Nano2nano => "nano2nano",
             Consumer::ZephyrConnectBudget => "zephyr_connect_budget",
+            Consumer::FreertosPassTailHandoff => "freertos_pass_tail_handoff_e2e",
             Consumer::ZephyrCtfMarkers => "zephyr_ctf_markers",
             Consumer::ZephyrClockResolve => "zephyr_clock_resolve",
             Consumer::LinuxBoardClock => "linux_board_clock",
@@ -1785,6 +1810,8 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
             ) => Some(ZephyrClockResolve),
             (P::Linux, [Config::ClockBoard]) => Some(LinuxBoardClock),
             (P::FreertosMps2, [Config::ClockBoard]) => Some(FreertosAn536BoardClock),
+            // GitHub #6820 -- the negative control runs in its positive's test.
+            (P::FreertosMps2, [Config::MeasureWholeTail]) => Some(FreertosPassTailHandoff),
             _ => None,
         };
     }
@@ -1868,6 +1895,10 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         }
         // phase-544 W2 (issue 2273).
         (_, _, _, W::ViolationChannel, _) => Some(ViolationChannel),
+        // GitHub #6820.
+        (P::FreertosMps2, L::Rust, R::Zenoh, W::PassTailHandoff, K::Workspace) => {
+            Some(FreertosPassTailHandoff)
+        }
         // issue 2389.
         (P::ZephyrNativeSim, L::Rust, R::Zenoh, W::ConnectBudget, K::Example) => {
             Some(ZephyrConnectBudget)

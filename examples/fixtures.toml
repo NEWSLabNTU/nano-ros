@@ -4218,6 +4218,33 @@ image = "an536_small_ring"
 target_dir = "target-fixtures/an536-small-ring"
 target = "armv8r-none-eabihf"
 
+
+# GitHub #6820 -- the pass-tail handoff measurement on FreeRTOS on MPS2-AN385:
+# the lock released between pieces (`handoff`), and held across the whole tail
+# (`handoff_whole`, the negative control). A CARGO row of a `no_std` entry,
+# built `--release` like `workspace-rust-freertos-realtime`. Consumed by
+# tests/freertos_pass_tail_handoff_e2e.rs.
+[[workspace_fixture]]
+id = "pass-tail-handoff-freertos"
+platform = "freertos"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/fixtures/pass-tail-handoff"
+bringup = "src/demo_bringup"
+image = "handoff"
+target_dir = "target-fixtures/handoff"
+target = "thumbv7m-none-eabi"
+
+[[workspace_fixture]]
+id = "pass-tail-handoff-freertos-whole"
+platform = "freertos"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/fixtures/pass-tail-handoff"
+bringup = "src/demo_bringup"
+image = "handoff_whole"
+target_dir = "target-fixtures/handoff-whole"
+target = "thumbv7m-none-eabi"
 [[workspace_fixture]]
 id = "freertos-logging-smoke-mps2"
 platform = "freertos"
