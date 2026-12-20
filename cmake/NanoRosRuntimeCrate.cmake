@@ -482,15 +482,29 @@ nros_stack_floor_cargo_env(nros_ws_runtime-static)
     endif()
 
     # The per-build variant headers (`nros_cpp_config_generated.h` / `nros_config_generated.h`,
-    # the *_OPAQUE_U64S / *_SIZE macros a C++ entry TU needs) are mirrored into
-    # nros-cpp-headers' INTERFACE include dir by `cargo-build_nros_cpp`'s POST_BUILD
-    # (nros-cpp/CMakeLists.txt). With the archive swap nothing links `nros_cpp-static`, so
-    # that target would never build and the mirror would never run — the source-tree stub
-    # (`#error … supplied per-build`) would win. Keep it in the build graph as an ordered
-    # prerequisite of the runtime crate; its features match nros_ws_runtime's nros-cpp, so
-    # the mirrored sizes are identical. The archive itself stays unlinked (harmless).
-    if(TARGET cargo-build_nros_ws_runtime AND TARGET cargo-build_nros_cpp)
-        add_dependencies(cargo-build_nros_ws_runtime cargo-build_nros_cpp)
+    # the *_OPAQUE_U64S / *_SIZE macros a C++ entry TU needs) are placed by the cargo run
+    # that builds nros-cpp and mirrored into nros-cpp-headers' INTERFACE include dir
+    # (nros-cpp/CMakeLists.txt). With the archive swap that run is THIS one: it compiles
+    # the same nros-cpp and nros-c, with the same features. So it places their headers
+    # into nros-cpp's placed dir, where the mirror reads them, and
+    # `nros_runtime_cargo_build_select` orders the mirror on this build and takes
+    # `cargo-build_nros_cpp` out of `all`, so `nros_cpp-static` is built by nothing. It
+    # used to be built anyway (Corrosion adds every cargo build to `all`, and it was an
+    # ordered prerequisite here for its headers), compiling the whole runtime a second
+    # time in its own target dir.
+    get_property(_umb_placed GLOBAL PROPERTY NROS_CPP_PLACED_DIR)
+    if(_umb_placed)
+        get_property(_umb_link_pkgs GLOBAL PROPERTY NROS_CPP_LINK_SCRIPT_PACKAGES)
+        include("${NROS_REPO_DIR}/cmake/NanoRosConfigHeaderMirror.cmake")
+        if(_umb_link_pkgs)
+            nros_config_header_place(nros_ws_runtime "${_umb_placed}" nros-cpp nros-c
+                LINK_SCRIPTS ${_umb_link_pkgs})
+            # The board overlay's `-T` script and what it INCLUDEs, as nros-cpp's archive
+            # carried them (packages/api/nros-cpp/CMakeLists.txt, phase-553 W4).
+            target_link_options(nros_ws_runtime-static INTERFACE "-L${_umb_placed}/link")
+        else()
+            nros_config_header_place(nros_ws_runtime "${_umb_placed}" nros-cpp nros-c)
+        endif()
     endif()
 
     # phase-263 A1 (mixed) — the SAME for the nros-C per-build header. A C Node pkg in a MIXED
@@ -504,14 +518,19 @@ nros_stack_floor_cargo_env(nros_ws_runtime-static)
     # inputsig-cached). Keep the mirror target in the graph so the C header populates before the C
     # components compile. (Targets `nros_c_config_header`, the COPY — not `cargo-build_nros_c`,
     # which only writes the byproduct into the cargo dir, not the mirror.)
-    if(TARGET cargo-build_nros_ws_runtime AND TARGET nros_c_config_header)
-        add_dependencies(cargo-build_nros_ws_runtime nros_c_config_header)
+    #
+    # The edge runs consumer -> mirror -> cargo build: the mirrors copy what THIS crate's
+    # cargo run placed (see above), so they come after it, and everything that links the
+    # umbrella archive comes after them. (They used to be prerequisites of this cargo build,
+    # which only worked while the headers came from nros-cpp's own unlinked build.)
+    # `add_dependencies` on the IMPORTED archive is followed transitively by its consumers.
+    if(TARGET nros_ws_runtime-static AND TARGET nros_c_config_header)
+        add_dependencies(nros_ws_runtime-static nros_c_config_header)
     endif()
-    # nros-cpp ALSO exposes a real-edge mirror custom target (`nros_cpp_config_header`); the
-    # cargo-build_nros_cpp dep above only orders against the POST_BUILD (no edge → a parallel
-    # clean build races the cpp component ahead of the mirror copy → `NROS_GUARD_CONDITION_SIZE`
-    # / `nros_cpp_config_generated.h` stub). Pull the real mirror target into the graph too.
-    if(TARGET cargo-build_nros_ws_runtime AND TARGET nros_cpp_config_header)
-        add_dependencies(cargo-build_nros_ws_runtime nros_cpp_config_header)
+    # nros-cpp's real-edge mirror target (`nros_cpp_config_header`) the same way: without it a
+    # parallel clean build races the cpp component ahead of the mirror copy
+    # (`NROS_GUARD_CONDITION_SIZE` / `nros_cpp_config_generated.h` stub).
+    if(TARGET nros_ws_runtime-static AND TARGET nros_cpp_config_header)
+        add_dependencies(nros_ws_runtime-static nros_cpp_config_header)
     endif()
 endfunction()
