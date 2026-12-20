@@ -26392,6 +26392,20 @@ fn a_companion_topic_is_subscribed_through_its_companion_frames() {
             )
             .unwrap();
     }
+    // A polling handle has no room for the frame: refused, not opened.
+    let polling = exec.node_mut(nid).create_polling_subscription_raw(
+        "/companion_test/trajectory",
+        type_name,
+        "",
+    );
+    assert!(
+        matches!(
+            polling,
+            Err(NodeError::Transport(nros_rmw::TransportError::Unsupported))
+        ),
+        "{:?}",
+        polling.err()
+    );
     let s = exec.session();
     assert_eq!(
         s.created_hash("/si/e2e/companion_test/trajectory")
@@ -26501,4 +26515,41 @@ fn type_erased_slot_bytes_is_the_larger_of_hint_and_default() {
     assert_eq!(type_erased_slot_bytes(Some(0), 1024), 1024);
     assert_eq!(type_erased_slot_bytes(Some(16), 1024), 1024);
     assert_eq!(type_erased_slot_bytes(Some(105_148), 1024), 105_148);
+}
+
+/// GitHub #7325 -- without `safety-e2e` a topic the companion table names is
+/// refused, never opened on the original topic (whose stock publisher sends
+/// it only as frames).
+#[cfg(not(feature = "safety-e2e"))]
+#[test]
+fn without_e2e_a_companion_topic_is_refused() {
+    use crate::companion::{CompanionTable, CompanionTopic, set_companion_table};
+    static TABLE: CompanionTable = CompanionTable {
+        topics: &[CompanionTopic {
+            topic: "/companion_off/trajectory",
+            data_id: 0x0101,
+        }],
+    };
+    set_companion_table(&TABLE);
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    let nid = exec.node_builder("n1").build().unwrap();
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    let refused = exec.node_mut(nid).create_polling_subscription_raw(
+        "/companion_off/trajectory",
+        type_name,
+        "",
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(NodeError::Transport(TransportError::Unsupported))
+        ),
+        "{:?}",
+        refused.err()
+    );
+    assert!(
+        exec.session()
+            .created_hash("/companion_off/trajectory")
+            .is_none()
+    );
 }

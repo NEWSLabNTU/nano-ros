@@ -10704,18 +10704,20 @@ impl<'s> Executor<'s> {
         let mut slot_bytes = req.slot_bytes;
         #[cfg(not(feature = "safety-e2e"))]
         let slot_bytes = req.slot_bytes;
+        // Without `safety-e2e` a companion topic cannot be received; opening the
+        // original topic instead would wait for samples that never arrive.
+        #[cfg(not(feature = "safety-e2e"))]
+        if crate::companion::companion_data_id(&crate::companion::resolved_topic(
+            &ns,
+            req.topic_name,
+        ))
+        .is_some()
+        {
+            return Err(NodeError::Transport(TransportError::Unsupported));
+        }
         #[cfg(feature = "safety-e2e")]
         {
-            let mut resolved = heapless::String::<256>::new();
-            let _ = if req.topic_name.starts_with('/') {
-                resolved.push_str(req.topic_name)
-            } else {
-                core::fmt::write(
-                    &mut resolved,
-                    format_args!("{}/{}", ns.trim_end_matches('/'), req.topic_name),
-                )
-                .map_err(|_| ())
-            };
+            let resolved = crate::companion::resolved_topic(&ns, req.topic_name);
             if let Some(data_id) = crate::companion::companion_data_id(&resolved) {
                 core::fmt::write(
                     &mut companion_name,

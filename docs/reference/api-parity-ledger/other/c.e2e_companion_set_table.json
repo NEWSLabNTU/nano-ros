@@ -1,0 +1,5 @@
+{
+  "key": "c:e2e_companion_set_table",
+  "verdict": "extension",
+  "why": "GitHub #7352 (the C/C++ half of #7325): receiving E2E companion frames from stock ROS 2 publishers, which ROS 2 and rclc have no counterpart for. Registers the topics this image receives as companion frames (topic and Data ID) over the caller's own static array, which nros-node asks through a lookup; a callback subscription on a listed topic then subscribes to its companion topic and is delivered the original message. The C twin of Rust's `nros_node::companion::set_companion_table`."
+}

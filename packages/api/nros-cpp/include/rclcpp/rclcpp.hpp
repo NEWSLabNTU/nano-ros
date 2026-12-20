@@ -55,6 +55,7 @@
 #include "rclcpp/node.hpp"
 #include "rclcpp/publisher.hpp"
 #include "rclcpp/subscription.hpp"
+#include "rclcpp/e2e_companion.hpp"
 #include "rclcpp/generic.hpp"
 #include "rclcpp/service.hpp"
 #include "rclcpp/client.hpp"

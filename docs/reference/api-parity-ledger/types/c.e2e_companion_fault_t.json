@@ -1,0 +1,5 @@
+{
+  "key": "c:e2e_companion_fault_t",
+  "verdict": "extension",
+  "why": "GitHub #7352 (the C/C++ half of #7325): receiving E2E companion frames from stock ROS 2 publishers, which ROS 2 and rclc have no counterpart for. What it is told: the original topic, the reason, the reason's detail (declared and received lengths, carried and expected Data IDs) and the subscription's refused count."
+}

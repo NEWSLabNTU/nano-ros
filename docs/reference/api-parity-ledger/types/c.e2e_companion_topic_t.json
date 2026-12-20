@@ -1,0 +1,5 @@
+{
+  "key": "c:e2e_companion_topic_t",
+  "verdict": "extension",
+  "why": "GitHub #7352 (the C/C++ half of #7325): receiving E2E companion frames from stock ROS 2 publishers, which ROS 2 and rclc have no counterpart for. One row of that table: a fully resolved topic and the Data ID its frames carry."
+}

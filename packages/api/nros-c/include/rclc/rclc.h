@@ -19,6 +19,7 @@
 #include "rclc/node.h"
 #include "rclc/publisher.h"
 #include "rclc/subscription.h"
+#include "rclc/e2e_companion.h"
 #include "rclc/service.h"
 #include "rclc/client.h"
 #include "rclc/executor.h"

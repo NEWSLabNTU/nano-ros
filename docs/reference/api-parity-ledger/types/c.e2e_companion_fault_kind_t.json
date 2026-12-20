@@ -1,0 +1,5 @@
+{
+  "key": "c:e2e_companion_fault_kind_t",
+  "verdict": "extension",
+  "why": "GitHub #7352 (the C/C++ half of #7325): receiving E2E companion frames from stock ROS 2 publishers, which ROS 2 and rclc have no counterpart for. The reason a frame was refused, the C spelling of Rust's `nros_rmw::companion::FrameFault`."
+}

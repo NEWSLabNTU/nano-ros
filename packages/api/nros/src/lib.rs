@@ -1030,6 +1030,10 @@ pub use nros_node::timer::TimerCallInfo;
 #[cfg(all(feature = "rosout", feature = "rmw-cffi"))]
 pub use nros_node::rosout;
 
+// GitHub #7325 -- the topics an image receives as E2E companion frames; the
+// `nros::main!` expansion installs a contract's table through this path.
+pub use nros_node::companion;
+
 // The QoS vocabulary a node author states. RFC-0071 D12 (phase-506 W1, issue
 // 1789): the RMW SEAM — `Session`, `Rmw`, `Transport`, `TopicInfo`, the
 // `Publisher` / `Subscription` / `ClientTrait` / `ServiceTrait` entity traits

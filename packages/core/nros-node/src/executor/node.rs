@@ -692,6 +692,10 @@ impl<'a> NodeHandle<'a> {
             None => topic,
             Some(bound) => topic.with_rx_buffer_hint(bound),
         };
+        // GitHub #7325 -- a polling handle copies into a buffer sized for the
+        // message, with no room for a companion frame: refused, never opened
+        // on the original topic.
+        crate::companion::refuse_polling(&self.namespace, topic.name)?;
         // The declared endpoint inventory, before anything exists.
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,
@@ -806,6 +810,10 @@ impl<'a> NodeHandle<'a> {
             Some(hint) if hint != 0 => topic.with_rx_buffer_hint(hint),
             _ => topic,
         };
+        // GitHub #7325 -- a polling handle copies into a buffer sized for the
+        // message, with no room for a companion frame: refused, never opened
+        // on the original topic.
+        crate::companion::refuse_polling(&self.namespace, topic.name)?;
         // The declared endpoint inventory, before anything exists.
         let claim = crate::declared_inventory::admit(
             crate::declared_inventory::InventoryKind::Subscription,

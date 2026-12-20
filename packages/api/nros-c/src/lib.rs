@@ -530,6 +530,8 @@ mod action;
 #[cfg(cbindgen)]
 mod config;
 #[cfg(cbindgen)]
+mod e2e_companion;
+#[cfg(cbindgen)]
 mod event;
 #[cfg(cbindgen)]
 mod executor;
@@ -578,6 +580,8 @@ mod device_acceptance;
 rmw_modules! {
     mod action;
     mod device;
+    // GitHub #7352 -- topics received as E2E companion frames, and their faults.
+    mod e2e_companion;
     mod event;
     mod executor;
     mod guard_condition;
