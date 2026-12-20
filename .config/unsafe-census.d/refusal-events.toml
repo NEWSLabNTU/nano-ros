@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "GitHub #7383: the refused-frame side channel in nros-rmw-cffi reads and writes the per-subscriber slot's refusal cell (same handoff as the integrity cell beside it); the nros-node test reads the mock subscriber out of the executor arena, as its sibling safety tests do."
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "block"
+from = 414
+delta = 3
+reason = "GitHub #7383: the refused-frame side channel in nros-rmw-cffi reads and writes the per-subscriber slot's refusal cell (same handoff as the integrity cell beside it); the nros-node test reads the mock subscriber out of the executor arena, as its sibling safety tests do."

@@ -1,0 +1,5 @@
+{
+  "key": "rust:Refusal::new",
+  "verdict": "extension",
+  "why": "constructor of `rust:Refusal`, for the runtime's dispatch and for tests."
+}

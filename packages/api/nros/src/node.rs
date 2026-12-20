@@ -2366,6 +2366,49 @@ enum DecisionSink<'a> {
     Cancel(&'a mut CancelResponse),
 }
 
+/// Why a protected subscription refused a frame: the frame's
+/// [`FrameFault`](nros_rmw::companion::FrameFault).
+#[cfg(feature = "safety-e2e")]
+pub use nros_rmw::companion::FrameFault as RefusalReason;
+
+/// A frame a protected subscription refused before it yielded a message, read
+/// with [`CallbackCtx::refusal`].
+// GitHub #7383.
+#[cfg(feature = "safety-e2e")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refusal<'a> {
+    topic: &'a str,
+    reason: RefusalReason,
+    refused: u32,
+}
+
+#[cfg(feature = "safety-e2e")]
+impl<'a> Refusal<'a> {
+    /// A refusal of a frame on `topic`, the subscription's `refused`-th.
+    pub const fn new(topic: &'a str, reason: RefusalReason, refused: u32) -> Self {
+        Self {
+            topic,
+            reason,
+            refused,
+        }
+    }
+
+    /// The subscription's topic, as declared.
+    pub const fn topic(&self) -> &'a str {
+        self.topic
+    }
+
+    /// Why the frame was refused.
+    pub const fn reason(&self) -> RefusalReason {
+        self.reason
+    }
+
+    /// Frames the subscription has refused so far, this one included.
+    pub const fn refused_so_far(&self) -> u32 {
+        self.refused
+    }
+}
+
 /// Context handed to an executable component callback body (W.5.1).
 ///
 /// Carries the triggering payload (raw CDR — empty for timers) plus the
@@ -2391,6 +2434,12 @@ pub struct CallbackCtx<'a> {
     /// zero-cost when `safety-e2e` is off.
     #[cfg(feature = "safety-e2e")]
     integrity: Option<&'a crate::IntegrityStatus>,
+    /// A frame this protected subscription refused before it yielded a
+    /// message, for a dispatch that carries one instead of a message; `None`
+    /// for every other dispatch. Read with [`refusal`](Self::refusal).
+    // GitHub #7383.
+    #[cfg(feature = "safety-e2e")]
+    refusal: Option<&'a Refusal<'a>>,
     /// Phase 264 W4c — the executor's volatile parameter store, threaded by the dispatch
     /// site from the component cell (`None` until `[param_services]` registers the store).
     /// Read with [`parameter`](Self::parameter). Gated so it is zero-cost when
@@ -2432,6 +2481,8 @@ impl<'a> CallbackCtx<'a> {
             decision: None,
             #[cfg(feature = "safety-e2e")]
             integrity: None,
+            #[cfg(feature = "safety-e2e")]
+            refusal: None,
             #[cfg(feature = "param-store")]
             params: None,
             // phase-426 W3 — the store is keyed by node and this context does
@@ -2470,12 +2521,39 @@ impl<'a> CallbackCtx<'a> {
             reply: None,
             decision: None,
             integrity: Some(integrity),
+            refusal: None,
             #[cfg(feature = "param-store")]
             params: None,
             // phase-426 W3 — the store is keyed by node and this context does
             // not know which one until the dispatch site says so
             // (`set_param_server`). PRIMARY until then, which is the executor's
             // first node and what a single-node image means.
+            #[cfg(feature = "param-store")]
+            param_node: nros_params::NodeKey::PRIMARY,
+            timer_info: None,
+            action_result: false,
+            message_info: None,
+        }
+    }
+
+    /// Build the context of a protected subscription's dispatch for a frame
+    /// it refused: no message ([`message`](Self::message) is `Err`), no
+    /// [`integrity`](Self::integrity), and the [`refusal`](Self::refusal).
+    // GitHub #7383.
+    #[cfg(feature = "safety-e2e")]
+    pub fn new_with_refusal(
+        publishers: &'a dyn PublisherResolver,
+        refusal: &'a Refusal<'a>,
+    ) -> Self {
+        Self {
+            payload: &[],
+            publishers,
+            reply: None,
+            decision: None,
+            integrity: None,
+            refusal: Some(refusal),
+            #[cfg(feature = "param-store")]
+            params: None,
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
@@ -2504,6 +2582,8 @@ impl<'a> CallbackCtx<'a> {
             decision: None,
             #[cfg(feature = "safety-e2e")]
             integrity: None,
+            #[cfg(feature = "safety-e2e")]
+            refusal: None,
             #[cfg(feature = "param-store")]
             params: None,
             // phase-426 W3 — the store is keyed by node and this context does
@@ -2533,6 +2613,8 @@ impl<'a> CallbackCtx<'a> {
             decision: Some(DecisionSink::Goal(out)),
             #[cfg(feature = "safety-e2e")]
             integrity: None,
+            #[cfg(feature = "safety-e2e")]
+            refusal: None,
             #[cfg(feature = "param-store")]
             params: None,
             // phase-426 W3 — the store is keyed by node and this context does
@@ -2561,6 +2643,8 @@ impl<'a> CallbackCtx<'a> {
             decision: Some(DecisionSink::Cancel(out)),
             #[cfg(feature = "safety-e2e")]
             integrity: None,
+            #[cfg(feature = "safety-e2e")]
+            refusal: None,
             #[cfg(feature = "param-store")]
             params: None,
             // phase-426 W3 — the store is keyed by node and this context does
@@ -2740,14 +2824,57 @@ impl<'a> CallbackCtx<'a> {
     /// `.safety()`; `None` for timers, services, and non-safety subscriptions.
     /// Read it alongside [`message`](Self::message) — the status describes the
     /// message you just received.
+    ///
+    /// Check `crc_valid` before reading any field: a nano-ros frame whose CRC
+    /// failed is still delivered, with `crc_valid == Some(false)`, and
+    /// `crc_valid == None` means nothing checked it. Such a message may still
+    /// deserialize, and must not be trusted.
+    ///
+    /// The fields mean the same for nano-ros frames and for E2E companion
+    /// frames from a stock ROS 2 publisher:
+    ///
+    /// | Field               | Meaning                                                  |
+    /// | :------------------ | :------------------------------------------------------- |
+    /// | `crc_valid`         | `Some(true)` checked and intact                          |
+    /// | `gap`               | frames lost just before this one (0 = none)              |
+    /// | `duplicate`         | repeated or out of order: not past the last one          |
+    /// | `publisher_changed` | first message from another publisher; counting restarts  |
+    /// | `age_ms`            | publish to take, `None` when it cannot be judged         |
+    /// | `late`              | over the stated latency bound, or its age is unknown     |
+    ///
+    /// A frame refused before it yielded a message arrives as its own dispatch
+    /// instead; see [`refusal`](Self::refusal).
     #[cfg(feature = "safety-e2e")]
     pub fn integrity(&self) -> Option<&crate::IntegrityStatus> {
         self.integrity
     }
 
+    /// The frame this dispatch reports instead of a message: `Some` when a
+    /// protected subscription refused a frame before it yielded one, `None`
+    /// for every other dispatch. On such a dispatch
+    /// [`message`](Self::message) is `Err` and [`integrity`](Self::integrity)
+    /// is `None`.
+    ///
+    /// A protected subscription (declared `.._with_safety`) receives every
+    /// refusal, in arrival order, between the messages that arrived before and
+    /// after it, on the same thread. Only E2E companion frames are refused: a
+    /// nano-ros frame whose CRC fails arrives as a message whose
+    /// `integrity().crc_valid` is `Some(false)`. That message may still
+    /// deserialize, and must not be trusted.
+    // GitHub #7383.
+    #[cfg(feature = "safety-e2e")]
+    pub fn refusal(&self) -> Option<&Refusal<'a>> {
+        self.refusal
+    }
+
     /// Deserialize the triggering payload as `M` (subscription / service-request
     /// bodies). `Err` if the payload is malformed for `M`.
     pub fn message<M: RosMessage>(&self) -> NodeResult<M> {
+        // GitHub #7383 -- a refused frame has no message.
+        #[cfg(feature = "safety-e2e")]
+        if self.refusal.is_some() {
+            return Err(NodeDeclError::Runtime);
+        }
         let mut reader =
             crate::CdrReader::new_with_header(self.payload).map_err(|_| NodeDeclError::Runtime)?;
         // issue 0461 — an action GOAL callback's payload is the whole SendGoal
@@ -4077,6 +4204,37 @@ mod tests {
         assert_eq!(got.gap, 2);
         assert!(!got.duplicate);
         assert_eq!(got.crc_valid, Some(true));
+        assert!(
+            ctx.refusal().is_none(),
+            "a message dispatch carries no refusal"
+        );
+    }
+
+    // GitHub #7383 -- a refused frame's dispatch: the refusal, no message, no
+    // integrity status.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn callback_ctx_refusal_surface() {
+        struct NoopResolver;
+        impl PublisherResolver for NoopResolver {
+            fn publish_raw(&self, _entity_id: &str, _data: &[u8]) -> NodeResult<()> {
+                Ok(())
+            }
+        }
+        let resolver = NoopResolver;
+        assert!(CallbackCtx::new(&[], &resolver).refusal().is_none());
+
+        let refusal = Refusal::new("/s2/objects", RefusalReason::CrcMismatch, 3);
+        let ctx = CallbackCtx::new_with_refusal(&resolver, &refusal);
+        let got = ctx.refusal().expect("a refusal dispatch carries it");
+        assert_eq!(got.topic(), "/s2/objects");
+        assert_eq!(got.reason(), RefusalReason::CrcMismatch);
+        assert_eq!(got.refused_so_far(), 3);
+        assert!(ctx.integrity().is_none());
+        assert!(
+            ctx.message::<TestMsg>().is_err(),
+            "a refused frame has no message"
+        );
     }
 
     // Issue 2349.

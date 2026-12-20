@@ -1,0 +1,5 @@
+{
+  "key": "rust:Refusal::refused_so_far",
+  "verdict": "extension",
+  "why": "frames the subscription has refused so far, this one included. See `rust:Refusal`."
+}

@@ -225,3 +225,143 @@ fn a_companion_subscription_through_the_c_vtable_unwraps_its_frames() {
         }
     }
 }
+
+/// Through the C vtable (the executor's road), `take_validated_event` hands
+/// up every refused frame in its place among the messages -- each of the four
+/// reasons -- while `take_validated` would skip them, and the fault hook still
+/// hears each one.
+// GitHub #7383.
+#[test]
+fn refused_frames_come_up_through_the_c_vtable_in_arrival_order() {
+    use nros_rmw::ValidatedTake;
+    let router = router();
+    let locator = router.locator();
+    let _turn = support::session_turn();
+    nros_rmw_zenoh::register().expect("register the zenoh backend");
+    let topic = "/companion_events/objects";
+    let companion = format!("{TOPIC_PREFIX}{topic}");
+    let mut rx =
+        nros_rmw_cffi::CffiSession::open(&locator, /* client */ 0, 0, "events_rx", "")
+            .expect("open the receiving session through the C vtable");
+    let config = TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: "events_tx",
+        namespace: "",
+        domain_id: 0,
+    };
+    let mut tx = ZenohTransport::open(&config).expect("open the sending session");
+    let sub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported")
+        .with_rx_buffer_hint(receive_bytes(64))
+        .with_companion_data_id(DATA_ID);
+    let mut sub = rx
+        .create_subscription(&sub_topic, QoSProfile::default())
+        .expect("the companion subscription");
+    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported");
+    let publisher = tx
+        .create_publisher(&pub_topic, QoSProfile::default())
+        .expect("the companion publisher");
+
+    // Probe until discovery has settled, then drain.
+    let mut buf = [0u8; 256];
+    let mut counter = 0u8;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "no companion frame arrived in 10 s"
+        );
+        publisher
+            .publish_raw(&uint8_multi_array(&frame(DATA_ID, counter, &payload(0xAA))))
+            .unwrap();
+        counter = counter.wrapping_add(1);
+        let _ = rx.drive_io(50);
+        let _ = tx.drive_io(10);
+        if let Ok(Some(ValidatedTake::Message { .. })) = sub.take_validated_event(&mut buf) {
+            break;
+        }
+    }
+    while matches!(sub.take_validated_event(&mut buf), Ok(Some(_))) {}
+    FAULTS.lock().unwrap().clear();
+    set_fault_hook(Some(record));
+
+    // message, short header, message, cut payload, CRC, other interface, message.
+    let good = |c: u8, tag: u8| frame(DATA_ID, c, &payload(tag));
+    let short = vec![0u8; 5];
+    let mut cut = good(counter.wrapping_add(1), 9);
+    cut.pop();
+    let mut corrupt = good(counter.wrapping_add(1), 9);
+    *corrupt.last_mut().unwrap() ^= 0xFF;
+    let other_id = frame(DATA_ID + 1, counter.wrapping_add(1), &payload(9));
+    let sent = [
+        good(counter, 1),
+        short,
+        good(counter.wrapping_add(1), 2),
+        cut,
+        corrupt,
+        other_id,
+        good(counter.wrapping_add(2), 3),
+    ];
+    #[derive(Debug, PartialEq)]
+    enum Seen {
+        Message(u8),
+        Refused(FrameFault),
+    }
+    // One frame at a time, each taken before the next is sent: the receive
+    // ring (4) must not be what decides the order.
+    let mut seen = Vec::new();
+    for f in &sent {
+        publisher.publish_raw(&uint8_multi_array(f)).unwrap();
+        let _ = tx.drive_io(10);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "frame {} never came up",
+                seen.len()
+            );
+            let _ = rx.drive_io(50);
+            match sub.take_validated_event(&mut buf) {
+                Ok(Some(ValidatedTake::Message { len, status })) => {
+                    assert_eq!(len, payload(0).len(), "the message, without the frame");
+                    assert_eq!(status.crc_valid, Some(true));
+                    seen.push(Seen::Message(buf[4]));
+                    break;
+                }
+                Ok(Some(ValidatedTake::Refused(fault))) => {
+                    seen.push(Seen::Refused(fault));
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => panic!("take_validated_event: {e:?}"),
+            }
+        }
+    }
+    let declared = payload(0).len() as u32;
+    assert_eq!(
+        seen,
+        vec![
+            Seen::Message(1),
+            Seen::Refused(FrameFault::ShortHeader { received: 5 }),
+            Seen::Message(2),
+            Seen::Refused(FrameFault::LengthMismatch {
+                declared,
+                received: declared as usize - 1
+            }),
+            Seen::Refused(FrameFault::CrcMismatch),
+            Seen::Refused(FrameFault::WrongDataId {
+                carried: DATA_ID + 1,
+                expected: DATA_ID
+            }),
+            Seen::Message(3),
+        ],
+        "every frame, refusals in their place among the messages"
+    );
+    assert_eq!(
+        FAULTS.lock().unwrap().len(),
+        4,
+        "the fault hook still hears each refusal"
+    );
+    set_fault_hook(None);
+}

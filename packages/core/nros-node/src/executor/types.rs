@@ -1603,6 +1603,32 @@ pub type RawSubscriptionInfoCallback = unsafe extern "C" fn(
     context: *mut core::ffi::c_void,
 );
 
+/// One dispatch of a safety (E2E) subscription registered with
+/// [`register_subscription_buffered_raw_safety_events_on`](crate::Executor::register_subscription_buffered_raw_safety_events_on):
+/// a message with its integrity status, or a frame refused before it yielded
+/// one. Each arrives in order, on the executor's thread.
+#[cfg(feature = "safety-e2e")]
+#[derive(Debug, Clone, Copy)]
+pub enum SafetyEvent<'a> {
+    /// A message: its CDR and its integrity status. A nano-ros frame whose CRC
+    /// failed is a message too, with `status.crc_valid == Some(false)`: it may
+    /// still deserialize, and must not be trusted.
+    Message {
+        /// The message's CDR, encapsulation header first.
+        payload: &'a [u8],
+        /// Its integrity status.
+        status: &'a nros_rmw::IntegrityStatus,
+    },
+    /// A frame refused before it yielded a message (only E2E companion frames
+    /// are refused). It did not move the subscription's counter.
+    Refused {
+        /// Why it was refused.
+        fault: nros_rmw::companion::FrameFault,
+        /// Frames this subscription has refused so far, this one included.
+        refused: u32,
+    },
+}
+
 /// Raw subscription callback that ALSO surfaces the sample's E2E
 /// integrity status (CRC + sequence gap/dup) — the C/C++ component-callback
 /// projection of Rust's `FnMut(&[u8], &IntegrityStatus)` (used by

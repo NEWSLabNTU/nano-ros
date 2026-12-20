@@ -1,0 +1,5 @@
+{
+  "key": "rust:Executor::register_subscription_buffered_raw_safety_events_on",
+  "verdict": "extension",
+  "why": "`rust:Executor::register_subscription_buffered_raw_safety_on` with a frame the backend refused before it yielded a message also passed to the callback, in arrival order (`FnMut(SafetyEvent<'_>)`). E2E is nano-ros's own; rclrs has no counterpart. Behind the `safety-e2e` feature."
+}

@@ -22,6 +22,11 @@ use nros_rmw::{
 /// unreadable.
 type MockTake = Result<([u8; 256], usize), TransportError>;
 
+/// GitHub #7383 -- the length that marks a queued take as a refused frame
+/// (see [`MockSubscriber::load_refusal`]); its reason waits in `refusals`.
+#[cfg(feature = "safety-e2e")]
+const REFUSED_TAKE: usize = usize::MAX;
+
 /// Bound on the name a mock entity remembers. 64, not the 256 a real
 /// `CffiPublisher` keeps: the mock exists to answer a unit test, and a test
 /// topic that needs more than 64 bytes is testing the truncation rather than
@@ -142,6 +147,10 @@ pub struct MockSubscriber {
     /// a test sets it with [`Self::set_integrity`].
     #[cfg(feature = "safety-e2e")]
     integrity: Cell<Option<nros_rmw::IntegrityStatus>>,
+    /// GitHub #7383 -- the reasons of the refused frames queued with
+    /// [`Self::load_refusal`], in order.
+    #[cfg(feature = "safety-e2e")]
+    refusals: RefCell<heapless::Deque<nros_rmw::companion::FrameFault, 8>>,
     /// Issue 2968 — the live-handle count this subscriber is tracked in, if
     /// any; see [`MockSession::with_endpoint_create_fault`].
     live: Cell<Option<&'static core::sync::atomic::AtomicUsize>>,
@@ -179,6 +188,8 @@ impl MockSubscriber {
             info: Cell::new(None),
             #[cfg(feature = "safety-e2e")]
             integrity: Cell::new(None),
+            #[cfg(feature = "safety-e2e")]
+            refusals: RefCell::new(heapless::Deque::new()),
             live: Cell::new(None),
         }
     }
@@ -212,12 +223,41 @@ impl MockSubscriber {
         let _ = self.queue.borrow_mut().push_back(Ok((data, len)));
     }
 
+    /// Pop the next queued take into `buf`, refused frames included
+    /// (their length is `REFUSED_TAKE` and nothing is copied).
+    fn take_raw(&self, buf: &mut [u8]) -> Result<Option<usize>, TransportError> {
+        match self.queue.borrow_mut().pop_front() {
+            #[cfg(feature = "safety-e2e")]
+            Some(Ok((_, REFUSED_TAKE))) => Ok(Some(REFUSED_TAKE)),
+            Some(Ok((data, len))) => {
+                buf[..len].copy_from_slice(&data[..len]);
+                Ok(Some(len))
+            }
+            Some(Err(err)) => Err(err),
+            None => Ok(None),
+        }
+    }
+
     /// Enqueue one canned FAILURE (FIFO), so a test can drive the drain loop's
     /// error arm. `has_data` still reports true for it: that is
     /// exactly the state the bug lived in, a subscription the executor believes
     /// is ready whose take then fails.
     pub fn load_error(&self, err: TransportError) {
         let _ = self.queue.borrow_mut().push_back(Err(err));
+    }
+
+    // GitHub #7383.
+    /// Enqueue one frame the backend refuses for `fault`
+    /// (FIFO, among the samples): `take_validated_event` reports it,
+    /// `take_serialized` and `take_validated` skip it, as zenoh's companion
+    /// take does.
+    #[cfg(feature = "safety-e2e")]
+    pub fn load_refusal(&self, fault: nros_rmw::companion::FrameFault) {
+        let _ = self.refusals.borrow_mut().push_back(fault);
+        let _ = self
+            .queue
+            .borrow_mut()
+            .push_back(Ok(([0; 256], REFUSED_TAKE)));
     }
 }
 
@@ -250,14 +290,16 @@ impl Subscription for MockSubscriber {
     }
 
     fn take_serialized(&mut self, buf: &mut [u8]) -> Result<Option<usize>, TransportError> {
-        match self.queue.borrow_mut().pop_front() {
-            Some(Ok((data, len))) => {
-                buf[..len].copy_from_slice(&data[..len]);
-                Ok(Some(len))
+        #[cfg(feature = "safety-e2e")]
+        loop {
+            match self.take_validated_event(buf)? {
+                None => return Ok(None),
+                Some(nros_rmw::ValidatedTake::Message { len, .. }) => return Ok(Some(len)),
+                Some(nros_rmw::ValidatedTake::Refused(_)) => {}
             }
-            Some(Err(err)) => Err(err),
-            None => Ok(None),
         }
+        #[cfg(not(feature = "safety-e2e"))]
+        self.take_raw(buf)
     }
 
     fn take_serialized_with_info(
@@ -278,6 +320,33 @@ impl Subscription for MockSubscriber {
         &mut self,
         buf: &mut [u8],
     ) -> Result<Option<(usize, nros_rmw::IntegrityStatus)>, TransportError> {
+        loop {
+            match self.take_validated_event(buf)? {
+                None => return Ok(None),
+                Some(nros_rmw::ValidatedTake::Message { len, status }) => {
+                    return Ok(Some((len, status)));
+                }
+                Some(nros_rmw::ValidatedTake::Refused(_)) => {}
+            }
+        }
+    }
+
+    #[cfg(feature = "safety-e2e")]
+    fn take_validated_event(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<nros_rmw::ValidatedTake>, TransportError> {
+        let Some(len) = self.take_raw(buf)? else {
+            return Ok(None);
+        };
+        if len == REFUSED_TAKE {
+            let fault = self
+                .refusals
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(nros_rmw::companion::FrameFault::CrcMismatch);
+            return Ok(Some(nros_rmw::ValidatedTake::Refused(fault)));
+        }
         let status = self.integrity.get().unwrap_or(nros_rmw::IntegrityStatus {
             gap: 0,
             duplicate: false,
@@ -286,8 +355,7 @@ impl Subscription for MockSubscriber {
             age_ms: None,
             late: false,
         });
-        self.take_serialized(buf)
-            .map(|opt| opt.map(|len| (len, status)))
+        Ok(Some(nros_rmw::ValidatedTake::Message { len, status }))
     }
 
     // phase-456 W8 — the in-place arm, off unless a test asks for it.

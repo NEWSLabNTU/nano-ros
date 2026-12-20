@@ -1,0 +1,5 @@
+{
+  "key": "rust:Refusal::reason",
+  "verdict": "extension",
+  "why": "why the frame was refused (`rust:FrameFault`). See `rust:Refusal`."
+}

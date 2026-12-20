@@ -2954,6 +2954,35 @@ impl<'e, 's> Node<'e, 's> {
             )
     }
 
+    /// [`Self::create_generic_subscription_with_integrity_and_rx_hint`], with a
+    /// frame refused before it yielded a message also passed to the callback,
+    /// in arrival order (`FnMut(SafetyEvent<'_>)`). The declarative runtime's
+    /// protected subscriptions register here.
+    // GitHub #7383.
+    #[cfg(feature = "safety-e2e")]
+    pub fn create_generic_subscription_with_integrity_events_and_rx_hint<F>(
+        &mut self,
+        topic: &str,
+        type_name: &str,
+        type_hash: &str,
+        rx_hint: Option<usize>,
+        callback: F,
+    ) -> Result<super::types::HandleId, NodeError>
+    where
+        F: FnMut(super::types::SafetyEvent<'_>) + 'static,
+    {
+        self.executor
+            .register_subscription_buffered_raw_safety_events_on::<F, { crate::config::DEFAULT_RX_BUF_SIZE }>(
+                self.node_id,
+                topic,
+                type_name,
+                type_hash,
+                QoSProfile::default(),
+                rx_hint,
+                callback,
+            )
+    }
+
     /// Convenient zero-copy subscription (the
     /// `view` mode).
     ///

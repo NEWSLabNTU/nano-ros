@@ -1594,6 +1594,20 @@ fn take_reporting_drop(
     })
 }
 
+/// GitHub #7383 -- `take_validated_event`, with a dropped take reported as
+/// [`take_validated_reporting_drop`] reports one.
+#[cfg(feature = "safety-e2e")]
+fn take_validated_event_reporting_drop(
+    handle: &mut session::RmwSubscriber,
+    slot: &mut [u8],
+) -> Result<Option<nros_rmw::ValidatedTake>, TransportError> {
+    let cap = slot.len();
+    handle.take_validated_event(slot).map_err(|e| {
+        report_dropped_take(&e, cap, handle.refused_sample_len());
+        TransportError::DeserializationError
+    })
+}
+
 /// GitHub #7309 -- `take_validated`, with a refusal reported the way
 /// [`take_reporting_drop`] reports one: the safety (E2E) subscriptions' three
 /// dispatch sites took a validated sample and turned EVERY error into a bare
@@ -2340,10 +2354,12 @@ pub(crate) struct SubBufferedRawSafetyEntry<F> {
     /// states none. See
     /// `IntegrityStatus::judged_against`.
     pub(crate) max_latency_ms: Option<u32>,
+    /// GitHub #7383 -- frames this subscription has refused so far.
+    pub(crate) refused: u32,
 }
 
 /// Dispatch for the generic raw safety subscription: validate-receive into the
-/// buffer, then pass the raw slice + status to the callback.
+/// buffer, then pass the raw slice + status, or the refusal, to the callback.
 ///
 /// # Safety
 /// `ptr` must point to a valid, aligned `SubBufferedRawSafetyEntry<F>`.
@@ -2354,18 +2370,33 @@ pub(crate) unsafe fn sub_buffered_raw_safety_try_process<F>(
     desc_idx: u8,
 ) -> Result<bool, TransportError>
 where
-    F: FnMut(&[u8], &nros_rmw::IntegrityStatus),
+    F: FnMut(super::types::SafetyEvent<'_>),
 {
     let entry = unsafe { &mut *(ptr as *mut SubBufferedRawSafetyEntry<F>) };
-    match take_validated_reporting_drop(&mut entry.handle, entry.buffer.as_mut_slice()) {
+    match take_validated_event_reporting_drop(&mut entry.handle, entry.buffer.as_mut_slice()) {
         // Phase 8 — hooked. One sample per dispatch. A failed validation
-        // still delivers the sample WITH its status, so this arm is the only
-        // callback path; `Ok(None)` / `Err(_)` fire nothing.
-        Ok(Some((len, status))) => {
+        // still delivers the sample WITH its status; `Ok(None)` / `Err(_)`
+        // fire nothing.
+        Ok(Some(nros_rmw::ValidatedTake::Message { len, status })) => {
             let status = status.judged_against(entry.max_latency_ms);
             trace_take(desc_idx, &entry.buffer.as_slice()[..len], None);
             trace_cb_start(desc_idx);
-            (entry.callback)(&entry.buffer.as_slice()[..len], &status);
+            (entry.callback)(super::types::SafetyEvent::Message {
+                payload: &entry.buffer.as_slice()[..len],
+                status: &status,
+            });
+            trace_cb_end(desc_idx);
+            Ok(true)
+        }
+        // GitHub #7383 -- a refused frame reaches the callback in its place
+        // among the messages, so the node sees the fault, not silence.
+        Ok(Some(nros_rmw::ValidatedTake::Refused(fault))) => {
+            entry.refused = entry.refused.saturating_add(1);
+            trace_cb_start(desc_idx);
+            (entry.callback)(super::types::SafetyEvent::Refused {
+                fault,
+                refused: entry.refused,
+            });
             trace_cb_end(desc_idx);
             Ok(true)
         }

@@ -1,0 +1,5 @@
+{
+  "key": "rust:Node::create_generic_subscription_with_integrity_events_and_rx_hint",
+  "verdict": "extension",
+  "why": "`rust:Node::create_generic_subscription_with_integrity_and_rx_hint` with refused E2E companion frames also passed to the callback, in arrival order (`FnMut(SafetyEvent<'_>)`). The declarative runtime's protected subscriptions register here. Behind the `safety-e2e` feature."
+}

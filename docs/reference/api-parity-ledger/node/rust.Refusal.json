@@ -1,0 +1,5 @@
+{
+  "key": "rust:Refusal",
+  "verdict": "extension",
+  "why": "a frame a protected declarative subscription refused before it yielded a message, read with `CallbackCtx::refusal`: topic, reason, and the subscription's refused count. E2E is nano-ros's own; ROS 2 has no counterpart. Behind the `safety-e2e` feature."
+}
