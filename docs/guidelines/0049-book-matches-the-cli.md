@@ -8,6 +8,7 @@ status: active
 source: []
 gate:
 - config-reference
+- guarantees-page
 nets: []
 incidents: []
 since: 2026-12

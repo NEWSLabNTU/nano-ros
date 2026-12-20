@@ -80,9 +80,11 @@ struct Cli {
     #[arg(long)]
     sched: Option<std::path::PathBuf>,
 
-    /// Overlay root for user-supplied contracts.
+    /// Overlay root for user-supplied contracts. Repeat it to overlay
+    /// several roots: they are searched in the order given and the first
+    /// that has a file wins.
     #[arg(long, value_name = "PATH")]
-    contracts: Option<std::path::PathBuf>,
+    contracts: Vec<std::path::PathBuf>,
 
     /// Disable the provider-sidecar contract channel.
     #[arg(long)]
@@ -175,7 +177,7 @@ fn main() -> Result<()> {
         launch_path: Some(&launch_path),
         bringup_root: cli.bringup_root.as_deref(),
         arg_binding: arg_binding.into_iter().collect(),
-        contracts: cli.contracts.as_deref(),
+        contracts: &cli.contracts,
         no_provider_contracts: cli.no_provider_contracts,
         sched: cli.sched.as_deref(),
         system: cli.system.as_deref(),

@@ -129,6 +129,19 @@ book-audience:
 contract-format:
     @python3 scripts/gen-contract-format.py --check
 
+# The book's "What nano-ros guarantees" page is ros-launch-manifest's
+# guarantees ledger at the tag the CLI pins, rendered, never retyped. The page
+# is committed; this re-renders it from cargo's checkout of the pinned commit
+# and refuses any difference, and resolves every nano-ros evidence pointer the
+# ledger names in this tree's non-test Rust sources, with rlm's own resolver
+# at that commit. With no checkout it still refuses a page naming another pin,
+# and reports the rest NOT VERIFIED. Buildless, ~1 s.
+[private]
+[metadata("topic", "docs")]
+[metadata("guideline", "GL-0049")]
+guarantees-page:
+    @python3 scripts/gen-guarantees-page.py --check
+
 # phase-537 W11 (RFC-0124 D7) — `reference/cli` is the CLI's own help: `nros
 # --help` and `--help` of every user-tier verb and subcommand, rendered from
 # this checkout's CLI with a scrubbed environment. Committed and compared byte
