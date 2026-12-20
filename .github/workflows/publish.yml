@@ -419,9 +419,15 @@ jobs:
 
   deploy:
     needs: changes
+    # GitHub #7335 -- the deploy target is derived from the repository owner
+    # (`<owner>.github.io`), so a FORK pushing docs to its own main would try
+    # to publish to `<fork-owner>.github.io` with a key it does not have. Only
+    # the canonical repository deploys: it is never a fork, before or after
+    # the org move (#7334), so this needs no variable to set or change.
     if: >-
-      ${{ (github.event_name == 'push' && needs.changes.outputs.docs == 'true')
-          || (github.event_name == 'workflow_dispatch' && inputs.job == 'docs') }}
+      ${{ !github.event.repository.fork
+          && ((github.event_name == 'push' && needs.changes.outputs.docs == 'true')
+              || (github.event_name == 'workflow_dispatch' && inputs.job == 'docs')) }}
     # Pages deploys must not be interrupted mid-flight — don't cancel an
     # in-progress deploy (unlike the check lanes); just serialize.
     concurrency:
