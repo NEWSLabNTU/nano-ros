@@ -569,7 +569,7 @@ fn node_of(reference: &str) -> &str {
 /// stated jitter), else the period of the sched task that runs its first input's
 /// node.
 fn release(model: &SystemModel, path: &PathContract) -> Result<Option<(f64, String)>, String> {
-    if let EffectiveTrigger::Timer { .. } = path.effective_trigger()
+    if let EffectiveTrigger::Timer { rate_hz } = path.effective_trigger()
         && let Some(period) = path.effective_trigger().period_ms()
     {
         // #6636 -- a timer that states no jitter is an unknown term, never
@@ -583,8 +583,10 @@ fn release(model: &SystemModel, path: &PathContract) -> Result<Option<(f64, Stri
                  {{ timers: ... }}`)"
             ));
         };
+        // rlm K34: the wait is one period plus the jitter, rlm's own formula
+        // (the polled reaction's sampling cost, `crate::fault_reaction`).
         return Ok(Some((
-            period + jitter,
+            ros_launch_manifest_types::consequence::sampling_cost_ms(rate_hz, Some(jitter)),
             format!("its timer period ({period:.1} ms) plus stated jitter ({jitter:.1} ms)"),
         )));
     }

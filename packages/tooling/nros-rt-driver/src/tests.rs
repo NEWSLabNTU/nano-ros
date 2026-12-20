@@ -1141,6 +1141,30 @@ fn a_plain_images_unbounded_derived_release_is_the_lint_alone() {
     );
 }
 
+/// rlm K34 (#7291) -- a fault reaction the violation never starts is refused
+/// through the same coded report: a path triggered by another input.
+#[test]
+fn the_contract_checks_code_an_unreachable_fault_reaction() {
+    use nros_orchestration_ir::callback_record::FixedPointFollows;
+    let m = SystemModel::from_yaml_str(
+        "meta:\n  version: 1\nstructure:\n  scopes: {}\n  nodes: {}\n\
+         contracts:\n  sub_endpoints:\n    /n/x:\n      max_outage_ms: 100.0\n      \
+         on_violation:\n        on: [omission]\n        reaction: /n/on_y\n  \
+         node_paths:\n    /n/on_y:\n      input: [/n/y]\n      output: [/n/out]\n      \
+         trigger:\n        kind: input\n        value: [/n/y]\n      max_latency_ms: 1.0\n",
+    )
+    .expect("fixture parses");
+    let checked = check_contract(&m, FixedPointFollows::No, "model `m.yaml`");
+    let d = checked
+        .diagnostics
+        .iter()
+        .find(|d| d.diag == Diag::ContractFaultReactionDisagreement)
+        .unwrap_or_else(|| panic!("coded: {:?}", checked.diagnostics));
+    assert_eq!(d.level, Level::Forbid);
+    assert!(d.message.contains("reaction-unreachable"), "{}", d.message);
+    assert!(checked.report("road").error.is_some());
+}
+
 // GitHub #6326.
 /// The S1 stop is the driver's: on a safety image, with no fixed point to
 /// follow, each callback whose arrivals nothing bounds is one NROS-0047 at

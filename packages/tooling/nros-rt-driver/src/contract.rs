@@ -3,7 +3,8 @@
 //!
 //! The contract's QoS against the `qos_overrides.*` parameters, each hazard's
 //! FTTI against the declared latencies, the S1 stop on a safety image, and
-//! the contract's fault reaction against the sched task table. Every road
+//! the contract's fault reaction against the sched task table and against
+//! what can start it (rlm K34). Every road
 //! calls [`check_contract`] once, in this order, and renders the coded result
 //! through the same [`Report`] as [`crate::compile`]'s, so no road chooses
 //! which of them it runs or how its refusal reads.
@@ -12,7 +13,7 @@
 
 use nros_orchestration_ir::{
     callback_record::{self, FixedPointFollows},
-    ftti_budget, qos_agreement,
+    fault_reaction, ftti_budget, qos_agreement,
     ros_launch_manifest_model::SystemModel,
     violation_agreement,
 };
@@ -83,6 +84,15 @@ pub fn check_contract(model: &SystemModel, follows: FixedPointFollows, origin: &
         }
     }
     if let Err(e) = violation_agreement::check_model(model) {
+        out.diagnostics.push(refused(
+            Diag::ContractFaultReactionDisagreement,
+            origin,
+            e.to_string(),
+        ));
+    }
+    // rlm K34 -- each fault reaction is a path the violation starts, and its
+    // hop fits the subscriber's `within`.
+    if let Err(e) = fault_reaction::check_model(model) {
         out.diagnostics.push(refused(
             Diag::ContractFaultReactionDisagreement,
             origin,
