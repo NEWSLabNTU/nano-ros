@@ -4683,8 +4683,11 @@ verify-kani:
     echo "--- Verifying nros-rmw (safety-e2e) ---"
     cargo kani -p nros-rmw --features safety-e2e || { echo "[FAIL] nros-rmw"; failed=$((failed + 1)); }
     echo ""
-    echo "--- Verifying nros-c ---"
-    cargo kani -p nros-c --features "rmw-cffi,platform-posix,ros-humble" || { echo "[FAIL] nros-c"; failed=$((failed + 1)); }
+    # nros-c is EXCLUDED, tracked: its harnesses do not compile (API drift, a
+    # std link without `test-harness`, 1.89 syntax in `nros` against Kani's
+    # 1.88 nightly). Issue #7386 restores this line; the toolchain gap behind
+    # it is #7387. Printed, so the gap shows in every run.
+    echo "--- nros-c: EXCLUDED (issue #7386) ---"
     echo ""
     if [ "$failed" -gt 0 ]; then
         echo "[FAIL] $failed crate(s) failed verification"
@@ -4694,8 +4697,9 @@ verify-kani:
 
 # The Kani harnesses on the merge arithmetic alone (nros-rt-ir: M4's window
 # bound): totality, the two-input reduction, the n-input rule, monotonicity in
-# jitter. About 160 s with the compile. The weekly `verify-kani-merges` lane
-# runs it; the property tests beside it run in every `test-unit`.
+# jitter. About 160 s with the compile. The weekly `verify-kani` lane runs it
+# as part of `verify-kani`; the property tests beside it run in every
+# `test-unit`.
 [group("verification")]
 verify-kani-merges:
     cargo kani -p nros-rt-ir

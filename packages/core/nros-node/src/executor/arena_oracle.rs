@@ -106,6 +106,11 @@ pub const fn assert_covers_model(arena: usize, source: &'static str) {
 /// nothing for it (the bench's `arena_size_for(2)` failed with the knob unset).
 #[derive(Clone, Copy)]
 enum Remedy {
+    // Built only in the `const _` item above, a use Kani's pinned nightly
+    // (KANI_VERSION in just/verification.just) does not count. Not
+    // `cfg_attr(kani, ...)`: nros-c's size probe builds this crate with that
+    // nightly and no `kani` cfg (#7381).
+    #[allow(dead_code)]
     Knob,
     Caller,
 }

@@ -261,10 +261,15 @@ pub fn launch_text_extent(text: &str) -> Result<(usize, usize), LaunchTextError>
     };
     let mut longest = 0;
     let n = for_each_element(inner, |e| {
-        if let Element::Plain(t) | Element::Single(t) | Element::Double(t) = e
-            && e.kind() == Kind::String
-        {
-            longest = longest.max(t.len());
+        // Not a let chain: Kani's pinned nightly (KANI_VERSION in
+        // just/verification.just) predates their stabilisation.
+        match e {
+            Element::Plain(t) | Element::Single(t) | Element::Double(t)
+                if e.kind() == Kind::String =>
+            {
+                longest = longest.max(t.len());
+            }
+            _ => {}
         }
         Ok(())
     })?;
