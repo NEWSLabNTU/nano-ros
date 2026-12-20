@@ -77,6 +77,10 @@ alloc = ["nros/alloc", "nros-node/alloc", "nros-rmw/alloc"]
 # before `main()` on POSIX / macOS / Windows. `nros-c` does NOT pin a
 # specific RMW.
 rmw-cffi = ["nros/rmw-cffi", "dep:nros-device"]
+# Test-only: the device acceptance matrix's Rust halves (a Rust worker port
+# as a C table, and a Rust node over a C table), which the C probe
+# `tests/run/device_acceptance.c` pairs with C ends. No image enables it.
+device-acceptance = ["rmw-cffi"]
 
 # Phase 252 / issue 0073 — E2E message-integrity (CRC + sequence gap/dup) for the
 # C/C++ API. Forwards to the `nros` umbrella (the CFFI integrity machinery +

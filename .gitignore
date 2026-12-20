@@ -153,6 +153,7 @@ nros-sdk.lock
 # GitHub #7074 -- the Eigen Cortex-M/R links and the QEMU image.
 /target-check-eigen-embedded/
 /target-check-c-trace/
+/target-check-c-device-acceptance/
 
 # Per-RMW example build dirs (target-xrce/ etc.) — build output, never committed
 examples/**/target-*/

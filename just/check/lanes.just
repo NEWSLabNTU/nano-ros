@@ -223,6 +223,9 @@ c: c-fmt c-link-smoke
     # issue 2641 -- the `trace-callbacks` shape the trace-marker probe links;
     # derived BEFORE the export below (issue 1354: a call after it compounds).
     tr_dir="$(nros_scoped_target_dir check-c-trace)"
+    # phase-579 W4 -- the `device-acceptance` shape the acceptance probe links;
+    # derived BEFORE the export below, for the same reason.
+    da_dir="$(nros_scoped_target_dir check-c-device-acceptance)"
     gen="$(nros_scoped_target_dir check-c)"
     export CARGO_TARGET_DIR="$gen"
     # issue 1852 — the per-build header dirs, ASKED (`nros locate artifact`),
@@ -512,6 +515,29 @@ c: c-fmt c-link-smoke
         "$nros_c_lib" -lpthread -ldl -lm \
         -o tmp/device_stage_source
     ./tmp/device_stage_source
+    echo "  - phase-579 W4: the acceptance matrix's cross legs -- a C adapter driven by a Rust node, a Rust adapter by a C node"
+    # Its own archive shape (`device-acceptance`, test-only: the Rust adapter
+    # and the Rust node), in its own target dir, as the trace probe's above.
+    test -f packages/api/nros-c/tests/run/device_acceptance.c || { \
+        echo "ERROR: device_acceptance.c is MISSING -- this check passes on absence." >&2; \
+        exit 1; }
+    CARGO_TARGET_DIR="$da_dir" \
+        nros_cargo_placed "$da_dir/placed" nros-c -- build -p nros-c --no-default-features \
+        --features "{{C_API_SHIPPED_FEATURES}},device-acceptance" --quiet
+    # profile-literal-ok: unprofiled: a plain `cargo build`, so `<dir>/debug/` IS
+    # its derived output dir.
+    da_lib="$da_dir/debug/libnros_c.a"
+    cc -std=c11 -Wall -Wextra -Wmissing-prototypes -D_GNU_SOURCE \
+        -I"$(nros_locate_artifact c-include --placed-dir "$da_dir/placed")" \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        packages/api/nros-c/tests/run/device_acceptance.c \
+        packages/api/nros-c/tests/run/stub_rmw_backend.c \
+        "$da_lib" -lpthread -ldl -lm \
+        -o tmp/device_acceptance
+    ./tmp/device_acceptance
     echo "  - issue 1385: a C executor INSTALLS the backend wake callback and HANDS IT BACK"
     # The FIFTH compile+link+run TU, and the first whose subject is a POINTER
     # the backend holds rather than a value a header states. Both halves of

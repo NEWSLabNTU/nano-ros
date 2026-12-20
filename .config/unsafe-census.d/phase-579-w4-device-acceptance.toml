@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 8
+reason = "Test-only (feature device-acceptance, enabled by no image): the device acceptance matrix's Rust adapter and Rust node, exported to the C probe that pairs each with a C end; write-once statics read on the probe's one thread."
+
+[[change]]
+crate = "nros-c"
+kind = "impl"
+from = 7
+delta = 1
+reason = "Test-only (feature device-acceptance, enabled by no image): the device acceptance matrix's Rust adapter and Rust node, exported to the C probe that pairs each with a C end; write-once statics read on the probe's one thread."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 3
+reason = "Test-only (feature device-acceptance, enabled by no image): the device acceptance matrix's Rust adapter and Rust node, exported to the C probe that pairs each with a C end; write-once statics read on the probe's one thread."
