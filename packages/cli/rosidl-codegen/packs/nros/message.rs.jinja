@@ -154,8 +154,19 @@ impl RosMessage for {{ message_name }} {
     // Issue 1179 -- the type's bound on `RosMessage`, the one trait every
     // backend's registration can read. Computed from the schema below, not
     // copied, so it cannot drift from it.
+{%- if stated_max_serialized is not none %}
+    // GitHub #7303 -- a derived bound stands; a type the schema cannot bound
+    // takes the `max_serialized` its nros-codegen.toml states, so receivers are
+    // sized from it and a publish past it is refused.
+    const MAX_SERIALIZED_BOUND: Option<usize> =
+        match ::nros_serdes::size::max_serialized_bound::<Self>() {
+            Some(b) => Some(b),
+            None => Some({{ stated_max_serialized }}),
+        };
+{%- else %}
     const MAX_SERIALIZED_BOUND: Option<usize> =
         ::nros_serdes::size::max_serialized_bound::<Self>();
+{%- endif %}
 }
 {%- if has_view %}
 

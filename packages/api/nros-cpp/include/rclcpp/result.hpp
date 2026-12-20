@@ -150,6 +150,9 @@ enum class ErrorCode : int32_t {
     Reentrant = -15,
     /// Operation not implemented by the active backend.
     Unsupported = -16,
+    /// A publish refused: the serialized sample is larger than its message
+    /// type's stated bound, which every receiver of the type is sized from.
+    ExceedsBound = -23,
     /// Underlying zenoh-pico / DDS transport rejected the operation.
     TransportError = -100,
 };
@@ -164,7 +167,8 @@ static_assert(static_cast<int32_t>(ErrorCode::NotFound) == -4 &&
                   static_cast<int32_t>(ErrorCode::NotInitialized) == -7 &&
                   static_cast<int32_t>(ErrorCode::TryAgain) == -14 &&
                   static_cast<int32_t>(ErrorCode::Reentrant) == -15 &&
-                  static_cast<int32_t>(ErrorCode::Unsupported) == -16,
+                  static_cast<int32_t>(ErrorCode::Unsupported) == -16 &&
+                  static_cast<int32_t>(ErrorCode::ExceedsBound) == -23,
               "ErrorCode numbering must match rcl_ret_t");
 
 /// The result of a fallible operation: `Result` when it produces nothing,

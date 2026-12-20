@@ -233,6 +233,11 @@ pub struct MessageNrosTemplate<'a> {
     pub is_sec_nanosec_msg: bool,
     pub fields: Vec<NrosField>,
     pub constants: Vec<MessageConstant>,
+    /// GitHub #7303 -- the `[types."pkg/Msg"] max_serialized` limit, framed as
+    /// a receive bound (`bounds::transport_framed`). `MAX_SERIALIZED_BOUND`
+    /// falls back to it when the schema derives no bound, so an unbounded type
+    /// that states one has it as its bound; a derived bound always stands.
+    pub stated_max_serialized: Option<usize>,
     /// True if there are fields to serialize/deserialize
     pub has_fields: bool,
     /// True if any field is a large array (> 32 elements), requiring manual Default impl
@@ -915,6 +920,8 @@ pub struct MessageCppExportsTemplate<'a> {
     pub response_serialize_fn: String,
     /// Its deserializer export (empty for every other payload).
     pub response_deserialize_fn: String,
+    /// GitHub #7303 -- refuse a publish past this many bytes (`0` = no limit).
+    pub publish_limit: usize,
 }
 
 #[derive(serde::Serialize)]

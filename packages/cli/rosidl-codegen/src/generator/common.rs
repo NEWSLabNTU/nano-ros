@@ -1998,48 +1998,53 @@ pub fn derive_message_bound(
     // the emitted constants and the exported inventory cannot drift into
     // disagreeing about which encoding feeds which direction. The poison TOKENS
     // stay here: they are identifiers, which only the emitters need.
-    Ok(match crate::bounds::BoundState::classify(&x1, &x2) {
-        // TX writes XCDR1; RX must hold either encoding, so it takes the max.
-        crate::bounds::BoundState::Bounded { tx, rx } => DerivedBound {
-            tx: Some(tx),
-            rx: Some(rx),
-            reason: None,
-            token: None,
+    // GitHub #7303 -- an unbounded type's stated `max_serialized` is its bound;
+    // the same call the exported inventory makes.
+    let stated = caps.max_serialized(package_name, message_name);
+    Ok(
+        match crate::bounds::BoundState::classify(&x1, &x2).with_stated_limit(stated) {
+            // TX writes XCDR1; RX must hold either encoding, so it takes the max.
+            crate::bounds::BoundState::Bounded { tx, rx } => DerivedBound {
+                tx: Some(tx),
+                rx: Some(rx),
+                reason: None,
+                token: None,
+            },
+            crate::bounds::BoundState::Unbounded { reason } => {
+                // The prose reason names EVERY offending member (phase-403 W0); the
+                // poison TOKEN can only name one, because it is an identifier. The
+                // FIRST is the one it names, matching the order the reason lists
+                // them in, so the identifier the compiler prints is the first line
+                // of the reason beside it.
+                let members = match (&x1, &x2) {
+                    (TypeBound::Unbounded(w), _) | (_, TypeBound::Unbounded(w)) => w.clone(),
+                    _ => unreachable!("classify only reports Unbounded from an Unbounded input"),
+                };
+                let first = members
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "unknown".to_string());
+                DerivedBound {
+                    tx: None,
+                    rx: None,
+                    reason: Some(reason),
+                    token: Some(unbounded_token(&first)),
+                }
+            }
+            crate::bounds::BoundState::Unresolved { reason } => {
+                let nested = match (&x1, &x2) {
+                    (TypeBound::Unresolved(t), _) | (_, TypeBound::Unresolved(t)) => t.clone(),
+                    _ => unreachable!("classify only reports Unresolved from an Unresolved input"),
+                };
+                DerivedBound {
+                    tx: None,
+                    rx: None,
+                    reason: Some(reason),
+                    token: Some(unresolved_token(&nested)),
+                }
+            }
         },
-        crate::bounds::BoundState::Unbounded { reason } => {
-            // The prose reason names EVERY offending member (phase-403 W0); the
-            // poison TOKEN can only name one, because it is an identifier. The
-            // FIRST is the one it names, matching the order the reason lists
-            // them in, so the identifier the compiler prints is the first line
-            // of the reason beside it.
-            let members = match (&x1, &x2) {
-                (TypeBound::Unbounded(w), _) | (_, TypeBound::Unbounded(w)) => w.clone(),
-                _ => unreachable!("classify only reports Unbounded from an Unbounded input"),
-            };
-            let first = members
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "unknown".to_string());
-            DerivedBound {
-                tx: None,
-                rx: None,
-                reason: Some(reason),
-                token: Some(unbounded_token(&first)),
-            }
-        }
-        crate::bounds::BoundState::Unresolved { reason } => {
-            let nested = match (&x1, &x2) {
-                (TypeBound::Unresolved(t), _) | (_, TypeBound::Unresolved(t)) => t.clone(),
-                _ => unreachable!("classify only reports Unresolved from an Unresolved input"),
-            };
-            DerivedBound {
-                tx: None,
-                rx: None,
-                reason: Some(reason),
-                token: Some(unresolved_token(&nested)),
-            }
-        }
-    })
+    )
 }
 
 #[cfg(test)]

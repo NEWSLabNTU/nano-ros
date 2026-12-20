@@ -211,6 +211,9 @@ pub fn generate_nros_message_package(
         &SchemaCaps::new(message_name, resolver),
     );
     let message_template = MessageNrosTemplate {
+        stated_max_serialized: resolver
+            .max_serialized(package_name, message_name)
+            .map(crate::bounds::transport_framed),
         package_name,
         message_name,
         type_hash,
@@ -277,6 +280,9 @@ pub fn generate_nros_inline_message(
     );
 
     let template = MessageNrosTemplate {
+        stated_max_serialized: resolver
+            .max_serialized(package_name, message_name)
+            .map(crate::bounds::transport_framed),
         package_name,
         message_name,
         stamp_offset: stamp_offset_for(message),

@@ -118,3 +118,9 @@ pub const RCLC_RET_REENTRANT: rcl_ret_t = -15;
 /// setters return this until backend wiring lands per
 /// phase (109+).
 pub const RCL_RET_UNSUPPORTED: rcl_ret_t = -16;
+
+/// A publish refused because the serialized sample is larger than its message
+/// type's stated bound: the size every receiver of the type is built to hold,
+/// so the sample is refused here instead of being lost silently at a receiver.
+/// A type that states no bound is never refused.
+pub const RCLC_RET_EXCEEDS_BOUND: rcl_ret_t = -23;

@@ -276,6 +276,35 @@ impl BoundState {
         }
     }
 
+    /// GitHub #7303 -- an UNBOUNDED type's stated `max_serialized` is its bound.
+    ///
+    /// For a type with a derived bound, `[types."pkg/Msg"] max_serialized` is a
+    /// ceiling the derivation is checked against ([`check_budget`]) and the
+    /// derived number stands. For a type with NO derived bound (a heap- or
+    /// view-mode field, or any uncapped one) nothing else states a number, so
+    /// the stated one is the type's bound: every receiver is sized from it and
+    /// a publish past it is refused. Both directions take it, TX exactly and
+    /// RX framed as any receive bound is ([`transport_framed`]).
+    ///
+    /// The ONE place this happens, called by the emitters
+    /// (`generator::common::derive_message_bound`) and by the exported
+    /// inventory alike, so a header and the inventory cannot disagree.
+    ///
+    /// It does not propagate: it applies where the type IS the sample. A type
+    /// CONTAINING a limited one derives its own bound from its members' shapes
+    /// (an unbounded sequence of them stays unbounded), and states its own
+    /// `max_serialized` if it wants one. `Unresolved` is untouched: a type
+    /// that could not be priced is not one a number can be attached to.
+    pub fn with_stated_limit(self, stated: Option<usize>) -> Self {
+        match (self, stated) {
+            (BoundState::Unbounded { .. }, Some(n)) => BoundState::Bounded {
+                tx: n,
+                rx: transport_framed(n),
+            },
+            (other, _) => other,
+        }
+    }
+
     /// The one spelling of "why this type has no bound", shared by the exported
     /// inventory and the generated C header.
     ///
@@ -417,7 +446,12 @@ pub fn check_budget(
     let (Some(budget), BoundState::Bounded { tx, rx }) = (budget, bound) else {
         return Ok(());
     };
-    if *rx <= budget {
+    // RX is a FRAMED number (`transport_framed`): a receive buffer rounded up
+    // to the transport's 4-byte alignment, not a size the message has. It is
+    // compared with the budget framed the same way, so a type whose bound IS
+    // its stated limit (GitHub #7303, `BoundState::with_stated_limit`) is not
+    // reported as exceeding itself by the framing.
+    if *rx <= transport_framed(budget) {
         return Ok(());
     }
     Err(BudgetExceeded {
@@ -758,11 +792,13 @@ impl BoundInventory {
         // same reason the chains do: it is a property of the SHAPE, so it is
         // encoding-independent and derived from the one schema this record
         // already builds.
+        let budget = caps.max_serialized(&pkg, &msg);
         self.insert_full_with_shape(
             type_name,
-            BoundState::classify(&x1, &x2),
+            // GitHub #7303 -- an unbounded type's stated limit is its bound.
+            BoundState::classify(&x1, &x2).with_stated_limit(budget),
             chains_for(type_name, message, caps, lookup),
-            caps.max_serialized(&pkg, &msg),
+            budget,
             schema_shape_for(type_name, message, caps, lookup),
         );
     }
@@ -1790,18 +1826,69 @@ mod tests {
         assert!(text.contains("PRODUCT"), "{text}");
     }
 
-    /// An UNBOUNDED type has no total to check, so a budget on it is silent
-    /// here -- it already fails through the louder unbounded channel, and
-    /// reporting "0 exceeds 64" would be a number nobody derived.
+    /// GitHub #7303 -- an UNBOUNDED type's stated `max_serialized` IS its bound:
+    /// nothing else states a number, so receivers are sized from it and a
+    /// publish past it is refused. TX takes it exactly, RX framed. It is not a
+    /// violation (there is no derived total to exceed it).
     #[test]
-    fn a_budget_on_an_unbounded_type_is_not_a_budget_violation() {
+    fn an_unbounded_types_stated_limit_is_its_bound() {
         let m = parse_message("string s\n").unwrap();
         let caps =
-            CapacityResolver::from_toml_str("[types.\"p/M\"]\nmax_serialized = 8\n").unwrap();
+            CapacityResolver::from_toml_str("[types.\"p/M\"]\nmax_serialized = 65535\n").unwrap();
         let mut i = BoundInventory::new("p");
         i.record_message("p/msg/M", &m, &caps, &no_lookup);
-        assert_eq!(i.entries()[0].bound.tag(), "unbounded");
+        assert_eq!(
+            i.entries()[0].bound,
+            BoundState::Bounded {
+                tx: 65535,
+                rx: 65536
+            }
+        );
         assert!(i.check_budgets().is_ok());
+        // Negative control: the same type with no limit stays unbounded.
+        let mut j = BoundInventory::new("p");
+        j.record_message("p/msg/M", &m, &CapacityResolver::empty(), &no_lookup);
+        assert_eq!(j.entries()[0].bound.tag(), "unbounded");
+    }
+
+    /// GitHub #7303 -- the limit does not PROPAGATE. It applies where the type
+    /// is the sample; a type that holds an unbounded sequence of limited
+    /// elements is still unbounded, and states its own limit if it wants one.
+    #[test]
+    fn a_type_containing_a_limited_type_stays_unbounded() {
+        let inner = parse_message("string s\n").unwrap();
+        let outer = parse_message("Inner[] items\n").unwrap();
+        let lookup = |t: &str| (t == "p/msg/Inner" || t == "p/Inner").then(|| inner.clone());
+        let caps =
+            CapacityResolver::from_toml_str("[types.\"p/Inner\"]\nmax_serialized = 128\n").unwrap();
+        let mut i = BoundInventory::new("p");
+        i.record_message("p/msg/Inner", &inner, &caps, &lookup);
+        i.record_message("p/msg/Outer", &outer, &caps, &lookup);
+        let tag = |name: &str| {
+            i.entries()
+                .iter()
+                .find(|e| e.type_name == name)
+                .map(|e| e.bound.tag())
+                .unwrap()
+        };
+        assert_eq!(tag("p/msg/Inner"), "bounded");
+        assert_eq!(tag("p/msg/Outer"), "unbounded");
+    }
+
+    /// GitHub #7303 -- the limit changes nothing for a type the schema bounds:
+    /// there it stays the ceiling the derivation is checked against.
+    #[test]
+    fn a_stated_limit_never_replaces_a_derived_bound() {
+        let derived = BoundState::Bounded { tx: 12, rx: 12 };
+        assert_eq!(derived.clone().with_stated_limit(Some(9999)), derived);
+        let unresolved = BoundState::Unresolved { reason: "x".into() };
+        assert_eq!(unresolved.clone().with_stated_limit(Some(64)), unresolved);
+        let unbounded = BoundState::Unbounded { reason: "x".into() };
+        assert_eq!(unbounded.clone().with_stated_limit(None), unbounded);
+        assert_eq!(
+            unbounded.with_stated_limit(Some(64)),
+            BoundState::Bounded { tx: 64, rx: 64 }
+        );
     }
 
     /// The chain reaches all three transports off ONE model, which is what this

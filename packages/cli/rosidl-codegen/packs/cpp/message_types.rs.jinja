@@ -105,6 +105,12 @@ pub fn {{ serialize_fn }}(msg: &{{ repr_c_struct_name }}, writer: &mut CdrWriter
 {%- endif %}
     }
 {%- else %}
+    // GitHub #7303 -- `size` is a public member a caller can set past the
+    // capacity; refuse that here rather than index past `data` (a panic inside
+    // an `extern "C"` call).
+    if msg.{{ field.name }}.size as usize > msg.{{ field.name }}.data.len() {
+        return Err(SerError::SequenceTooLong);
+    }
     writer.write_u32(msg.{{ field.name }}.size)?;
     for i in 0..msg.{{ field.name }}.size as usize {
 {%- if field.is_primitive_element %}

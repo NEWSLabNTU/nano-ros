@@ -172,7 +172,7 @@ struct rmw_request_id_t;
 static_assert(NROS_CPP_RET_NOT_FOUND == -4 && NROS_CPP_RET_ALREADY_EXISTS == -5 &&
                   NROS_CPP_RET_FULL == -6 && NROS_CPP_RET_NOT_INIT == -7 &&
                   NROS_CPP_RET_TRY_AGAIN == -14 && NROS_CPP_RET_REENTRANT == -15 &&
-                  NROS_CPP_RET_UNSUPPORTED == -16,
+                  NROS_CPP_RET_UNSUPPORTED == -16 && NROS_CPP_RET_EXCEEDS_BOUND == -23,
               "nros_cpp_ret_t diverged from the shared numbering: NROS_CPP_RET_* must "
               "keep the rcl_ret_t values");
 
