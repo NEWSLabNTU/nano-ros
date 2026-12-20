@@ -46,11 +46,6 @@ cpu_s = 14
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
-name = "fast::check::codegen-size-bound-golden"
-cpu_s = 13
-reason = "GitHub #7275: 12.1 s hosted, 12.6 s cold here; the 10 s default sat below it"
-
-[[gate]]
 name = "fast::check::comment-names"
 cpu_s = 13
 reason = "already this slow when the budget landed; lower it as it is fixed"

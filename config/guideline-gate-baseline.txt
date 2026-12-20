@@ -120,7 +120,6 @@ cmake-support-library
 cmake-user-output-refs
 cmake-verb-reachable
 codegen-invocation
-codegen-size-bound-golden
 codegen-stamp-inputs
 codegen-tool-cache
 codegen-version-refusal

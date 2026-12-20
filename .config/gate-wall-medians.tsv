@@ -146,7 +146,6 @@
 14256	fast::check::codegen-invocation
 2190	fast::check::codegen-range-readers
 1640	fast::check::codegen-search-path
-27652	fast::check::codegen-size-bound-golden
 1917	fast::check::codegen-stamp-inputs
 3252	fast::check::codegen-tool-cache
 19008	fast::check::codegen-tool-reconfigure
