@@ -363,7 +363,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -723,7 +723,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -991,7 +991,7 @@ jobs:
       group: nightly-zephyr-matrix-${{ matrix.line }}-${{ matrix.example }}-${{ github.ref }}-${{ github.event_name }}
       cancel-in-progress: false
     container:
-      image: ghcr.io/newslabntu/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1144,7 +1144,7 @@ jobs:
       group: nightly-zephyr-summary-${{ github.ref }}-${{ github.event_name }}
       cancel-in-progress: false
     container:
-      image: ghcr.io/newslabntu/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1310,7 +1310,7 @@ jobs:
       group: nightly-stack-floor-drift-${{ github.ref }}-${{ github.event_name }}
       cancel-in-progress: false
     container:
-      image: ghcr.io/newslabntu/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1418,7 +1418,7 @@ jobs:
       group: nightly-zephyr-copyout-${{ github.ref }}-${{ github.event_name }}
       cancel-in-progress: false
     container:
-      image: ghcr.io/newslabntu/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-zephyr-ci:humble-sdk0.16.9-r9
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1563,7 +1563,7 @@ jobs:
       group: nightly-template-copy-out-zephyr-${{ github.ref }}-${{ github.event_name }}
       cancel-in-progress: false
     container:
-      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name)) && 'ghcr.io/newslabntu/nano-ros-zephyr-ci:humble-sdk0.16.9-r9' || '' }}
+      image: ${{ !(vars.NROS_GATE_SELF_HOSTED == 'true' && contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name)) && format('ghcr.io/{0}/nano-ros-zephyr-ci:humble-sdk0.16.9-r9', vars.NROS_IMAGE_OWNER || 'newslabntu') || '' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -1765,7 +1765,7 @@ jobs:
       contents: read
       packages: read
     container:
-      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'newslabntu' }}/nano-ros-ci:humble
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}

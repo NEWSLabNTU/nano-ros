@@ -71,6 +71,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
+from ci_image_ref import canonical  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -309,11 +310,16 @@ def toml_sites(root):
 
 
 def declared_tags(images_yml_text):
-    """{image ref: tag} as `publish.yml` declares them, per job `env:` block."""
+    """{image name: tag} as `publish.yml` declares them, per job `env:` block.
+
+    Keyed by the image's own name (`IMAGE_NAME`): publish.yml pushes to the
+    current owner's registry and workflows pull from `NROS_IMAGE_OWNER`, so
+    the owner is not part of what a consumer must agree on (GitHub #7344).
+    """
     out = {}
     image = None
     for line in images_yml_text.splitlines():
-        m = re.match(r"\s*IMAGE:\s*(\S+)\s*$", line)
+        m = re.match(r"\s*IMAGE_NAME:\s*(\S+)\s*$", line)
         if m:
             image = m.group(1)
             continue
@@ -336,9 +342,10 @@ def tag_references(root, tags):
         if not fn.endswith((".yml", ".yaml")):
             continue
         rel = os.path.join(WORKFLOWS, fn)
-        text = read(root, rel)
+        text = canonical(read(root, rel))
         for image in tags:
-            for m in re.finditer(re.escape(image) + r":([A-Za-z0-9._-]+)", text):
+            pat = r"ghcr\.io/[A-Za-z0-9._-]+/" + re.escape(image) + r":([A-Za-z0-9._-]+)"
+            for m in re.finditer(pat, text):
                 tag = m.group(1)
                 if "{" in tag:
                     continue
@@ -427,7 +434,7 @@ def check(root):
 
     tags = declared_tags(read(root, IMAGES_YML))
     if not tags:
-        failures.append("%s declares no IMAGE/TAG pairs -- refusing to pass." % IMAGES_YML)
+        failures.append("%s declares no IMAGE_NAME/TAG pairs -- refusing to pass." % IMAGES_YML)
     for rel, image, tag in tag_references(root, tags):
         if tag != tags[image]:
             failures.append(
@@ -470,11 +477,11 @@ _FAKE_IMAGES_YML = """
 jobs:
   a:
     env:
-      IMAGE: ghcr.io/x/img-a
+      IMAGE_NAME: img-a
       TAG: t1
   b:
     env:
-      IMAGE: ghcr.io/x/img-b
+      IMAGE_NAME: img-b
       TAG: t2
     steps:
       - run: echo ${{ env.IMAGE }}:${{ env.TAG }}

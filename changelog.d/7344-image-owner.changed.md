@@ -1,0 +1,1 @@
+CI workflows no longer name the container registry's owner as a literal. Pulls read the repository variable `NROS_IMAGE_OWNER` (unset means today's owner), and pushes go to the current owner's registry, so the images can be re-published under a new owner and switched with one variable. A `publish` dispatch with `all-images` re-publishes every CI image and both starter images.

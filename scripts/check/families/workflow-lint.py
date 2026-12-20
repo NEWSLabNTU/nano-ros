@@ -63,6 +63,7 @@ RULES = [
     command_rule("workflow-build-one-paths", "python3", "scripts/check-workflow-build-one-paths.py"),
     command_rule("workflow-checkout-before-repo-path", "python3", "scripts/check-workflow-checkout-before-repo-path.py"),
     command_rule("workflow-doctor-after-setup", "python3", "scripts/check-workflow-doctor-after-setup.py"),
+    command_rule("workflow-image-owner", "python3", "scripts/check/check-workflow-image-owner.py"),
     command_rule("workflow-indexed-apt", "python3", "scripts/check-workflow-indexed-apt.py"),
     command_rule("workflow-job-timeouts", "python3", "scripts/check-workflow-job-timeouts.py"),
     command_rule("workflow-matrix-expansion", "python3", "scripts/check-workflow-matrix-expansion.py"),
