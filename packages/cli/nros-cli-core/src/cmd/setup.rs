@@ -96,6 +96,18 @@ pub struct Args {
     #[arg(long = "build-sources")]
     pub build_sources: bool,
 
+    /// Fetch a checkout's root cargo workspace crates into the cargo cache
+    /// (`cargo fetch --locked`), so a build or a gate that reads the crate
+    /// graph offline (`cargo metadata --offline`) finds every dependency.
+    ///
+    /// The checkout defaults to the one whose index this run reads; name
+    /// another to fetch its lock instead (a clean clone shares this host's
+    /// cargo cache). A network failure is retried; any failure stops the run
+    /// by name. A no-op when the cache already holds the lock's crates.
+    // GitHub #7284.
+    #[arg(long = "crates", value_name = "CHECKOUT", num_args = 0..=1)]
+    pub crates: Option<Option<PathBuf>>,
+
     /// Install prefix override (only with `--tool`): place the tool here instead
     /// of the shared store, e.g. `--prefix build/qemu` so the test harness finds
     /// it where it already looks. Layout is identical (`<prefix>/bin/…`).
@@ -285,6 +297,8 @@ enum Route {
     Workspace,
     System,
     BuildSources,
+    /// `--crates [<checkout>]`: fetch a checkout's root workspace crates.
+    Crates,
     CheckTools,
     /// `--source <name> --check`: is each named source provisioned?
     CheckSources,
@@ -304,6 +318,7 @@ impl Route {
             Route::Workspace => "`--workspace` (plan from a workspace's package.xml files)",
             Route::System => "`--system` (the [system.*] OS-package closure)",
             Route::BuildSources => "`--build-sources` (the build-stage source union)",
+            Route::Crates => "`--crates` (fetch a checkout's root workspace crates)",
             Route::CheckTools => "`--tool <name> --check` (is each named tool at its pin?)",
             Route::CheckSources => "`--source <name> --check` (is each named source provisioned?)",
             Route::CheckAll => "`--check` (the whole-index doctor walk)",
@@ -329,6 +344,7 @@ fn bare_in_workspace(args: &Args) -> bool {
         && !args.licenses
         && !args.system
         && !args.build_sources
+        && args.crates.is_none()
         && args.tools.is_empty()
         && args.sources.is_empty()
         && args.rmw.is_none()
@@ -388,7 +404,7 @@ fn offline_dirs(
 
 fn route(args: &Args) -> Result<Route> {
     // (flag as the user typed it, given?)
-    let given: [(&str, bool); 14] = [
+    let given: [(&str, bool); 15] = [
         ("<board>", args.board.is_some()),
         ("--list", args.list),
         ("--licenses", args.licenses),
@@ -396,6 +412,7 @@ fn route(args: &Args) -> Result<Route> {
         ("--workspace", args.workspace_scan.is_some()),
         ("--system", args.system),
         ("--build-sources", args.build_sources),
+        ("--crates", args.crates.is_some()),
         ("--tool", !args.tools.is_empty()),
         ("--by-need", args.by_need),
         ("--source", !args.sources.is_empty()),
@@ -416,6 +433,8 @@ fn route(args: &Args) -> Result<Route> {
         Route::System
     } else if args.build_sources {
         Route::BuildSources
+    } else if args.crates.is_some() {
+        Route::Crates
     } else if args.check && !args.tools.is_empty() {
         Route::CheckTools
     } else if args.check && !args.sources.is_empty() {
@@ -445,6 +464,7 @@ fn route(args: &Args) -> Result<Route> {
         // GitHub #6914 -- `--source` names the members of the union a
         // narrowed run needs; the arm checks (or provisions) only those.
         Route::BuildSources => &["--build-sources", "--check", "--source"],
+        Route::Crates => &["--crates"],
         Route::CheckTools => &["--check", "--tool"],
         Route::CheckSources => &["--check", "--source"],
         // The board is RESOLVED there (phase-422 W7), not dropped.
@@ -490,6 +510,7 @@ fn sudo_refusal(route: Route, args: &Args) -> Option<String> {
         | Route::Licenses
         | Route::OfflineDirs
         | Route::BuildSources
+        | Route::Crates
         | Route::CheckTools
         | Route::CheckSources
         | Route::CheckAll => false,
@@ -786,6 +807,15 @@ fn run_setup(args: Args) -> Result<()> {
             &args.roles,
             None,
         );
+    }
+    if route == Route::Crates {
+        let checkout = args.crates.clone().flatten().unwrap_or_else(|| {
+            index_path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+        return run_crates(&checkout, args.dry_run);
     }
     // #0390 — must precede the generic `--check` below: `--build-sources --check`
     // is its own preflight, not the all-deps doctor pass.
@@ -2195,6 +2225,58 @@ fn build_stage_report(index: &SdkIndex, workspace: &Path) -> Vec<(String, ProbeR
             (name.clone(), state, format!("nros setup --source {name}"))
         })
         .collect()
+}
+
+/// GitHub #7284 -- fetch `checkout`'s root workspace crates into the cargo
+/// cache. A gate that reads the crate graph offline (`cargo metadata
+/// --offline`, `required-features-reachable`) needs them, and a cache baked
+/// into a CI image goes stale the day the lock moves past it; this runs
+/// against the CURRENT lock. `--locked`: provisioning never moves a lock.
+fn run_crates(checkout: &Path, dry_run: bool) -> Result<()> {
+    // The index's parent is `""` when the index was named relative to the
+    // working directory; an empty `current_dir` cannot be spawned in.
+    let checkout = if checkout.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        checkout
+    };
+    let checkout = &std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    let manifest = checkout.join("Cargo.toml");
+    if !manifest.is_file() {
+        bail!(
+            "nros setup --crates: {} has no Cargo.toml, so there is no workspace to fetch",
+            checkout.display()
+        );
+    }
+    let manifest_arg = manifest.to_string_lossy().into_owned();
+    let argv = [
+        "cargo",
+        "fetch",
+        "--locked",
+        "--manifest-path",
+        manifest_arg.as_str(),
+    ];
+    if dry_run {
+        println!(
+            "nros setup --crates (dry run): would run `{}`",
+            argv.join(" ")
+        );
+        return Ok(());
+    }
+    let mut cmd = Command::new(argv[0]);
+    cmd.args(&argv[1..]).current_dir(checkout);
+    crate::orchestration::sdk_store::run_fetch(&argv, cmd).wrap_err_with(|| {
+        format!(
+            "nros setup --crates: could not fetch the crates of {}; a build or gate \
+             that reads its crate graph offline will refuse until this succeeds",
+            manifest.display()
+        )
+    })?;
+    println!(
+        "  [OK]      crates of {} in the cargo cache",
+        manifest.display()
+    );
+    Ok(())
 }
 
 /// #0390 — provision (or with `check`, VERIFY) the repo build stage's source
@@ -8802,6 +8884,8 @@ need = "opt-in"
             (&["--check", "linux", "--rmw", "xrce"], "--rmw"),
             (&["--source", "lwip", "--prefix", "/x"], "--prefix"),
             (&["--tool", "ninja", "--role", "package"], "--role"),
+            // GitHub #7284 -- `--crates` fetches; it has no check mode.
+            (&["--crates", "--check"], "--check"),
         ];
         for (argv, flag) in cases {
             let err = routed(argv).expect_err(&format!("{argv:?} must be refused"));
@@ -8847,6 +8931,9 @@ need = "opt-in"
             (&["--system", "--check", "--role", "package"], Route::System),
             (&["--system", "--sudo"], Route::System),
             (&["--build-sources", "--check"], Route::BuildSources),
+            // GitHub #7284 -- bare, and naming another checkout.
+            (&["--crates"], Route::Crates),
+            (&["--crates", "/tmp/clone"], Route::Crates),
             (
                 &["--tool", "qemu", "--prefix", "build/qemu"],
                 Route::Install,

@@ -209,6 +209,22 @@ def probe_sccache() -> str | None:
     return None if r.returncode == 0 else "the pinned sccache is not installed"
 
 
+def probe_crates() -> str | None:
+    """GitHub #7284 -- the root workspace's crates are in the cargo cache: the
+    graph resolves OFFLINE, which is exactly what the gates claiming this ask
+    of it (`required-features-reachable`). ~0.5 s with a warm cache."""
+    try:
+        r = subprocess.run(["cargo", "metadata", "--format-version", "1", "--offline",
+                            "--manifest-path", str(ROOT / "Cargo.toml")],
+                           cwd=ROOT, capture_output=True, text=True)
+    except FileNotFoundError:
+        return "cargo is not on PATH"
+    if r.returncode == 0:
+        return None
+    last = (r.stderr.strip().splitlines() or ["(no output)"])[-1].strip()
+    return f"the root workspace's crates are not in the cargo cache ({last})"
+
+
 def probe_nextest() -> str | None:
     """The harness's own runner, at the index's pin. Not a capability a gate
     needs: every lane needs it, so it is asked first, with the same remedy."""
@@ -255,6 +271,7 @@ PROBES = {
     "fish": lambda: on_path("fish"),
     "sccache": probe_sccache,
     "rsync": lambda: on_path("rsync"),
+    "crates": probe_crates,
 }
 
 

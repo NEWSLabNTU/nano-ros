@@ -326,6 +326,11 @@ Options:
           
           That is what `just test` / `build-test-fixtures` need (every RMW's `-sys` source + the platform sources the workspace graph path-deps), independent of the per-board `nros setup <board>` slice. The index's top-level `build_sources` is the SSOT. With `--check`, only VERIFY they are present and name `nros setup --source <name>` per missing — the preflight the two recipes run.
 
+      --crates [<CHECKOUT>]
+          Fetch a checkout's root cargo workspace crates into the cargo cache (`cargo fetch --locked`), so a build or a gate that reads the crate graph offline (`cargo metadata --offline`) finds every dependency.
+          
+          The checkout defaults to the one whose index this run reads; name another to fetch its lock instead (a clean clone shares this host's cargo cache). A network failure is retried; any failure stops the run by name. A no-op when the cache already holds the lock's crates.
+
       --prefix <PREFIX>
           Install prefix override (only with `--tool`): place the tool here instead of the shared store, e.g. `--prefix build/qemu` so the test harness finds it where it already looks. Layout is identical (`<prefix>/bin/…`)
 

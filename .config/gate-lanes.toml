@@ -35,6 +35,7 @@ zsh = "zsh on PATH (ci/docker/apt-packages.txt), for the completion glue gate"
 fish = "fish on PATH (ci/docker/apt-packages.txt), for the completion glue gate"
 sccache = "the pinned sccache ([tool.sccache]): the store's copy, else a PATH copy that passes the pin's smoke probe (the ci-base image bakes it); found without activate.sh"
 rsync = "rsync on PATH (ci/docker/apt-packages.txt), for the shared compiler cache's sync gate (#5202)"
+crates = "the checkout's root workspace crates in the cargo cache (nros setup --crates), for a gate that reads the crate graph offline (#7284)"
 
 # Shared resources a gate USES, with how many gates may hold one at once
 # (`[group('uses:<res>')]` on the recipe; phase-543 W4). Each becomes a nextest
@@ -60,7 +61,7 @@ scratch-tree = { scratch-gib = 5, cpus = 8 }
 tiers = ["fast"]
 # phase-569 W4b: zsh and fish come from the shared apt list; so does rsync
 # (issue 3082), in every ci-base image published since 2026-12-02.
-claims = ["cli", "cmake", "cc", "arm-gcc-any", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "zephyr-tree", "zsh", "fish", "sccache", "rsync"]
+claims = ["cli", "cmake", "cc", "arm-gcc-any", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "zephyr-tree", "zsh", "fish", "sccache", "rsync", "crates"]
 
 [lane.build]
 # host-tests.yml's `check-build` shards, which run `just check build`: the build
@@ -89,7 +90,7 @@ tiers = ["fast", "build"]
 # #5202 (phase-596 W6): `sccache` too, so `just setup-worktree` puts the
 # pinned, basedirs-aware sccache in every host's store; a new pin reaches each
 # host on its next setup, not when someone remembers to install it.
-claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "rsync", "sccache"]
+claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "rsync", "sccache", "crates"]
 # phase-565 W4: no CI job runs this lane; a contributor's worktree does
 # (`just check lane dev`, and the pre-push hook's `check fast`).
 local = "a developer worktree: `just check lane dev` and the pre-push `check fast`; provisioned by `just setup-worktree`"
@@ -102,7 +103,7 @@ local = "a developer worktree: `just check lane dev` and the pre-push `check fas
 # they check. Each is also listed as `precondition::check::<name>`, which
 # reports the wrapper's verdict.
 tiers = ["fast", "build", "compile"]
-claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "rsync"]
+claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "rsync", "crates"]
 preconditions = ["cli-fresh", "cli-noop-build", "launch-resolve-fresh"]
 local = "`just ci gate`"
 
@@ -132,8 +133,10 @@ claims = ["cli", "cmake", "cc", "ros2", "sources"]
 # `check pristine-checkout`: a worktree with no submodules and no CLI
 # (issues 0650, 1373).
 tiers = ["fast"]
-claims = ["cmake", "cc", "git-history"]
+claims = ["cmake", "cc", "git-history", "crates"]
 local = "`just check pristine-checkout`, a step of `just ci gate`, in a clone it makes itself"
+# `crates` is provisioned by that script, from this host's CLI, into the cargo
+# cache the clone shares (`nros setup --crates <clone>`; GitHub #7284).
 
 # How each capability is PROVIDED (phase-565 W2; RFC-0131 D3). Every capability
 # has a `remedy`, the fix a refusal names. One that nano-ros can install itself
@@ -148,7 +151,7 @@ local = "`just check pristine-checkout`, a step of `just ci gate`, in a clone it
 # only through scripts/lib/lane_provision.py; `lane_provision.py --check` (gate
 # `lane-claims-provisioned`) refuses a capability with no entry.
 [provision]
-order = ["submodules", "git-history", "zephyr-tree", "cli", "sources", "arm-gcc", "sccache"]
+order = ["submodules", "git-history", "zephyr-tree", "cli", "crates", "sources", "arm-gcc", "sccache"]
 
 [provision.claim]
 cli = { provisioner = "cli", ci = false, remedy = "just setup-cli && just setup-launch-resolve" }
@@ -173,6 +176,7 @@ build-tree = { remedy = "just build-test-fixtures" }
 zsh = { remedy = "install zsh (apt install zsh; the CI images carry it)" }
 fish = { remedy = "install fish (apt install fish; the CI images carry it)" }
 sccache = { provisioner = "sccache", ci = false, remedy = "nros setup --tool sccache" }
+crates = { provisioner = "crates", remedy = "nros setup --crates" }
 rsync = { remedy = "install rsync (apt install rsync; the CI images get it from ci/docker/apt-packages.txt)" }
 
 # What the `submodules` claim provisions: the submodules the gate tiers read,

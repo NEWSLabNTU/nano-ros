@@ -581,10 +581,14 @@ def check() -> int:
         # leaves the `test-unit` (unified) claims unverified, not false: report
         # it, and still check everything else.
         unified = None
+        # GitHub #7284 -- cargo's own last line says WHICH dependency is
+        # missing; without it the report named only the exception type.
+        why = (getattr(e, "stderr", None) or "").strip().splitlines()
         skipped = check_skip.unverified(
             "feature-lanes",
             f"the test-unit lanes' feature-unification claims: `cargo metadata --offline` "
-            f"failed ({type(e).__name__}) — fetch the root workspace's dependencies")
+            f"failed ({type(e).__name__}{': ' + why[-1].strip() if why else ''}) — fetch the "
+            f"root workspace's dependencies (`nros setup --crates`)")
     lib = gated_lib_tests()
     found = problems(reg, {**gated, **lib}, unified, unit_excluded=unit_excludes())
     variants = matrix_config_variants(MATRIX_RS.read_text(encoding="utf-8"))

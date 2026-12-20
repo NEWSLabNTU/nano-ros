@@ -728,6 +728,7 @@ no-tracked-workspace-roots:
 # its gate. The feature-level check this replaced passed while four targets
 # behind reachable features ran nowhere.
 [group("main")]
+[group('needs:crates')]
 [metadata("topic", "gate-meta")]
 [metadata("issue", "docs-0652")]
 [metadata("guideline", "GL-0035")]
