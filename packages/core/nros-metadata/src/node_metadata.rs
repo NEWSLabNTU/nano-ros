@@ -148,6 +148,15 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 ///   runs on every pass under the executor's lock, and no timing profile
 ///   measures it, so the analysis leaves the core's levels a gap.
 ///
+/// Version 14 is additive again:
+///
+/// * `"executor"` gains `"pass_tail": "per_piece" | "whole_tail"` -- the
+///   executor's own statement of how it holds its lock across the tail of a
+///   pass (`nros_node::executor::pass_tail`), copied as the runtime the probe
+///   linked states it. Like `wake`, it is the runtime's, so it is the same for
+///   every component of one nano-ros. Whether a release hands the lock to the
+///   waiter is the port's, and is not here.
+///
 /// Serialised in exactly one place (this module), as the census layer rule
 /// requires: the adapters that feed the recorder contain no JSON.
 ///
@@ -158,7 +167,8 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 // Version 11: GitHub #6832 (the executor's wake sources).
 // Version 12: GitHub #6693 (the group each callback was placed in).
 // Version 13: GitHub #7140 (`executor.registers_wake_source`).
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 13;
+// Version 14: GitHub #6820 (`executor.pass_tail`).
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 14;
 
 /// What a probe saw the code set on its executors (schema v10's `executor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1333,6 +1343,12 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
             )?;
             out.write_str("\"wake\":")?;
             write_wake_json(out)?;
+            // GitHub #6820 -- the executor's statement of its pass tail.
+            let tail = match nros_node::executor::pass_tail::TAIL_LOCK {
+                nros_node::executor::pass_tail::TailLock::PerPiece => "per_piece",
+                nros_node::executor::pass_tail::TailLock::WholeTail => "whole_tail",
+            };
+            write!(out, ",\"pass_tail\":\"{tail}\"")?;
             out.write_str("},")?;
         }
         self.write_trace_json(export, out)?;

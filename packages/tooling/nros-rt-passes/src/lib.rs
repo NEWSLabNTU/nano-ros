@@ -810,13 +810,14 @@ pub fn lower(
         schedule.callback_ranks.clone(),
         schedule.budget_requests.clone(),
     );
+    let caps = nros_orchestration_ir::rtos_realizer::sched_caps_for(rtos);
     let rir = Rir::new(
         schedule.realized.clone(),
         schedule.realization.clone(),
         schedule.cores.clone(),
     )
     .with_kernel(
-        nros_orchestration_ir::rtos_realizer::sched_caps_for(rtos).reservation,
+        caps.reservation,
         facts.arrival_waits_a_pass,
         overheads.clone(),
         facts.rmw_locks.clone(),
@@ -825,12 +826,13 @@ pub fn lower(
     .with_rmw_write(facts.rmw_write.clone())
     // GitHub #6861: costed by the board's timing profile, as the overheads are.
     .with_session_drive(facts.session_drive_costed())
-    .with_executors(
-        facts
-            .executors
-            .as_ref()
-            .map(|c| nros_orchestration_ir::rta::executors_by_node(model, c)),
-    )
+    // GitHub #6820: the port's lock handoff, which holds only on one core.
+    .with_executors(facts.executors.as_ref().map(|c| {
+        nros_orchestration_ir::rta::with_port_handoff(
+            &nros_orchestration_ir::rta::executors_by_node(model, c),
+            caps.same_core_lock_handoff && schedule.cores.n_cores.unwrap_or(1) <= 1,
+        )
+    }))
     .with_clock_offsets(stamped_topics_offsets(model, &ir_hazards, facts))
     // #6597: a sibling image, or one the road cannot rule out, may publish
     // any guard topic, as the clock offset reads it.

@@ -1214,6 +1214,7 @@ pub use backend::{
 };
 pub use executors::{
     ExecutorFacts, ExecutorPass, apply_executor_facts, component_key, executors_by_node,
+    with_port_handoff,
 };
 pub use reaction::{ReactionHook, reaction_hook};
 #[cfg(test)]

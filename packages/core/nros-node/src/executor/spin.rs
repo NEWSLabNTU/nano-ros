@@ -15692,6 +15692,11 @@ impl<'s> Executor<'s> {
     /// after this. With no `window_lock` the pass is alone and this does
     /// nothing.
     fn between_pieces(window_lock: Option<super::exec_lock::ExecLock>) {
+        // GitHub #6820 -- a build that states it holds the lock across the
+        // whole tail does so.
+        if super::pass_tail::TAIL_LOCK == super::pass_tail::TailLock::WholeTail {
+            return;
+        }
         drop(window_lock.map(super::exec_lock::Window::open));
     }
 

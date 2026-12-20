@@ -20225,6 +20225,21 @@ mod p9b_windows {
         }
     }
 
+    // GitHub #6820 -- what `tail_order` sees for `pieces`, as this build
+    // states it holds the lock (`pass_tail::TAIL_LOCK`): the waiter goes in
+    // after each piece, or only once the whole tail has run.
+    fn expected_order(pieces: &[&'static str]) -> Vec<&'static str> {
+        use crate::executor::pass_tail::{TAIL_LOCK, TailLock};
+        match TAIL_LOCK {
+            TailLock::PerPiece => pieces.iter().flat_map(|p| [*p, "lock"]).collect(),
+            TailLock::WholeTail => pieces
+                .iter()
+                .copied()
+                .chain(pieces.iter().map(|_| "lock"))
+                .collect(),
+        }
+    }
+
     /// Run `pass`, which runs `pieces` pieces of `tail`, while another thread
     /// asks for the lock as soon as each starts. The order they went in.
     fn tail_order(
@@ -20346,8 +20361,7 @@ mod p9b_windows {
         enrol_piece(&mut executor, tail, "tick-2");
         want.extend(["tick-1", "tick-2"]);
         let order = tail_order(tail, Shared(&mut executor), want.len(), |s| s.spin_shared());
-        let want: Vec<_> = want.into_iter().flat_map(|p| [p, "lock"]).collect();
-        assert_eq!(order, want);
+        assert_eq!(order, expected_order(&want));
         drop(executor);
     }
 
@@ -20407,10 +20421,7 @@ mod p9b_windows {
             assert_eq!(r.services_handled, 0, "no request was answered");
             r
         });
-        assert_eq!(
-            order,
-            ["param-1", "lock", "transition", "lock", "tick-1", "lock"]
-        );
+        assert_eq!(order, expected_order(&["param-1", "transition", "tick-1"]));
         drop(executor);
     }
 
@@ -20426,7 +20437,7 @@ mod p9b_windows {
         let order = tail_order(tail, Shared(&mut executor), 2, |s| {
             s.spin_band(&mut BandWorker::new(0, Band::ALL))
         });
-        assert_eq!(order, ["tick-1", "lock", "tick-2", "lock"]);
+        assert_eq!(order, expected_order(&["tick-1", "tick-2"]));
         drop(executor);
     }
 
