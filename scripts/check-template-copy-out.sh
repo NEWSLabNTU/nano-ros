@@ -140,6 +140,12 @@ set -uo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$repo_root" || exit 2
 
+# GitHub #7280 -- a failed metadata probe is a failure here however this
+# script is started. `just` exports refuse (issue 2608), but a direct
+# `bash scripts/check-template-copy-out.sh` would get the CLI's interactive
+# default, `warn`, and pass a copy whose probe failed. An explicit setting wins.
+export NROS_PROBE_FAILURE="${NROS_PROBE_FAILURE:-refuse}"
+
 # shellcheck source=scripts/lib/grep-q.sh
 . "$repo_root/scripts/lib/grep-q.sh"
 # shellcheck source=scripts/lib/deadline.sh
