@@ -97,8 +97,8 @@ pub(super) struct SubscriberBuffer {
 /// Issue 3097 (GitHub #5790) — whether a ring slot keeps the first
 /// `SUBSCRIBER_ATTACHMENT_BUF_SIZE` bytes of a longer attachment (the C
 /// producer's `att_keep_prefix`). Without `safety-e2e` the slot is the 33-byte
-/// RMW header, and a safety publisher's 37-byte attachment is that header plus
-/// a CRC: keeping the prefix is what lets this receiver read the sequence
+/// RMW header, and a safety publisher's 38-byte attachment is that header plus
+/// the safety tail (a CRC and its version): keeping the prefix is what lets this receiver read the sequence
 /// number and source timestamp of a safety frame. With `safety-e2e` a longer
 /// attachment carries a tail this build does not know, and must read as
 /// unchecked rather than have its first four tail bytes parsed as the CRC.
@@ -2074,7 +2074,7 @@ impl Subscription for ZenohSubscriber {
 
         let len = buffer.ring_len[slot];
 
-        // Parse attachment (small: 33-37 bytes) into the core MessageInfo.
+        // Parse attachment (small: 33-38 bytes) into the core MessageInfo.
         let core_info = buffer.slot_info(slot).map(MessageInfo::to_core);
 
         f(buffer.payload_slot(slot, len), core_info);
@@ -2301,7 +2301,7 @@ pub(super) fn validate_attachment(
     validator: &mut nros_rmw::SafetyValidator,
     now_ns: i64,
 ) -> nros_rmw::IntegrityStatus {
-    use super::{RMW_ATTACHMENT_SIZE, RMW_GID_SIZE, SAFETY_CRC_SIZE};
+    use super::{RMW_ATTACHMENT_SIZE, RMW_GID_SIZE};
 
     if attachment.len() < RMW_ATTACHMENT_SIZE {
         return validator.validate_frame(None, 0, None, None);
@@ -2320,11 +2320,7 @@ pub(super) fn validate_attachment(
         gid.copy_from_slice(&attachment[17..17 + RMW_GID_SIZE]);
         nros_rmw::pad_publisher_gid(&gid)
     });
-    let crc_valid = (attachment.len() >= RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE).then(|| {
-        let mut b = [0u8; 4];
-        b.copy_from_slice(&attachment[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE + 4]);
-        u32::from_le_bytes(b) == nros_rmw::crc32(payload)
-    });
+    let crc_valid = super::safety_tail_verdict(attachment, payload, 0);
     validator.validate_frame(publisher.as_ref(), message_seq, crc_valid, age_ms)
 }
 
@@ -3201,7 +3197,7 @@ pub(super) mod tests {
     }
 
     /// A receiver built WITHOUT safety keeps the 33-byte header of a safety
-    /// publisher's 37-byte attachment, so the frame's sequence number and
+    /// publisher's 38-byte attachment, so the frame's sequence number and
     /// source timestamp reach its message info. Before the fix the slot
     /// recorded length 0 and both were lost, with no error.
     #[cfg(not(feature = "safety-e2e"))]
@@ -3247,19 +3243,19 @@ pub(super) mod tests {
     }
 
     /// A SAFETY receiver keeps the drop: an attachment one byte longer than
-    /// its 37-byte slot (a CRC-input version it does not know) reads as none,
-    /// so validation reports the frame unchecked instead of parsing the
-    /// unknown tail as the CRC it knows. A 37-byte one is still kept whole.
+    /// its 38-byte slot (a tail it does not know) reads as none, so validation
+    /// reports the frame unchecked instead of parsing the unknown tail as the
+    /// CRC it knows. A 38-byte one is still kept whole.
     #[cfg(feature = "safety-e2e")]
     #[test]
     fn safety_receiver_drops_an_attachment_longer_than_its_slot() {
-        use super::super::SAFETY_CRC_SIZE;
+        use super::super::SAFETY_TAIL_SIZE;
         let slot = 2;
         let _slot = reset_subscriber_buffer(slot);
         let payload = [0x00, 0x01, 0x00, 0x00, 7];
 
-        let longer = safety_frame_attachment(5, 6, &[1, 2, 3, 4, 5]);
-        assert_eq!(longer.len(), RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE + 1);
+        let longer = safety_frame_attachment(5, 6, &[1, 2, 3, 4, 5, 6]);
+        assert_eq!(longer.len(), RMW_ATTACHMENT_SIZE + SAFETY_TAIL_SIZE + 1);
         simulate_subscription_with_attachment(slot, &payload, &longer);
         let buffer = SubscriberBufferRef::new(slot).get();
         let s = buffer.peek_head_slot().expect("the sample was pushed");
@@ -3270,12 +3266,12 @@ pub(super) mod tests {
         assert!(buffer.slot_info(s).is_none());
         buffer.consume_head();
 
-        let known = safety_frame_attachment(5, 6, &[1, 2, 3, 4]);
+        let known = safety_frame_attachment(5, 6, &[1, 2, 3, 4, 2]);
         simulate_subscription_with_attachment(slot, &payload, &known);
         let s = buffer.peek_head_slot().expect("the sample was pushed");
         assert_eq!(
             buffer.ring_att_len[s],
-            RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE
+            RMW_ATTACHMENT_SIZE + SAFETY_TAIL_SIZE
         );
         buffer.consume_head();
     }

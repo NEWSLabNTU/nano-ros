@@ -94,15 +94,15 @@ impl NodeTopicWriter {
         #[cfg(feature = "safety-e2e")]
         let r = {
             let mut att = [0u8; RMW_ATTACHMENT_SIZE_WITH_CRC];
-            let (head, tail) = att.split_at_mut(RMW_ATTACHMENT_SIZE);
             super::publisher::serialize_rmw_attachment(
                 seq,
                 ts,
                 &self.gid,
-                head.try_into()
+                (&mut att[..RMW_ATTACHMENT_SIZE])
+                    .try_into()
                     .map_err(|_| TransportError::BufferTooSmall)?,
             );
-            tail.copy_from_slice(&nros_rmw::crc32(payload).to_le_bytes());
+            super::seal_safety_tail(&mut att, 0, payload);
             self.data_key.publish_with_attachment(payload, Some(&att))
         };
         r.map_err(TransportError::from)

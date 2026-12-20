@@ -92,7 +92,10 @@ pub use type_descriptor::{
 
 // Re-export safety types when feature is enabled
 #[cfg(feature = "safety-e2e")]
-pub use safety::{FRESHNESS_STAMP_FLOOR_NS, IntegrityStatus, SafetyValidator, crc32, frame_age_ms};
+pub use safety::{
+    CRC_INPUT_VERSION, FRESHNESS_STAMP_FLOOR_NS, IntegrityStatus, SafetyValidator, crc32,
+    frame_age_ms, frame_crc,
+};
 
 // Re-export main types
 pub use traits::{

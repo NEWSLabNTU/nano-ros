@@ -71,6 +71,29 @@ pub const fn crc32_finish(crc: u32) -> u32 {
     crc ^ 0xFFFF_FFFF
 }
 
+/// The version of what a frame's CRC covers, sent after the CRC.
+///
+/// Version 2 covers the endpoint's Data ID (never sent: an implicit seed, as in
+/// AUTOSAR P01/P02), the 33-byte RMW header (sequence number, source timestamp
+/// and publisher GID), this version byte and the payload: see [`frame_crc`].
+/// Version 1, the CRC over the payload alone with no version on the wire, is
+/// not checked by a version 2 receiver: such a frame reads as unchecked.
+pub const CRC_INPUT_VERSION: u8 = 2;
+
+/// The CRC a version 2 frame carries: CRC-32/ISO-HDLC over
+/// `data_id (LE) ‖ header ‖ CRC_INPUT_VERSION ‖ payload`.
+///
+/// `header` is the frame's RMW header as sent. A frame from an endpoint with
+/// another Data ID fails this CRC exactly as a corrupted one does; the
+/// receiver cannot tell the two apart.
+pub fn frame_crc(data_id: u16, header: &[u8], payload: &[u8]) -> u32 {
+    let mut crc = crc32_update(CRC32_INIT, &data_id.to_le_bytes());
+    crc = crc32_update(crc, header);
+    crc = crc32_update(crc, &[CRC_INPUT_VERSION]);
+    crc = crc32_update(crc, payload);
+    crc32_finish(crc)
+}
+
 use crate::PUBLISHER_GID_SIZE;
 
 /// Result of E2E integrity validation for a received message.
@@ -188,7 +211,7 @@ pub fn frame_age_ms(stamp_ns: i64, now_ns: i64) -> Option<u32> {
 /// One tracker per subscription: two publishers that are live at once on one
 /// topic alternate the tracked GID, so each switch is reported and the gap and
 /// duplicate checks only hold within a run from one publisher.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SafetyValidator {
     /// Next expected sequence number.
     expected_seq: i64,
@@ -261,6 +284,23 @@ impl SafetyValidator {
         crc_valid: Option<bool>,
         age_ms: Option<u32>,
     ) -> IntegrityStatus {
+        // A failing CRC covers the header too, so the frame's sequence number,
+        // GID and timestamp cannot be trusted: it reports no gap and no
+        // duplicate, its age is unknown (so it is late under a bound), and the
+        // tracker does not move, so the next good frame is judged against the
+        // last good one.
+        // GitHub #6037 (the E2E design's ruling g).
+        if crc_valid == Some(false) {
+            return IntegrityStatus {
+                gap: 0,
+                duplicate: false,
+                crc_valid,
+                publisher_changed: false,
+                age_ms: None,
+                late: false,
+            }
+            .judged_against(self.max_latency_ms);
+        }
         IntegrityStatus {
             age_ms,
             ..self.track(publisher, message_seq, crc_valid)
@@ -348,9 +388,81 @@ impl Default for SafetyValidator {
 // Tests
 // ============================================================================
 
+/// GitHub #6037 -- a failing CRC leaves the tracker exactly as it was, for
+/// any tracker state and any frame (sequence number, publisher, age).
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    #[kani::proof]
+    fn a_failing_crc_leaves_the_tracker_unchanged() {
+        let mut v = SafetyValidator::new();
+        if kani::any() {
+            let gid: [u8; PUBLISHER_GID_SIZE] = kani::any();
+            let first: i64 = kani::any();
+            let _ = v.validate_frame(Some(&gid), first, Some(true), None);
+        }
+        let before = v.clone();
+        let gid: [u8; PUBLISHER_GID_SIZE] = kani::any();
+        let seq: i64 = kani::any();
+        let with_gid: bool = kani::any();
+        let age: Option<u32> = kani::any();
+        let s = v.validate_frame(with_gid.then_some(&gid), seq, Some(false), age);
+        assert!(v == before);
+        assert!(s.gap == 0 && !s.duplicate && !s.publisher_changed);
+        assert!(s.age_ms.is_none() && s.crc_valid == Some(false) && !s.is_valid());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The version 2 CRC is the CRC of `data_id ‖ header ‖ version ‖ payload`,
+    /// and moves with each of the four. GitHub #6037.
+    #[test]
+    fn the_frame_crc_covers_the_data_id_the_header_the_version_and_the_payload() {
+        let header = [7u8; 33];
+        let payload = b"payload";
+        extern crate std;
+        let mut all = std::vec::Vec::new();
+        all.extend_from_slice(&0x0101u16.to_le_bytes());
+        all.extend_from_slice(&header);
+        all.push(CRC_INPUT_VERSION);
+        all.extend_from_slice(payload);
+        let crc = frame_crc(0x0101, &header, payload);
+        assert_eq!(crc, crc32(&all));
+        assert_ne!(crc, frame_crc(0x0102, &header, payload), "the Data ID");
+        let mut flipped = header;
+        flipped[0] ^= 1;
+        assert_ne!(crc, frame_crc(0x0101, &flipped, payload), "the header");
+        assert_ne!(crc, frame_crc(0x0101, &header, b"payloaD"), "the payload");
+        assert_ne!(crc, crc32(payload), "version 1 is the payload alone");
+    }
+
+    /// A failing CRC reports no gap and no duplicate, is late under a bound
+    /// (its age is unknown), and leaves the tracker where it was: the next
+    /// good frame is judged against the last good one. GitHub #6037.
+    #[test]
+    fn a_failing_crc_does_not_move_the_tracker() {
+        let gid = [1u8; PUBLISHER_GID_SIZE];
+        let other = [2u8; PUBLISHER_GID_SIZE];
+        let mut v = SafetyValidator::new();
+        v.set_max_latency(Some(100));
+        let _ = v.validate_frame(Some(&gid), 1, Some(true), Some(5));
+        let bad = v.validate_frame(Some(&other), 9, Some(false), Some(5));
+        assert_eq!(
+            (bad.gap, bad.duplicate, bad.publisher_changed),
+            (0, false, false)
+        );
+        assert_eq!((bad.age_ms, bad.late), (None, true), "age unknown, so late");
+        let next = v.validate_frame(Some(&gid), 2, Some(true), Some(5));
+        assert_eq!(
+            (next.gap, next.duplicate, next.publisher_changed),
+            (0, false, false)
+        );
+        assert!(next.is_valid(), "judged against the last good frame, 1");
+    }
 
     // --- CRC-32 tests ---
 

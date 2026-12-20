@@ -4678,6 +4678,11 @@ verify-kani:
         cargo kani -p "$crate" || { echo "[FAIL] $crate"; failed=$((failed + 1)); }
     done
     echo ""
+    # GitHub #6037 -- the E2E tracker: a failing CRC leaves it unchanged. Its
+    # harness needs `safety-e2e`, so the crate is not in the plain list.
+    echo "--- Verifying nros-rmw (safety-e2e) ---"
+    cargo kani -p nros-rmw --features safety-e2e || { echo "[FAIL] nros-rmw"; failed=$((failed + 1)); }
+    echo ""
     echo "--- Verifying nros-c ---"
     cargo kani -p nros-c --features "rmw-cffi,platform-posix,ros-humble" || { echo "[FAIL] nros-c"; failed=$((failed + 1)); }
     echo ""

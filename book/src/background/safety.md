@@ -58,13 +58,16 @@ validates.
 `features = ["safety"]` turns on the `safety-e2e` feature of the runtime, and
 `NROS_SAFETY_E2E` for a C or C++ build. Then:
 
-- **The publisher** computes a CRC-32 over the serialized CDR payload and
-  appends it to the attachment, which grows to 37 bytes. The payload format
-  does not change. The CRC travels in the attachment, out of band from the
-  payload it covers, so it is checked over a different data path.
-- **The subscriber** recomputes the CRC over the payload it received and
-  compares, and tracks the sequence number it expects next. Each message gets
-  an `IntegrityStatus`:
+- **The publisher** computes a CRC-32 and appends it to the attachment,
+  followed by one byte naming what the CRC covers (version 2), so the
+  attachment grows to 38 bytes. The CRC covers the endpoint's Data ID (never
+  sent), the attachment's header (sequence number, timestamp and publisher
+  identifier), the version byte and the serialized CDR payload. The payload
+  format does not change. The CRC travels in the attachment, out of band from
+  the payload it covers, so it is checked over a different data path.
+- **The subscriber** recomputes the CRC over what it received and compares,
+  and tracks the sequence number it expects next. Each message gets an
+  `IntegrityStatus`:
 
 | Field | Meaning |
 | --- | --- |
@@ -73,7 +76,13 @@ validates.
 | `crc_valid` | `Some(true)` matched, `Some(false)` corrupted, `None` no CRC sent |
 
 `is_valid()` is true when there is no gap, no duplicate, and the CRC was
-checked and matched. A message with no CRC is not valid: nothing checked it. The first message a subscriber sees sets the expected
+checked and matched. A message with no CRC is not valid: nothing checked it.
+Neither is a message from an older sender whose attachment carries a CRC
+over the payload alone (37 bytes, no version byte): a receiver does not
+check a CRC of another version, and reports it `None`. A message whose CRC
+fails reports no gap and no duplicate, because its sequence number is
+covered by the CRC it failed, and the next good message is judged against
+the last good one. The first message a subscriber sees sets the expected
 sequence, so joining late is not a gap.
 
 The CRC is CRC-32/ISO-HDLC, the Ethernet polynomial, through a lookup table
