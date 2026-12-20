@@ -147,7 +147,7 @@ of which arm defines what.
 `nros-platform-zephyr/src/platform.c`, has a negative control, and fails on a
 function present in only one arm unless an entry with a reason allows it.
 
-Landed as `just check platform-port-arms`
+Landed as rule `platform-port-arms` of `just check platform-lint`
 (`scripts/check/check-platform-port-arms.py`). It covers every tracked
 `packages/platform/*/src/*.c`, not only Zephyr's, which is 15 files. Every
 multi-arm conditional group must define the same `nros_platform_*` functions in

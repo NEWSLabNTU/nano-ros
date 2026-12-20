@@ -43,7 +43,7 @@ library TU in ANY RMW backend using the `std::` spelling — every other
 ## The class
 
 `scripts/check-cpp-no-std-stdio.py`, on the fast line as
-`just check cpp-no-std-stdio` — the C++ twin of `check-no-std-stdio.py`
+rule `cpp-no-std-stdio` of `just check platform-lint` — the C++ twin of `check-no-std-stdio.py`
 (issue 0589), which forbids the same shape in Rust `#![no_std]` crates.
 
 **Width, chosen the same way 0589 chose its own.** 68 tracked C/C++ files use

@@ -355,54 +355,6 @@ board-facts-delivery:
 # <name> --check-drift` and fail on any field-by-field drift between the
 # cmake face and the Cargo face. Skips when the in-tree `nros` CLI isn't
 
-# RFC-0064 R5 D4 / phase-375 W7 — a board states its facts ONCE.
-#
-# The two retired faces: a `board.cmake` sidecar (14 `NROS_BOARD_*` variables)
-# and a `[package.metadata.nros.board]` mirror in Cargo.toml. cmake now reads a
-# mechanical projection of `nros-board.toml` instead (`nros dev board cmake-vars`,
-# written into the build dir per configure), so there is nothing to write twice.
-#
-# A gate rather than a note because the pressure is real: cmake cannot read
-# TOML, and the shortest path from that to a working build is to write the
-# values again in a language cmake speaks. That is how the first face appeared,
-# and its drift audit then examined zero boards for two independent reasons
-# while reporting OK.
-[private]
-[metadata("topic", "platforms")]
-board-descriptor-single-source:
-    @python3 scripts/check-board-descriptor-single-source.py
-
-# phase-375 W6 — every Zephyr board this tree BUILDS is one it DECLARES.
-#
-# The fourth board-addition route, and the one with no record at all: a raw
-# Zephyr board id as a string in `examples/fixtures.toml`, with no package,
-# descriptor, announcement or registry row. Three ids were built on 2026-09-06
-# and one was declared — and that one only because its id had been wedged into
-# the `zephyr` descriptor's `names` array for want of anywhere else to put it.
-#
-# An undeclared board cannot be given a sched task, an owner or a demotion, and
-# `check-board-tiers` cannot see it. `qemu_cortex_a53` took this route for
-# months.
-[private]
-[metadata("topic", "platforms")]
-fixture-boards-declared:
-    @python3 scripts/check-fixture-boards-declared.py
-
-# phase-375 W8 — a board's `cargo_config` is a TOML document inside a TOML
-# document, and nothing checked the inner one. A typo (`runnner`, `[targets.x]`)
-# travels into a generated `.cargo/config.toml` where cargo silently ignores it,
-# and the leaf then builds for the wrong target or links without its flags.
-#
-# The wave asked for the blob to be DECOMPOSED into fields instead. Measured
-# across the seven blobs: they also carry `[unstable]`, `[env]` compiler vars
-# and `[patch.crates-io]`, so four fields would cover part of every blob and all
-# of none — leaving each board with both fields AND a blob, which is worse than
-# the problem. The blob stays and gets the schema check it was missing.
-[private]
-[metadata("topic", "platforms")]
-board-cargo-config-shape:
-    @python3 scripts/check-board-cargo-config-shape.py
-
 # phase-445 W2 (RFC-0098 D4) — a board with a Rust triple states `[build]
 # target` in its descriptor. The two mps2 boards and both armv8r FreeRTOS boards
 # did not, so 19 mps2 leaves carried the triple in the leaf config RFC-0098
@@ -709,52 +661,6 @@ zephyr-heap-exhaustion:
 capability-conditionals:
     @python3 scripts/check-capability-conditionals.py
 
-# issue 0942 — the C++ twin of the rule above. `std::fprintf` in a TU that is
-# cross-compiled for a board's own toolchain depends on a guarantee freestanding
-# libstdc++ does not make; it built on every hosted target and failed only on
-# threadx-riscv64.
-[group("check")]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-0942")]
-cpp-no-std-stdio:
-    @python3 scripts/check-cpp-no-std-stdio.py
-
-[private]
-[metadata("topic", "platforms")]
-deploy-board-resolves:
-    @python3 scripts/check-deploy-board-resolves.py
-
-# issue 0835 — an example leaf must not overrule the platform its own build
-# passes. Six threadx rust leaves carried a plain `set(NROS_PLATFORM
-# threadx)`, a NORMAL variable that shadows the cache entry
-# `-DNROS_PLATFORM=threadx_riscv64` wrote — so each leaf and its own
-# CMakeCache disagreed, written in the same second. Visible cost: four shared
-# corrosion cargo groups where the configuration space has two, 2.8 GB of
-# duplicate output. Quieter cost: two `stdc++` link decisions had come to depend
-# on the wrong label, so making the leaves honest would have stopped them
-# matching, silently. Buildless, reads the manifest and the leaves.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-0835")]
-example-platform-not-shadowed:
-    @python3 scripts/check-example-platform-not-shadowed.py
-
-# Issue 0961 — `Executor::open_in` builds the executor as a VALUE in its own
-# frame and `nros_cpp_init` moves it again, so an image whose main thread is
-# smaller overflows in a function PROLOGUE, before any statement runs and so
-# before any check written inside those functions could execute. Four bring-up
-# sessions went into finding that once. The answer is a compile-time guard in
-# the CALLER's translation unit; it exists in all four producers and nothing
-# kept it there. Source-level by necessity: the generated headers are build
-# artifacts and an affordability sched task may not resolve one, but "does every
-# producer still emit the define AND still compare against it" is exactly the
-# regression that would silently disarm it.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-0961")]
-executor-stack-floor:
-    @python3 scripts/check-executor-stack-floor.py
-
 # phase-500 W1 — the host board is `linux` (it builds on Linux only): no
 # descriptor, selector, deploy list, cmake DEPLOY or sdk-index key names it
 # `native` (every general-purpose host) or `posix` (the platform). See
@@ -781,15 +687,6 @@ host-platform-vocabulary:
 [metadata("issue", "docs-1145")]
 platform-name-answered:
     @python3 scripts/check-platform-name-answered.py
-
-# phase-366 M6 / RFC-0077 — every image declares exactly one ending, and what it
-# declares matches what it supplies. `check-archive-lang-items` counts per LINK
-# LINE, which catches duplication and is blind to ABSENCE (an image with no
-# provider has no archive to count — issue 0617). Buildless, source-level.
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-0617")]
-image-panic-policy:
-    @python3 scripts/check-image-panic-policy.py
 
 # phase-513 R7 / issue 2010 — the C/C++ half `image-panic-policy` cannot see, on
 # Zephyr: every cargo build in `zephyr/CMakeLists.txt` appends
@@ -926,18 +823,6 @@ kconfig-overridden-values:
 zephyr-log-markers-lossless:
     @python3 scripts/check/check-zephyr-log-markers-lossless.py
 
-# issue 0997 — a FreeRTOS board on an FPU-optional port (ARM_CRx/CR5/CA9/AArch64)
-# sets `configUSE_TASK_FPU_SUPPORT 2` in its FreeRTOSConfig.h and states
-# `configFPU_D32` as a compile definition portASM.S can see. Without the first,
-# hard-float tasks clobber each other's d-registers; mps3-an536's Cyclone
-# participant went silent after discovery for exactly that reason.
-[group("checks")]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-0997")]
-[metadata("guideline", "GL-0132")]
-freertos-fpu-context:
-    @python3 scripts/check-freertos-fpu-context.py
-
 # phase-481 W2 (RFC-0098 D10/D11) — a tracked `examples/**/*.conf` may not
 # assign a nano-ros knob (the RMW choice, the language API, the deploy endpoint,
 # or any `CONFIG_NROS_*` an `[image.<id>] env` row renders to): the module's
@@ -971,26 +856,6 @@ zenoh-pthread-pools-derived:
 platform-tcp-eof:
     @python3 scripts/check-platform-tcp-eof.py
 
-# issue 2799 — a host BSD send() to a peer that has reset raises SIGPIPE, which
-# ends the process with no message; threadx-linux's NSOS shim died that way when
-# its router was killed. Every host send()/sendto() in our C passes MSG_NOSIGNAL
-# or states why it cannot raise SIGPIPE (a datagram socket).
-[group("checks")]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-2799")]
-host-send-nosignal:
-    @python3 scripts/check-host-send-nosignal.py
-
-# issue 2157 — native_sim's network (NSOS) has ONE source, the module's
-# `nros-nsos` snippet, which a board package names: no tracked conf elsewhere
-# enables it or names a line-specific TAP-driver symbol.
-[group("checks")]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-2157")]
-[metadata("guideline", "GL-0121")]
-nsos-single-source:
-    @python3 scripts/check-nsos-single-source.py
-
 # issue 3014 -- `nros run` on the west road boots Zephyr's own run line, whose
 # network is one Kconfig choice: a west-road QEMU board with networking states
 # CONFIG_NET_QEMU_USER=y (QEMU's user network) or an explicit
@@ -1013,23 +878,6 @@ west-qemu-user-net:
 [metadata("issue", "docs-2359")]
 zephyr-rust-main-stack:
     @python3 scripts/check-zephyr-rust-main-stack.py
-
-# issue 2400 -- a stack floor in config/stack-floors.toml is DERIVED: every
-# cut, external and stated frame carries a reason, every indirect allowance
-# names the issue that retires it, and every floor equals
-# ceil8(max(static + allowances, measured) * (100 + margin) / 100). Offline;
-# `--validate-table` runs the walker's self-test first, so a broken formula
-# cannot pass the table.
-# Its `[[frame_allow]]` rows are symbol substrings, so each must still name
-# tracked source and carry a reason (`check-max-frame.py --check-allow`); a
-# row whose name left the tree would exempt any later symbol containing it.
-[group("checks")]
-[metadata("topic", "platforms")]
-[metadata("issue", "#5740")]
-stack-floor-table:
-    @python3 scripts/nros-stack-floor.py --validate-table config/stack-floors.toml
-    @python3 scripts/stack-floor-drift.py --self-test
-    @python3 scripts/check-max-frame.py --check-allow
 
 # issue 2815 -- no stack frame in nano-ros's own code is over the table's
 # `max_frame` (4096 B) unless the shrink-only `config/max-frame-baseline.json`
@@ -1079,40 +927,6 @@ zephyr-task-stack-decoupled:
 [metadata("issue", "docs-1512")]
 baremetal-platform-arms:
     @python3 scripts/check-baremetal-platform-arms.py
-
-# phase-513 R6 / issue 2032 — every arm of a platform port's `#if`/`#else`
-# defines the same `nros_platform_*` functions. Zephyr's kernel arm was eight
-# functions short of its POSIX arm from issue 0566 on, and it surfaced only when
-# a new caller made the linker fetch the POSIX port's `platform.o` instead: 56
-# duplicate symbols in a different file. Buildless; self-tests on every run.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-2032")]
-platform-port-arms:
-    @python3 scripts/check/check-platform-port-arms.py
-
-# Every platform port says how the C library's `malloc` is locked. newlib's
-# default lock does nothing, so a port that forgets it links, runs, and corrupts
-# the heap later in some other task: ThreadX was fixed for it (issue 0680),
-# FreeRTOS was not. Buildless; self-tests on every run.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "#6730")]
-[metadata("guideline", "none", "one defect class (#6730), stated per port in the script")]
-libc-heap-lock:
-    @python3 scripts/check/check-libc-heap-lock.py
-
-# Issue 2032's second route — a `nros_posix_*` name (the POSIX port's own, not
-# `<nros/platform.h>`) reached from code gated only on `cfg(unix)`. Zephyr
-# native_sim and the RTOS host sched tasks are `unix` without that port, so the
-# linker fetched the POSIX `platform.o` again, four minutes after the first fix.
-# Rust extern blocks must carry `feature = "platform-posix"`. Buildless; it
-# self-tests on every run.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-2032")]
-posix-port-private-symbols:
-    @python3 scripts/check/check-posix-port-private-symbols.py
 
 # issue 1122 — the OTHER road a derived number takes into cargo. `NROS_DERIVED_*`
 # is the Zephyr one (`nros_resolve_knobs()` -> `NROS_RESOLVED_*`, gated by
@@ -1276,12 +1090,6 @@ executor-backing-arena-pairing:
 knob-single-reader:
     @python3 scripts/check/check-knob-single-reader.py
 
-[group("main")]
-[metadata("topic", "platforms")]
-[metadata("guideline", "GL-0067")]
-literal-domain-id:
-    @python3 scripts/check-literal-domain-id.py
-
 # Phase 313 W6 — forbid the retired `nros_board_common::board_init` API from
 # creeping back (boards use `nros_platform::board::*` or the C ABI). Buildless.
 [private]
@@ -1317,15 +1125,6 @@ no-direct-kernel-alloc:
 [metadata("guideline", "GL-0131")]
 no-std-stdio:
     @python3 scripts/check-no-std-stdio.py
-
-# phase-521 W6 (RFC-0113 D2) — an entry loop asks the executor for its spin
-# budget instead of passing a literal. The literal was 10 ms in every entry, so
-# an idle sched task woke 100 times a second whatever its park could do. Buildless;
-# `--self-test` runs the matcher over synthetic calls, single- and multi-line.
-[group("ci")]
-[metadata("topic", "platforms")]
-entry-spin-budget:
-    @python3 scripts/check-entry-spin-budget.py
 
 # Issue 1381 — the same rule one level up: no `std` path in Rust entry code an
 # nros producer EMITS.
@@ -1373,15 +1172,6 @@ no-std-entry-emission:
 core-crates-are-no-std:
     @python3 scripts/check-core-crates-are-no-std.py
 
-# issue 0488 residue 4 follow-up — what a static read of the NuttX integration
-# Makefile settles. The build itself is `just nuttx build-make-road`, run daily
-# by `nightly.yml` (phase-550 W1).
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-0488")]
-nuttx-integration-makefile:
-    @bash scripts/check-nuttx-integration-makefile.sh
-
 # phase-550 W4 (issue 2236 Q11 b) — the make road's ONE Rust target triple
 # (`integrations/nuttx/RustTriple.mk`: upstream's `RUST_TARGET_TRIPLE`, then an
 # armv7a fallback) agrees with upstream's table for every arch that table
@@ -1420,56 +1210,6 @@ nuttx-rust-triple:
 nuttx-links-snapshot:
     @bash scripts/check-nuttx-links-snapshot.sh
 
-# Issues 2773 / 2807 — `build-nuttx.sh` refuses to record (or keep) a NuttX
-# export whose archives hold another machine's object; `ar` checks no machine
-# type, so an arch switch whose clean stopped part-way archived the previous
-# arch's objects and the export key kept them "current". This runs the
-# checker's self-test (a planted foreign member in a synthetic archive, long
-# GNU member names, a non-ELF member). Buildless, <1 s.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-2773")]
-nuttx-export-machine:
-    @python3 scripts/nuttx/check-export-machine.py
-
-# #6443 -- the guard above refuses a poisoned export; this keeps the clean
-# that should prevent one from being skipped. `nros_nuttx_distclean` ran only
-# when Make.defs was a regular file, and a configured tree's Make.defs is a
-# link into build/nuttx-configure/, so clearing build/ made an arch switch skip
-# the distclean and export the old arch's objects. Drives the distclean and
-# `nros_nuttx_own_makedefs` over a fake tree. Buildless, about 1 s.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "#6443")]
-[metadata("guideline", "none", "a NuttX build-script behaviour (#6443), not a code convention")]
-nuttx-distclean:
-    @bash tests/nuttx-distclean-tests.sh
-
-# GitHub #6532 -- every NuttX kernel make takes its source archives (dtc, ...)
-# from the store: a script that uses a kernel-tree helper (own-tree.sh,
-# kconfig-frontend.sh) and runs a building make must call
-# `nros_nuttx_kernel_archives_env`. The first fix missed the nuttx-env-probe
-# fixture, whose offline build then tried to reach github.com. Self-test
-# first (the probe's pre-fix shape is refused). Buildless, <1 s.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "#6532")]
-[metadata("guideline", "none", "a NuttX build-script behaviour (#6532), not a code convention")]
-nuttx-kernel-make-archives:
-    @python3 scripts/check-nuttx-kernel-make-archives.py
-
-# Issues 2914 / 2915 — `build-nuttx.sh` takes the board Make.defs from the
-# defconfig's CONFIG_ARCH/CHIP/BOARD (an override for another arch is refused;
-# it used to default to qemu-arm whatever the defconfig said), and reads a
-# relative NUTTX_DEFCONFIG from the caller's cwd, not from inside the NuttX
-# tree. Self-test of the helpers it sources, with a negative control per case.
-# Buildless, <1 s.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-2914")]
-nuttx-build-inputs:
-    @bash scripts/nuttx/check-build-inputs.sh
-
 # Issue 0525 — NuttX is built IN PLACE and one checkout serves both arches, so
 # `$NUTTX_DIR/include/nuttx/config.h` belongs to whichever arch was configured
 # LAST. A compile input taken from there silently gets the other arch (issue
@@ -1494,22 +1234,6 @@ nuttx-shared-tree-headers:
 config-header-producers:
     @python3 scripts/check-config-header-producers.py
 
-# RFC-0093 / phase-437 W1 — a board name is a CLAIM about where its artifact
-# runs, and the claim must be true. `riscv64-qemu` reads "riscv64 under QEMU"
-# and is ONE machine: UART 0x10000000, CLINT 0x02000000, virtio-MMIO
-# 0x10001000, and a write to QEMU's test-finisher at 0x100000 — a device no
-# silicon has. A user reads that name to decide whether their board is
-# supported.
-#
-# The reach is MEASURED from the overlay (a linker script, a board defconfig),
-# never declared, and the vendor exemption is HARVESTED (`CONFIG_ARCH_BOARD`)
-# rather than listed. A ratchet: `.config/board-name-reach-baseline.txt` holds
-# the nine names phase-437 W4-W6 retire, and may only shrink. Buildless.
-[private]
-[metadata("topic", "platforms")]
-board-name-reach:
-    @python3 scripts/check-board-name-reach.py
-
 # `nros-platform-posix` is named for a standard — keep it holding to one, so
 # the board layer stays the only place that is Linux-only (phase-401 W4).
 [private]
@@ -1525,42 +1249,6 @@ posix-platform-purity:
 [metadata("topic", "platforms")]
 prelude-tiers:
     @python3 scripts/check-prelude-tiers.py
-
-# phase-483 — the Rust facade has ONE node type, `nros::Node`, and the
-# component trait is `nros::Component`. Refuses a `pub trait Node` and any
-# re-export of the node-shaped names phase-483 retired from `nros::`
-# (`NodeHandle`, `NodeCtx`, `StandaloneNode`, `DeclaredNode`, ...). The
-# Rust half of the acceptance; `cpp-no-nros-namespace` is the C++ half.
-[private]
-[metadata("topic", "platforms")]
-rust-one-node-type:
-    @python3 scripts/check-rust-one-node-type.py
-
-# A PX4 module compiles against a per-build generated header and links a
-# separately-built `libnros_cpp.a`. The two are independent files that each
-# outlive the build that wrote them, so nothing made them agree — issue 1050's
-# link wall (`undefined reference to nros_cpp_config_variant_...`) is that
-# disagreement, found ~1100 targets into a ten-minute build. Issue 1046 is why
-# the guard is on CONTENT: the predicate it replaced asserted a DIRECTORY, which
-# survives the build it stood for, so it passed on exactly the tree it existed to
-# reject. This gate runs the real cmake predicate against fixtures in BOTH
-# directions; a guard nobody has seen fail is the bug it is guarding against.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-1050")]
-px4-archive-header-pairing:
-    @bash scripts/check-px4-archive-header-pairing.sh
-
-# Issue 2398 -- a generated PX4 entry opens its executors on the module's main
-# task and runs them on PX4 work queues, and on NuttX both stock sizes
-# (STACK_MAIN 2048 B, `wq:rate_ctrl` 3150 B) are below the executor's stack
-# floor. `nros_px4_add_module` refuses that at configure time by knob name; this
-# runs the real cmake functions in both directions, with the stock numbers.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-2398")]
-px4-thread-stacks:
-    @bash scripts/check-px4-thread-stacks.sh
 
 # Issue 2760 -- a duration never reads the WALL clock. Elapsed time, timeouts
 # and deadlines read `nros_platform_clock_ns`; the wall clock is 0 on a port
@@ -1626,15 +1314,6 @@ no-unbounded-condvar-wait:
 rtos-target-os:
     @python3 scripts/check/check-rtos-target-os.py
 
-# Issue 0589 — `std::println!`/`eprintln!` from a crate Zephyr links does not
-# print on native_sim, it recurses in `zvfs_write` until the stack is gone. Go
-# through `cpp_diag!`, which uses std stdio only where that is safe.
-[private]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-0589")]
-rust-stdio-on-zephyr:
-    @python3 scripts/check-rust-stdio-on-zephyr.py
-
 # RFC-0079 — a sched task priority pin must respect its port's declared address plan.
 # Scheduling priority is ONE space shared by application sched tasks and system tasks;
 # pins were hand-chosen into it with no record of what was already there, and
@@ -1661,13 +1340,6 @@ sched-task-priority-plan:
 # issue 0599's rule. Buildless (reads `.config`, builds nothing).
 sched-task-priority-plan-image config="":
     @python3 scripts/check-sched-task-priority-plan-image.py {{config}}
-
-# Issue 0636 option 3 — every sched task spin loop reaches a scheduling point.
-[group("check")]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-0636")]
-sched-task-spin-gap:
-    @python3 scripts/check-sched-task-spin-gap.py
 
 # Issue 0654 — the router takes NO command-line configuration, so a `zenohd
 # --listen …` line is not merely a stale name: the flags are UNREAD rather than
@@ -1756,21 +1428,6 @@ zephyr-module-binding:
 west-leaf-vocabulary:
     @python3 scripts/check-west-leaf-vocabulary.py
 
-# Issue 1117 — a cross build must SAY which compiler it picked and where from.
-# The pin is `[tool.arm-none-eabi-gcc] upstream = "13.2.rel1"`; a host whose SDK
-# store had never been provisioned built with Ubuntu's /usr/bin 10.3.1 and said
-# nothing, and the resulting compile error was diagnosed twice as a codegen bug
-# (issue 1113, retracted). The system-toolchain fallback stays — activate.sh
-# documents it on purpose — but it is now recorded, the way issue 0500 made
-# `Corrosion <ver> via <origin>` the evidence. Self-testing: the mutants that
-# matter keep the SHAPE valid (report() naming a different tool than resolve()
-# configures still prints a provenance line, about the wrong compiler).
-[group("check")]
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-1117")]
-cross-toolchain-provenance:
-    @python3 scripts/check-cross-toolchain-provenance.py
-
 # Issue 1387 — a Zephyr west workspace inside one checkout can NAME ANOTHER,
 # so every image built there is half of each and nothing says so. Measured: a
 # box checkout's `zephyr-workspace/nano-ros` was a symlink to a different tree,
@@ -1809,27 +1466,6 @@ zephyr-workspace-foreign-checkout:
     fi
     printf '%s\n' "$out"
     exit "$rc"
-
-# phase-468 W3 — a board that compiles C routes through `nros-board-common`.
-#
-# That crate is the shared build-script layer: the per-RTOS-family builders
-# (`freertos_build`, `nuttx_platform_build`, `threadx_sources`) over shared
-# `arch_flags` / `base_config` / `policy` / `host_probe`. A board reaching for
-# `cc::Build` alone is choosing its own compiler flags, include set and
-# vendored-source resolution — the three things those modules exist to make
-# ONE answer.
-#
-# Measured before it was written: eight board build scripts compile C and all
-# eight already comply, so this is a REGRESSION gate, not a repair. It keys on
-# "compiles C", never on "has a build.rs" — three board crates emit only a
-# linker script, which is a different job and a phase-468 non-goal.
-#
-# An exemption is stated at the site (`// nros-board-common-exempt: <reason>`),
-# next to the code it excuses rather than in a distant list. There are none.
-[private]
-[metadata("topic", "platforms")]
-board-build-wiring:
-    @python3 scripts/check-board-build-wiring.py
 
 # Issue 1779 — one `nros_platform_*` provider per linked graph. Every build-time
 # compile of a platform port asks `nros-platform-cffi` (which STATES the provider
@@ -1899,17 +1535,6 @@ rtos-feature-set-excludes-analysis:
 [metadata("guideline", "none", "a feature-assembly rule with one owner, no guideline covers it")]
 feature-set-trace-knobs:
     @cmake -P scripts/check/feature-set-trace-knobs.cmake
-
-# Issue 1753 — a crt-free (`-nostartfiles`) board image must define what crt0 /
-# crtbegin would have: a linker script owning `.init_array` owns `.preinit_array`
-# and `.fini_array` with their bounds too (newlib names all three), and every
-# never-exiting board build compiles `nros-board-common/c/cxx_static_abi.c`
-# (`__dso_handle` / `__cxa_atexit` / `_fini`), hosted ones must not. The
-# rv-virt-threadx TYPED carrier failed to link on both.
-[metadata("topic", "platforms")]
-[metadata("issue", "docs-1753")]
-crt-free-runtime-symbols:
-    @python3 scripts/check-crt-free-runtime-symbols.py
 
 # Issue 1795 — a build road is chosen per RTOS FAMILY. The recipes pass the
 # variant spelling (`threadx_riscv64`); the three typed-entry carriers compared
@@ -2029,3 +1654,290 @@ host-libc-symbols:
 [metadata("guideline", "GL-0140")]
 knob-readers:
     @python3 scripts/check/gate_family.py knob-readers
+
+# GitHub #7184 -- the platform-port and board source scanners (no_std purity,
+# RTOS port seams, NuttX and PX4 build inputs, scheduling and stack-floor
+# tables) run as one process. Each old gate is a rule of this family
+# (scripts/check/families/platform-lint.py, run by
+# scripts/check/gate_family.py), with its own verdict and nextest id
+# `fast::check::platform-lint#<rule>`. One rule alone: `NROS_GATE_UNIT=<rule>
+# just check platform-lint`. Each rule's own rationale follows, under its
+# name.
+#
+# Rule `board-alias-unique`:
+# phase-435 W5 — a board alias that is not a deploy FAMILY names one board.
+#
+# A name selects a board implementation, and the implementation decides the
+# toolchain: `threadx-linux` builds for the host while `rv-virt-threadx`
+# needs `riscv-none-elf-gcc` and an emulator. An ambiguous alias would pick
+# whichever descriptor the scan read first.
+#
+# Running it the first time answered its own question: the only real clash was
+# `threadx`, which is a deploy FAMILY — the C/C++ platform module a board's
+# deploy token selects, not a board. Families are exempt by DERIVATION, read
+# from the `cmake/platform/` modules themselves (phase-445 W3b retired the
+# package.xml tuples they used to be read from), so the exemption cannot go
+# stale the way a list would.
+#
+# Rule `board-build-wiring`:
+# phase-468 W3 — a board that compiles C routes through `nros-board-common`.
+#
+# That crate is the shared build-script layer: the per-RTOS-family builders
+# (`freertos_build`, `nuttx_platform_build`, `threadx_sources`) over shared
+# `arch_flags` / `base_config` / `policy` / `host_probe`. A board reaching for
+# `cc::Build` alone is choosing its own compiler flags, include set and
+# vendored-source resolution — the three things those modules exist to make
+# ONE answer.
+#
+# Measured before it was written: eight board build scripts compile C and all
+# eight already comply, so this is a REGRESSION gate, not a repair. It keys on
+# "compiles C", never on "has a build.rs" — three board crates emit only a
+# linker script, which is a different job and a phase-468 non-goal.
+#
+# An exemption is stated at the site (`// nros-board-common-exempt: <reason>`),
+# next to the code it excuses rather than in a distant list. There are none.
+#
+# Rule `board-cargo-config-shape`:
+# phase-375 W8 — a board's `cargo_config` is a TOML document inside a TOML
+# document, and nothing checked the inner one. A typo (`runnner`, `[targets.x]`)
+# travels into a generated `.cargo/config.toml` where cargo silently ignores it,
+# and the leaf then builds for the wrong target or links without its flags.
+#
+# The wave asked for the blob to be DECOMPOSED into fields instead. Measured
+# across the seven blobs: they also carry `[unstable]`, `[env]` compiler vars
+# and `[patch.crates-io]`, so four fields would cover part of every blob and all
+# of none — leaving each board with both fields AND a blob, which is worse than
+# the problem. The blob stays and gets the schema check it was missing.
+#
+# Rule `board-descriptor-single-source`:
+# RFC-0064 R5 D4 / phase-375 W7 — a board states its facts ONCE.
+#
+# The two retired faces: a `board.cmake` sidecar (14 `NROS_BOARD_*` variables)
+# and a `[package.metadata.nros.board]` mirror in Cargo.toml. cmake now reads a
+# mechanical projection of `nros-board.toml` instead (`nros dev board cmake-vars`,
+# written into the build dir per configure), so there is nothing to write twice.
+#
+# A gate rather than a note because the pressure is real: cmake cannot read
+# TOML, and the shortest path from that to a working build is to write the
+# values again in a language cmake speaks. That is how the first face appeared,
+# and its drift audit then examined zero boards for two independent reasons
+# while reporting OK.
+#
+# Rule `board-name-reach`:
+# RFC-0093 / phase-437 W1 — a board name is a CLAIM about where its artifact
+# runs, and the claim must be true. `riscv64-qemu` reads "riscv64 under QEMU"
+# and is ONE machine: UART 0x10000000, CLINT 0x02000000, virtio-MMIO
+# 0x10001000, and a write to QEMU's test-finisher at 0x100000 — a device no
+# silicon has. A user reads that name to decide whether their board is
+# supported.
+#
+# The reach is MEASURED from the overlay (a linker script, a board defconfig),
+# never declared, and the vendor exemption is HARVESTED (`CONFIG_ARCH_BOARD`)
+# rather than listed. A ratchet: `.config/board-name-reach-baseline.txt` holds
+# the nine names phase-437 W4-W6 retire, and may only shrink. Buildless.
+#
+# Rule `cpp-no-std-stdio`:
+# issue 0942 — the C++ twin of `no-std-stdio`. `std::fprintf` in a TU that is
+# cross-compiled for a board's own toolchain depends on a guarantee freestanding
+# libstdc++ does not make; it built on every hosted target and failed only on
+# threadx-riscv64.
+#
+# Rule `cross-toolchain-provenance`:
+# Issue 1117 — a cross build must SAY which compiler it picked and where from.
+# The pin is `[tool.arm-none-eabi-gcc] upstream = "13.2.rel1"`; a host whose SDK
+# store had never been provisioned built with Ubuntu's /usr/bin 10.3.1 and said
+# nothing, and the resulting compile error was diagnosed twice as a codegen bug
+# (issue 1113, retracted). The system-toolchain fallback stays — activate.sh
+# documents it on purpose — but it is now recorded, the way issue 0500 made
+# `Corrosion <ver> via <origin>` the evidence. Self-testing: the mutants that
+# matter keep the SHAPE valid (report() naming a different tool than resolve()
+# configures still prints a provenance line, about the wrong compiler).
+#
+# Rule `crt-free-runtime-symbols`:
+# Issue 1753 — a crt-free (`-nostartfiles`) board image must define what crt0 /
+# crtbegin would have: a linker script owning `.init_array` owns `.preinit_array`
+# and `.fini_array` with their bounds too (newlib names all three), and every
+# never-exiting board build compiles `nros-board-common/c/cxx_static_abi.c`
+# (`__dso_handle` / `__cxa_atexit` / `_fini`), hosted ones must not. The
+# rv-virt-threadx TYPED carrier failed to link on both.
+#
+# Rule `deploy-board-resolves`:
+# (no comment on the old recipe)
+#
+# Rule `entry-spin-budget`:
+# phase-521 W6 (RFC-0113 D2) — an entry loop asks the executor for its spin
+# budget instead of passing a literal. The literal was 10 ms in every entry, so
+# an idle sched task woke 100 times a second whatever its park could do. Buildless;
+# `--self-test` runs the matcher over synthetic calls, single- and multi-line.
+#
+# Rule `example-platform-not-shadowed`:
+# issue 0835 — an example leaf must not overrule the platform its own build
+# passes. Six threadx rust leaves carried a plain `set(NROS_PLATFORM
+# threadx)`, a NORMAL variable that shadows the cache entry
+# `-DNROS_PLATFORM=threadx_riscv64` wrote — so each leaf and its own
+# CMakeCache disagreed, written in the same second. Visible cost: four shared
+# corrosion cargo groups where the configuration space has two, 2.8 GB of
+# duplicate output. Quieter cost: two `stdc++` link decisions had come to depend
+# on the wrong label, so making the leaves honest would have stopped them
+# matching, silently. Buildless, reads the manifest and the leaves.
+#
+# Rule `executor-stack-floor`:
+# Issue 0961 — `Executor::open_in` builds the executor as a VALUE in its own
+# frame and `nros_cpp_init` moves it again, so an image whose main thread is
+# smaller overflows in a function PROLOGUE, before any statement runs and so
+# before any check written inside those functions could execute. Four bring-up
+# sessions went into finding that once. The answer is a compile-time guard in
+# the CALLER's translation unit; it exists in all four producers and nothing
+# kept it there. Source-level by necessity: the generated headers are build
+# artifacts and an affordability sched task may not resolve one, but "does every
+# producer still emit the define AND still compare against it" is exactly the
+# regression that would silently disarm it.
+#
+# Rule `fixture-boards-declared`:
+# phase-375 W6 — every Zephyr board this tree BUILDS is one it DECLARES.
+#
+# The fourth board-addition route, and the one with no record at all: a raw
+# Zephyr board id as a string in `examples/fixtures.toml`, with no package,
+# descriptor, announcement or registry row. Three ids were built on 2026-09-06
+# and one was declared — and that one only because its id had been wedged into
+# the `zephyr` descriptor's `names` array for want of anywhere else to put it.
+#
+# An undeclared board cannot be given a sched task, an owner or a demotion, and
+# `check-board-tiers` cannot see it. `qemu_cortex_a53` took this route for
+# months.
+#
+# Rule `freertos-fpu-context`:
+# issue 0997 — a FreeRTOS board on an FPU-optional port (ARM_CRx/CR5/CA9/AArch64)
+# sets `configUSE_TASK_FPU_SUPPORT 2` in its FreeRTOSConfig.h and states
+# `configFPU_D32` as a compile definition portASM.S can see. Without the first,
+# hard-float tasks clobber each other's d-registers; mps3-an536's Cyclone
+# participant went silent after discovery for exactly that reason.
+#
+# Rule `host-send-nosignal`:
+# issue 2799 — a host BSD send() to a peer that has reset raises SIGPIPE, which
+# ends the process with no message; threadx-linux's NSOS shim died that way when
+# its router was killed. Every host send()/sendto() in our C passes MSG_NOSIGNAL
+# or states why it cannot raise SIGPIPE (a datagram socket).
+#
+# Rule `image-panic-policy`:
+# phase-366 M6 / RFC-0077 — every image declares exactly one ending, and what it
+# declares matches what it supplies. `check-archive-lang-items` counts per LINK
+# LINE, which catches duplication and is blind to ABSENCE (an image with no
+# provider has no archive to count — issue 0617). Buildless, source-level.
+#
+# Rule `libc-heap-lock`:
+# Every platform port says how the C library's `malloc` is locked. newlib's
+# default lock does nothing, so a port that forgets it links, runs, and corrupts
+# the heap later in some other task: ThreadX was fixed for it (issue 0680),
+# FreeRTOS was not. Buildless; self-tests on every run.
+#
+# Rule `literal-domain-id`:
+# (no comment on the old recipe)
+#
+# Rule `nsos-single-source`:
+# issue 2157 — native_sim's network (NSOS) has ONE source, the module's
+# `nros-nsos` snippet, which a board package names: no tracked conf elsewhere
+# enables it or names a line-specific TAP-driver symbol.
+#
+# Rule `nuttx-build-inputs`:
+# Issues 2914 / 2915 — `build-nuttx.sh` takes the board Make.defs from the
+# defconfig's CONFIG_ARCH/CHIP/BOARD (an override for another arch is refused;
+# it used to default to qemu-arm whatever the defconfig said), and reads a
+# relative NUTTX_DEFCONFIG from the caller's cwd, not from inside the NuttX
+# tree. Self-test of the helpers it sources, with a negative control per case.
+# Buildless, <1 s.
+#
+# Rule `nuttx-distclean`:
+# #6443 -- rule `nuttx-export-machine` refuses a poisoned export; this keeps the clean
+# that should prevent one from being skipped. `nros_nuttx_distclean` ran only
+# when Make.defs was a regular file, and a configured tree's Make.defs is a
+# link into build/nuttx-configure/, so clearing build/ made an arch switch skip
+# the distclean and export the old arch's objects. Drives the distclean and
+# `nros_nuttx_own_makedefs` over a fake tree. Buildless, about 1 s.
+#
+# Rule `nuttx-export-machine`:
+# Issues 2773 / 2807 — `build-nuttx.sh` refuses to record (or keep) a NuttX
+# export whose archives hold another machine's object; `ar` checks no machine
+# type, so an arch switch whose clean stopped part-way archived the previous
+# arch's objects and the export key kept them "current". This runs the
+# checker's self-test (a planted foreign member in a synthetic archive, long
+# GNU member names, a non-ELF member). Buildless, <1 s.
+#
+# Rule `nuttx-integration-makefile`:
+# issue 0488 residue 4 follow-up — what a static read of the NuttX integration
+# Makefile settles. The build itself is `just nuttx build-make-road`, run daily
+# by `nightly.yml` (phase-550 W1).
+#
+# Rule `nuttx-kernel-make-archives`:
+# GitHub #6532 -- every NuttX kernel make takes its source archives (dtc, ...)
+# from the store: a script that uses a kernel-tree helper (own-tree.sh,
+# kconfig-frontend.sh) and runs a building make must call
+# `nros_nuttx_kernel_archives_env`. The first fix missed the nuttx-env-probe
+# fixture, whose offline build then tried to reach github.com. Self-test
+# first (the probe's pre-fix shape is refused). Buildless, <1 s.
+#
+# Rule `platform-port-arms`:
+# phase-513 R6 / issue 2032 — every arm of a platform port's `#if`/`#else`
+# defines the same `nros_platform_*` functions. Zephyr's kernel arm was eight
+# functions short of its POSIX arm from issue 0566 on, and it surfaced only when
+# a new caller made the linker fetch the POSIX port's `platform.o` instead: 56
+# duplicate symbols in a different file. Buildless; self-tests on every run.
+#
+# Rule `posix-port-private-symbols`:
+# Issue 2032's second route — a `nros_posix_*` name (the POSIX port's own, not
+# `<nros/platform.h>`) reached from code gated only on `cfg(unix)`. Zephyr
+# native_sim and the RTOS host sched tasks are `unix` without that port, so the
+# linker fetched the POSIX `platform.o` again, four minutes after the first fix.
+# Rust extern blocks must carry `feature = "platform-posix"`. Buildless; it
+# self-tests on every run.
+#
+# Rule `px4-archive-header-pairing`:
+# A PX4 module compiles against a per-build generated header and links a
+# separately-built `libnros_cpp.a`. The two are independent files that each
+# outlive the build that wrote them, so nothing made them agree — issue 1050's
+# link wall (`undefined reference to nros_cpp_config_variant_...`) is that
+# disagreement, found ~1100 targets into a ten-minute build. Issue 1046 is why
+# the guard is on CONTENT: the predicate it replaced asserted a DIRECTORY, which
+# survives the build it stood for, so it passed on exactly the tree it existed to
+# reject. This gate runs the real cmake predicate against fixtures in BOTH
+# directions; a guard nobody has seen fail is the bug it is guarding against.
+#
+# Rule `px4-thread-stacks`:
+# Issue 2398 -- a generated PX4 entry opens its executors on the module's main
+# task and runs them on PX4 work queues, and on NuttX both stock sizes
+# (STACK_MAIN 2048 B, `wq:rate_ctrl` 3150 B) are below the executor's stack
+# floor. `nros_px4_add_module` refuses that at configure time by knob name; this
+# runs the real cmake functions in both directions, with the stock numbers.
+#
+# Rule `rust-one-node-type`:
+# phase-483 — the Rust facade has ONE node type, `nros::Node`, and the
+# component trait is `nros::Component`. Refuses a `pub trait Node` and any
+# re-export of the node-shaped names phase-483 retired from `nros::`
+# (`NodeHandle`, `NodeCtx`, `StandaloneNode`, `DeclaredNode`, ...). The
+# Rust half of the acceptance; `cpp-no-nros-namespace` is the C++ half.
+#
+# Rule `rust-stdio-on-zephyr`:
+# Issue 0589 — `std::println!`/`eprintln!` from a crate Zephyr links does not
+# print on native_sim, it recurses in `zvfs_write` until the stack is gone. Go
+# through `cpp_diag!`, which uses std stdio only where that is safe.
+#
+# Rule `sched-task-spin-gap`:
+# Issue 0636 option 3 — every sched task spin loop reaches a scheduling point.
+#
+# Rule `stack-floor-table`:
+# issue 2400 -- a stack floor in config/stack-floors.toml is DERIVED: every
+# cut, external and stated frame carries a reason, every indirect allowance
+# names the issue that retires it, and every floor equals
+# ceil8(max(static + allowances, measured) * (100 + margin) / 100). Offline;
+# `--validate-table` runs the walker's self-test first, so a broken formula
+# cannot pass the table.
+# Its `[[frame_allow]]` rows are symbol substrings, so each must still name
+# tracked source and carry a reason (`check-max-frame.py --check-allow`); a
+# row whose name left the tree would exempt any later symbol containing it.
+[group('units')]
+[metadata("topic", "platforms")]
+[metadata("family", "platform-lint")]
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0067, GL-0121, GL-0132")]
+platform-lint:
+    @python3 scripts/check/gate_family.py platform-lint

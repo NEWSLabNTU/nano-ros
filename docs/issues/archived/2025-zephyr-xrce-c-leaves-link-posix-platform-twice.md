@@ -34,7 +34,7 @@ the link output never named it.
 
 Checked 2026-10-24: across all its arms and the module shims, the Zephyr port
 now defines every function the POSIX `platform.c` does, so no other symbol is
-left to pull the member in. `just check platform-port-arms` keeps the two arms
+left to pull the member in. rule `platform-port-arms` of `just check platform-lint` keeps the two arms
 in step.
 
 ## What failed

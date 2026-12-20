@@ -14,12 +14,8 @@ arch-profile-resolution
 artifact-identity-budget
 atomic-sync-writes
 baseline-shape
-board-alias-unique
 board-build-target
-board-cargo-config-shape
-board-descriptor-single-source
 board-facts-delivery
-board-name-reach
 board-registry
 board-vocabulary
 book-links
@@ -75,11 +71,8 @@ cpp-clippy
 cpp-fmt
 cpp-freestanding-includes
 cpp-headers
-cpp-no-std-stdio
 cpp-runtime
 cpp-runtime-scoped
-cross-toolchain-provenance
-crt-free-runtime-symbols
 cxx-compat-shim-coverage
 cxx-standard-floor
 cyclone-backend-sources
@@ -89,7 +82,6 @@ declared-fact-carriers
 declared-qos-header
 default-gates-run-somewhere
 deferred-call-args
-deploy-board-resolves
 derived-descriptor-fields
 doc-commit-citations
 doc-recipe-refs
@@ -108,7 +100,6 @@ example-fmt
 example-leaf-build-dirs
 example-leaf-target-dirs
 example-matrix
-example-platform-not-shadowed
 example-workspace-members
 excluded-fmt
 executor-backing-arena-pairing
@@ -117,7 +108,6 @@ feature-contract
 feature-set-ssot
 fixture-artifact-dir-inputs
 fixture-binary-names
-fixture-boards-declared
 fixture-build-dirs-ignored
 fixture-groups
 fixture-id-guard
@@ -139,7 +129,6 @@ generated-schema-coverage
 generator-output-glob
 hook-repo-side-effects
 host-platform-vocabulary
-image-panic-policy
 infra-queryable-counts
 interface-glob-configure-depends
 interop-cell-runners
@@ -161,7 +150,6 @@ leaf-deployment-spelling
 leaf-lockfiles
 ledger-doc-single-home
 ledger-orphan-refs
-literal-domain-id
 make-stall-watchdog
 manifests-parse
 markdown-links
@@ -188,7 +176,6 @@ node-package-selection-free
 node-std-tests
 nros-installer
 nros-log-riscv32
-nuttx-integration-makefile
 nuttx-links-snapshot
 nuttx-shared-tree-headers
 package-directories
@@ -196,14 +183,12 @@ package-routing
 path-env-fingerprints
 payload-class-ceiling
 phase-item-status
-platform-port-arms
 platform-rmws
 pool-inventory
 posix-platform-purity
 prelude-tiers
 prose-issue-refs
 provider-index
-px4-archive-header-pairing
 python
 qos-profile-ssot
 reconfigure-stale
@@ -232,10 +217,8 @@ roadmap-status
 rtos-target-os
 runner-sweep-eviction-order
 runtime-interface-types-roads
-rust-stdio-on-zephyr
 sched-dim-arms
 sched-task-priority-plan
-sched-task-spin-gap
 scope-namespace
 sdk-store-not-enumerated
 shared-class-premise

@@ -146,24 +146,6 @@ sdk-asset-moves-with-version:
 zephyr-patch-markers:
     @python3 scripts/check/check-zephyr-patch-markers.py
 
-# phase-435 W5 — a board alias that is not a deploy FAMILY names one board.
-#
-# A name selects a board implementation, and the implementation decides the
-# toolchain: `threadx-linux` builds for the host while `rv-virt-threadx`
-# needs `riscv-none-elf-gcc` and an emulator. An ambiguous alias would pick
-# whichever descriptor the scan read first.
-#
-# Running it the first time answered its own question: the only real clash was
-# `threadx`, which is a deploy FAMILY — the C/C++ platform module a board's
-# deploy token selects, not a board. Families are exempt by DERIVATION, read
-# from the `cmake/platform/` modules themselves (phase-445 W3b retired the
-# package.xml tuples they used to be read from), so the exemption cannot go
-# stale the way a list would.
-[group("checks")]
-[metadata("topic", "platforms")]
-board-alias-unique:
-    @python3 scripts/check-board-alias-unique.py
-
 # phase-445 W3b (RFC-0098 D3/D5) — a single-package leaf states its deployment
 # in the `system.toml` beside its manifest. Refuses the two retired spellings:
 # `[package.metadata.nros.{deploy.*,node,component}]` in a leaf `Cargo.toml`

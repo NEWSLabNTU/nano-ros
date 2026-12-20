@@ -132,7 +132,7 @@ So `nros_px4_add_module` now refuses, by knob name, at configure time.
     builtin's task from it.
 - **`integrations/px4/NanoRosPx4Module.cmake`** calls the three functions for
   every generated entry (`BRINGUP`), before `px4_add_module`.
-- **Gate `just check px4-thread-stacks`** (`scripts/check-px4-thread-stacks.sh`,
+- **Gate rule `px4-thread-stacks` of `just check platform-lint`** (`scripts/check-px4-thread-stacks.sh`,
   fast lane): 14 `cmake -P` cases over the real functions. The stock NuttX
   queue and main task are refused. Raised values and stock SITL are accepted.
   A header without the floor is refused. The queues are read from the

@@ -79,7 +79,7 @@ Fixed 2026-11-23. `build-nuttx.sh` runs `make distclean` through one helper
 whose failure is fatal and prints the log, and before recording an export key
 it refuses any archive member whose ELF machine differs from the export's
 architecture (`scripts/nuttx/check-export-machine.py`, gate
-`just check nuttx-export-machine`). Measured on a shared tree, arm then riscv:
+rule `nuttx-export-machine` of `just check platform-lint`). Measured on a shared tree, arm then riscv:
 main left 80 ARM members in the riscv export (`libboards.a(dummy.o)`,
 `libc.a(aeabi_memclr.o)`, ...); the fixed script left none, and switching back
 to arm was clean too.

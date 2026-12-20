@@ -1,0 +1,1 @@
+Thirty-two platform-port and board source scanners now run as rules of one gate family, `just check platform-lint`, which starts one process instead of thirty-two. Each keeps its own verdict as `fast::check::platform-lint#<old name>`; run one with `NROS_GATE_UNIT=<rule> just check platform-lint`.

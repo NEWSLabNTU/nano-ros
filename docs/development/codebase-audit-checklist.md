@@ -48,10 +48,10 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0069](../guidelines/0069-embedded-cyclone-ddsrt-allocators.md) | — | Embedded Cyclone allocates through `ddsrt_*` | convention | 0 |
 | [GL-0072](../guidelines/0072-zpico-shim-shares-zenoh-config.md) | — | The zpico shim and zenoh-pico build from one generated config | convention | 0 |
 | [GL-0109](../guidelines/0109-capability-requires-not-grants.md) | — | A capability requires what it needs; it never grants it | `feature-contract` | 0 |
-| [GL-0121](../guidelines/0121-read-the-merged-zephyr-config.md) | — | Read Zephyr's merged configuration before editing a conf | `kconfig-overridden-values`, `nsos-single-source`, `board-conf-first`, `zephyr-board-conf-order` | 0 |
+| [GL-0121](../guidelines/0121-read-the-merged-zephyr-config.md) | — | Read Zephyr's merged configuration before editing a conf | `kconfig-overridden-values`, `platform-lint`, `board-conf-first`, `zephyr-board-conf-order` | 0 |
 | [GL-0130](../guidelines/0130-rustdoc-denies-warnings.md) | — | rustdoc runs with warnings denied, over both scopes | `rustdoc-links`, `rustdoc-workspace` | 0 |
 | [GL-0131](../guidelines/0131-nros-log-not-std-stdio.md) | — | Log through `nros_log`, never Rust `std` stdio, in a `no_std` crate | `no-std-stdio` | 0 |
-| [GL-0132](../guidelines/0132-freertos-fpu-context-on-r-profile.md) | — | FreeRTOS on an A/R-profile port saves the FPU context per task | `freertos-fpu-context` | 0 |
+| [GL-0132](../guidelines/0132-freertos-fpu-context-on-r-profile.md) | — | FreeRTOS on an A/R-profile port saves the FPU context per task | `platform-lint` | 0 |
 | [GL-0133](../guidelines/0133-executor-backing-is-stated.md) | — | The executor backing size is stated by its knob, never copied from `nm` | `executor-backing-arena-pairing` | 0 |
 | [GL-0135](../guidelines/0135-host-threads-stay-out-of-the-kernel.md) | — | On a host-sim RTOS, a host library's threads never enter a kernel service | convention | 0 |
 | [GL-0136](../guidelines/0136-stack-bytes-is-a-floor.md) | — | A task's `stack_bytes` is a floor the port raises | convention | 0 |
@@ -73,7 +73,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0020](../guidelines/0020-user-api-follows-ros.md) | C6 | The user API's shape follows standard ROS | convention | 0 |
 | [GL-0021](../guidelines/0021-rmw-vtable-mirrors-rmw-h.md) | C7 | The RMW vtable mirrors `rmw.h` | `rmw-api-parity`, `rmw-abi-shape` | 0 |
 | [GL-0022](../guidelines/0022-feature-selection-is-language-neutral.md) | C8 | A user's choice is declared once, language-neutrally; a cargo feature is only its lowering | `feature-contract`, `feature-set-ssot`, `knob-registry`, `knob-single-reader`, `leaf-conf-nros-knobs` | 2 |
-| [GL-0067](../guidelines/0067-domain-id-never-a-literal.md) | — | Never pin a ROS domain id to a literal in a conf | `cyclone-domain-not-pinned`, `literal-domain-id` | 0 |
+| [GL-0067](../guidelines/0067-domain-id-never-a-literal.md) | — | Never pin a ROS domain id to a literal in a conf | `cyclone-domain-not-pinned`, `platform-lint` | 0 |
 | [GL-0078](../guidelines/0078-nros-sync-owns-managed-cargo.md) | — | `nros configure` owns a leaf's managed cargo config | `cargo-config-tracked` | 0 |
 | [GL-0079](../guidelines/0079-central-patch-universal-crates-only.md) | — | Only universal crates go in the central patch file | convention | 0 |
 | [GL-0106](../guidelines/0106-system-models-are-build-artifacts.md) | — | SystemModels are build artifacts, never committed | `no-tracked-models` | 0 |

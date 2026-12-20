@@ -5,7 +5,7 @@ category: B
 status: active
 source: []
 gate:
-- freertos-fpu-context
+- platform-lint
 nets: []
 incidents:
 - 997

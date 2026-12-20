@@ -60,7 +60,7 @@ all: a gate that read nothing would pass on any tree.
 
 `--check-allow` reads no report. It checks only that every `[[frame_allow]]`
 row has a reason and names text a tracked source still holds, and it runs on
-the fast line through `just check stack-floor-table`.
+the fast line through rule `stack-floor-table` of `just check platform-lint`.
 """
 from __future__ import annotations
 
@@ -787,7 +787,7 @@ def load_reports(paths: list[Path], zroot: Path | None = None) -> list[dict]:
 # is not: it stays an exemption, waiting for any later symbol that happens to
 # contain it. The image gate cannot see that, because it only reads frames
 # that exist. So the rows are checked against the tracked sources, offline, on
-# the fast line (`just check stack-floor-table`): every row names text some
+# the fast line (rule `stack-floor-table` of `just check platform-lint`): every row names text some
 # tracked source still holds, and gives a reason.
 ALLOW_SOURCES = ("packages", "examples")
 

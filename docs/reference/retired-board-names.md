@@ -101,7 +101,7 @@ missed rename.
 ## Checking rather than trusting this page
 
     nros setup <board> --dry-run      # resolves, or lists every key that does
-    just check board-name-reach       # the gate; RFC-0093 §5, empty baseline
+    NROS_GATE_UNIT=board-name-reach just check platform-lint       # the gate; RFC-0093 §5, empty baseline
     just check board-vocabulary       # every board= export resolves to a key
 
 `check-board-name-reach` is what keeps the rule from decaying back into two
