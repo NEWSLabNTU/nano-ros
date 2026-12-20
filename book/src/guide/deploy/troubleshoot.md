@@ -199,6 +199,26 @@ stack the image was measured to need. The whole tool output is in the
 image's build log; [What `nros build` produces](../../reference/build-outputs.md#the-builds-log)
 says where.
 
+### gdb cannot find a Rust source file
+
+**Symptom:** gdb names a Rust source under `/nano-ros/...` and says
+`No such file or directory`, for a FreeRTOS or Zephyr image.
+
+**Cause:** the build rewrites the nano-ros checkout's path to `/nano-ros` in
+the strings and the Rust debug info it compiles in, so the image is the
+same wherever the checkout sits.
+
+**Fix:** load the gdb script written beside the image. It maps `/nano-ros`
+back to your checkout:
+
+```console
+gdb -x build/<image dir>/cmake/<image>.gdbinit build/<image dir>/cmake/<image>
+```
+
+A Zephyr image's script is `zephyr/zephyr.gdbinit` in its build directory.
+In a running session, `set substitute-path /nano-ros <checkout>` does the
+same. C sources keep their real paths, so they need nothing.
+
 ## Rust and C FFI issues
 
 ### Subscriber callback crashes
