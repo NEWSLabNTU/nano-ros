@@ -110,3 +110,36 @@ fn the_cpp_pack_refuses_a_publish_past_the_limit() {
         plain.ffi.exports_rs
     );
 }
+
+/// The stack-buffer publish (a type with no heap field, as L4's
+/// PredictedObjects is: inline sequences, but an uncapped string keeps the
+/// type unbounded) refuses past the limit too. Its buffer is the limit, so an
+/// oversized sample surfaces as a writer overflow first, which must be the
+/// same -23 and not the generic -1.
+#[test]
+fn the_cpp_stack_buffer_publish_refuses_past_the_limit() {
+    let message = parse_message("int32 seq\nuint8[<=8] items\nstring name\n").expect("parse");
+    let body = "[types.\"p/Objects\"]\nmax_serialized = 60000\n";
+    let p =
+        generate_cpp_message_package("p", "Objects", &message, "h", &caps(body)).expect("generate");
+    let e = &p.ffi.exports_rs;
+    assert!(
+        !e.contains("nros_platform_malloc(needed)"),
+        "expected the stack-buffer branch:\n{e}"
+    );
+    assert!(e.contains("[0u8; 60000]"), "the buffer is the limit:\n{e}");
+    assert!(
+        e.contains("Err(SerError::BufferTooSmall) => return -23,"),
+        "{e}"
+    );
+    assert!(e.contains("if len > 60000 {"), "{e}");
+    // Without a limit the type has no bound, and neither refusal is emitted.
+    let plain =
+        generate_cpp_message_package("p", "Objects", &message, "h", &caps("")).expect("generate");
+    assert!(
+        !plain
+            .ffi
+            .exports_rs
+            .contains("BufferTooSmall) => return -23")
+    );
+}

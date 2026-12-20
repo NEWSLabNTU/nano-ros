@@ -149,10 +149,23 @@ pub unsafe extern "C" fn {{ ffi_publish_fn }}(
         // GitHub #7303 -- a sequence past its capacity is past the bound
         // the type derives from it (NROS_CPP_RET_EXCEEDS_BOUND).
         Err(SerError::SequenceTooLong) => return -23,
+{%- if publish_limit > 0 %}
+        // The buffer holds at least the type's bound ({{ serialized_size_max }}
+        // >= {{ publish_limit }}), so a sample that does not fit it is past
+        // that bound too: the same refusal, not a generic failure.
+        Err(SerError::BufferTooSmall) => return -23,
+{%- endif %}
         Err(_) => return -1,
     }
     let len = writer.position();
     drop(writer);
+{%- if publish_limit > 0 %}
+    // GitHub #7303 -- past the type's stated bound, which every receiver is
+    // sized from: refused here (NROS_CPP_RET_EXCEEDS_BOUND), never sent.
+    if len > {{ publish_limit }} {
+        return -23;
+    }
+{%- endif %}
     unsafe { nros_cpp_publish_raw(handle, buf.as_ptr(), len) }
 {%- else %}
     // Empty message — the CDR header and rosidl's padding member (issue 1293).
