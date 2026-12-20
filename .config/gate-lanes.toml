@@ -195,7 +195,7 @@ rsync = { remedy = "install rsync (apt install rsync; the CI images get it from 
 # which is why each row says who reads it.
 [[provision.submodule]]
 path = "packages/rmw/zenoh/zpico-sys/zenoh-pico"
-tiers = ["fast"]
+tiers = ["fast", "compile"]
 reads = "capability-conditionals, zpico-config-keys, support-status, zpico-tx-split-lock, zenoh-pico-fork-tests"
 
 [[provision.submodule]]

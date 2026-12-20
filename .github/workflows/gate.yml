@@ -1007,6 +1007,13 @@ jobs:
         run: |
           source ./activate.sh
           just check ported-upstream-parity
+      # The zenoh-pico fork's own tests: a zenoh-pico build plus nine test
+      # binaries (~14 s cold), compile work, so not the source-only fast tier.
+      - name: just check zenoh-pico-fork-tests
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check zenoh-pico-fork-tests
 
       # None of these gates may skip here: a recorded skip (no CLI, no cmake, no store Corrosion) is a
       # missing input this job must provide, never a pass.
@@ -3385,6 +3392,11 @@ jobs:
         run: |
           source ./activate.sh
           just check ported-upstream-parity
+      - name: just check zenoh-pico-fork-tests (warms `check-fast-compile`)
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check zenoh-pico-fork-tests
 
       # GitHub #7131 -- the two compile tiers no warm step covered. On the
       # merge group that prompted this, workspace-all hit 31.75 % and
