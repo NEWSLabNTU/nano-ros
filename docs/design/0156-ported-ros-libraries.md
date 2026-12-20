@@ -278,3 +278,8 @@ carries it untouched.
   `generate_parameter_library` backend (#7076).
 - 2026-12 — D2: a library carried whole is an untouched upstream submodule
   (Eigen, #7074). D9: Eigen's targets, refusals and embedded configuration.
+- 2026-12 — [RFC-0157](0157-ported-library-repositories.md) moves the ported
+  libraries to one repository per upstream repository after nros13, amending D1
+  (location), D6 (resolution through the store) and D7 (acceptance split between
+  the port repositories and nano-ros). Until that lands, this RFC describes the
+  tree as it is.
