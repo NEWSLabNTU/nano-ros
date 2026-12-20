@@ -400,6 +400,33 @@ pub struct ControlRow {
     pub when: Option<Expr>,
 }
 
+// GitHub #7203.
+/// `[rmw.realtime.reconnect]`: a caller-driven session's reopen of a lost
+/// link, one attempt per wake of its own, inside the executor's drain.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReconnectRow {
+    /// The backend never reopens a lost session by itself, and this says
+    /// what happens instead. Stated alone: nothing is charged.
+    #[serde(default)]
+    pub never: Option<String>,
+    /// The build reopens a session only while this holds (its reconnect
+    /// switch); where it does not, nothing is charged.
+    #[serde(default, deserialize_with = "de_opt_expr")]
+    pub when: Option<Expr>,
+    /// The bound, ms, of one attempt's wait for its handshake, from the
+    /// build's own knobs: a knob or an expression, never a board fact.
+    #[serde(default)]
+    pub attempt: Option<Param>,
+    /// The rest of one attempt (the connect, the teardown of a failed one,
+    /// the replay after a good one): a board fact, as a cost is.
+    #[serde(default)]
+    pub overhead: Option<Param>,
+    /// The least time, ms, between two attempts: a knob or an expression.
+    #[serde(default)]
+    pub rearm: Option<Param>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockRow {
@@ -556,6 +583,12 @@ pub struct RealtimeProfile {
     /// as a gap beside the rated part. `None` when every part is rated.
     #[serde(default)]
     pub session_deadline_unrated: Option<String>,
+    // GitHub #7203.
+    /// `[rmw.realtime.reconnect]`: how a session the executor drives reopens
+    /// a lost link inside its drain. `None` when it states nothing, which the
+    /// analysis reports as a gap on a caller-driven image.
+    #[serde(default)]
+    pub reconnect: Option<ReconnectRow>,
     /// Claim id (relative: `tx/0.server.cost`, `lowering/<policy>/<class>`)
     /// -> the level the author claims. Every key must name a claim of this
     /// profile ([`realtime_claims`]), so a reorder that orphans a level is a
@@ -931,6 +964,9 @@ pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
     if p.session_deadline.is_some() {
         out.push("session_deadline".to_string());
     }
+    if p.reconnect.is_some() {
+        out.push("reconnect".to_string());
+    }
     out
 }
 
@@ -991,6 +1027,48 @@ fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
              a period; name a knob ({{ knob = \"...\" }}) or write an expression \
              ({{ expr = \"...\" }})"
         ));
+    }
+    // GitHub #7203 -- a cost is a board fact; a bound from the build's knobs
+    // and a period are not.
+    if let Some(r) = &p.reconnect {
+        let attempt_fields = [&r.attempt, &r.overhead, &r.rearm];
+        match &r.never {
+            Some(_) if r.when.is_some() || attempt_fields.iter().any(|f| f.is_some()) => {
+                return Err(
+                    "`reconnect.never` is stated alone: a backend that never reopens a \
+                            session has no attempt, overhead, re-arm or switch"
+                        .into(),
+                );
+            }
+            Some(_) => {}
+            None if attempt_fields.iter().any(|f| f.is_none()) => {
+                return Err(
+                    "`[rmw.realtime.reconnect]` states `attempt`, `overhead` and \
+                            `rearm`, or `never` alone"
+                        .into(),
+                );
+            }
+            None => {}
+        }
+        for (field, param) in [("attempt", &r.attempt), ("rearm", &r.rearm)] {
+            if let Some(Param::Board(key)) = param {
+                return Err(format!(
+                    "`reconnect.{field}` names the board fact `{key}`; it is derived from \
+                     the build's own knobs, so name a knob ({{ knob = \"...\" }}) or write an \
+                     expression ({{ expr = \"...\" }})"
+                ));
+            }
+        }
+        if r.overhead
+            .as_ref()
+            .is_some_and(|o| !matches!(o, Param::Board(_)))
+        {
+            return Err(
+                "`reconnect.overhead` is a cost the board states; name its fact \
+                 ({ board = \"<backend>.reconnect_overhead\" })"
+                    .into(),
+            );
+        }
     }
     let tasks: Vec<&str> = p.tasks.iter().map(|t| t.name.as_str()).collect();
     for (dir, list) in p.directions() {
@@ -1543,6 +1621,54 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
     }
 
     // GitHub #6832.
+    #[test]
+    // GitHub #7203.
+    fn a_reconnect_bound_is_from_knobs_its_overhead_a_board_fact_and_a_claim() {
+        let head = "[rmw.realtime]\nstatus = \"unprofiled\"\n[rmw.realtime.reconnect]\n";
+        let row = |attempt: &str, overhead: &str, rearm: &str| {
+            format!("{head}attempt = {attempt}\noverhead = {overhead}\nrearm = {rearm}\n")
+        };
+        let ok = row(
+            "{ expr = \"2 * knob.zenoh.socket_timeout_ms\" }",
+            "{ board = \"zenoh.reconnect_overhead\" }",
+            "{ expr = \"1000\" }",
+        );
+        let p = parse_rmw_realtime(&ok, "x")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap();
+        assert!(p.reconnect.is_some());
+        assert_eq!(realtime_claims(&p), ["reconnect"]);
+        let never = format!("{head}never = \"the session stays down\"\n");
+        assert!(
+            parse_rmw_realtime(&never, "x")
+                .unwrap_or_else(|e| panic!("{e}"))
+                .unwrap()
+                .reconnect
+                .is_some_and(|r| r.never.is_some())
+        );
+        for bad in [
+            row(
+                "{ board = \"net.rtt\" }",
+                "{ board = \"zenoh.reconnect_overhead\" }",
+                "{ expr = \"1000\" }",
+            ),
+            row(
+                "{ expr = \"200\" }",
+                "{ board = \"zenoh.reconnect_overhead\" }",
+                "{ board = \"net.rearm\" }",
+            ),
+            row(
+                "{ expr = \"200\" }",
+                "{ expr = \"50\" }",
+                "{ expr = \"1000\" }",
+            ),
+            format!("{head}attempt = {{ expr = \"200\" }}\n"),
+            format!("{head}never = \"x\"\nrearm = {{ expr = \"1000\" }}\n"),
+        ] {
+            assert!(parse_rmw_realtime(&bad, "x").is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn a_session_deadline_is_a_knob_or_an_expression_and_a_claim() {
         let head = "[rmw.realtime]\nstatus = \"unprofiled\"\nlink_callback = true\n";

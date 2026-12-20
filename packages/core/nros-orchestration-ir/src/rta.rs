@@ -1988,6 +1988,42 @@ pub enum SessionDrive {
         /// named (`[rmw.realtime] session_deadline_unrated`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_deadline_unrated: Option<String>,
+        // GitHub #7203.
+        /// How a session reopens a lost link inside the drain
+        /// (`[rmw.realtime.reconnect]`); `None` when its descriptor states
+        /// nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reconnect: Option<SessionReconnect>,
+    },
+}
+
+// GitHub #7203 (RFC-0150 S7.R1, "Session drain").
+/// How a caller-driven session reopens a lost link, as the backend's
+/// descriptor states it for the image's build (`[rmw.realtime.reconnect]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SessionReconnect {
+    /// The build never reopens a session by itself.
+    Off,
+    /// One reopen attempt per wake of its own, run inside the boot worker's
+    /// drain and not preemptible there: a sporadic job of the boot level.
+    /// Nothing states when a link is lost, so it is charged in every mode.
+    Attempt {
+        /// The bound of one attempt before the board's overhead, µs, from
+        /// the build's own knobs (its socket timeout): the handshake waits
+        /// at most its budget plus one receive already started.
+        base_us: u64,
+        /// The board's cost of the rest of one attempt (the connect, the
+        /// teardown of a failed one, the replay after a good one), with its
+        /// evidence; `None` when the board does not state it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overhead: Option<Term>,
+        /// The board fact that states the overhead
+        /// (`zenoh.reconnect_overhead`).
+        fact: String,
+        /// The least time, µs, between two attempts. The next attempt is
+        /// armed when one ends, so this is a safe minimum inter-arrival.
+        rearm_us: u64,
     },
 }
 
@@ -2153,6 +2189,10 @@ pub struct Drain {
     pub session_deadline_us: Option<u64>,
     /// A part of those deadlines its descriptor cannot rate, named.
     pub session_deadline_unrated: Option<String>,
+    // GitHub #7203.
+    /// How a session reopens a lost link inside the drain; `None` when its
+    /// descriptor states nothing.
+    pub reconnect: Option<SessionReconnect>,
 }
 
 // GitHub #6852.
@@ -2216,6 +2256,7 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
     for t in core.tasks.iter_mut().filter(|t| t.level < boot) {
         t.np_with.push(DRAIN.to_string());
     }
+    charge_reconnect(core, boot, drain.reconnect.as_ref());
     core.drain_link = Some(DrainLink {
         link_callback: drain.link_callback,
         period_us: drain.period_us,
@@ -2228,6 +2269,95 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
 
 /// The name [`drain_response`] gives the drain's verdict.
 pub const DRAIN: &str = "session drain";
+
+// GitHub #7203.
+/// The name of a session's reopen attempt, the drain's sporadic job.
+pub const RECONNECT: &str = "session reconnect";
+
+// GitHub #7203 (RFC-0150 S7.R1).
+/// Charge a session's reopen attempt on `core`, whose boot level is `boot`.
+///
+/// An attempt is a sporadic job of the boot level at its most urgent rank
+/// (C one attempt, T its re-arm), so each of that level's callbacks is
+/// charged it as interference. It runs inside the drain under the
+/// executor's hold, so a callback of a more urgent level on this executor
+/// can wait for one attempt already started (blocking: the most of the
+/// non-preemptive jobs it waits for, not their sum). The attempt's wait on
+/// its socket is counted in its C, as execution.
+///
+/// A build that never reopens a session charges nothing. A descriptor that
+/// states no reconnect, or a board that states no overhead, leaves every
+/// callback it is charged to unbounded, naming what is missing.
+fn charge_reconnect(core: &mut Core, boot: usize, reconnect: Option<&SessionReconnect>) {
+    let (c, rearm_us, unbounded) = match reconnect {
+        Some(SessionReconnect::Off) => return,
+        None => (
+            None,
+            None,
+            Some(gap(
+                "session-reconnect",
+                "the boot level drives the RMW sessions, and the backend's descriptor \
+                 states no `[rmw.realtime.reconnect]`: how long reopening a lost link holds \
+                 the drain, and how often",
+            )),
+        ),
+        Some(SessionReconnect::Attempt {
+            base_us,
+            overhead,
+            fact,
+            rearm_us,
+        }) => match overhead {
+            Some(t) => (
+                Some(Term {
+                    us: base_us + t.us,
+                    evidence: t.evidence.clone(),
+                }),
+                Some(*rearm_us),
+                None,
+            ),
+            None => (
+                None,
+                Some(*rearm_us),
+                Some(gap(
+                    "session-reconnect",
+                    &format!(
+                        "the boot level reopens a lost RMW session inside its drain, and \
+                         the board states no `{fact}`, the overhead of one attempt"
+                    ),
+                )),
+            ),
+        },
+    };
+    core.tasks.push(Task {
+        refused: None,
+        name: RECONNECT.to_string(),
+        level: boot,
+        rank: 0,
+        c_us: c.as_ref().map(|t| t.us),
+        suspension: Some(Suspension::None),
+        queue: Queue::NotAQueue,
+        evidence: match c.as_ref().map(|t| &t.evidence) {
+            Some(TermEvidence::Measured { .. }) => Evidence::Measured,
+            _ => Evidence::Declared,
+        },
+        arrival: rearm_us.map(|p| Arrival {
+            period_us: p.max(1),
+            jitter_us: 0,
+        }),
+        d_us: rearm_us.map(|p| p.max(1)),
+        miss: None,
+        service: Service::Direct,
+        // Its missing C is the row or the board fact the gap names.
+        c_unstated: c.is_none().then(|| unbounded.clone()).flatten(),
+        unbounded,
+        np_with: Vec::new(),
+        extra_pass: false,
+        tick_released: false,
+    });
+    for t in core.tasks.iter_mut().filter(|t| t.level < boot) {
+        t.np_with.push(RECONNECT.to_string());
+    }
+}
 
 pub fn analyse(core: &Core) -> Vec<Verdict> {
     let core = &with_tick_jitter(core);
@@ -3966,6 +4096,7 @@ mod tests {
                     link_callback: None,
                     session_deadline_us: None,
                     session_deadline_unrated: None,
+                    reconnect: Some(SessionReconnect::Off),
                 },
             );
             let v = analyse(&c)
@@ -4013,6 +4144,83 @@ mod tests {
         // Past u128, a bound that is never above the exact one.
         let big = [Some(u64::MAX), Some(u64::MAX - 1), Some(u64::MAX - 2)];
         assert!(on(&big).unwrap() <= u64::MAX / 3 + 1);
+    }
+
+    // GitHub #7203 (241's ruling): a session's reopen attempt is a sporadic
+    // job of the drain. The boot level is charged it as interference; a more
+    // urgent level waits for one already started, as blocking that is the
+    // most of the non-preemptive jobs and never their sum. A row nobody
+    // states, or an overhead the board does not state, is a premise gap.
+    #[test]
+    fn a_reopen_attempt_interferes_with_the_boot_level_and_blocks_an_urgent_one() {
+        let analysed = |reconnect: Option<SessionReconnect>| {
+            let mut c = core(vec![
+                task("urgent", 0, 0, 2, 10_000_000, 10_000_000),
+                task("boot", 1, 1, 2, 10_000_000, 10_000_000),
+            ]);
+            charge_drain(
+                &mut c,
+                1,
+                &Drain {
+                    c: Some(Term {
+                        us: 3,
+                        evidence: TermEvidence::Stated,
+                    }),
+                    fact: "zenoh.drive_io_cost".into(),
+                    period_us: Some(5_000_000),
+                    period_unknown: String::new(),
+                    link_callback: None,
+                    session_deadline_us: None,
+                    session_deadline_unrated: None,
+                    reconnect,
+                },
+            );
+            analyse(&c)
+        };
+        let attempt = |overhead_us: Option<u64>| SessionReconnect::Attempt {
+            base_us: 200,
+            overhead: overhead_us.map(|us| Term {
+                us,
+                evidence: TermEvidence::Stated,
+            }),
+            fact: "zenoh.reconnect_overhead".into(),
+            rearm_us: 1_000_000,
+        };
+        let r = |v: &[Verdict], name: &str| match &v
+            .iter()
+            .find(|v| v.callback == name)
+            .unwrap()
+            .outcome
+        {
+            Outcome::Meets { r_us } => *r_us,
+            o => panic!("{name}: {o:?}"),
+        };
+        let off = analysed(Some(SessionReconnect::Off));
+        let on = analysed(Some(attempt(Some(50))));
+        assert!(
+            off.iter().all(|v| v.callback != RECONNECT),
+            "Off charges nothing"
+        );
+        // One attempt of 250 µs lands in the boot callback's window.
+        assert_eq!(r(&on, "boot"), r(&off, "boot") + 250);
+        // The urgent callback waits for the longer of the drain (3) and the
+        // attempt (250), not both.
+        assert_eq!(r(&on, "urgent"), r(&off, "urgent") + 250 - 3);
+        // Unstated: every callback it is charged to names the gap.
+        for reconnect in [None, Some(attempt(None))] {
+            let v = analysed(reconnect);
+            for name in ["urgent", "boot"] {
+                let Outcome::Unbounded { missing } =
+                    &v.iter().find(|v| v.callback == name).unwrap().outcome
+                else {
+                    panic!("{name}");
+                };
+                assert!(
+                    missing.iter().any(|g| g.dim == "session-reconnect"),
+                    "{name}: {missing:?}"
+                );
+            }
+        }
     }
     use super::*;
 

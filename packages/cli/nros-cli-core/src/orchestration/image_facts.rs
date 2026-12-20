@@ -1714,6 +1714,19 @@ mod tests {
                      states"
                         .to_string()
                 }),
+                // GitHub #7203 -- zenoh's reopen attempt: two socket timeouts
+                // at the knob's default, re-armed a second after it ends, its
+                // overhead the board's. XRCE's drive never reopens a session.
+                reconnect: Some(if fact.starts_with("zenoh") {
+                    nros_orchestration_ir::rta::SessionReconnect::Attempt {
+                        base_us: 200_000,
+                        overhead: None,
+                        fact: "zenoh.reconnect_overhead".into(),
+                        rearm_us: 1_000_000,
+                    }
+                } else {
+                    nros_orchestration_ir::rta::SessionReconnect::Off
+                }),
             })
         };
         let drive = |rmw: &str, platform: Option<&str>, rows| {
@@ -1737,10 +1750,29 @@ mod tests {
             drive("zenoh", Some("posix"), Some(&off)),
             caller("zenoh.drive_io_cost")
         );
-        assert_eq!(
-            drive("zenoh", Some("posix"), None),
-            caller("zenoh.drive_io_cost")
-        );
+        // GitHub #7203 -- with no knob rows the socket timeout is unknown, so
+        // the reopen attempt is unstated (a gap), never a guessed bound.
+        let unknown_reconnect = caller("zenoh.drive_io_cost").map(|d| match d {
+            SessionDrive::Caller {
+                c,
+                fact,
+                sessions,
+                link_callback,
+                session_deadline_us,
+                session_deadline_unrated,
+                ..
+            } => SessionDrive::Caller {
+                c,
+                fact,
+                sessions,
+                link_callback,
+                session_deadline_us,
+                session_deadline_unrated,
+                reconnect: None,
+            },
+            other => other,
+        });
+        assert_eq!(drive("zenoh", Some("posix"), None), unknown_reconnect);
         assert_eq!(
             drive("xrce", Some("posix"), Some(&empty)),
             caller("xrce.drive_io_cost")
@@ -1750,6 +1782,18 @@ mod tests {
             session_drive(&idx, None, Some("posix"), Some(&empty), &no_env),
             None
         );
+        // GitHub #7203 -- a build that turns reconnection off is charged none.
+        let no_reconnect = std::collections::BTreeMap::from([(
+            "NROS_ZENOH_AUTO_RECONNECT".to_string(),
+            "0".to_string(),
+        )]);
+        assert!(matches!(
+            drive("zenoh", Some("bare-metal"), Some(&no_reconnect)),
+            Some(SessionDrive::Caller {
+                reconnect: Some(nros_orchestration_ir::rta::SessionReconnect::Off),
+                ..
+            })
+        ));
     }
 
     // GitHub #6597.
