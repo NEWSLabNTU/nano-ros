@@ -143,9 +143,81 @@ def _manifest_path_deps(manifest: Path, doc: dict) -> list[dict]:
     return out
 
 
+# Two fast-lane gates (capability-flavour-guards, layer-dependencies) each
+# asked cargo the same ~270 `--no-deps` questions, about 12 s of CPU apiece.
+# The answer is cached per TREE under build/gates/cargo-packages/, so the
+# second asker (and every re-run on an unchanged tree) reads it:
+# - the key is HEAD, the full `git diff HEAD`, every untracked file that is
+#   not ignored (path and content) and `cargo --version`. That covers what
+#   `cargo metadata --no-deps` reads: manifests anywhere up the tree (a
+#   package's workspace root may sit above the scope) and the files target
+#   auto-discovery looks for. Ignored files are not keyed: no tracked scope
+#   holds an ignored manifest (measured on a built tree);
+# - the root is this checkout's own build/, never shared between checkouts;
+# - writes are atomic; at most CACHE_KEEP entries are kept;
+# - NROS_CARGO_PACKAGES_CACHE=0 bypasses it.
+CACHE_ROOT = ROOT / "build" / "gates" / "cargo-packages"
+CACHE_KEEP = 8
+
+
+def tree_key() -> str | None:
+    """The tree `packages()` answers for, or None when git or cargo cannot say."""
+    import hashlib
+
+    def run(*cmd: str) -> bytes:
+        return subprocess.run(list(cmd), check=True, capture_output=True, cwd=ROOT).stdout
+
+    try:
+        h = hashlib.sha256()
+        h.update(run("git", "rev-parse", "HEAD"))
+        h.update(run("git", "diff", "HEAD", "--binary"))
+        for rel in run("git", "ls-files", "-o", "--exclude-standard", "-z").split(b"\0"):
+            if not rel:
+                continue
+            h.update(b"\0untracked\0" + rel + b"\0")
+            f = ROOT / os.fsdecode(rel)
+            if f.is_file() and not f.is_symlink():
+                h.update(f.read_bytes())
+        h.update(b"\0cargo\0" + run("cargo", "--version"))
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return h.hexdigest()[:24]
+
+
+def cache_load(root: Path, key: str, scope: str) -> list[dict] | None:
+    try:
+        data = json.loads((root / f"{key}-{scope.replace('/', '_')}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, list) else None
+
+
+def cache_store(root: Path, key: str, scope: str, pkgs: list[dict]) -> None:
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        name = f"{key}-{scope.replace('/', '_')}.json"
+        tmp = root / f".{name}.{os.getpid()}.tmp"
+        tmp.write_text(json.dumps(pkgs))
+        os.replace(tmp, root / name)
+        olds = sorted((p for p in root.glob("*.json") if p.name != name),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in olds[CACHE_KEEP - 1:]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        pass  # a cache that cannot be written is only a slower run
+
+
 @functools.lru_cache(maxsize=None)
 def _packages(scope: str) -> tuple:
-    return tuple(_collect(scope))
+    key = tree_key() if os.environ.get("NROS_CARGO_PACKAGES_CACHE", "1") != "0" else None
+    if key is not None:
+        hit = cache_load(CACHE_ROOT, key, scope)
+        if hit is not None:
+            return tuple(hit)
+    pkgs = _collect(scope)
+    if key is not None:
+        cache_store(CACHE_ROOT, key, scope, pkgs)
+    return tuple(pkgs)
 
 
 def packages(scope: str = "packages") -> list[dict]:
@@ -205,6 +277,29 @@ def _collect(scope: str) -> list[dict]:
             if pkg is not None:
                 take(pkg)
     return [seen[k] for k in sorted(seen)]
+
+
+def self_test(quiet: bool = False) -> None:
+    """The cache answers what `_collect` answered: a stored list reads back
+    equal, another key or scope is a miss, and the count is bounded."""
+    import tempfile
+
+    pkgs = [{"name": "a", "manifest_path": "/x/a/Cargo.toml", "lib": None,
+             "dependencies": [{"name": "b", "path": "/x/b", "kind": "dev"}],
+             "proc_macro": False, "source": "metadata"}]
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        assert cache_load(root, "k", "packages") is None, "an empty cache hit"
+        cache_store(root, "k", "packages", pkgs)
+        assert cache_load(root, "k", "packages") == pkgs, "the cached list differs"
+        assert cache_load(root, "k2", "packages") is None, "another tree's list was read"
+        assert cache_load(root, "k", "examples") is None, "another scope's list was read"
+        for i in range(CACHE_KEEP + 3):
+            cache_store(root, f"old{i}", "packages", pkgs)
+        left = list(root.glob("*.json"))
+        assert len(left) == CACHE_KEEP, f"the cache kept {len(left)} entries"
+    if not quiet:
+        print("cargo_workspaces self-test: OK")
 
 
 if __name__ == "__main__":
