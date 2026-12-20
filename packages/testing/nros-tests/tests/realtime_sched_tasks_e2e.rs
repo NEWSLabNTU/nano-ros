@@ -67,7 +67,7 @@ use nros_tests::{
         build_zephyr_workspace_rust_realtime_entry_mps2, freertos, is_qemu_available,
         require_zenohd,
     },
-    levels::{activations, level_order_verdict, preemption_counts},
+    levels::{activations, level_order_verdict, preemption_counts, release_grid_verdict},
     matrix::{
         Cell as MCell, Consumer, Lang as ML, PlatformId as MP, Tier as MT, Workload as MW,
         consumer_of,
@@ -858,22 +858,20 @@ fn freertos_level_order(entry: &std::path::Path, platform: &str, lang: &str, cel
             }
         }
         level_order_verdict(&console)?;
-        // GitHub #7236 -- a missed release, read off what is reliable. The
-        // `tick=` number counts EXECUTIONS, printed on each, so a gap in the
-        // numbers is a console line lost to three levels printing through one
-        // stdout under preemption (QEMU's UART dropped one on mps3-an536); a
-        // release the level missed never skips a number. What a miss does
-        // move is the time between two consecutive executions: a skipped
-        // release makes it at least two periods. So the longest such gap must
-        // stay under two periods, and lost lines are only reported.
-        if let Some((_, _, max)) = urgent.period_us
-            && max >= 2 * URGENT_PERIOD_US
-        {
-            return Err(format!(
-                "the urgent level went {max} us between two consecutive activations, \
-                 two periods ({URGENT_PERIOD_US} us each) or more: a release was missed"
-            ));
-        }
+        // GitHub #7236 / #7246 -- a missed release, read off what is
+        // reliable. The `tick=` number counts EXECUTIONS, printed on each, so
+        // a gap in the numbers is a lost console line, never a missed
+        // release. A missed release shows as a lasting step in lateness
+        // against the release grid; one long gap between two executions is
+        // jitter, which under `-icount shift=auto` reaches a period on
+        // mps3-an536 (the urgent level's own publish plus the transport band
+        // above it, on a slow emulated CPU). The lateness is reported only.
+        let grid = release_grid_verdict(&urgent.timed, URGENT_PERIOD_US)?;
+        eprintln!(
+            "[{platform} {lang}] urgent release grid: {} execution(s), lateness max {} us, \
+             p99 {} us, floor step {} us",
+            grid.executions, grid.max_lateness_us, grid.p99_lateness_us, grid.step_us
+        );
         if !urgent.missing.is_empty() {
             eprintln!(
                 "[{platform} {lang}] {} urgent console line(s) lost: tick(s) {:?} (not a \

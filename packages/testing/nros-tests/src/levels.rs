@@ -94,6 +94,9 @@ pub struct Activations {
     /// The release gaps, in microseconds, between consecutive ticks:
     /// `(min, mean, max)`, `None` with fewer than two timed ticks.
     pub period_us: Option<(u64, u64, u64)>,
+    /// Every timed execution as `(tick, t_us)`, by tick: the input to
+    /// [`release_grid_verdict`].
+    pub timed: Vec<(u64, u64)>,
 }
 
 /// Read `node`'s activations off `console`. The order and the completeness
@@ -126,11 +129,96 @@ pub fn activations(console: &str, node: &str) -> Activations {
         let max = *gaps.iter().max().unwrap();
         (min, gaps.iter().sum::<u64>() / gaps.len() as u64, max)
     });
+    let timed = ticks.iter().filter_map(|t| Some((t.0, t.1?))).collect();
     Activations {
         count: seen.len() as u64,
         missing,
         period_us,
+        timed,
     }
+}
+
+/// Executions a [`release_grid_verdict`] needs before it judges anything.
+pub const RELEASE_GRID_MIN_EXECUTIONS: usize = 50;
+
+/// How many later executions a step in lateness must hold for before it
+/// counts as a missed release.
+pub const RELEASE_STEP_HOLD: usize = 5;
+
+// GitHub #7246.
+/// A periodic level's executions against its release grid: what
+/// [`release_grid_verdict`] measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseGrid {
+    /// Timed executions judged.
+    pub executions: usize,
+    /// The largest lateness against the grid, in microseconds.
+    pub max_lateness_us: u64,
+    /// The 99th-percentile lateness, in microseconds.
+    pub p99_lateness_us: u64,
+    /// How far the lateness floor rose over the run, in microseconds: zero
+    /// unless a release was skipped.
+    pub step_us: u64,
+}
+
+// GitHub #7246.
+/// A missed release, judged as a LASTING step in lateness against the release
+/// grid, never as one long gap.
+///
+/// Execution i (its `tick=` number, so a lost console line skips nothing) is
+/// release i. Its lateness is t(i) - (r0 + i * period) in guest time, with r0
+/// chosen so the smallest lateness is zero. Jitter makes single executions
+/// late and is transient; a skipped release shifts EVERY later execution by a
+/// period. So the lateness floor from execution i on (the smallest lateness of
+/// i and every execution after it), which jitter never raises, may not rise by
+/// half a period or more by the [`RELEASE_STEP_HOLD`]-th last execution: a
+/// step must hold that long to count.
+///
+/// The lateness itself is only reported. Under QEMU `-icount shift=auto` the
+/// guest CPU can be slow enough that its size measures the emulated CPU, not
+/// the scheduler, so no deadline is claimed from it here.
+///
+/// # Errors
+///
+/// Fewer than [`RELEASE_GRID_MIN_EXECUTIONS`] timed executions, or a step.
+pub fn release_grid_verdict(timed: &[(u64, u64)], period_us: u64) -> Result<ReleaseGrid, String> {
+    let n = timed.len();
+    if n < RELEASE_GRID_MIN_EXECUTIONS {
+        return Err(format!(
+            "{n} timed execution(s), under the {RELEASE_GRID_MIN_EXECUTIONS} a release-grid \
+             verdict needs"
+        ));
+    }
+    let period = i128::from(period_us);
+    let offset: Vec<i128> = timed
+        .iter()
+        .map(|&(i, t)| i128::from(t) - i128::from(i) * period)
+        .collect();
+    let r0 = *offset.iter().min().expect("n >= 50");
+    let lateness: Vec<u64> = offset.iter().map(|o| (o - r0) as u64).collect();
+    let mut floor = vec![0u64; n];
+    let mut running = u64::MAX;
+    for i in (0..n).rev() {
+        running = running.min(lateness[i]);
+        floor[i] = running;
+    }
+    let step_us = floor[n - RELEASE_STEP_HOLD] - floor[0];
+    let mut sorted = lateness.clone();
+    sorted.sort_unstable();
+    let grid = ReleaseGrid {
+        executions: n,
+        max_lateness_us: sorted[n - 1],
+        p99_lateness_us: sorted[(n - 1) * 99 / 100],
+        step_us,
+    };
+    if step_us * 2 >= period_us {
+        return Err(format!(
+            "the lateness floor rose {step_us} us over the run and held for at least \
+             {RELEASE_STEP_HOLD} executions, half a period ({period_us} us) or more: \
+             a release was missed"
+        ));
+    }
+    Ok(grid)
 }
 
 /// The value of `key=` in `line`, as an integer.
@@ -652,6 +740,38 @@ mod tests {
         let untimed = activations("[urgent] tick=0\n[urgent] tick=1\n", "urgent");
         assert_eq!((untimed.count, untimed.period_us), (2, None));
         assert_eq!(activations("", "urgent"), Activations::default());
+    }
+
+    // GitHub #7246 -- the release-grid verdict's negative control: a
+    // dropped release (every later execution a period later) fails, and a
+    // single spike of 0.9 periods, or one late final execution, passes.
+    #[test]
+    fn a_dropped_release_fails_the_grid_and_jitter_does_not() {
+        const T: u64 = 20_000;
+        let clean: Vec<(u64, u64)> = (0..200).map(|i| (i, 1_000_000 + i * T)).collect();
+        let ok = release_grid_verdict(&clean, T).expect("an exact grid");
+        assert_eq!((ok.step_us, ok.max_lateness_us), (0, 0));
+
+        let dropped: Vec<(u64, u64)> = clean
+            .iter()
+            .map(|&(i, t)| (i, if i >= 100 { t + T } else { t }))
+            .collect();
+        let err = release_grid_verdict(&dropped, T).unwrap_err();
+        assert!(err.contains("a release was missed"), "{err}");
+
+        let mut spike = clean.clone();
+        spike[100].1 += T * 9 / 10;
+        let grid = release_grid_verdict(&spike, T).expect("one spike is jitter");
+        assert_eq!((grid.step_us, grid.max_lateness_us), (0, T * 9 / 10));
+
+        // A late FINAL execution is not a step: it holds for none.
+        let mut last = clean.clone();
+        last[199].1 += 2 * T;
+        assert!(release_grid_verdict(&last, T).is_ok());
+
+        // Too few executions is a refusal, never a pass.
+        let err = release_grid_verdict(&clean[..49], T).unwrap_err();
+        assert!(err.contains("under the 50"), "{err}");
     }
 
     #[test]
