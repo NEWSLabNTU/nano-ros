@@ -1328,6 +1328,17 @@ mod tests {
         assert!(r.contains(0.5));
     }
 
+    /// #7384: rclcpp parity, pinned. `are_close` is rclcpp's ULP formula, and
+    /// for `+inf` against a finite endpoint both sides are `+inf`, so the value
+    /// counts as on the endpoint and the range check never runs. ROS 2 accepts
+    /// it too; a change in either direction should be a decision, not drift.
+    #[test]
+    fn float_range_accepts_positive_infinity_like_rclcpp() {
+        let r = FloatingPointRange::new(0.0, 5.0, 0.0);
+        assert!(r.contains(f64::INFINITY));
+        assert!(!r.contains(f64::NAN));
+    }
+
     #[test]
     fn range_validity_is_min_le_max_and_step_ge_zero() {
         assert!(IntegerRange::new(0, 10, 0).is_valid());
@@ -1580,16 +1591,29 @@ mod verification {
     fn float_range_contains_bounds() {
         let min: f64 = kani::any();
         let max: f64 = kani::any();
-        kani::assume(!min.is_nan() && !max.is_nan());
+        // Finite bounds: `are_close` mirrors rclcpp's ULP formula, which yields
+        // NaN for an infinite operand (Kani's NaN check). Infinity has its own
+        // harness below (#7384).
+        kani::assume(min.is_finite() && max.is_finite());
         kani::assume(min <= max);
         let range = FloatingPointRange::new(min, max, 0.0);
         assert!(range.contains(min));
         assert!(range.contains(max));
     }
 
+    /// #7384: rclcpp parity, pinned. A finite range accepts `+inf`, because
+    /// rclcpp's ULP endpoint test reads `inf <= inf` as "equal".
+    #[kani::proof]
+    fn float_range_accepts_positive_infinity_like_rclcpp() {
+        let range = FloatingPointRange::new(0.0, 5.0, 0.0);
+        assert!(range.contains(f64::INFINITY));
+    }
+
     // ---- SetParameterResult ----
 
+    // The retired SetParameterResult keeps this proof one release, like its tests.
     #[kani::proof]
+    #[allow(deprecated)]
     fn set_result_success_only() {
         // Only Success should return true from is_success()
         assert!(SetParameterResult::Success.is_success());
