@@ -84,6 +84,15 @@ impl<const N: usize> FifoReadySet<N> {
         }
     }
 
+    /// The job this set holds for `idx`: a FIFO job's sort key is its
+    /// `desc_idx`, since the set orders by registration alone.
+    const fn job_of(idx: DescIdx) -> ActiveJob {
+        ActiveJob {
+            sort_key: idx as u32,
+            desc_idx: idx,
+        }
+    }
+
     /// No `desc_idx` is queued.
     pub const fn bits_empty(&self) -> bool {
         self.bits.is_empty()
@@ -121,11 +130,7 @@ impl<const N: usize> ReadySet for FifoReadySet<N> {
     fn pop_next(&mut self) -> Option<ActiveJob> {
         let first = self.bits.first_set()?;
         self.bits.clear(first);
-        let idx = first as DescIdx;
-        Some(ActiveJob {
-            sort_key: idx as u32,
-            desc_idx: idx,
-        })
+        Some(Self::job_of(first as DescIdx))
     }
 
     #[cfg(test)]
@@ -373,8 +378,9 @@ impl<const N: usize> RankedFifoSet<N> {
     }
 
     /// Take `desc_idx` out of the set, at whatever level it is queued.
-    /// Returns the level it was at.
-    pub fn remove(&mut self, desc_idx: usize) -> Option<u8> {
+    /// Returns the level it was at and the job, as [`Self::pop_in_level`]
+    /// would have returned it.
+    pub fn remove(&mut self, desc_idx: usize) -> Option<(u8, super::types::ActiveJob)> {
         let mut present = self.present;
         while present != 0 {
             let l = present.trailing_zeros() as usize;
@@ -384,10 +390,23 @@ impl<const N: usize> RankedFifoSet<N> {
                 if self.levels[l].bits_empty() {
                     self.present &= !(1u32 << l);
                 }
-                return Some(l as u8);
+                return Some((l as u8, FifoReadySet::<N>::job_of(desc_idx as DescIdx)));
             }
         }
         None
+    }
+
+    /// Put back a job [`Self::pop_in_level`] or [`Self::remove`] just took,
+    /// at the level it returned. Cannot fail: that level and index were in the
+    /// set a moment ago, so there is no overflow to report.
+    pub fn restore(&mut self, level: u8, job: super::types::ActiveJob) {
+        let l = level as usize;
+        debug_assert!(l < super::sched_context::DISPATCH_LEVELS);
+        debug_assert!((job.desc_idx as usize) < N);
+        if let Some(fifo) = self.levels.get_mut(l) {
+            fifo.bits.set(job.desc_idx as usize);
+            self.present |= 1u32 << l;
+        }
     }
 
     /// Pop the most urgent job at any level.
@@ -463,8 +482,11 @@ mod tests {
         want.set(5);
         want.set(2);
         assert_eq!(r.queued(), want);
-        assert_eq!(r.remove(2), Some(3));
+        assert_eq!(r.remove(2), Some((3, job(2))));
         assert_eq!(r.remove(2), None);
+        r.restore(3, job(2));
+        assert_eq!(r.queued(), want);
+        assert_eq!(r.remove(2), Some((3, job(2))));
         assert_eq!(r.pop_in_level(0, 8), Some((1, job(5))));
         assert_eq!(r.pop_in_level(0, 8), None, "level 3 emptied by the remove");
     }
