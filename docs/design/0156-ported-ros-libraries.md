@@ -265,9 +265,8 @@ carries it untouched.
 
 ## Open questions
 
-1. `tf2_eigen` (#7070) waited on Eigen. D9 settles where Eigen builds (a
-   ported library carried whole, refused where only a minimal C++ library
-   exists), so `tf2_eigen` follows D1-D7 on the targets D9 allows.
+None open. (`tf2_eigen`, #7070, waited on how Eigen reaches the targets; D9
+settled it, and the port follows D1-D7 on the targets D9 allows.)
 
 ## Changelog
 
@@ -283,3 +282,6 @@ carries it untouched.
   (location), D6 (resolution through the store) and D7 (acceptance split between
   the port repositories and nano-ros). Until that lands, this RFC describes the
   tree as it is.
+- 2026-12 — `tf2_eigen` (#7070): an authored mirror like `tf2_geometry_msgs`,
+  with the same cut (no `doTransform`, no `tf2::Stamped`); it builds where D9
+  lets Eigen build.

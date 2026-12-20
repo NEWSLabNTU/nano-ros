@@ -1,0 +1,21 @@
+# RFC-0156 D2 -- what this package carries from upstream, and the pin.
+#
+# A `[carried]` file is upstream's, byte for byte, from the released package
+# named below; its SHA-256 is recorded here and
+# `scripts/check-ported-upstream.py` recomputes it, so an edit fails. Never
+# edit one: a carried file that does not compile somewhere is fixed around
+# (RFC-0156 D5). An `[authored]` file is nano-ros's, at upstream's path, for a
+# header whose upstream needs what nano-ros does not carry; its own comment
+# says what it keeps and what it leaves out.
+
+package = "tf2_eigen"
+version = "0.25.24"
+distro = "humble"
+source = "ros-humble-tf2-eigen 0.25.24-1jammy.20261110.114518 (geometry2), verified unmodified with dpkg -V before copying"
+license = "BSD-3-Clause"
+
+[carried]
+"include/tf2_eigen/tf2_eigen.h" = "48450e45358c2cbd9500e05189c08d086dbbc8f5219241247d92041d9c56ed60"
+
+[authored]
+"include/tf2_eigen/tf2_eigen.hpp" = "upstream tf2_eigen.hpp: transformToEigen, eigenToTransform, the Point/Vector3/Quaternion/Pose/Twist/Accel conversions and the namespace Eigen forwarders unchanged; every doTransform and tf2::Stamped conversion left out"
