@@ -156,6 +156,14 @@ def _blank(out: list, a: int, b: int) -> None:
         # offset it blanks, so it keeps the per-index loop.
         out[a:b] = ["\n" if ch == "\n" else " " for ch in out[a:b]]
         return
+    if type(out) is _Recorder:
+        # The same per-offset effect as the loop below, as two slice
+        # assignments: every offset in range that is not a newline becomes a
+        # blank AND is recorded as hit.
+        seg = out[a:b]
+        list.__setitem__(out, slice(a, b), ["\n" if ch == "\n" else " " for ch in seg])
+        out.hit[a:b] = [h or ch != "\n" for h, ch in zip(out.hit[a:b], seg)]
+        return
     for k in range(a, b):
         if out[k] != "\n":
             out[k] = " "
@@ -180,6 +188,7 @@ _CPP_RAW = re.compile(r"(?<![A-Za-z0-9_])(?:u8|u|U|L)?R\"([^ ()\\\t\v\f\n\"]{0,1
 _NEXT_C = re.compile(r"/[/*]|[\"']")
 _NEXT_CPP = re.compile(r"/[/*]|[\"']|" + _CPP_RAW.pattern)
 _NEXT_RUST = re.compile(r"/[/*]|[\"']|" + _RUST_RAW.pattern)
+_RUST_BLOCK_DELIM = re.compile(r"\*/|/\*")
 
 
 def _strip_c(text: str, lang: str, strings: bool, out: list) -> str:
@@ -207,16 +216,20 @@ def _strip_c(text: str, lang: str, strings: bool, out: list) -> str:
             i = j
             continue
         if c == "/" and text.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith("*/", j):
-                    depth -= 1
-                    j += 2
-                elif rust and text.startswith("/*", j):
-                    depth += 1
-                    j += 2
-                else:
-                    j += 1
+            if rust:
+                # Rust block comments nest. Jump between the two delimiters;
+                # `*/` is tried first at an offset, as the scan always did.
+                depth, j = 1, i + 2
+                while depth:
+                    d = _RUST_BLOCK_DELIM.search(text, j)
+                    if d is None:
+                        j = n
+                        break
+                    depth += -1 if d.group() == "*/" else 1
+                    j = d.end()
+            else:
+                e = text.find("*/", i + 2)
+                j = n if e < 0 else e + 2
             _blank(out, i, j)  # unterminated: to EOF
             i = j
             continue
@@ -412,11 +425,33 @@ def _blank_keep_subst(out: list, text: str, a: int, b: int) -> None:
 _PY_PREFIX = re.compile(r"(?<![A-Za-z0-9_])[rRbBuUfF]{0,2}('''|\"\"\"|'|\")")
 
 
+_NEXT_QH = re.compile(r"[#'\"]")
+
+
+@functools.lru_cache(maxsize=None)
+def _string_body(q: str, escapes: bool) -> "re.Pattern[str]":
+    """What can end a run of string body: the closing quote, an escape (if the
+    string has them), and for a one-quote string, a newline."""
+    alts = [re.escape(q)]
+    if escapes:
+        alts.append(r"\\")
+    if len(q) == 1:
+        alts.append(r"\n")
+    return re.compile("|".join(alts))
+
+
 def _strip_quoted_hash(text: str, strings: bool, *, escapes_in_single: bool, out: list) -> str:
     """Python and TOML: `#` outside a string is a comment, anywhere on the line."""
     n = len(text)
     i = 0
+    # Jump to the next `#` or quote: every other offset only did `i += 1`. A
+    # string's body likewise jumps to its next quote, escape or (for a
+    # one-quote string) newline. Same scan, by construction.
     while i < n:
+        m = _NEXT_QH.search(text, i)
+        if m is None:
+            break
+        i = m.start()
         c = text[i]
         if c == "#":
             j = _eol(text, i)
@@ -426,14 +461,18 @@ def _strip_quoted_hash(text: str, strings: bool, *, escapes_in_single: bool, out
         if c in "'\"":
             q = text[i : i + 3] if text[i : i + 3] in ("'''", '"""') else c
             escapes = c == '"' or escapes_in_single
+            body = _string_body(q, escapes)
             j = i + len(q)
-            while j < n and not text.startswith(q, j):
+            while True:
+                b = body.search(text, j)
+                if b is None:
+                    j = n
+                    break
+                j = b.start()
                 if escapes and text[j] == "\\":
                     j += 2
                     continue
-                if len(q) == 1 and text[j] == "\n":
-                    break
-                j += 1
+                break  # the closing quote, or a one-quote string's newline
             j = min(j, n)
             if strings:
                 _blank(out, i + len(q), j)
