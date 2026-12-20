@@ -432,7 +432,13 @@ fn main() {
     // does (`executor::pass_tail`).
     println!("cargo:rustc-check-cfg=cfg(nros_measure_whole_tail)");
     println!("cargo:rerun-if-env-changed=NROS_EXECUTOR_MEASURE_WHOLE_TAIL");
-    if env::var("NROS_EXECUTOR_MEASURE_WHOLE_TAIL").is_ok_and(|v| truthy(&v)) {
+    // Read through the knob ladder and the registry's one spelling table, as
+    // the analysis reads it, so `false` or `off` is off on both.
+    if nros_zephyr_build::knob("NROS_EXECUTOR_MEASURE_WHOLE_TAIL")
+        .stated_str()
+        .and_then(|v| nros_zephyr_build::knob_switch(&v))
+        .unwrap_or(false)
+    {
         println!("cargo:rustc-cfg=nros_measure_whole_tail");
     }
 

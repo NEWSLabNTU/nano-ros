@@ -124,6 +124,18 @@ pub fn executors_by_node(
         .collect()
 }
 
+// GitHub #6820 -- 142's review of the FreeRTOS follow-up: an image whose
+// core count nobody stated is not assumed to be single-core.
+/// Whether a port's same-core lock handoff (`SchedCaps::same_core_lock_handoff`)
+/// is credited on an image with `n_cores` cores: only when the port states it
+/// and the image states exactly one core. The handoff holds only for a waiter
+/// on the holder's core, so an unstated core count withholds it and the tail is
+/// charged whole.
+#[must_use]
+pub fn port_handoff_applies(port_states_handoff: bool, n_cores: Option<u16>) -> bool {
+    port_states_handoff && n_cores == Some(1)
+}
+
 // GitHub #6820 -- RFC-0150 P-lock's handoff half, from the port.
 /// `facts` with the port's handoff applied to each executor's stated pass
 /// tail. The executor states whether it gives its lock up between the pieces
@@ -328,5 +340,23 @@ mod tests {
 
         let off = with_port_handoff(&on, false);
         assert_eq!(tail(&off, "/pieces"), Some(Handoff::None));
+    }
+
+    // GitHub #6820 -- 142's review: an unstated core count is not one core.
+    #[test]
+    fn a_port_handoff_is_credited_only_on_an_image_of_one_stated_core() {
+        assert!(
+            port_handoff_applies(true, Some(1)),
+            "one stated core: one piece"
+        );
+        assert!(
+            !port_handoff_applies(true, None),
+            "unstated: charged the whole tail"
+        );
+        assert!(!port_handoff_applies(true, Some(2)), "several cores");
+        assert!(
+            !port_handoff_applies(false, Some(1)),
+            "a port that states none"
+        );
     }
 }
