@@ -327,7 +327,7 @@ jobs:
   # no cross toolchain and a 20 min budget, and this is the merge queue's
   # `check-workspace-all` setup (gate.yml): the CI image, the in-tree CLI with
   # its launch resolver, the FreeRTOS toolchain and sources.
-  # `just check release-rehearsal` refuses a release workflow without it.
+  # rule `release-rehearsal` of `just check workflow-lint` refuses a release workflow without it.
   island-shaped-workspace:
     name: the island-shaped workspace builds (phase-567 W4)
     needs: lanes

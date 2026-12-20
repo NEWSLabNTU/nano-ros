@@ -87,7 +87,7 @@
 #     its checks went green would wait for its next push.
 #   - `workflow_dispatch` with job=enqueue: the same sweep, by hand.
 #
-# The decision is `scripts/ci/arm-auto-merge.py` (`just check arm-auto-merge`
+# The decision is `scripts/ci/arm-auto-merge.py` (rule `arm-auto-merge` of `just check workflow-lint`
 # tests it offline), main's copy, run from a checkout of the default branch.
 #
 # One thing is new: a pull request the merge queue REMOVED (for any reason but
@@ -425,7 +425,7 @@ jobs:
   # the same base shares its concurrency group and waits PENDING behind it for
   # a whole gate (about 45 min each for #5399, #5437 and #5444 on 2026-12-04).
   # The rule and its fail-closed read are `scripts/ci/cancel-orphan-merge-runs.py`
-  # (`just check cancel-orphan-merge-runs`).
+  # (rule `cancel-orphan-merge-runs` of `just check workflow-lint`).
   orphans:
     name: cancel merge-group runs whose entry left the queue
     permissions:

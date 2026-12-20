@@ -6,7 +6,7 @@ status: active
 source: []
 gate:
 - shell-lint
-- workflow-indexed-apt
+- workflow-lint
 nets: []
 incidents:
 - 1249

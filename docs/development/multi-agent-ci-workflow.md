@@ -122,7 +122,7 @@ job can be handed to it. GitHub gives a job only to a runner that holds every
 label the job requests. Before this split, one long scheduled run on the only
 capable runner held L3, and L3's constant concurrency group then held every
 later queue run behind it: 647 minutes on 2026-11-12. `runner-doctor.sh` refuses
-a `nros-queue` set that breaks either rule, and `just check queue-runner-label`
+a `nros-queue` set that breaks either rule, and rule `queue-runner-label` of `just check workflow-lint`
 holds the workflow side.
 
 To run both kinds on one host, run two loops with different `NROS_RUNNER_NAME`s.

@@ -47,7 +47,7 @@ Two `Cargo.toml` files carry a `[workspace.package].version` field:
 | `packages/cli/Cargo.toml` | CLI sub-workspace (nros, nros-cli-core, nros-build, rosidl-*, codegen) |
 
 These two MUST stay in lockstep. `scripts/check-version-lockstep.sh`
-(run as `just check version-lockstep`, on the fast lane) errors if they diverge.
+(run as rule `version-lockstep` of `just check workflow-lint`, on the fast lane) errors if they diverge.
 `just release-bump <X.Y.Z>` updates both atomically.
 
 Inside each workspace, every member crate inherits the version via

@@ -49,7 +49,7 @@ only mode that touches the network.
 A red sweep files ONE issue under ISSUE_TITLE and adds nothing while it is
 open (`report_action`): `automation.yml` is exempt from lane-triage, and the
 job runs every 10 minutes.
-  cancel-orphan-merge-runs.py --gate        (`just check cancel-orphan-merge-runs`)
+  cancel-orphan-merge-runs.py --gate        (rule `cancel-orphan-merge-runs` of `just check workflow-lint`)
   cancel-orphan-merge-runs.py --self-test   the cases alone; every mode runs them first
 """
 

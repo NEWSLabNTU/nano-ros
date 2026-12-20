@@ -147,7 +147,7 @@ the user ruled; all five stand:
 
 - **Owner:** nros 118.
   `nros-queue` label in the doctor and provisioner, a per-role `_work`
-  volume, `just check queue-runner-label`, and `runner-watchdog.yml`. PR-B
+  volume, rule `queue-runner-label` of `just check workflow-lint`, and `runner-watchdog.yml`. PR-B
   then moved `queue.yml`'s L3 to `[self-hosted, linux, nros-queue]` once a
   runner carried that label (`nano-ros-runner-newslab-server-241-queue`:
   nros-queue, nros-sdk-zephyr, nros-big). With one queue runner, a dead one

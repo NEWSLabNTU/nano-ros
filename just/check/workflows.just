@@ -39,61 +39,6 @@ activate-shells:
 completion-glue:
     @bash scripts/check/check-completion-glue.sh
 
-# zenoh-pico's `config.h` is BOTH a cmake-generated artifact (configure_file
-# writes it into the SOURCE tree) and a committed, hand-maintained file that is
-# the only config nano-ros reads. Being both is how it drifted three ways at
-# once — dropped `#ifndef` guards that made every `-D` inert, three of our own
-# features missing from the header, and a `#ifdef ZENOH_NUTTX` split the
-# template could not express. Phase 415 made generation lossless; this keeps it
-# so. Same shape as RFC-0054's committed bindgen output plus
-# `check-abi-bindings`. Offline: no cmake, no configure.
-# The reverse of `check-sysdep-remedies` — phase-413 W3.
-#
-# That gate refuses a hand-written native install command in a `just` recipe,
-# and `[prereq.doxygen]`'s own `why` reads "found undeclared by
-# check-sysdep-remedies".
-#
-# DESCRIBED, not quoted — `check-sysdep-remedies` is a text scan and cannot tell
-# a command from a sentence about one, so a comment naming the forbidden
-# spelling fails it. `provision-zenohd`'s comment says exactly this and takes
-# exactly this way out; writing that phrase here anyway cost this PR a red.
-#
-# Nothing guarded the other direction: a WORKFLOW may
-# not restate a package `[prereq.*]` already declares. Three did — doxygen and
-# graphviz in `publish.yml`, clang and libclang-dev in `nightly.yml` — each with
-# its dnf/pacman/brew spellings and a presence probe sitting in the index.
-#
-# Buildless and source-only, so it belongs on the fast line.
-# A workflow must provision with `just setup <scope>`, not `just <scope> setup`.
-# Only the dispatcher runs `_setup-common`, where the host facts every tier
-# asserts get provisioned; the module spelling skips it silently and the lane
-# fails later on a precondition nothing provisioned. nightly's platform job did
-# exactly that and carried a hand-rolled cross-target step to compensate.
-#
-# The sibling of `check-preconditions-provisioned`: that one asks whether setup
-# PROVIDES the facts, this asks whether workflows INVOKE the form that runs them.
-#
-# phase-422 W3 added a second arm over PROSE — book/, AGENTS.md, CLAUDE.md, the
-# living `docs/` subtrees and every README — because 64 occurrences across 38
-# files taught the module spelling to readers. The three RECORD series
-# (`docs/roadmap/`, `docs/issues/`, `docs/research/`) are deliberately NOT
-# scanned: they narrate what a command DID at a time, so gating them would be a
-# steady false-positive stream. The recipe keeps its `workflow-` name because
-# the workflow arm is still the one a red usually means.
-# phase-431 W2 — CI builds the CLI from source and PROVES it, and never
-# installs the release. Two directions: no workflow acquires a release asset
-# (a released binary emits its own codegen, so such a job stops testing this
-# tree while staying green — and RFC-0090's version does not catch it, because
-# a release at the same version is different, not incompatible), and every
-# from-source build asserts `nros source-stamp` in the SAME step (phase-429 W5;
-# the CLI cache key is narrower than the stamp's watch set). The second arm
-# found `gate.yml`'s CLI warm-up asserting nothing, four sites into a five-site
-# rule.
-[group("checks")]
-[metadata("topic", "ci-tooling")]
-ci-cli-from-source:
-    @python3 scripts/check-ci-cli-from-source.py
-
 # A CI doc must not cite a workflow file that does not exist. Same class as
 # `check-just-recipe-refs`: a reference that silently stops resolving, in a
 # place that still reads as current.
@@ -117,18 +62,6 @@ gate-tier:
     @python3 scripts/ci/gate-tier.py --self-test
     @bash tests/gate-tier-diff-tests.sh
 
-# A tracked YAML file names no mapping key twice. PyYAML keeps the last
-# duplicate silently, and GitHub refuses a workflow that has one: on
-# 2026-11-15 a rebase left `gate.yml`'s `changes` job with two `permissions:`
-# blocks, so the run failed with zero jobs while every local gate passed. The
-# YAML sibling of `manifests-parse` (issue 0722). Buildless; self-tests a
-# refusal and three legal shapes on the normal path.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0722")]
-yaml-duplicate-keys:
-    @python3 scripts/check/check-yaml-duplicate-keys.py
-
 # phase-489 W11 — a push to main skips the fast tier only when a `merge_group`
 # gate run already passed on that exact commit. The cases drive
 # `green-gate-run.sh` against a stub API, with every doubt (no run, a push
@@ -138,52 +71,6 @@ yaml-duplicate-keys:
 [metadata("topic", "gate-meta")]
 green-gate-run:
     @bash tests/green-gate-run-tests.sh
-
-# The zephyr CI image must install every Python module its own checker demands
-# (issue 0878). It did not, so all 21 Zephyr nightly cells failed at
-# `just zephyr setup` before any build — and a uniformly red lane cannot report
-# a regression, which is how issue 0876 rode in.
-[group("checks")]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0878")]
-ci-image-python-deps:
-    @python3 scripts/check-ci-image-python-deps.py
-
-# Every CI image installs the SHARED apt closure, and nothing restates it
-# privately (phase-466). `ci-base` and `zephyr-ros` are siblings, not
-# parent/child, so each carried its own hand-written `apt-get install` list and
-# the two drifted by `unzip` (issue 1359 — all 22 nightly zephyr jobs died in
-# `_setup-common`) and a TOML parser (issue 1364 — every repo script that reads
-# a manifest died in the image). `ci/docker/apt-packages.txt` is now the one
-# list; this gate keeps an image from quietly opting out of it, keeps the shared
-# set covering what `[tool.clang-format] system` and the tree's own `import
-# tomli` chain demand, and keeps the published image TAG and its `container:`
-# consumers in step.
-[group("checks")]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-1359")]
-ci-image-apt-packages:
-    @python3 scripts/check-ci-image-apt-packages.py
-
-# Issues 1201 / 1760 / 1868 — a file a CI Dockerfile COPYs from the tree is an
-# image INPUT, declared in four places: its `.dockerignore` (or the build dies
-# at checksum and the old tag keeps serving), `publish.yml`'s push paths and the
-# image's `changes` filter (or an edit never rebuilds it), and the content-tag
-# hash (or new content publishes under the old tag). Buildless.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-1201")]
-ci-image-inputs:
-    @python3 scripts/check-ci-image-inputs.py
-
-# CI may not set NROS_FIXTURES_OPTIONAL. A lane names its scope, so a missing
-# fixture INSIDE that scope is a failure; the flag turned it into a skip and made
-# correctness depend on remembering to unset a variable (phase-411 W4). The
-# reader survives as a local opt-in — the rule is about WHERE it is set.
-[private]
-[metadata("topic", "ci-tooling")]
-ci-no-fixture-tolerance:
-    @python3 scripts/check-ci-no-fixture-tolerance.py
 
 # phase-411 — a CI step must not fall back from one `just` verb to another.
 # `build-all || build-examples || build` made a FAILED verb build something
@@ -223,20 +110,6 @@ ci-no-verb-fallback:
 dist-runtime-deps:
     @python3 scripts/check-dist-runtime-deps.py
 
-# RFC-0099 D5 / phase-447 D1 — every `[tool.*].dist.<host>` row declares a
-# MEASURED floor (`scripts/sdk/measure-dist-floor.py`), or is recorded debt in
-# `.config/dist-floor-baseline.txt`, which may only SHRINK.
-#
-# ON the fast line, unlike its neighbour above: it reads the index and nothing
-# else, so it needs no store. A dist row landing without a floor is offered to
-# every host of its `<os>-<arch>`, including ones it cannot run on — the gap
-# `nros setup` now closes by comparing the host BEFORE downloading.
-[group("checks")]
-[metadata("topic", "ci-tooling")]
-[metadata("guideline", "GL-0119")]
-dist-floors:
-    @python3 scripts/check-dist-floors.py
-
 # A tool's version in nros-sdk-index.toml moves only together with its prebuilt
 # assets: no `dist.*` sha256 of a tool whose version changed may equal one of
 # the baseline's for that tool. Otherwise `nros setup` would install the old
@@ -273,60 +146,6 @@ sdk-asset-moves-with-version:
 zephyr-patch-markers:
     @python3 scripts/check/check-zephyr-patch-markers.py
 
-[private]
-[metadata("topic", "ci-tooling")]
-package-xml-comments:
-    @bash packages/testing/nros-tests/tests/package_xml_comment_stripping.sh
-
-# RFC-0087 D3 / phase-420 W1 — `<nano_ros_uses kind= name=/>` is the one
-# selection spelling the cmake reader accepts, and the retired
-# `<nano_ros deploy= board= rmw=/>` sugar is REFUSED naming `system.toml`
-# (phase-445 W3b / RFC-0098 D3) rather than silently configuring a host build.
-# Buildless.
-[private]
-[metadata("topic", "ci-tooling")]
-package-xml-uses:
-    @bash packages/testing/nros-tests/tests/package_xml_uses_general_form.sh
-
-# Every lane that runs the peer-spawning suites sweeps first (issues 0659,
-# 0923). The reaper's own unit tests call `sweep_in` directly, so they cannot
-# see whether a LANE calls it — `just test` ran the same suites without one and
-# left 67 orphans holding DDS ports.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0659")]
-peer-sweep-lanes:
-    @bash scripts/check-peer-sweep-lanes.sh
-
-# Issue 0617 — an RTOS `platform-*` feature must SUPPLY malloc and panic. A
-# no_std final artifact needs exactly one `#[global_allocator]` and one
-# `#[panic_handler]`; a HOST build cannot catch a missing provider because
-# `std` supplies both, which is how NuttX shipped with neither.
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0617")]
-platform-provider-features:
-    @python3 scripts/check-platform-provider-features.py
-
-# phase-422 W5 — an indexed tool has ONE producer: `nros setup --tool <name>`.
-#
-# W1 retired two second producers (`install-corrosion`,
-# `install-play-launch-parser`). Each downloaded into the same versioned prefix
-# the CLI writes, each kept its own stamp, and their pins were not even spelled
-# the same (`v0.6.1` vs `0.6.1-nros1`; a git SHA vs `0.1.0-nros1`). Two
-# producers for one prefix is issue 0500: the store accumulates, prefixes
-# resolve newest-first, and BOTH paths print success — so a stale Corrosion
-# shadowed the pin just installed and `mixed` could not link.
-#
-# Both are forwarders now, and nothing stopped the next one growing back. This
-# is that gate. It found `just workspace cargo-tools` still running
-# `cargo install espflash` beside `[tool.espflash]`, into a different prefix
-# with no pin.
-[group("checks")]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0500")]
-one-producer-per-tool:
-    @python3 scripts/check-one-producer-per-tool.py
-
 # phase-435 W5 — a board alias that is not a deploy FAMILY names one board.
 #
 # A name selects a board implementation, and the implementation decides the
@@ -361,32 +180,6 @@ board-alias-unique:
 leaf-deployment-spelling:
     @python3 scripts/check-leaf-deployment-spelling.py
 
-[group("checks")]
-[metadata("topic", "ci-tooling")]
-[metadata("guideline", "GL-0040")]
-prereq-roles:
-    @python3 scripts/check-prereq-roles.py
-
-# RFC-0099 D8 / phase-447 D3 — the vendored rosdep snapshot is pinned,
-# normalized, unprobed and MARKED.
-#
-# `nros-rosdep-snapshot.toml` is 150 KB of generated data on the last rung of
-# the `<depend>` ladder. Three of the four things this asks a reviewer could
-# check by eye (a pin, sorted keys, no probe); the fourth is the one that
-# matters and cannot be seen in the file at all — that every CONSUMER of a
-# snapshot key says the key is unprobed. RFC-0062's amendment rejected rosdep
-# partly because it supplies packages and not probes; a fallback that resolves
-# a name without saying so re-creates that objection silently.
-#
-# NOT checked here: whether the committed bytes are what the pinned rosdistro
-# commit projects to. That needs the network, and this tier runs offline —
-# `python3 scripts/gen-rosdep-snapshot.py --verify` is the maintainer check.
-[group("checks")]
-[metadata("topic", "ci-tooling")]
-[metadata("guideline", "GL-0040")]
-rosdep-snapshot:
-    @python3 scripts/check-rosdep-snapshot.py
-
 # Issues 1483/1484 — a python dependency is declared by WHOEVER needs it.
 #
 # The maintainer's rule: our index must not carry transitive dependencies, and
@@ -406,43 +199,6 @@ rosdep-snapshot:
 [metadata("issue", "docs-1483")]
 python-entry-provenance:
     @python3 scripts/check-python-entry-provenance.py
-
-# phase-447 C1 / RFC-0099 D5 — every `[tool.*]` proves it RUNS, or says why not.
-#
-# `nros setup` runs a tool's `smoke` probes on the INSTALL path now, so a dist
-# that downloads, verifies and unpacks and then cannot run fails at unpack
-# instead of at first use. That covers the tools that DECLARE a probe, and
-# absent `smoke` is no opinion rather than a pass — so the other 13 owe a
-# reason, in a baseline that may only shrink.
-#
-# Fast line: two tracked files and no host state.
-[group("checks")]
-[metadata("topic", "ci-tooling")]
-smoke-or-reason:
-    @python3 scripts/check-smoke-or-reason.py
-
-# issue 0516 — a COMMENTED-OUT element in a package.xml must not read as a
-# declaration. cmake has no XML parser, so every reader here regexes raw text;
-# before the `nros_read_package_xml_body()` helper, a package.xml that merely
-# DOCUMENTED a tag declared it. Covers the greedy-strip failure mode too, where
-# `<!--.*-->` silently deletes everything between two comments. Buildless.
-# phase-348 W2 — a provider announces itself (package.xml) and declares what it
-# lowers to (its descriptor). Nothing structural keeps the two name lists equal,
-# so compare them. ONE gate for every provider family: a copy of the rule beside
-# each family's descriptors is the second-spelling antipattern (#282 -> #326).
-#
-# Catches: a descriptor with no `<nano_ros_provides>` beside it (invisible to
-# the phase-348 scan while looking migrated); a name list that disagrees with
-# the descriptor's, or is in the wrong order, for the three families whose
-# descriptors still carry `names`; and, for a family whose descriptor carries
-# none (`serdes`, RFC-0087 D4 — the announcement is the only spelling), two
-# providers announcing one name. phase-421 W4 added that fourth family as one
-# FAMILIES row, not a second script.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0516")]
-provider-announcements:
-    @python3 scripts/check-provider-announcements.py
 
 [private]
 [group('needs:cli')]
@@ -469,42 +225,6 @@ provider-index:
 [metadata("issue", "docs-1723")]
 process-deadline:
     @python3 scripts/check-process-deadline.py
-
-# Issue 0980 — `runner-doctor` answered "where is the Zephyr SDK?" from the job
-# CHECKOUT while the build answers it from the CMake user package registry.
-# `scripts/zephyr/sdk/` is gitignored and `actions/checkout` runs
-# `git clean -ffdx`, so a self-hosted runner's SDK is necessarily somewhere
-# else — which made the derived path wrong by construction and failed every
-# merge-group `L3` job on a host that builds fine.
-#
-# Same shape as the gate above, for the same reason: the self-test lives in the
-# script so the rule and its cases cannot drift apart, and it stages temp dirs
-# only (no SDK, no cmake, no network), so it belongs on the fast line.
-# phase-551 W1 (RFC-0127 D1) — the CI runner's build context is BYTE-IDENTICAL to
-# the committed golden (`ci/docker/runner-context.golden/`): its generated
-# Dockerfile, entrypoint and python-layer JSON, its file list and modes, and
-# each copied script equal to its tracked source. The generator moved into the
-# shared `scripts/ci/lib/image-context.sh` so a starter image can be generated
-# from the same index; this is the runner/CI owner's guard that the move, and
-# every change after it, leaves the runner what it was unless the golden is
-# regenerated in the same change. No engine, no network; ~2 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0980")]
-runner-context-golden:
-    @bash scripts/check/check-runner-context-golden.sh
-
-# A registration token on a command line is readable with `ps` by every user
-# on the host: the `docker run` client of a foreground runner holds its argv
-# for the container's whole life, and `config.sh` runs in the host's process
-# table even inside a container. Refuses `-e/--env <...TOKEN|SECRET|PASSWORD>=`
-# on a container launch and `config.sh --token`, across tracked scripts, just
-# files, workflows and Markdown samples; the value goes through `--env-file`
-# or `ACTIONS_RUNNER_INPUT_TOKEN`. Source-only, self-tests every run, ~1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-runner-token-argv:
-    @python3 scripts/check/check-runner-token-argv.py
 
 # Issue 2635 — the STARTER image's context is written from the book, so a book
 # edit can break it, and nothing wrote it before a release: #3989 split the
@@ -534,37 +254,6 @@ starter-image-context:
 [metadata("issue", "docs-1094")]
 runner-sweep-eviction-order:
     @bash tests/runner-sweep-eviction-order-tests.sh
-
-# Issue 2663 — a runner's host label (`nros-host-<id>`) comes from one setting,
-# `NROS_RUNNER_HOST`, and runner-doctor refuses a label that disagrees with it,
-# is missing its setting, or sits beside a second host label. Pure shell, ~0.1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2663")]
-runner-host-label:
-    @bash tests/runner-host-label-tests.sh
-
-# issue 2661 — the sweep stops evicting on the area's MEASURED remainder (one
-# `du` over the members left), never on a sum of per-unit sizes: `du` counts a
-# hard-linked inode once per call, and west and zephyr build trees are
-# hard-linked, so a summed "freed" passed the total early and the sweep quit
-# over budget without a warning. A real (deleting) sweep in a tmpdir sandbox.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2661")]
-runner-sweep-hardlink:
-    @bash tests/runner-sweep-hardlink-tests.sh
-
-# issue 2210 — the runner's `src` checkout is a cache nobody edits, so a tracked
-# file a build rewrote there must not stop `runner-bootstrap.sh` refreshing it:
-# a lock rewritten inside the `play_launch` submodule left runner 118 offline.
-# The refresh discards such files, names each one, and lands on the new pins —
-# superproject and submodule. ~1 s, tmpdir, a local file:// origin.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2210")]
-runner-bootstrap-src-sync:
-    @bash tests/runner-bootstrap-src-sync-tests.sh
 
 # issue 1365 — a lane GitHub cancelled because no runner claimed it for 24 h
 # reddens its coverage job instead of printing `cancelled` over a green one; a
@@ -601,40 +290,6 @@ zephyr-sync-workspace-manifest:
 zephyr-python-floor:
     @bash tests/zephyr-python-floor-tests.sh
 
-# issue 1964 — the pre-push hook keeps `just check fast`'s full output and
-# per-gate verdicts in a per-user state dir, outside every checkout, so a red
-# survives the terminal and `git worktree remove`. Exercises the helper (status
-# through the tee, both streams, timings routing, unwritable dir, retention) and
-# that the hook calls it. Buildless, tmpdir, <1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-1964")]
-pre-push-log:
-    @bash tests/pre-push-log-tests.sh
-
-# Issue 2583 -- the pre-push hook reads a ref line's <local-sha> as a commit only
-# when the push publishes one: a deletion (all-zero local sha) passes and arms
-# no check, and an update whose pin moves backward is still refused. Runs the
-# real hook in a scratch repo with its four checks stubbed. Buildless, <1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2583")]
-pre-push-refs:
-    @bash tests/pre-push-ref-tests.sh
-
-# Issue 2306 -- "is this submodule provisioned" asks the CHECKOUT, not only its
-# HEAD. `scripts/lib/submodule-provision.sh` classifies a submodule as ok,
-# missing, incomplete (tracked files absent or staged as deleted: an
-# interrupted checkout), diverged (HEAD on another line), behind or ahead, and
-# the lane preflight, `setup-worktree` and `check-submodule-drift.sh` all read
-# it. The table runs every state against a synthetic superproject, including
-# the two that used to read as provisioned. Buildless, tmpdir, <2 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2306")]
-submodule-provision:
-    @bash tests/submodule-provision-tests.sh
-
 # A build recipe that redirects `cmake --build` to `/dev/null` discards the one
 # stream ninja reports failures on, so the lane keeps a verdict and loses its
 # diagnosis: the 2026-09-22 ThreadX-RV64 nightly said `0/12 ok, 12 failed` over
@@ -648,25 +303,6 @@ submodule-provision:
 quiet-run-diagnostics:
     @bash tests/quiet-run-tests.sh
 
-# Issue 0833 — every Rust cross target DECLARED in-tree (board nros-board.toml,
-# cmake/toolchain Rust_CARGO_TARGET, leaf .cargo/config.toml [build] target) has
-# a row in config/rust-targets.txt, the list both `just workspace rust-targets`
-# and `just doctor` read.
-#
-# The shared list fixes the divergence that existed; this fixes the one that
-# would happen next. A board can land a new triple in three different files and
-# none of them is the provisioning recipe — armv8r-none-eabihf was declared by
-# two boards, one toolchain file and two fixture rows while the doctor's own
-# copy of the list had never heard of it, so `just doctor` said [OK] and `just
-# freertos build-fixtures` failed at cmake configure with an error four layers
-# from its cause.
-[group("ci")]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0833")]
-rust-targets-covered:
-    @python3 scripts/check-rust-targets-covered.py --self-test
-    @python3 scripts/check-rust-targets-covered.py
-
 # phase-411 W3 — `just <verb> <scope>` puts platform names and preset names in
 # ONE argument position, so a name may not mean two things. `native` is both a
 # platform module and a fixture lane, which is legal only while they denote the
@@ -678,15 +314,6 @@ rust-targets-covered:
 [metadata("topic", "gate-meta")]
 scope-namespace:
     @python3 scripts/check-scope-namespace.py
-
-# A `-z "${VAR:-}"` guard on a variable sdk-env.just always exports can never
-# fire. Six did, and they broke the UNUSUAL way: an intended skip became a cmake
-# failure on an unprovisioned host (issue 0955).
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0955")]
-sdk-guard-can-fire:
-    @python3 scripts/check-sdk-guard-can-fire.py
 
 # Verify nros-sdk-index.toml + the QEMU configure flags
 # (the `sdk-index` job in .github/workflows/gate.yml). Buildless + fast: assets
@@ -722,18 +349,6 @@ sdk-index:
     python3 scripts/sdk/check-qemu-source-features.py nros-sdk-index.toml
     GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" python3 scripts/check-sdk-seed-mirrors-live.py
 
-# The dist-or-reason ratchet (issue 1273 / RFC-0099 D4 / phase-447 C2):
-# `plan_install` already prefers a `dist.<host>` over `[tool.*.source]`, so a
-# tool that source-builds means the index carries no dist row for it, not that
-# it must be compiled. Every `[tool.*]` here carries a dist or is named, with
-# its reason, in `.config/dist-or-reason-baseline.txt` — a list that may only
-# shrink. Buildless + fast, like `sdk-index` above; a separate recipe because
-# it is a ratchet over the index's SHAPE, not a structural/network check of it.
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-1273")]
-dist-or-reason:
-    @python3 scripts/sdk/check-dist-or-reason.py
-
 # phase-365 W4 / issue 0625 — the SDK store is CONSTRUCTED from the project's
 # pin, never enumerated. A wildcard where the version belongs means a consumer
 # is picking a version by searching a store SHARED between projects, to answer a
@@ -743,21 +358,6 @@ dist-or-reason:
 [metadata("guideline", "GL-0138")]
 sdk-store-not-enumerated:
     @python3 scripts/check-sdk-store-not-enumerated.py
-
-# phase-348 W3 — the provider index and the cmake seam that reads it. cmake asks
-# the CLI for TAB rows rather than parsing the index (no second parser to
-# drift), every recorded package.xml is watched for reconfigure, and a
-# provider added AFTER the index was written is caught by rescan-and-compare —
-# the case no file watch can cover (issue 0196's shape). Needs `just setup-cli`.
-# phase-351 W2 — this repo's site config (`[deploy.<n>.nros]`) agrees with
-# `just/sdk-env.just`. Both spellings are live during the migration, so the gate
-# is what stops them drifting (the phase-347 pattern). `--write` renders missing
-# blocks; generator and gate are one file so they cannot disagree.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0196")]
-site-config:
-    @python3 scripts/check-site-config.py
 
 # issue 0762 — a killed build launcher must take its whole subtree with it.
 # Drives real process trees and asserts on `ps`: the orphan bug is silent by
@@ -779,22 +379,6 @@ subtree-guard:
 [metadata("issue", "docs-1350")]
 lane-stop-kills-fanout:
     @python3 scripts/check-lane-stop-kills-fanout.py
-
-# Support-status page (tiers, RTOS/RMW/toolchain pins, editions) — version
-# strings parsed from nros-sdk-index.toml + rust-toolchain.toml so a pin bump
-# moves the page in the same commit.
-[private]
-[metadata("topic", "ci-tooling")]
-support-status:
-    @python3 scripts/gen-support-status.py --check
-
-# phase-327 W3 (issue 0368) — no hand-written sudo-apt remedy text in just
-# recipes; the [system.*] index class + `nros setup --system` own that text.
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0368")]
-[metadata("guideline", "GL-0040")]
-sysdep-remedies:
-    @bash scripts/check-sysdep-remedies.sh
 
 # A submodule pin may only move FORWARD. Every submodule here keeps linear
 # history on its branch, so a bump is a fast-forward to a descendant; a rewind
@@ -830,66 +414,6 @@ workflow-pin-baseline:
 [metadata("issue", "docs-1500")]
 lane-step-duplicates:
     @python3 scripts/check-lane-step-duplicates.py
-
-# RFC-0087 D5 / phase-420 W8 — a fetch without a digest is the same defect as an
-# unpinned submodule, one mechanism over. `check-submodule-pins` can go and ask
-# the submodule because a gitlink IS a full commit id; a `GIT_TAG v0.6.1` names
-# a ref on someone else's server, and if they move it this tree switches trees
-# with NO local diff at all. The two gates partition the surface: gitlink there,
-# CMake argument here.
-#
-# Rejects a short sha (a prefix the REMOTE resolves, not an identity), MD5/SHA1
-# (forgeable), and `URL_SHA256` — which is not a CMake option at all, so CMake
-# takes it as an unknown keyword and verifies nothing while reading as more
-# careful than the correct spelling.
-#
-# Reports NOTHING TO CHECK with the population searched when a rule has no
-# subject, because "the rule holds" and "the rule has no subject" are different
-# facts. Buildless, ~0.15 s.
-[private]
-[metadata("topic", "ci-tooling")]
-vendor-fetch-pinned:
-    @python3 scripts/check-vendor-fetch-pinned.py
-
-[private]
-[metadata("topic", "ci-tooling")]
-version-lockstep:
-    @./scripts/check-version-lockstep.sh
-
-# RFC-0097 D7 / phase-443 W2 — a release RECORDS its components, and blocks on
-# exactly ONE equality. `release-nros.yml` used to assert three versions equal;
-# only `NROS_CODEGEN_VERSION` (2 changes, all time) can invalidate a user's
-# existing generated code, and it is the only one that may fail a release.
-#
-# Gated rather than remembered because the retired assertions are two lines each
-# and each reads as prudence in isolation, which is how a coupling comes back.
-# The manifest's FILENAME is read out of the Rust module that parses it, and the
-# R4 rule is a property of every failing path rather than a ban on the two old
-# wordings — a reintroduction would be written in new words (the 2026-07-28
-# audit's shape). Pure text over one YAML + one Rust file, ~0.05 s.
-[group("main")]
-[metadata("topic", "ci-tooling")]
-release-manifest:
-    @python3 scripts/check-release-manifest.py
-
-# phase-413 W2 — a job asserts its runner's labels AFTER `just setup`, never
-# before. `runner-doctor.sh` looks for `build/qemu/bin/qemu-system-arm` FIRST
-# and `just setup tier2` is what creates it, so doctoring first asks the host
-# for what the next step supplies. The defect had three sites, #279 fixed one,
-# and the other two were still live months later because nothing was watching —
-# which is the whole argument for the gate rather than a third fix.
-[group("main")]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0279")]
-[metadata("guideline", "GL-0036")]
-workflow-doctor-after-setup:
-    @python3 scripts/check-workflow-doctor-after-setup.py
-
-[group("main")]
-[metadata("topic", "ci-tooling")]
-[metadata("guideline", "GL-0040, GL-0124")]
-workflow-indexed-apt:
-    @python3 scripts/check-workflow-indexed-apt.py
 
 # `just lane-health`'s classifier and its lane HARVEST, offline. The report
 # itself needs `gh` and the network, so it is a verb and never a gate; what CAN
@@ -941,105 +465,6 @@ lane-stage-reporting:
     @python3 scripts/ci/lane-stage.py --selftest
     @python3 scripts/ci/nightly-triage.py --selftest
     @python3 scripts/ci/board-results.py --check
-
-# issue 0933 — a CI step that invokes `just`/`nros`/`west` must source the repo
-# environment: `activate.sh` puts the in-tree CLI and toolchains on PATH and
-# sources ROS. (`nano_ros_ROOT` is no longer exported — RFC-0103 D6, amended
-# 2026-10-12; `nros build` passes it.) `just doctor` enforces this
-# for a developer shell; nothing enforced it for a CI step, which is the one
-# place the shell is fresh every time.
-#
-# Pure YAML + regex over `.github/workflows/`, so it belongs in the source-free
-# tier. It skips comment prose AND heredoc bodies — both false positives were
-# live in the tree (a comment mentioning `nros configure`; a pull-request comment
-# whose TEXT tells the author to run `just queue-triage`).
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-0933")]
-workflow-repo-env:
-    @python3 scripts/check-workflow-repo-env.py
-
-# issue 1843 — a step that reaches the repository (`scripts/…`, `just`,
-# `./activate.sh`, `uses: ./…`) must run after a checkout. A job starts in an
-# EMPTY workspace; `queue-notify.yml` (now `automation.yml` `notify`) had no checkout and ran its triage script
-# inside `if "$(… 2>/dev/null)"`, so the missing file read as a verdict of
-# UNKNOWN on every run and nothing ever failed. Same command/prose split as
-# `workflow-repo-env` (`scripts/lib/workflow_commands.py`).
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-1843")]
-workflow-checkout-before-repo-path:
-    @python3 scripts/check-workflow-checkout-before-repo-path.py
-
-# issue 2469 — live-peer's intermediates release: every root reached and
-# reported (a mawk exponent once stopped it after the first), build-script
-# executables released, what the cells and probes read kept.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2469")]
-release-fixture-intermediates:
-    @bash scripts/ci/release-fixture-intermediates.sh
-
-# A job that can run on a self-hosted runner uses `!cancelled()`, never
-# `always()`: `always()` starts the job on a CANCELLED run too, and holds a
-# machine someone cancelled the run to free (run-matrix's pairwise job did, twice,
-# on 2026-12-02). Hosted aggregators keep `always()`. Static; self-test first.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("guideline", "none", "a self-hosted job uses `!cancelled()`; no guideline states it yet")]
-workflow-self-hosted-cancel:
-    @python3 scripts/check-workflow-self-hosted-cancel.py
-
-# nano-ros is PUBLIC and the self-hosted runners share machines with unrelated
-# research work. A self-hosted job reachable from a fork's `pull_request` runs
-# contributor code on that hardware. The property held by care alone until
-# phase-407 — this makes a `runs-on` typo fail loudly instead of silently.
-[private]
-[metadata("topic", "ci-tooling")]
-workflow-runner-isolation:
-    @python3 scripts/check-workflow-runner-isolation.py
-
-# A job with no `timeout-minutes` inherits GitHub's 360 (hosted) or five days
-# (self-hosted). One stalled hosted runner held the queue for hours on
-# 2026-11-12. Every job in every workflow states a bound, sized from its
-# measured longest green run.
-[private]
-[metadata("topic", "ci-tooling")]
-workflow-job-timeouts:
-    @python3 scripts/check-workflow-job-timeouts.py
-
-# The merge queue's self-hosted runners carry `nros-queue` and never
-# `nros-qemu`. Only queue-event jobs may request `nros-queue`, and every
-# scheduled self-hosted job requests `nros-qemu`, so a scheduled run can never
-# hold the runner L3 needs (647 min on 2026-11-12, issue 2497).
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2497")]
-queue-runner-label:
-    @python3 scripts/check-queue-runner-label.py
-
-# A job with a `sparse-checkout:` holds every in-repo Python file its scripts
-# run or import. issues-mirror.yml and automation.yml's board-status went red
-# when their scripts began importing scripts/lib/board_gql.py, which neither
-# sparse list held; a whole local checkout never shows it.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("guideline", "none", "a CI job carries what its scripts need; no guideline states it yet")]
-workflow-sparse-imports:
-    @python3 scripts/check-workflow-sparse-imports.py
-
-# Every `strategy.matrix` expands to the jobs it says, for every input
-# combination: base axes, then exclude, then include, as GitHub does. An
-# exclude key that is not a base axis (an include-only matrix: no job at all,
-# run 43643673734), a matrix that expands to nothing, and an include that
-# re-adds a combination exclude removed are refused. A matrix that reads
-# `vars`/`fromJSON`/`needs` is named NOT VERIFIED. The selftest runs first;
-# #3865's include-only/exclude shape is its negative control.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-3865")]
-workflow-matrix-expansion:
-    @python3 scripts/check-workflow-matrix-expansion.py
 
 # phase-535 W8 (RFC-0122 D8/D9) — every `cadence` in board-support.toml names
 # a job that keeps it: `merge` a `merge-runtime.yml` that runs on merge_group
@@ -1138,33 +563,6 @@ runner-fresh-workspace:
 hook-repo-side-effects:
     @bash scripts/check-hook-repo-side-effects.sh
 
-# Issue 2929 -- an ABSOLUTE `core.hooksPath` (it lives in the config every
-# linked worktree shares) made every worktree run the main checkout's
-# pre-push hook, two months old, and its refusals read as this checkout's.
-# The hook now refuses when the copy running is not the pushing checkout's
-# own, naming both and the one-command fix (`just setup-hooks`, which writes
-# the relative value). This builds a checkout, an older copy and a bare
-# remote, and pushes through each shape. No network; ~1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2929")]
-[metadata("guideline", "none", "the hook naming its own copy is a hook property, stated in issue 2929")]
-prepush-hook-copy:
-    @bash scripts/check/check-prepush-hook-copy.sh
-
-# Issue 2958 -- the pre-push hook refuses a push whose working tree differs
-# from the commit it publishes (`scripts/lib/prepush-tree.sh`), because the
-# fast gates judge the tree and CI checks out the commit. Ten cases in a
-# throwaway repository: an unstaged edit, a staged-only edit, an untracked
-# file, an unstaged deletion and `git mv` over an unstaged edit (PR #4821's
-# incident) are refused; a clean tree, an ignored file, a push of a commit
-# other than HEAD, a tag push and an empty push are not.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2958")]
-prepush-tree:
-    @bash scripts/check/check-prepush-tree.sh
-
 # Issue 1758 -- a live-peer board job builds once per value of a narrowing key
 # it repeats. Both board jobs exported each `KEY=value` line in turn, so a
 # repeated key kept only its last value, and the producer's `|`-join was a
@@ -1175,51 +573,6 @@ prepush-tree:
 [metadata("issue", "docs-1758")]
 live-peer-board-build:
     @bash scripts/ci/live-peer-board-build.sh selftest
-
-# phase-535 W4 fallout — every leaf a workflow builds with `just <platform>
-# build-one` exists, literal or through a matrix list. #3233 deleted two
-# Zephyr listener leaves the nightly matrix still named; four nightly jobs
-# went red reporting `no example at …` before anything else noticed.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-3233")]
-workflow-build-one-paths:
-    @python3 scripts/check-workflow-build-one-paths.py
-
-# issue 2278 — every interface package the CLI bundles is one the images'
-# ROS install carries (`[prereq.ros-interface-packages]`), so no fixture
-# refuses at configure for a package the bundled copy used to stand in for.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("issue", "docs-2278")]
-bundled-interfaces-provisioned:
-    @python3 scripts/check/check-bundled-interfaces-provisioned.py
-
-# phase-567 W3 — a release dry run rehearses everything but the publish: the
-# only places release-nros.yml may read `inputs.publish` are the `Publish the
-# release` step (tag + release) and the `push:` it hands starter-image.yml,
-# and the only place starter-image.yml may read `inputs.push` is its `Push`
-# step. A job gated on publish (the pre-W3 starter-image shape), a step gated
-# elsewhere, or a `run:` branching on it is refused; five negative controls
-# run first. ~0.1 s.
-[private]
-[metadata("topic", "ci-tooling")]
-release-rehearsal:
-    @python3 scripts/check/check-release-rehearsal.py
-
-# RFC-0148 D1 / phase-595 W1 -- the nightly publishes a commit only when the
-# merge queue's ci gate and the installed probe passed it: the selector's
-# self-test (both checks, read by job name and event), then that the job name,
-# the queue's merge_group trigger and the publisher's refusal are where it
-# reads them, so a rename fails here rather than silently every night. Then
-# phase-595 W3's pruning rule (the window, never the newest dated nightly,
-# never the rolling or a stable tag). ~0.3 s.
-[private]
-[metadata("topic", "ci-tooling")]
-[metadata("guideline", "none", "RFC-0148 D1's nightly selector; no guideline states it yet")]
-release-nightly:
-    @python3 scripts/release/nightly-select.py --gate
-    @python3 scripts/release/prune-nightlies.py --self-test
 
 # RFC-0148 D8 / phase-595 W9 -- a red scheduled release lane gets one infra
 # re-run or an issue the same day. The decision's self-test (infra re-run once,
@@ -1233,3 +586,534 @@ release-nightly:
 [metadata("guideline", "none", "RFC-0148 D8's lane triage; no guideline states it yet")]
 lane-triage:
     @python3 scripts/ci/lane-triage.py --gate
+
+# Support-status page (tiers, RTOS/RMW/toolchain pins, editions) — version
+# strings parsed from nros-sdk-index.toml + rust-toolchain.toml so a pin bump
+# moves the page in the same commit.
+[private]
+[metadata("topic", "ci-tooling")]
+support-status:
+    @python3 scripts/gen-support-status.py --check
+
+# GitHub #7184 -- the buildless checks of CI, release and runner tooling
+# (workflows, CI images, the pre-push hook, the provider and SDK indexes,
+# release and runner scripts), as one family. Each old gate is a rule of this
+# family (scripts/check/families/workflow-lint.py, run by
+# scripts/check/gate_family.py), with its own verdict and nextest id
+# `fast::check::workflow-lint#<rule>`. One rule alone: `NROS_GATE_UNIT=<rule>
+# just check workflow-lint`. Each rule's own rationale follows, under its
+# name.
+#
+# Rule `arm-auto-merge`:
+# `automation.yml` `arm` arms auto-merge on, and enqueues, a ready pull request
+# after a green `gate` run and on a 10-minute sweep (no `pull_request_target`).
+# The self-test runs the trust rule (each trusted and each refused
+# association, AUTO_MERGE_AUTHORS both ways, a member's fork), the opt-outs (a
+# draft, `no-auto-merge`, a merge-queue removal since the last push or
+# ready-for-review), the enqueue condition (CLEAN only, pinned to the judged
+# commit) and the GraphQL parsing. Buildless, offline, ~0.1 s.
+#
+# Rule `bundled-interfaces-provisioned`:
+# issue 2278 — every interface package the CLI bundles is one the images'
+# ROS install carries (`[prereq.ros-interface-packages]`), so no fixture
+# refuses at configure for a package the bundled copy used to stand in for.
+#
+# Rule `cancel-orphan-merge-runs`:
+# issue 3106 — `automation.yml` `orphans` cancels a merge-group run whose
+# queue entry is gone, so a re-enqueue does not wait a whole gate behind it.
+# The self-test runs the keep rule (head is a live entry; younger than the
+# grace; no pull request in the ref; the pull request merged, so `queue`'s
+# advisory L3 still reports), every open status, the ignored shapes
+# (completed, not merge_group), the fail-closed queue read (GraphQL errors, no
+# queue, a full page) and the one-issue rule for a red sweep. Buildless,
+# offline, ~0.1 s.
+#
+# Rule `ci-base-tools`:
+# phase-543 W0 — the ci-base image bakes cargo-nextest from
+# `config/ci-base-tools.toml`, the index rows it needs and no others, so an
+# edit to any other row leaves the image alone. That file is GENERATED; this
+# fails when it no longer matches the index, naming the regenerate command.
+# Buildless, no CLI: `index_tool.py` is what the image and the gate runner use.
+#
+# Issue 2511 — the zephyr-ci image bakes its Zephyr SDKs, one per Zephyr line,
+# from `config/zephyr-ci-tools.toml` the same way, so this holds that file to
+# the index too.
+#
+# Rule `ci-cli-from-source`:
+# zenoh-pico's `config.h` is BOTH a cmake-generated artifact (configure_file
+# writes it into the SOURCE tree) and a committed, hand-maintained file that is
+# the only config nano-ros reads. Being both is how it drifted three ways at
+# once — dropped `#ifndef` guards that made every `-D` inert, three of our own
+# features missing from the header, and a `#ifdef ZENOH_NUTTX` split the
+# template could not express. Phase 415 made generation lossless; this keeps it
+# so. Same shape as RFC-0054's committed bindgen output plus
+# `check-abi-bindings`. Offline: no cmake, no configure.
+# The reverse of `check-sysdep-remedies` — phase-413 W3.
+#
+# That gate refuses a hand-written native install command in a `just` recipe,
+# and `[prereq.doxygen]`'s own `why` reads "found undeclared by
+# check-sysdep-remedies".
+#
+# DESCRIBED, not quoted — `check-sysdep-remedies` is a text scan and cannot tell
+# a command from a sentence about one, so a comment naming the forbidden
+# spelling fails it. `provision-zenohd`'s comment says exactly this and takes
+# exactly this way out; writing that phrase here anyway cost this PR a red.
+#
+# Nothing guarded the other direction: a WORKFLOW may
+# not restate a package `[prereq.*]` already declares. Three did — doxygen and
+# graphviz in `publish.yml`, clang and libclang-dev in `nightly.yml` — each with
+# its dnf/pacman/brew spellings and a presence probe sitting in the index.
+#
+# Buildless and source-only, so it belongs on the fast line.
+# A workflow must provision with `just setup <scope>`, not `just <scope> setup`.
+# Only the dispatcher runs `_setup-common`, where the host facts every tier
+# asserts get provisioned; the module spelling skips it silently and the lane
+# fails later on a precondition nothing provisioned. nightly's platform job did
+# exactly that and carried a hand-rolled cross-target step to compensate.
+#
+# The sibling of `check-preconditions-provisioned`: that one asks whether setup
+# PROVIDES the facts, this asks whether workflows INVOKE the form that runs them.
+#
+# phase-422 W3 added a second arm over PROSE — book/, AGENTS.md, CLAUDE.md, the
+# living `docs/` subtrees and every README — because 64 occurrences across 38
+# files taught the module spelling to readers. The three RECORD series
+# (`docs/roadmap/`, `docs/issues/`, `docs/research/`) are deliberately NOT
+# scanned: they narrate what a command DID at a time, so gating them would be a
+# steady false-positive stream. The recipe keeps its `workflow-` name because
+# the workflow arm is still the one a red usually means.
+# phase-431 W2 — CI builds the CLI from source and PROVES it, and never
+# installs the release. Two directions: no workflow acquires a release asset
+# (a released binary emits its own codegen, so such a job stops testing this
+# tree while staying green — and RFC-0090's version does not catch it, because
+# a release at the same version is different, not incompatible), and every
+# from-source build asserts `nros source-stamp` in the SAME step (phase-429 W5;
+# the CLI cache key is narrower than the stamp's watch set). The second arm
+# found `gate.yml`'s CLI warm-up asserting nothing, four sites into a five-site
+# rule.
+#
+# Rule `ci-image-apt-packages`:
+# Every CI image installs the SHARED apt closure, and nothing restates it
+# privately (phase-466). `ci-base` and `zephyr-ros` are siblings, not
+# parent/child, so each carried its own hand-written `apt-get install` list and
+# the two drifted by `unzip` (issue 1359 — all 22 nightly zephyr jobs died in
+# `_setup-common`) and a TOML parser (issue 1364 — every repo script that reads
+# a manifest died in the image). `ci/docker/apt-packages.txt` is now the one
+# list; this gate keeps an image from quietly opting out of it, keeps the shared
+# set covering what `[tool.clang-format] system` and the tree's own `import
+# tomli` chain demand, and keeps the published image TAG and its `container:`
+# consumers in step.
+#
+# Rule `ci-image-inputs`:
+# Issues 1201 / 1760 / 1868 — a file a CI Dockerfile COPYs from the tree is an
+# image INPUT, declared in four places: its `.dockerignore` (or the build dies
+# at checksum and the old tag keeps serving), `publish.yml`'s push paths and the
+# image's `changes` filter (or an edit never rebuilds it), and the content-tag
+# hash (or new content publishes under the old tag). Buildless.
+#
+# Rule `ci-image-python-deps`:
+# The zephyr CI image must install every Python module its own checker demands
+# (issue 0878). It did not, so all 21 Zephyr nightly cells failed at
+# `just zephyr setup` before any build — and a uniformly red lane cannot report
+# a regression, which is how issue 0876 rode in.
+#
+# Rule `ci-no-fixture-tolerance`:
+# CI may not set NROS_FIXTURES_OPTIONAL. A lane names its scope, so a missing
+# fixture INSIDE that scope is a failure; the flag turned it into a skip and made
+# correctness depend on remembering to unset a variable (phase-411 W4). The
+# reader survives as a local opt-in — the rule is about WHERE it is set.
+#
+# Rule `dist-floors`:
+# RFC-0099 D5 / phase-447 D1 — every `[tool.*].dist.<host>` row declares a
+# MEASURED floor (`scripts/sdk/measure-dist-floor.py`), or is recorded debt in
+# `.config/dist-floor-baseline.txt`, which may only SHRINK.
+#
+# ON the fast line, unlike `dist-runtime-deps`: it reads the index and nothing
+# else, so it needs no store. A dist row landing without a floor is offered to
+# every host of its `<os>-<arch>`, including ones it cannot run on — the gap
+# `nros setup` now closes by comparing the host BEFORE downloading.
+#
+# Rule `dist-or-reason`:
+# The dist-or-reason ratchet (issue 1273 / RFC-0099 D4 / phase-447 C2):
+# `plan_install` already prefers a `dist.<host>` over `[tool.*.source]`, so a
+# tool that source-builds means the index carries no dist row for it, not that
+# it must be compiled. Every `[tool.*]` here carries a dist or is named, with
+# its reason, in `.config/dist-or-reason-baseline.txt` — a list that may only
+# shrink. Buildless + fast, like `sdk-index`; a separate recipe because
+# it is a ratchet over the index's SHAPE, not a structural/network check of it.
+#
+# Rule `launch-resolve-stamp-locale`:
+# Issue 1871 -- the launch resolver's content stamp sorted its file list in the
+# CALLER's locale, so one unchanged tree stamped differently under en_US.UTF-8
+# and C.UTF-8 and the resolver read stale after every locale switch. Asserts
+# one digest under a stand-in `sort` that collates differently outside
+# LC_ALL=C (and under the real en_US.UTF-8 where installed), with the pre-fix
+# function as the negative control. ~1 s, tmpdir git repos, no cargo.
+#
+# Rule `one-producer-per-tool`:
+# phase-422 W5 — an indexed tool has ONE producer: `nros setup --tool <name>`.
+#
+# W1 retired two second producers (`install-corrosion`,
+# `install-play-launch-parser`). Each downloaded into the same versioned prefix
+# the CLI writes, each kept its own stamp, and their pins were not even spelled
+# the same (`v0.6.1` vs `0.6.1-nros1`; a git SHA vs `0.1.0-nros1`). Two
+# producers for one prefix is issue 0500: the store accumulates, prefixes
+# resolve newest-first, and BOTH paths print success — so a stale Corrosion
+# shadowed the pin just installed and `mixed` could not link.
+#
+# Both are forwarders now, and nothing stopped the next one growing back. This
+# is that gate. It found `just workspace cargo-tools` still running
+# `cargo install espflash` beside `[tool.espflash]`, into a different prefix
+# with no pin.
+#
+# Rule `package-xml-comments`:
+# (no comment on the old recipe)
+#
+# Rule `package-xml-uses`:
+# RFC-0087 D3 / phase-420 W1 — `<nano_ros_uses kind= name=/>` is the one
+# selection spelling the cmake reader accepts, and the retired
+# `<nano_ros deploy= board= rmw=/>` sugar is REFUSED naming `system.toml`
+# (phase-445 W3b / RFC-0098 D3) rather than silently configuring a host build.
+# Buildless.
+#
+# Rule `peer-sweep-lanes`:
+# Every lane that runs the peer-spawning suites sweeps first (issues 0659,
+# 0923). The reaper's own unit tests call `sweep_in` directly, so they cannot
+# see whether a LANE calls it — `just test` ran the same suites without one and
+# left 67 orphans holding DDS ports.
+#
+# Rule `pinned-tool-one-lookup`:
+# phase-489 W13 — the pinned make and ninja have ONE lookup:
+# `nros_pinned_make` / `nros_pinned_ninja` (the store, else a copy passing the
+# index row's smoke probe, which is how the CI images bake them) or
+# `nros_sdk_tool_path_prefix` for a PATH prefix. 20 sites spelled the store
+# path by hand, so a baked make was invisible to the fixture drivers.
+# Buildless; self-tests a refusal on the normal path.
+#
+# Rule `platform-provider-features`:
+# Issue 0617 — an RTOS `platform-*` feature must SUPPLY malloc and panic. A
+# no_std final artifact needs exactly one `#[global_allocator]` and one
+# `#[panic_handler]`; a HOST build cannot catch a missing provider because
+# `std` supplies both, which is how NuttX shipped with neither.
+#
+# Rule `pre-push-log`:
+# issue 1964 — the pre-push hook keeps `just check fast`'s full output and
+# per-gate verdicts in a per-user state dir, outside every checkout, so a red
+# survives the terminal and `git worktree remove`. Exercises the helper (status
+# through the tee, both streams, timings routing, unwritable dir, retention) and
+# that the hook calls it. Buildless, tmpdir, <1 s.
+#
+# Rule `pre-push-refs`:
+# Issue 2583 -- the pre-push hook reads a ref line's <local-sha> as a commit only
+# when the push publishes one: a deletion (all-zero local sha) passes and arms
+# no check, and an update whose pin moves backward is still refused. Runs the
+# real hook in a scratch repo with its four checks stubbed. Buildless, <1 s.
+#
+# Rule `prepush-hook-copy`:
+# Issue 2929 -- an ABSOLUTE `core.hooksPath` (it lives in the config every
+# linked worktree shares) made every worktree run the main checkout's
+# pre-push hook, two months old, and its refusals read as this checkout's.
+# The hook now refuses when the copy running is not the pushing checkout's
+# own, naming both and the one-command fix (`just setup-hooks`, which writes
+# the relative value). This builds a checkout, an older copy and a bare
+# remote, and pushes through each shape. No network; ~1 s.
+#
+# Rule `prepush-tree`:
+# Issue 2958 -- the pre-push hook refuses a push whose working tree differs
+# from the commit it publishes (`scripts/lib/prepush-tree.sh`), because the
+# fast gates judge the tree and CI checks out the commit. Ten cases in a
+# throwaway repository: an unstaged edit, a staged-only edit, an untracked
+# file, an unstaged deletion and `git mv` over an unstaged edit (PR #4821's
+# incident) are refused; a clean tree, an ignored file, a push of a commit
+# other than HEAD, a tag push and an empty push are not.
+#
+# Rule `prereq-roles`:
+# (no comment on the old recipe)
+#
+# Rule `provider-announcements`:
+# issue 0516 — a COMMENTED-OUT element in a package.xml must not read as a
+# declaration. cmake has no XML parser, so every reader here regexes raw text;
+# before the `nros_read_package_xml_body()` helper, a package.xml that merely
+# DOCUMENTED a tag declared it. Covers the greedy-strip failure mode too, where
+# `<!--.*-->` silently deletes everything between two comments. Buildless.
+# phase-348 W2 — a provider announces itself (package.xml) and declares what it
+# lowers to (its descriptor). Nothing structural keeps the two name lists equal,
+# so compare them. ONE gate for every provider family: a copy of the rule beside
+# each family's descriptors is the second-spelling antipattern (#282 -> #326).
+#
+# Catches: a descriptor with no `<nano_ros_provides>` beside it (invisible to
+# the phase-348 scan while looking migrated); a name list that disagrees with
+# the descriptor's, or is in the wrong order, for the three families whose
+# descriptors still carry `names`; and, for a family whose descriptor carries
+# none (`serdes`, RFC-0087 D4 — the announcement is the only spelling), two
+# providers announcing one name. phase-421 W4 added that fourth family as one
+# FAMILIES row, not a second script.
+#
+# Rule `queue-runner-label`:
+# The merge queue's self-hosted runners carry `nros-queue` and never
+# `nros-qemu`. Only queue-event jobs may request `nros-queue`, and every
+# scheduled self-hosted job requests `nros-qemu`, so a scheduled run can never
+# hold the runner L3 needs (647 min on 2026-11-12, issue 2497).
+#
+# Rule `release-fixture-intermediates`:
+# issue 2469 — live-peer's intermediates release: every root reached and
+# reported (a mawk exponent once stopped it after the first), build-script
+# executables released, what the cells and probes read kept.
+#
+# Rule `release-manifest`:
+# RFC-0097 D7 / phase-443 W2 — a release RECORDS its components, and blocks on
+# exactly ONE equality. `release-nros.yml` used to assert three versions equal;
+# only `NROS_CODEGEN_VERSION` (2 changes, all time) can invalidate a user's
+# existing generated code, and it is the only one that may fail a release.
+#
+# Gated rather than remembered because the retired assertions are two lines each
+# and each reads as prudence in isolation, which is how a coupling comes back.
+# The manifest's FILENAME is read out of the Rust module that parses it, and the
+# R4 rule is a property of every failing path rather than a ban on the two old
+# wordings — a reintroduction would be written in new words (the 2026-07-28
+# audit's shape). Pure text over one YAML + one Rust file, ~0.05 s.
+#
+# Rule `release-nightly`:
+# RFC-0148 D1 / phase-595 W1 -- the nightly publishes a commit only when the
+# merge queue's ci gate and the installed probe passed it: the selector's
+# self-test (both checks, read by job name and event), then that the job name,
+# the queue's merge_group trigger and the publisher's refusal are where it
+# reads them, so a rename fails here rather than silently every night. Then
+# phase-595 W3's pruning rule (the window, never the newest dated nightly,
+# never the rolling or a stable tag). ~0.3 s.
+#
+# Rule `release-rehearsal`:
+# phase-567 W3 — a release dry run rehearses everything but the publish: the
+# only places release-nros.yml may read `inputs.publish` are the `Publish the
+# release` step (tag + release) and the `push:` it hands starter-image.yml,
+# and the only place starter-image.yml may read `inputs.push` is its `Push`
+# step. A job gated on publish (the pre-W3 starter-image shape), a step gated
+# elsewhere, or a `run:` branching on it is refused; five negative controls
+# run first. ~0.1 s.
+#
+# Rule `rosdep-snapshot`:
+# RFC-0099 D8 / phase-447 D3 — the vendored rosdep snapshot is pinned,
+# normalized, unprobed and MARKED.
+#
+# `nros-rosdep-snapshot.toml` is 150 KB of generated data on the last rung of
+# the `<depend>` ladder. Three of the four things this asks a reviewer could
+# check by eye (a pin, sorted keys, no probe); the fourth is the one that
+# matters and cannot be seen in the file at all — that every CONSUMER of a
+# snapshot key says the key is unprobed. RFC-0062's amendment rejected rosdep
+# partly because it supplies packages and not probes; a fallback that resolves
+# a name without saying so re-creates that objection silently.
+#
+# NOT checked here: whether the committed bytes are what the pinned rosdistro
+# commit projects to. That needs the network, and this tier runs offline —
+# `python3 scripts/gen-rosdep-snapshot.py --verify` is the maintainer check.
+#
+# Rule `runner-bootstrap-src-sync`:
+# issue 2210 — the runner's `src` checkout is a cache nobody edits, so a tracked
+# file a build rewrote there must not stop `runner-bootstrap.sh` refreshing it:
+# a lock rewritten inside the `play_launch` submodule left runner 118 offline.
+# The refresh discards such files, names each one, and lands on the new pins —
+# superproject and submodule. ~1 s, tmpdir, a local file:// origin.
+#
+# Rule `runner-context-golden`:
+# phase-551 W1 (RFC-0127 D1) — the CI runner's build context is BYTE-IDENTICAL to
+# the committed golden (`ci/docker/runner-context.golden/`): its generated
+# Dockerfile, entrypoint and python-layer JSON, its file list and modes, and
+# each copied script equal to its tracked source. The generator moved into the
+# shared `scripts/ci/lib/image-context.sh` so a starter image can be generated
+# from the same index; this is the runner/CI owner's guard that the move, and
+# every change after it, leaves the runner what it was unless the golden is
+# regenerated in the same change. No engine, no network; ~2 s.
+#
+# Rule `runner-host-label`:
+# Issue 2663 — a runner's host label (`nros-host-<id>`) comes from one setting,
+# `NROS_RUNNER_HOST`, and runner-doctor refuses a label that disagrees with it,
+# is missing its setting, or sits beside a second host label. Pure shell, ~0.1 s.
+#
+# Rule `runner-sweep-hardlink`:
+# issue 2661 — the sweep stops evicting on the area's MEASURED remainder (one
+# `du` over the members left), never on a sum of per-unit sizes: `du` counts a
+# hard-linked inode once per call, and west and zephyr build trees are
+# hard-linked, so a summed "freed" passed the total early and the sweep quit
+# over budget without a warning. A real (deleting) sweep in a tmpdir sandbox.
+#
+# Rule `runner-token-argv`:
+# A registration token on a command line is readable with `ps` by every user
+# on the host: the `docker run` client of a foreground runner holds its argv
+# for the container's whole life, and `config.sh` runs in the host's process
+# table even inside a container. Refuses `-e/--env <...TOKEN|SECRET|PASSWORD>=`
+# on a container launch and `config.sh --token`, across tracked scripts, just
+# files, workflows and Markdown samples; the value goes through `--env-file`
+# or `ACTIONS_RUNNER_INPUT_TOKEN`. Source-only, self-tests every run, ~1 s.
+#
+# Rule `rust-targets-covered`:
+# Issue 0833 — every Rust cross target DECLARED in-tree (board nros-board.toml,
+# cmake/toolchain Rust_CARGO_TARGET, leaf .cargo/config.toml [build] target) has
+# a row in config/rust-targets.txt, the list both `just workspace rust-targets`
+# and `just doctor` read.
+#
+# The shared list fixes the divergence that existed; this fixes the one that
+# would happen next. A board can land a new triple in three different files and
+# none of them is the provisioning recipe — armv8r-none-eabihf was declared by
+# two boards, one toolchain file and two fixture rows while the doctor's own
+# copy of the list had never heard of it, so `just doctor` said [OK] and `just
+# freertos build-fixtures` failed at cmake configure with an error four layers
+# from its cause.
+#
+# Rule `sdk-guard-can-fire`:
+# A `-z "${VAR:-}"` guard on a variable sdk-env.just always exports can never
+# fire. Six did, and they broke the UNUSUAL way: an intended skip became a cmake
+# failure on an unprovisioned host (issue 0955).
+#
+# Rule `site-config`:
+# phase-348 W3 — the provider index and the cmake seam that reads it. cmake asks
+# the CLI for TAB rows rather than parsing the index (no second parser to
+# drift), every recorded package.xml is watched for reconfigure, and a
+# provider added AFTER the index was written is caught by rescan-and-compare —
+# the case no file watch can cover (issue 0196's shape). Needs `just setup-cli`.
+# phase-351 W2 — this repo's site config (`[deploy.<n>.nros]`) agrees with
+# `just/sdk-env.just`. Both spellings are live during the migration, so the gate
+# is what stops them drifting (the phase-347 pattern). `--write` renders missing
+# blocks; generator and gate are one file so they cannot disagree.
+#
+# Rule `smoke-or-reason`:
+# phase-447 C1 / RFC-0099 D5 — every `[tool.*]` proves it RUNS, or says why not.
+#
+# `nros setup` runs a tool's `smoke` probes on the INSTALL path now, so a dist
+# that downloads, verifies and unpacks and then cannot run fails at unpack
+# instead of at first use. That covers the tools that DECLARE a probe, and
+# absent `smoke` is no opinion rather than a pass — so the other 13 owe a
+# reason, in a baseline that may only shrink.
+#
+# Fast line: two tracked files and no host state.
+#
+# Rule `stack-floor`:
+# Issue 1052 — the ESP32 stack is the LINKER LEFTOVER after `.bss`
+# (`_stack_start - _stack_end`), so every byte a static gains is a byte the
+# stack loses, and there is no runtime overflow guard on the target: the image
+# writes frames into `.bss` and dies later as a wild jump somewhere unrelated.
+# `nros-board-esp32-qemu/src/node.rs` has instructed "check `.stack` after
+# changing ANY large static" since issue 0190; a comment cannot be run on a
+# schedule, and the talker duly shipped with 18,572 B against a ~67 KB budget.
+#
+# Only the artifact-free half runs here — the real per-image assertion lives in
+# `just esp32 build-qemu`, on the ELF that step just linked. Resolving a built
+# image from a `check` lane would need a fixture (banned) or would skip when
+# absent, and a skip is exactly the silence this gate exists to end.
+#
+# Rule `submodule-provision`:
+# Issue 2306 -- "is this submodule provisioned" asks the CHECKOUT, not only its
+# HEAD. `scripts/lib/submodule-provision.sh` classifies a submodule as ok,
+# missing, incomplete (tracked files absent or staged as deleted: an
+# interrupted checkout), diverged (HEAD on another line), behind or ahead, and
+# the lane preflight, `setup-worktree` and `check-submodule-drift.sh` all read
+# it. The table runs every state against a synthetic superproject, including
+# the two that used to read as provisioned. Buildless, tmpdir, <2 s.
+#
+# Rule `sysdep-remedies`:
+# phase-327 W3 (issue 0368) — no hand-written sudo-apt remedy text in just
+# recipes; the [system.*] index class + `nros setup --system` own that text.
+#
+# Rule `vendor-fetch-pinned`:
+# RFC-0087 D5 / phase-420 W8 — a fetch without a digest is the same defect as an
+# unpinned submodule, one mechanism over. `check-submodule-pins` can go and ask
+# the submodule because a gitlink IS a full commit id; a `GIT_TAG v0.6.1` names
+# a ref on someone else's server, and if they move it this tree switches trees
+# with NO local diff at all. The two gates partition the surface: gitlink there,
+# CMake argument here.
+#
+# Rejects a short sha (a prefix the REMOTE resolves, not an identity), MD5/SHA1
+# (forgeable), and `URL_SHA256` — which is not a CMake option at all, so CMake
+# takes it as an unknown keyword and verifies nothing while reading as more
+# careful than the correct spelling.
+#
+# Reports NOTHING TO CHECK with the population searched when a rule has no
+# subject, because "the rule holds" and "the rule has no subject" are different
+# facts. Buildless, ~0.15 s.
+#
+# Rule `version-lockstep`:
+# (no comment on the old recipe)
+#
+# Rule `workflow-build-one-paths`:
+# phase-535 W4 fallout — every leaf a workflow builds with `just <platform>
+# build-one` exists, literal or through a matrix list. #3233 deleted two
+# Zephyr listener leaves the nightly matrix still named; four nightly jobs
+# went red reporting `no example at …` before anything else noticed.
+#
+# Rule `workflow-checkout-before-repo-path`:
+# issue 1843 — a step that reaches the repository (`scripts/…`, `just`,
+# `./activate.sh`, `uses: ./…`) must run after a checkout. A job starts in an
+# EMPTY workspace; `queue-notify.yml` (now `automation.yml` `notify`) had no checkout and ran its triage script
+# inside `if "$(… 2>/dev/null)"`, so the missing file read as a verdict of
+# UNKNOWN on every run and nothing ever failed. Same command/prose split as
+# `workflow-repo-env` (`scripts/lib/workflow_commands.py`).
+#
+# Rule `workflow-doctor-after-setup`:
+# phase-413 W2 — a job asserts its runner's labels AFTER `just setup`, never
+# before. `runner-doctor.sh` looks for `build/qemu/bin/qemu-system-arm` FIRST
+# and `just setup tier2` is what creates it, so doctoring first asks the host
+# for what the next step supplies. The defect had three sites, #279 fixed one,
+# and the other two were still live months later because nothing was watching —
+# which is the whole argument for the gate rather than a third fix.
+#
+# Rule `workflow-indexed-apt`:
+# (no comment on the old recipe)
+#
+# Rule `workflow-job-timeouts`:
+# A job with no `timeout-minutes` inherits GitHub's 360 (hosted) or five days
+# (self-hosted). One stalled hosted runner held the queue for hours on
+# 2026-11-12. Every job in every workflow states a bound, sized from its
+# measured longest green run.
+#
+# Rule `workflow-matrix-expansion`:
+# Every `strategy.matrix` expands to the jobs it says, for every input
+# combination: base axes, then exclude, then include, as GitHub does. An
+# exclude key that is not a base axis (an include-only matrix: no job at all,
+# run 43643673734), a matrix that expands to nothing, and an include that
+# re-adds a combination exclude removed are refused. A matrix that reads
+# `vars`/`fromJSON`/`needs` is named NOT VERIFIED. The selftest runs first;
+# #3865's include-only/exclude shape is its negative control.
+#
+# Rule `workflow-repo-env`:
+# issue 0933 — a CI step that invokes `just`/`nros`/`west` must source the repo
+# environment: `activate.sh` puts the in-tree CLI and toolchains on PATH and
+# sources ROS. (`nano_ros_ROOT` is no longer exported — RFC-0103 D6, amended
+# 2026-10-12; `nros build` passes it.) `just doctor` enforces this
+# for a developer shell; nothing enforced it for a CI step, which is the one
+# place the shell is fresh every time.
+#
+# Pure YAML + regex over `.github/workflows/`, so it belongs in the source-free
+# tier. It skips comment prose AND heredoc bodies — both false positives were
+# live in the tree (a comment mentioning `nros configure`; a pull-request comment
+# whose TEXT tells the author to run `just queue-triage`).
+#
+# Rule `workflow-runner-isolation`:
+# nano-ros is PUBLIC and the self-hosted runners share machines with unrelated
+# research work. A self-hosted job reachable from a fork's `pull_request` runs
+# contributor code on that hardware. The property held by care alone until
+# phase-407 — this makes a `runs-on` typo fail loudly instead of silently.
+#
+# Rule `workflow-self-hosted-cancel`:
+# A job that can run on a self-hosted runner uses `!cancelled()`, never
+# `always()`: `always()` starts the job on a CANCELLED run too, and holds a
+# machine someone cancelled the run to free (run-matrix's pairwise job did, twice,
+# on 2026-12-02). Hosted aggregators keep `always()`. Static; self-test first.
+#
+# Rule `workflow-sparse-imports`:
+# A job with a `sparse-checkout:` holds every in-repo Python file its scripts
+# run or import. issues-mirror.yml and automation.yml's board-status went red
+# when their scripts began importing scripts/lib/board_gql.py, which neither
+# sparse list held; a whole local checkout never shows it.
+#
+# Rule `yaml-duplicate-keys`:
+# A tracked YAML file names no mapping key twice. PyYAML keeps the last
+# duplicate silently, and GitHub refuses a workflow that has one: on
+# 2026-11-15 a rebase left `gate.yml`'s `changes` job with two `permissions:`
+# blocks, so the run failed with zero jobs while every local gate passed. The
+# YAML sibling of `manifests-parse` (issue 0722). Buildless; self-tests a
+# refusal and three legal shapes on the normal path.
+[group('units')]
+[metadata("topic", "ci-tooling")]
+[metadata("family", "workflow-lint")]
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0036, GL-0040, GL-0119, GL-0124")]
+workflow-lint:
+    @python3 scripts/check/gate_family.py workflow-lint
