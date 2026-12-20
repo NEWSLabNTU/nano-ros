@@ -86,7 +86,7 @@ fn same_ref(a: &str, b: &str) -> bool {
 /// contract's `PathDecl` where this reads the resolved `PathContract`.
 ///
 /// A model written before the path's `trigger` was carried (rlm design
-/// issue #52) has none; then a non-empty `input` is the trigger, the rule
+/// issue 0052) has none; then a non-empty `input` is the trigger, the rule
 /// the checker resolves a contract's legacy `input:` by
 /// (`PathDecl::effective_trigger`).
 pub fn reaction_start(path: &PathContract, subscriber: &str) -> ReactionStart {
@@ -382,7 +382,7 @@ mod tests {
     }
 
     /// A model that carries no `trigger` (written before rlm design issue
-    /// #52) reads its `input` as the trigger, as the checker does.
+    /// 0052) reads its `input` as the trigger, as the checker does.
     #[test]
     fn a_legacy_path_without_a_trigger_reads_its_input() {
         let yaml = "meta:\n  version: 1\nstructure:\n  scopes: {}\n  nodes: {}\n\
