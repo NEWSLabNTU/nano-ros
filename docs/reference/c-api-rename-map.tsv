@@ -376,6 +376,11 @@ NROS_SERVICE_TYPED_ERR_RESPONSE_SERIALIZE	RCLC_SERVICE_TYPED_ERR_RESPONSE_SERIAL
 NROS_SERVICE_TYPED_OK	RCLC_SERVICE_TYPED_OK	ours	API constant with no upstream spelling
 NROS_SESSION_SIZE	NROS_SESSION_SIZE	build	build or configuration fact
 NROS_SHUTDOWN_CALLBACK_HANDLE_INVALID	RCLC_SHUTDOWN_CALLBACK_HANDLE_INVALID	ours	API constant with no upstream spelling
+NROS_SLOT_CLASS_LARGE	NROS_SLOT_CLASS_LARGE	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+NROS_SLOT_CLASS_SMALL	NROS_SLOT_CLASS_SMALL	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+NROS_SLOT_H	NROS_SLOT_H	build	build or configuration fact
+NROS_SLOT_NONE	NROS_SLOT_NONE	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+NROS_SLOT_NONE_VALUE	NROS_SLOT_NONE_VALUE	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
 NROS_SOFTCHECK	RCLC_SOFTCHECK	ours	API constant with no upstream spelling
 NROS_SOURCE_OPAQUE_U64S	NROS_SOURCE_OPAQUE_U64S	build	build or configuration fact
 NROS_STAGE_OPAQUE_U64S	NROS_STAGE_OPAQUE_U64S	build	build or configuration fact
@@ -1005,6 +1010,17 @@ nros_set_custom_transport	rclc_set_custom_transport	ours	ours-only
 nros_set_trace_sink	rclc_set_trace_sink	ours	ours-only
 nros_shutdown_callback_handle_t	rclc_shutdown_callback_handle_t	ours	ours-only
 nros_shutdown_callback_t	rclc_shutdown_callback_t	ours	ours-only
+nros_slot_claim	nros_slot_claim	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_class_t	nros_slot_class_t	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_contended	nros_slot_contended	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_data	nros_slot_data	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_is_none	nros_slot_is_none	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_misuses	nros_slot_misuses	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_move	nros_slot_move	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_refusals	nros_slot_refusals	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_release	nros_slot_release	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_size	nros_slot_size	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
+nros_slot_t	nros_slot_t	seam	the owned slots of the device extension surface (RFC-0139 D6), which board code and the device companion package build on: written against nano-ros, not ported
 nros_source_callback_t	nros_source_callback_t	seam	the device companion package: nano-ros-only, with no rclc counterpart
 nros_source_handle	nros_source_handle	seam	the device companion package: nano-ros-only, with no rclc counterpart
 nros_source_init	nros_source_init	seam	the device companion package: nano-ros-only, with no rclc counterpart

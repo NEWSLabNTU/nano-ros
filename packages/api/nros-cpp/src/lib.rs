@@ -180,7 +180,7 @@ pub static FORCE_LINK_ANCHOR: &[&[unsafe extern "C" fn()]] = &[
     _BACKEND_ANCHOR,
 ];
 
-// GitHub #5980 -- the FFI under `<nros/slot.hpp>`'s owned `nros::Slot`.
+// GitHub #5980 -- the FFI under `<rclcpp/slot.hpp>`'s owned `rclcpp::Slot`.
 mod slot;
 pub use slot::*;
 
@@ -312,10 +312,10 @@ const _: () = assert!(NROS_CPP_SEQUENCE_ID_UNKNOWN == nros_rmw::SEQUENCE_ID_UNKN
 pub const NROS_CPP_RET_REENTRANT: nros_cpp_ret_t = -15;
 /// Operation not implemented by the active backend.
 pub const NROS_CPP_RET_UNSUPPORTED: nros_cpp_ret_t = -16;
-/// `nros::Slot::claim`: the class has no free slot, the sizing signal. The
+/// `rclcpp::Slot::claim`: the class has no free slot, the sizing signal. The
 /// same value as C's `RCLC_RET_SLOT_EXHAUSTED`.
 pub const NROS_CPP_RET_SLOT_EXHAUSTED: nros_cpp_ret_t = -21;
-/// `nros::Slot::claim`: a slot was free, and every attempt to take it lost a
+/// `rclcpp::Slot::claim`: a slot was free, and every attempt to take it lost a
 /// race; the caller may retry. The same value as C's
 /// `RCLC_RET_SLOT_CONTENDED`.
 pub const NROS_CPP_RET_SLOT_CONTENDED: nros_cpp_ret_t = -22;
