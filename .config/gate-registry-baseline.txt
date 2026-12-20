@@ -57,7 +57,6 @@ cmake-find-program-shadowed
 cmake-image-policy
 cmake-support-library
 codegen-invocation
-codegen-size-bound-golden
 codegen-stamp-inputs
 codegen-tool-reconfigure
 codegen-version-refusal

@@ -54,29 +54,14 @@ codegen-invocation:
 # silent-lane class). The metadata-mode tests compile tiny probe crates at
 # runtime BY DESIGN (the verb under test is a compile-driver; see
 # nros-cli-core/tests/plan_pipeline_e2e.rs).
-# Issue 0981 — the two codegen tests that pin the derived size bound, lifted out
-# of `cli-tests` and onto the FAST line so they gate a merge.
-#
-# `cli-tests` below runs the whole `packages/cli` workspace, including a
-# plan-pipeline e2e that compiles probe crates at runtime; it costs minutes and
-# needs the play_launch submodule, so it lives on `check::build` — which is
-# `schedule`/`workflow_dispatch` only in CI. No pull request and no merge group
-# runs it. That is how `codegen_golden` sat red on `main` for a day: the
-# required `CI` context is `check-fast` + `test-unit`, and both were green on
-# the commit that broke it.
-#
-# These two need none of that. They are pure functions of the corpus and the
-# emitters — measured 8.1 s from a COLD target dir, 0.1 s warm, inside the fast
-# line's existing spread. So the narrow thing moves and the expensive suite
-# stays put; promoting `cli-tests` wholesale would put a runtime-compiling e2e
-# on the merge-gating lane, which `check-lane-contracts` exists to forbid.
-[private]
-[metadata("topic", "codegen")]
-[metadata("issue", "docs-0202")]
-codegen-size-bound-golden:
-    @bash scripts/test/gate-nextest.sh codegen-size-bound-golden --manifest-path packages/cli/Cargo.toml -p rosidl-codegen \
-        --test codegen_golden --test message_size_bound_parity
-    @echo "codegen size-bound golden + C/C++/Rust parity: OK"
+# `codegen-size-bound-golden` (issue 0981) was retired (#6223). It ran
+# `rosidl-codegen`'s `codegen_golden` and `message_size_bound_parity` on the fast
+# line because `cli-tests` reached no pull request then. `cli-tests` now runs on
+# every pull request and merge group (gate.yml `check-cli-tests`), and its
+# `--workspace` nextest runs both tests. So the fast copy ran them a second
+# time, and it was the one fast gate that compiled a cargo test target: its
+# cost was the runner's cache state (8 s warm, ~120 s of CPU cold), which
+# refused the scheduled tier-1 preflight and crossed the hosted wall cap.
 
 # Issue 1018 -- the `generated/` regeneration stamp keys on what the CLI EMITS.
 #
