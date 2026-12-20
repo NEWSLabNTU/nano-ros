@@ -26411,3 +26411,87 @@ fn a_companion_topic_is_subscribed_through_its_companion_frames() {
     );
     assert_eq!(hint("/companion_test/other"), Some(100));
 }
+
+/// GitHub #7309 -- a type-erased subscription's slot holds the bound its caller
+/// states, not the closure buffer.
+///
+/// The hint used to reach only the backend, so the backend's ring held a large
+/// sample and the executor's `DEFAULT_RX_BUF_SIZE` slot could not: the take
+/// refused it and the callback never ran (L4's PredictedObjects, 26 KiB to
+/// 105 KiB, against a 1024 B slot). Asserted on what each registration CLAIMS
+/// from the arena, on a backend that does not dispatch in place (the in-place
+/// arm reads from the backend's own slot and claims none): a stated 4096 B
+/// hint must cost at least the difference over a registration stating none.
+/// Both the plain and the safety (E2E) generic paths.
+#[test]
+fn a_type_erased_subscription_slot_holds_its_stated_bound() {
+    const HINT: usize = 4096;
+    const {
+        assert!(
+            HINT > crate::config::DEFAULT_RX_BUF_SIZE,
+            "the test needs a hint above the default"
+        )
+    };
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+
+    let plain_claim = |hint: Option<usize>| {
+        let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+        let nid = exec.node_builder("island").build().unwrap();
+        let before = exec.arena_used();
+        exec.node_mut(nid)
+            .create_generic_subscription_with_qos_and_rx_hint(
+                "/generic",
+                type_name,
+                "",
+                qos_with_depth(1),
+                hint,
+                |_: &[u8]| {},
+            )
+            .unwrap();
+        exec.arena_used() - before
+    };
+    let none = plain_claim(None);
+    let stated = plain_claim(Some(HINT));
+    assert!(
+        stated - none >= HINT - crate::config::DEFAULT_RX_BUF_SIZE,
+        "a generic subscription stating a {HINT}-byte bound claims {stated} bytes, \
+         one stating none {none}: its slot did not grow to the bound"
+    );
+    // A hint BELOW the default keeps the slot it had.
+    assert_eq!(plain_claim(Some(16)), none, "a small hint shrank the slot");
+
+    #[cfg(feature = "safety-e2e")]
+    {
+        let safety_claim = |hint: Option<usize>| {
+            let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+            let nid = exec.node_builder("island").build().unwrap();
+            let before = exec.arena_used();
+            exec.node_mut(nid)
+                .create_generic_subscription_with_integrity_and_rx_hint(
+                    "/generic",
+                    type_name,
+                    "",
+                    hint,
+                    |_: &[u8], _: &nros_rmw::IntegrityStatus| {},
+                )
+                .unwrap();
+            exec.arena_used() - before
+        };
+        let none = safety_claim(None);
+        let stated = safety_claim(Some(HINT));
+        assert!(
+            stated - none >= HINT - crate::config::DEFAULT_RX_BUF_SIZE,
+            "a safety generic subscription stating a {HINT}-byte bound claims {stated} \
+             bytes, one stating none {none}: its slot did not grow to the bound"
+        );
+    }
+}
+
+#[test]
+fn type_erased_slot_bytes_is_the_larger_of_hint_and_default() {
+    use crate::rmw_type_registry::type_erased_slot_bytes;
+    assert_eq!(type_erased_slot_bytes(None, 1024), 1024);
+    assert_eq!(type_erased_slot_bytes(Some(0), 1024), 1024);
+    assert_eq!(type_erased_slot_bytes(Some(16), 1024), 1024);
+    assert_eq!(type_erased_slot_bytes(Some(105_148), 1024), 105_148);
+}

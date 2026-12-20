@@ -11098,7 +11098,8 @@ impl<'s> Executor<'s> {
             // runtime, from its entity metadata) states it; one that does not
             // passes `None`, "stated nothing".
             backend_hint,
-            slot_bytes: RX_BUF,
+            // GitHub #7309 -- the slot holds what the hint says arrives.
+            slot_bytes: crate::rmw_type_registry::type_erased_slot_bytes(backend_hint, RX_BUF),
             // Issue 1340 — `FnMut(&[u8])` IS a borrowed-bytes callback, which is
             // exactly what `process_raw_in_place` hands over, so this shape takes
             // the in-place row the way the C raw path does.
@@ -11406,7 +11407,8 @@ impl<'s> Executor<'s> {
             type_hash,
             qos,
             backend_hint, // Issue 2208 -- as the basic raw path.
-            slot_bytes: RX_BUF,
+            // GitHub #7309 -- the slot holds what the hint says arrives.
+            slot_bytes: crate::rmw_type_registry::type_erased_slot_bytes(backend_hint, RX_BUF),
             // The sample is taken through `take_validated`, which computes the
             // integrity status as it copies. `process_raw_in_place` has no
             // validating form, so this shape cannot use it.

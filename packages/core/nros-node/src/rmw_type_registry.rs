@@ -342,6 +342,25 @@ pub const fn subscription_slot_bytes<M: MessageForRmw>(
     }
 }
 
+/// The arena slot a TYPE-ERASED Rust subscription gets: the
+/// larger of `rx_buf` and the bound its caller stated (`backend_hint`).
+///
+/// The hint used to reach the backend alone, so the backend's ring held a
+/// large sample and the executor's `rx_buf` slot (1024 B by default) could
+/// not: the take refused it and the callback never ran. The C registrations
+/// already size their slot from the hint; this is the Rust type-erased half.
+/// Never smaller than `rx_buf`, so an image whose caller states a small hint
+/// keeps the slot it had. The arena model prices each subscription at its
+/// type's bound already, and a slot that does not fit the arena is refused at
+/// registration (`arena_alloc_with_trailing`), never at take.
+// GitHub #7309.
+pub const fn type_erased_slot_bytes(backend_hint: Option<usize>, rx_buf: usize) -> usize {
+    match backend_hint {
+        Some(h) if h > rx_buf => h,
+        _ => rx_buf,
+    }
+}
+
 /// Issue 3065: this crate's lib test binary runs its tests as threads, so the
 /// `nros_rmw::sync::Mutex` it reaches must be a real lock (`sync-spin`, from
 /// this crate's dev-dependencies), not the single-thread `RefCell` fallback.
