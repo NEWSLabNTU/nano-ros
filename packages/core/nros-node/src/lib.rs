@@ -119,6 +119,9 @@ pub mod executor;
 pub mod lifecycle;
 pub mod limits;
 pub mod names;
+// GitHub #7325 -- topics received as E2E companion frames.
+#[cfg(feature = "safety-e2e")]
+pub mod companion;
 mod node;
 mod node_options;
 mod primitive_options;

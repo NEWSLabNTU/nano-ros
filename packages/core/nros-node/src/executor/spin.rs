@@ -10694,6 +10694,43 @@ impl<'s> Executor<'s> {
         // `honour` REWRITES the depth the backend is then given. One consulting
         // site is the point of this function, and it has to be the honouring
         // one.
+        // GitHub #7325 -- a topic this image receives as E2E companion frames:
+        // subscribe to its companion topic, typed as the companion message, and
+        // let the backend unwrap and verify each frame. The receive hint and the
+        // slot grow by the wrapper and the frame header.
+        #[cfg(feature = "safety-e2e")]
+        let mut companion_name = heapless::String::<256>::new();
+        #[cfg(feature = "safety-e2e")]
+        let mut slot_bytes = req.slot_bytes;
+        #[cfg(not(feature = "safety-e2e"))]
+        let slot_bytes = req.slot_bytes;
+        #[cfg(feature = "safety-e2e")]
+        {
+            let mut resolved = heapless::String::<256>::new();
+            let _ = if req.topic_name.starts_with('/') {
+                resolved.push_str(req.topic_name)
+            } else {
+                core::fmt::write(
+                    &mut resolved,
+                    format_args!("{}/{}", ns.trim_end_matches('/'), req.topic_name),
+                )
+                .map_err(|_| ())
+            };
+            if let Some(data_id) = crate::companion::companion_data_id(&resolved) {
+                core::fmt::write(
+                    &mut companion_name,
+                    format_args!("{}{}", nros_rmw::companion::TOPIC_PREFIX, resolved),
+                )
+                .map_err(|_| NodeError::NameTooLong)?;
+                topic.name = &companion_name;
+                topic.type_name = crate::companion::COMPANION_TYPE_NAME;
+                topic.type_hash = crate::companion::COMPANION_TYPE_HASH;
+                topic.rx_buffer_hint =
+                    nros_rmw::companion::receive_bytes(topic.rx_buffer_hint.max(req.slot_bytes));
+                topic = topic.with_companion_data_id(data_id);
+                slot_bytes = nros_rmw::companion::receive_bytes(req.slot_bytes);
+            }
+        }
         let qos = crate::declared_qos::honour(topic.type_name, topic.name, req.qos)?;
         // phase-519 W3b (RFC-0074) — the subscription's declared arrival rate,
         // for a backend that paces delivery itself (XRCE asks its agent for
@@ -10789,7 +10826,7 @@ impl<'s> Executor<'s> {
             handle,
             qos,
             in_place,
-            slot_bytes: req.slot_bytes,
+            slot_bytes,
         })
     }
 

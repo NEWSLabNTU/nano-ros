@@ -1,0 +1,392 @@
+//! E2E companion frames: end-to-end protection for messages a stock ROS 2
+//! publisher sends, verified by the receiving nano-ros transport.
+//!
+//! A stock ROS 2 node carries no nano-ros E2E header. A library preloaded
+//! into it publishes, for every message of a protected topic `T`, one
+//! `std_msgs/msg/UInt8MultiArray` on [`TOPIC_PREFIX`] + `T` whose `data` is a
+//! [`HEADER_LEN`]-byte header followed by the message's CDR payload:
+//!
+//! | Offset | Field       | Type    | Meaning                                                      |
+//! | -----: | :---------- | :------ | :----------------------------------------------------------- |
+//! |      0 | `data_id`   | u16, BE | The interface's Data ID                                      |
+//! |      2 | `counter`   | u8      | Per companion publisher: from 0, +1 a frame, 255 wraps to 0  |
+//! |      3 | `length`    | u32, BE | Payload bytes after the header                               |
+//! |      7 | `timestamp` | u64, BE | `CLOCK_REALTIME` at publish, ns since the Unix epoch         |
+//! |     15 | `crc`       | u32, BE | CRC-32/ISO-HDLC over bytes 0..15, then the payload           |
+//! |     19 | `payload`   | bytes   | The message as `rmw_serialize` emits it, encapsulation first |
+//!
+//! This module checks one frame and tracks the counter of one subscription.
+//! It does no I/O and allocates nothing. Unlike nano-ros's own frames, the
+//! Data ID is a field on the wire (covered by the CRC), so a frame meant for
+//! another interface is told apart from a corrupted one.
+// GitHub #7325. Same CRC, freshness floor and lateness rule as nano-ros's own
+// frames (`crate::safety`), so the two report one vocabulary.
+
+use crate::{
+    PUBLISHER_GID_SIZE,
+    safety::{CRC32_INIT, IntegrityStatus, crc32_finish, crc32_update, frame_age_ms},
+};
+
+/// The prefix of a companion topic: the companion of `/a/b` is `/si/e2e/a/b`.
+pub const TOPIC_PREFIX: &str = "/si/e2e";
+
+/// Bytes of the header before the payload.
+pub const HEADER_LEN: usize = 19;
+
+/// The header bytes the CRC covers before the payload: all but the CRC.
+const CRC_COVERED_HEADER: usize = 15;
+
+/// The widest counter gap the 8-bit counter tells apart from a frame from the
+/// past: a counter up to this many past the expected one means the frames
+/// between were lost; further on, it is an old frame (repeated or reordered).
+const MAX_GAP: u8 = 127;
+
+/// A companion frame's header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    /// The Data ID of the interface the sender meant.
+    pub data_id: u16,
+    /// The sender's counter.
+    pub counter: u8,
+    /// Payload bytes, as the sender declared them.
+    pub length: u32,
+    /// The sender's wall clock at publish, ns since the Unix epoch.
+    pub timestamp_ns: u64,
+    /// The CRC the sender computed.
+    pub crc: u32,
+}
+
+impl Header {
+    fn decode(b: &[u8; HEADER_LEN]) -> Self {
+        Self {
+            data_id: u16::from_be_bytes([b[0], b[1]]),
+            counter: b[2],
+            length: u32::from_be_bytes([b[3], b[4], b[5], b[6]]),
+            timestamp_ns: u64::from_be_bytes([b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14]]),
+            crc: u32::from_be_bytes([b[15], b[16], b[17], b[18]]),
+        }
+    }
+
+    /// The header's bytes as they go on the wire.
+    pub fn encode(&self) -> [u8; HEADER_LEN] {
+        let mut out = [0u8; HEADER_LEN];
+        out[0..2].copy_from_slice(&self.data_id.to_be_bytes());
+        out[2] = self.counter;
+        out[3..7].copy_from_slice(&self.length.to_be_bytes());
+        out[7..15].copy_from_slice(&self.timestamp_ns.to_be_bytes());
+        out[15..19].copy_from_slice(&self.crc.to_be_bytes());
+        out
+    }
+
+    /// The header a sender puts before `payload`, its length and CRC
+    /// computed. `None` for a payload longer than `u32::MAX` bytes.
+    pub fn for_payload(
+        data_id: u16,
+        counter: u8,
+        timestamp_ns: u64,
+        payload: &[u8],
+    ) -> Option<Self> {
+        let mut h = Self {
+            data_id,
+            counter,
+            length: u32::try_from(payload.len()).ok()?,
+            timestamp_ns,
+            crc: 0,
+        };
+        let covered = h.encode();
+        h.crc = crc32_finish(crc32_update(
+            crc32_update(CRC32_INIT, &covered[..CRC_COVERED_HEADER]),
+            payload,
+        ));
+        Some(h)
+    }
+}
+
+/// Why a received frame has no message to deliver. Such a frame does not move
+/// the subscription's counter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameFault {
+    /// Shorter than the header.
+    ShortHeader {
+        /// Bytes received.
+        received: usize,
+    },
+    /// The payload is not as long as the header declares: cut, or with bytes
+    /// in excess.
+    LengthMismatch {
+        /// Payload bytes the header declares.
+        declared: u32,
+        /// Payload bytes received.
+        received: usize,
+    },
+    /// The CRC does not match the header and payload: corrupted in transit.
+    CrcMismatch,
+    /// An intact frame for another interface: its Data ID is not the one this
+    /// subscription expects.
+    WrongDataId {
+        /// The Data ID the frame carries.
+        carried: u16,
+        /// The Data ID the subscription expects.
+        expected: u16,
+    },
+}
+
+/// Parse `frame` and check its length and CRC; the header and payload on
+/// success. The checks run in this order and the first failure is reported:
+/// a frame shorter than the header, a payload of another length than declared,
+/// then a CRC that does not match.
+pub fn parse(frame: &[u8]) -> Result<(Header, &[u8]), FrameFault> {
+    let Some((head, payload)) = frame.split_first_chunk::<HEADER_LEN>() else {
+        return Err(FrameFault::ShortHeader {
+            received: frame.len(),
+        });
+    };
+    let h = Header::decode(head);
+    if usize::try_from(h.length).ok() != Some(payload.len()) {
+        return Err(FrameFault::LengthMismatch {
+            declared: h.length,
+            received: payload.len(),
+        });
+    }
+    let computed = crc32_finish(crc32_update(
+        crc32_update(CRC32_INIT, &head[..CRC_COVERED_HEADER]),
+        payload,
+    ));
+    if computed != h.crc {
+        return Err(FrameFault::CrcMismatch);
+    }
+    Ok((h, payload))
+}
+
+/// One subscription's view of its companion frames: the Data ID it expects,
+/// the publisher it follows and the counter it expects next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompanionVerifier {
+    data_id: u16,
+    source: Option<[u8; PUBLISHER_GID_SIZE]>,
+    expected: Option<u8>,
+}
+
+impl CompanionVerifier {
+    /// A verifier for frames of Data ID `data_id` that has seen no frame.
+    pub const fn new(data_id: u16) -> Self {
+        Self {
+            data_id,
+            source: None,
+            expected: None,
+        }
+    }
+
+    /// The Data ID this verifier expects.
+    pub const fn data_id(&self) -> u16 {
+        self.data_id
+    }
+
+    /// Verify one received frame.
+    ///
+    /// `source` is the companion publisher's GID, `None` when the backend
+    /// reports none. `now_ns` is the receiver's wall clock (ns since the Unix
+    /// epoch, `0` when it has none). `max_latency_ms` is the bound the
+    /// subscription states.
+    ///
+    /// A frame with a message returns its payload (the CDR the original
+    /// publisher serialised) and an [`IntegrityStatus`]: `crc_valid` is
+    /// `Some(true)`; `gap` counts the frames lost before it; `duplicate` is set
+    /// for a frame that is not past the last one (repeated or reordered);
+    /// `publisher_changed` for the first frame of another publisher (the
+    /// counter starts again from it, with no loss counted); `age_ms` and
+    /// `late` as for nano-ros's own frames, so a frame whose age cannot be
+    /// judged is late under a bound. A frame with no message returns its
+    /// [`FrameFault`] and leaves the counter where it was.
+    pub fn verify<'a>(
+        &mut self,
+        frame: &'a [u8],
+        source: Option<[u8; PUBLISHER_GID_SIZE]>,
+        now_ns: i64,
+        max_latency_ms: Option<u32>,
+    ) -> Result<(&'a [u8], IntegrityStatus), FrameFault> {
+        let (h, payload) = parse(frame)?;
+        if h.data_id != self.data_id {
+            return Err(FrameFault::WrongDataId {
+                carried: h.data_id,
+                expected: self.data_id,
+            });
+        }
+        let changed = self.expected.is_some()
+            && matches!((source, self.source), (Some(n), Some(o)) if n != o);
+        if source.is_some() {
+            self.source = source;
+        }
+        let (gap, duplicate) = match self.expected.filter(|_| !changed) {
+            None => {
+                self.expected = Some(h.counter.wrapping_add(1));
+                (0, false)
+            }
+            Some(expected) => match h.counter.wrapping_sub(expected) {
+                0 => {
+                    self.expected = Some(h.counter.wrapping_add(1));
+                    (0, false)
+                }
+                missing @ 1..=MAX_GAP => {
+                    self.expected = Some(h.counter.wrapping_add(1));
+                    (i64::from(missing), false)
+                }
+                _ => (0, true),
+            },
+        };
+        let stamp = i64::try_from(h.timestamp_ns).unwrap_or(i64::MAX);
+        let status = IntegrityStatus {
+            gap,
+            duplicate,
+            crc_valid: Some(true),
+            publisher_changed: changed,
+            age_ms: frame_age_ms(stamp, now_ns),
+            late: false,
+        }
+        .judged_against(max_latency_ms);
+        Ok((payload, status))
+    }
+}
+
+/// Bytes of `std_msgs/msg/UInt8MultiArray` CDR before its `data` bytes, for
+/// the empty layout a companion publisher sends: the encapsulation header,
+/// `layout.dim` (a sequence of length 0), `layout.data_offset` and the length
+/// of `data`.
+pub const UINT8_MULTI_ARRAY_PREFIX: usize = 16;
+
+/// The receive buffer a companion subscription needs for messages of at most
+/// `payload_bound` bytes: the `UInt8MultiArray` wrapper, the frame header and
+/// the payload.
+pub const fn receive_bytes(payload_bound: usize) -> usize {
+    payload_bound + UINT8_MULTI_ARRAY_PREFIX + HEADER_LEN
+}
+
+/// The frame inside one received `std_msgs/msg/UInt8MultiArray` (its CDR, as
+/// taken): the byte range of `data`. A message that is not an empty-layout
+/// array of that many bytes is a [`FrameFault::ShortHeader`] carrying its
+/// length, since no frame can be read from it.
+pub fn frame_in(cdr: &[u8]) -> Result<core::ops::Range<usize>, FrameFault> {
+    let short = FrameFault::ShortHeader {
+        received: cdr.len(),
+    };
+    let word = |at: usize| -> Option<u32> {
+        let b = cdr.get(at..at + 4)?;
+        Some(if cdr[1] == 0x01 {
+            u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+        } else {
+            u32::from_be_bytes([b[0], b[1], b[2], b[3]])
+        })
+    };
+    // An empty layout: no dimensions (the data offset is not read).
+    if cdr.len() < UINT8_MULTI_ARRAY_PREFIX || word(4) != Some(0) {
+        return Err(short);
+    }
+    let n = word(12).ok_or(short)? as usize;
+    let start = UINT8_MULTI_ARRAY_PREFIX;
+    if cdr.len() < start + n {
+        return Err(short);
+    }
+    Ok(start..start + n)
+}
+
+/// One frame a companion subscription could not deliver.
+#[derive(Clone, Copy, Debug)]
+pub struct CompanionFault<'a> {
+    /// The original topic (not the companion topic).
+    pub topic: &'a str,
+    /// Why the frame has no message.
+    pub fault: FrameFault,
+    /// Frames this subscription has refused so far, this one included.
+    pub refused: u32,
+}
+
+/// A function told about every frame a companion subscription refuses, on the
+/// thread that took it, in the order frames arrive (so between the messages
+/// delivered before and after it).
+pub type FaultHook = fn(&CompanionFault<'_>);
+
+static FAULT_HOOK: core::sync::atomic::AtomicPtr<()> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Install `hook` (or none) for every companion subscription in the process.
+pub fn set_fault_hook(hook: Option<FaultHook>) {
+    let p = hook.map_or(core::ptr::null_mut(), |h| h as *mut ());
+    FAULT_HOOK.store(p, core::sync::atomic::Ordering::Release);
+}
+
+/// Pass `fault` to the installed hook, if any. Backends call this for every
+/// refused frame; they also count and log it, so a refusal is never silent
+/// whether or not the application installed a hook.
+pub fn report_fault(fault: &CompanionFault<'_>) {
+    let p = FAULT_HOOK.load(core::sync::atomic::Ordering::Acquire);
+    if !p.is_null() {
+        // SAFETY: only `set_fault_hook` stores here, and only a `FaultHook`.
+        let hook: FaultHook = unsafe { core::mem::transmute::<*mut (), FaultHook>(p) };
+        hook(fault);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::safety::crc32;
+
+    const NOW: i64 = crate::safety::FRESHNESS_STAMP_FLOOR_NS + 1_000_000_000_000;
+
+    fn frame(h: &Header, payload: &[u8]) -> ([u8; 64], usize) {
+        let mut out = [0u8; 64];
+        out[..HEADER_LEN].copy_from_slice(&h.encode());
+        out[HEADER_LEN..HEADER_LEN + payload.len()].copy_from_slice(payload);
+        (out, HEADER_LEN + payload.len())
+    }
+
+    #[test]
+    fn the_streaming_crc_is_the_crc_of_the_concatenation() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        let pieces = crc32_finish(crc32_update(crc32_update(CRC32_INIT, b"1234"), b"56789"));
+        assert_eq!(pieces, 0xCBF4_3926);
+    }
+
+    #[test]
+    fn a_built_frame_parses_back() {
+        let p = [0u8, 1, 0, 0, 5, 0, 0, 0, 2];
+        let h = Header::for_payload(0x0107, 255, NOW as u64, &p).unwrap();
+        let (buf, n) = frame(&h, &p);
+        let (back, payload) = parse(&buf[..n]).unwrap();
+        assert_eq!(back, h);
+        assert_eq!(payload, p);
+        assert_eq!(buf[..3], [0x01, 0x07, 0xFF]);
+    }
+
+    #[test]
+    fn the_frame_is_read_out_of_an_empty_layout_array() {
+        let mut cdr = [0u8; 16 + 3];
+        cdr[..4].copy_from_slice(&[0, 1, 0, 0]);
+        cdr[12..16].copy_from_slice(&3u32.to_le_bytes());
+        cdr[16..].copy_from_slice(&[7, 8, 9]);
+        assert_eq!(frame_in(&cdr), Ok(16..19));
+        assert!(frame_in(&cdr[..18]).is_err(), "data cut short");
+        cdr[4] = 1;
+        assert!(
+            frame_in(&cdr).is_err(),
+            "a layout with dimensions is not a frame"
+        );
+    }
+
+    #[test]
+    fn the_counter_window_is_127_and_old_frames_do_not_move_it() {
+        let mut v = CompanionVerifier::new(1);
+        let p = [0u8, 1, 0, 0];
+        let mut at = |c: u8| {
+            let h = Header::for_payload(1, c, NOW as u64, &p).unwrap();
+            let (buf, n) = frame(&h, &p);
+            let (_, s) = v.verify(&buf[..n], None, NOW, None).unwrap();
+            (s.gap, s.duplicate)
+        };
+        assert_eq!(at(10), (0, false), "the first frame is the baseline");
+        assert_eq!(at(11), (0, false));
+        assert_eq!(at(12 + 128), (0, true), "128 past is a frame from the past");
+        assert_eq!(at(12 + 127), (127, false), "127 lost is the widest gap");
+        assert_eq!(at(12 + 127), (0, true), "repeated");
+    }
+}

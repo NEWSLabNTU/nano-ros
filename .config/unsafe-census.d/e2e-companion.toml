@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "The companion fault hook is stored as a fn pointer in an AtomicPtr and transmuted back on report (only set_fault_hook stores, only a FaultHook); the companion table is a &static read back from an AtomicPtr (only set_companion_table stores)."
+
+[[change]]
+crate = "nros-rmw"
+kind = "block"
+from = 21
+delta = 1
+reason = "The companion fault hook is stored as a fn pointer in an AtomicPtr and transmuted back on report (only set_fault_hook stores, only a FaultHook); the companion table is a &static read back from an AtomicPtr (only set_companion_table stores)."

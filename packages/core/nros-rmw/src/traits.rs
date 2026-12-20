@@ -77,6 +77,13 @@ pub struct TopicInfo<'a> {
     /// private. Every transport ignores it: the wire name is always
     /// [`Self::name`].
     pub source_name: Option<&'a str>,
+    /// The Data ID of E2E companion frames this subscription receives, when
+    /// its topic's messages come from a stock ROS 2 publisher as companion
+    /// frames (the `companion` module, with `safety-e2e`). `Some` means
+    /// [`Self::name`] and [`Self::type_name`] already name the companion
+    /// topic, and the backend unwraps and verifies each frame and hands back
+    /// the original message's CDR. `None` for every other endpoint.
+    pub companion_data_id: Option<u16>,
 }
 
 impl<'a> TopicInfo<'a> {
@@ -95,6 +102,7 @@ impl<'a> TopicInfo<'a> {
             on_demand: false,
             runtime_created: false,
             source_name: None,
+            companion_data_id: None,
         }
     }
 
@@ -155,6 +163,13 @@ impl<'a> TopicInfo<'a> {
     /// State the name as the code wrote it: see [`Self::source_name`].
     pub const fn with_source_name(mut self, source_name: &'a str) -> Self {
         self.source_name = Some(source_name);
+        self
+    }
+
+    /// Receive this topic as E2E companion frames of Data ID `data_id`:
+    /// see [`Self::companion_data_id`].
+    pub const fn with_companion_data_id(mut self, data_id: u16) -> Self {
+        self.companion_data_id = Some(data_id);
         self
     }
 }

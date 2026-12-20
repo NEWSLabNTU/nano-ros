@@ -1,0 +1,166 @@
+//! E2E companion frames over a live zenoh session: a subscription created
+//! with a companion Data ID receives the original message out of each valid
+//! frame, and refuses the others, each reported in arrival order.
+//!
+//! The publishing session stands in for a stock ROS 2 node with the companion
+//! library: it publishes `std_msgs/msg/UInt8MultiArray` frames on the companion
+//! topic. Needs `rmw_zenohd` (an absent router is an unmet precondition, not a
+//! pass). Runs in `just check required-features-tests`
+//! (`.config/feature-lanes.toml`).
+// GitHub #7325.
+#![cfg(all(feature = "platform-posix", feature = "safety-e2e"))]
+
+mod support;
+
+use nros_rmw::{
+    Publisher, QoSProfile, Session as _, SessionMode, TopicInfo, Transport, TransportConfig,
+    companion::{CompanionFault, FrameFault, Header, TOPIC_PREFIX, receive_bytes, set_fault_hook},
+};
+use nros_rmw_zenoh::ZenohTransport;
+use nros_tests::fixtures::{ZenohRouter, or_unmet};
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const DATA_ID: u16 = 0x0101;
+const COMPANION_TYPE: &str = "std_msgs::msg::dds_::UInt8MultiArray_";
+
+static FAULTS: Mutex<Vec<(String, FrameFault)>> = Mutex::new(Vec::new());
+
+fn record(f: &CompanionFault<'_>) {
+    FAULTS.lock().unwrap().push((f.topic.to_string(), f.fault));
+}
+
+fn router() -> ZenohRouter {
+    if let Some(why) = nros_tests::process::zenohd_unavailable_reason() {
+        nros_tests::unmet!("{why}");
+    }
+    or_unmet(ZenohRouter::start_unique())
+}
+
+/// `data` as a `std_msgs/msg/UInt8MultiArray` with an empty layout (XCDR1 LE).
+fn uint8_multi_array(data: &[u8]) -> Vec<u8> {
+    let mut cdr = vec![0x00, 0x01, 0x00, 0x00];
+    cdr.extend_from_slice(&0u32.to_le_bytes()); // layout.dim: no dimensions
+    cdr.extend_from_slice(&0u32.to_le_bytes()); // layout.data_offset
+    cdr.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    cdr.extend_from_slice(data);
+    cdr
+}
+
+/// A companion frame for `payload`, as the library builds it.
+fn frame(data_id: u16, counter: u8, payload: &[u8]) -> Vec<u8> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    let h = Header::for_payload(data_id, counter, now, payload).unwrap();
+    let mut f = h.encode().to_vec();
+    f.extend_from_slice(payload);
+    f
+}
+
+fn payload(tag: u8) -> Vec<u8> {
+    vec![0x00, 0x01, 0x00, 0x00, tag, 0, 0, 0]
+}
+
+#[test]
+fn a_companion_subscription_delivers_valid_frames_and_reports_the_rest_in_order() {
+    let router = router();
+    let locator = router.locator();
+    let config = |node: &'static str| TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: node,
+        namespace: "",
+        domain_id: 0,
+    };
+    let _turn = support::session_turn();
+    set_fault_hook(Some(record));
+
+    let topic = "/companion_live/trajectory";
+    let companion = format!("{TOPIC_PREFIX}{topic}");
+    let mut rx = ZenohTransport::open(&config("companion_rx")).expect("open the receiving session");
+    let mut tx = ZenohTransport::open(&config("companion_tx")).expect("open the sending session");
+    let sub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported")
+        .with_rx_buffer_hint(receive_bytes(64))
+        .with_companion_data_id(DATA_ID);
+    let mut sub = rx
+        .create_subscription(&sub_topic, QoSProfile::default())
+        .expect("the companion subscription");
+    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported");
+    let publisher = tx
+        .create_publisher(&pub_topic, QoSProfile::default())
+        .expect("the companion publisher");
+
+    // Wait until a probe frame gets through, so nothing below is lost to
+    // discovery.
+    let mut buf = [0u8; 256];
+    let mut counter = 0u8;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "no companion frame arrived in 10 s"
+        );
+        publisher
+            .publish_raw(&uint8_multi_array(&frame(DATA_ID, counter, &payload(0xAA))))
+            .unwrap();
+        counter = counter.wrapping_add(1);
+        let _ = rx.drive_io(50);
+        let _ = tx.drive_io(10);
+        if let Ok(Some((n, _))) = sub.take_validated(&mut buf) {
+            assert_eq!(&buf[..n], payload(0xAA).as_slice());
+            break;
+        }
+    }
+    while matches!(sub.take_validated(&mut buf), Ok(Some(_))) {}
+    FAULTS.lock().unwrap().clear();
+
+    // One valid frame, one corrupted in transit, one for another interface,
+    // one valid: two messages, two refusals.
+    let good1 = frame(DATA_ID, counter, &payload(1));
+    let mut corrupt = frame(DATA_ID, counter.wrapping_add(1), &payload(2));
+    *corrupt.last_mut().unwrap() ^= 0xFF;
+    let other_id = frame(DATA_ID + 1, counter.wrapping_add(1), &payload(3));
+    let good2 = frame(DATA_ID, counter.wrapping_add(1), &payload(4));
+    for f in [&good1, &corrupt, &other_id, &good2] {
+        publisher.publish_raw(&uint8_multi_array(f)).unwrap();
+        let _ = tx.drive_io(10);
+    }
+
+    let mut got = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while got.len() < 2 && Instant::now() < deadline {
+        let _ = rx.drive_io(50);
+        match sub.take_validated(&mut buf) {
+            Ok(Some((n, status))) => {
+                assert_eq!(n, payload(0).len(), "the message, without the frame");
+                assert_eq!(status.crc_valid, Some(true));
+                assert_eq!(status.gap, 0, "no frame was lost: {status:?}");
+                got.push(buf[4]);
+            }
+            Ok(None) => {}
+            Err(e) => panic!("take_validated: {e:?}"),
+        }
+    }
+    assert_eq!(got, vec![1, 4], "the two valid frames' messages, in order");
+    let faults = FAULTS.lock().unwrap().clone();
+    assert_eq!(
+        faults,
+        vec![
+            (topic.to_string(), FrameFault::CrcMismatch),
+            (
+                topic.to_string(),
+                FrameFault::WrongDataId {
+                    carried: DATA_ID + 1,
+                    expected: DATA_ID
+                }
+            ),
+        ],
+        "both refusals reported, in arrival order, against the original topic"
+    );
+    set_fault_hook(None);
+}

@@ -938,6 +938,7 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         // The written spelling a binding staged, for a recording backend;
         // see `written_name`.
         source_name: crate::written_name::lookup(name, &mut written_buf),
+        companion_data_id: None,
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_publisher(s, &topic, qos_settings) {
@@ -1160,6 +1161,7 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         // The written spelling a binding staged, for a recording backend;
         // see `written_name`.
         source_name: crate::written_name::lookup(name, &mut written_buf),
+        companion_data_id: None,
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_subscription(s, &topic, qos_settings) {

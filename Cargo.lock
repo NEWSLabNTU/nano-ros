@@ -1730,6 +1730,7 @@ dependencies = [
  "nros-core",
  "nros-ghost-types",
  "nros-serdes",
+ "serde_json",
  "spin",
 ]
 

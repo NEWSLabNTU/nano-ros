@@ -1095,6 +1095,56 @@ pub(super) fn refuse_oversized_head(
     refused.set(Some(len));
 }
 
+/// GitHub #7325 -- one companion subscription's verifier, the original topic
+/// (for its fault reports) and how many frames it refused.
+#[cfg(feature = "safety-e2e")]
+pub(super) struct CompanionState {
+    verifier: nros_rmw::companion::CompanionVerifier,
+    topic: heapless::String<128>,
+    refused: u32,
+}
+
+#[cfg(feature = "safety-e2e")]
+impl CompanionState {
+    fn new(data_id: u16, companion_topic: &str) -> Self {
+        let original = companion_topic
+            .strip_prefix(nros_rmw::companion::TOPIC_PREFIX)
+            .unwrap_or(companion_topic);
+        let mut topic = heapless::String::new();
+        for c in original.chars() {
+            if topic.push(c).is_err() {
+                break;
+            }
+        }
+        Self {
+            verifier: nros_rmw::companion::CompanionVerifier::new(data_id),
+            topic,
+            refused: 0,
+        }
+    }
+
+    /// Count, log and report one refused frame. Logged on the first and then
+    /// every 64th, so a stream of bad frames cannot flood the log; the hook
+    /// sees every one.
+    fn refuse(&mut self, fault: nros_rmw::companion::FrameFault) {
+        self.refused = self.refused.saturating_add(1);
+        if self.refused == 1 || self.refused.is_multiple_of(64) {
+            nros_log::log_error!(
+                nros_log::get_logger("nros_rmw_zenoh"),
+                "E2E companion frame on '{}' refused ({:?}); {} refused so far",
+                self.topic.as_str(),
+                fault,
+                self.refused
+            );
+        }
+        nros_rmw::companion::report_fault(&nros_rmw::companion::CompanionFault {
+            topic: self.topic.as_str(),
+            fault,
+            refused: self.refused,
+        });
+    }
+}
+
 pub struct ZenohSubscriber {
     /// The subscriber handle (kept alive to maintain subscription)
     _subscriber: crate::zpico::Subscriber<'static>,
@@ -1111,6 +1161,11 @@ pub struct ZenohSubscriber {
     /// E2E safety validator (tracks sequence numbers, validates CRC)
     #[cfg(feature = "safety-e2e")]
     safety_validator: nros_rmw::SafetyValidator,
+    /// GitHub #7325 -- `Some` when this subscription receives its topic as
+    /// E2E companion frames from a stock ROS 2 publisher: every take unwraps
+    /// and verifies a frame and hands back the original message's CDR.
+    #[cfg(feature = "safety-e2e")]
+    companion: Option<CompanionState>,
     /// Phase 108.C.zenoh.5 — next expected sequence number, used to
     /// detect publisher gaps in the attachment-encoded seq stream and
     /// fire `MessageLost` events. Initialised to `0` (= "no message
@@ -1382,6 +1437,10 @@ impl ZenohSubscriber {
             _liveliness: liveliness,
             #[cfg(feature = "safety-e2e")]
             safety_validator: nros_rmw::SafetyValidator::new(),
+            #[cfg(feature = "safety-e2e")]
+            companion: topic
+                .companion_data_id
+                .map(|id| CompanionState::new(id, topic.name)),
             next_expected_seq: core::cell::Cell::new(0),
             msg_lost_total: core::cell::Cell::new(0),
             msg_lost_cb: core::cell::Cell::new(None),
@@ -1680,6 +1739,53 @@ impl ZenohSubscriber {
 }
 
 impl ZenohSubscriber {
+    #[cfg(feature = "safety-e2e")]
+    /// GitHub #7325 -- take the next companion frame that carries a message:
+    /// its payload (the original message's CDR) moved to the front of `buf`,
+    /// its length, its integrity status and its message info. A frame with no
+    /// message is refused (counted, logged, reported to the fault hook) and
+    /// the next one is taken, so faults are reported in arrival order, each
+    /// before the messages that arrived after it. `Ok(None)` when the ring is
+    /// empty.
+    #[cfg(feature = "safety-e2e")]
+    fn take_companion(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<(usize, nros_rmw::IntegrityStatus, Option<MessageInfo>)>, TransportError>
+    {
+        loop {
+            let Some((len, info)) = self.take_with_info(buf)? else {
+                return Ok(None);
+            };
+            let Some(state) = self.companion.as_mut() else {
+                return Err(TransportError::DeserializationError);
+            };
+            let frame = match nros_rmw::companion::frame_in(&buf[..len]) {
+                Ok(r) => r,
+                Err(fault) => {
+                    state.refuse(fault);
+                    continue;
+                }
+            };
+            let source = info
+                .as_ref()
+                .map(|i| nros_rmw::pad_publisher_gid(&i.publisher_gid));
+            let verdict =
+                state
+                    .verifier
+                    .verify(&buf[frame.clone()], source, super::wall_clock_ns(), None);
+            match verdict {
+                Ok((payload, status)) => {
+                    let off = payload.as_ptr() as usize - buf.as_ptr() as usize;
+                    let n = payload.len();
+                    buf.copy_within(off..off + n, 0);
+                    return Ok(Some((n, status, info)));
+                }
+                Err(fault) => state.refuse(fault),
+            }
+        }
+    }
+
     /// Try to receive a validated message with E2E integrity status.
     ///
     /// Checks CRC-32 integrity and sequence continuity. Returns
@@ -1692,6 +1798,10 @@ impl ZenohSubscriber {
         &mut self,
         buf: &mut [u8],
     ) -> Result<Option<(usize, nros_rmw::IntegrityStatus)>, TransportError> {
+        #[cfg(feature = "safety-e2e")]
+        if self.companion.is_some() {
+            return self.take_companion(buf).map(|r| r.map(|(n, s, _)| (n, s)));
+        }
         let buffer = self.buf.get();
 
         let Some(slot) = buffer.peek_head_slot() else {
@@ -1767,6 +1877,13 @@ impl Subscription for ZenohSubscriber {
     }
 
     fn take_serialized(&mut self, buf: &mut [u8]) -> Result<Option<usize>, Self::Error> {
+        #[cfg(feature = "safety-e2e")]
+        if self.companion.is_some() {
+            // GitHub #7325 -- the companion frame's payload; the integrity
+            // status has no carrier on this path (a frame with no message is
+            // still refused and reported).
+            return self.take_companion(buf).map(|r| r.map(|(n, _, _)| n));
+        }
         // Issue 0971 — report a drain that stopped on an oversized message
         // before taking anything. Cyclone clears its flag in BOTH take entry
         // points (`subscriber.cpp:226` and `:296`) for the same reason: the
@@ -1908,10 +2025,20 @@ impl Subscription for ZenohSubscriber {
     }
 
     fn supports_process_in_place(&self) -> bool {
+        #[cfg(feature = "safety-e2e")]
+        if self.companion.is_some() {
+            // A companion frame is unwrapped into the caller's buffer.
+            return false;
+        }
         true
     }
 
     fn process_raw_in_place(&mut self, f: impl FnOnce(&[u8])) -> Result<bool, Self::Error> {
+        #[cfg(feature = "safety-e2e")]
+        if self.companion.is_some() {
+            let _ = f;
+            return Err(TransportError::DeserializationError);
+        }
         let buffer = self.buf.get();
 
         let Some(slot) = buffer.peek_head_slot() else {
@@ -1934,6 +2061,11 @@ impl Subscription for ZenohSubscriber {
         &mut self,
         f: impl FnOnce(&[u8], Option<nros_core::MessageInfo>),
     ) -> Result<bool, Self::Error> {
+        #[cfg(feature = "safety-e2e")]
+        if self.companion.is_some() {
+            let _ = f;
+            return Err(TransportError::DeserializationError);
+        }
         let buffer = self.buf.get();
 
         let Some(slot) = buffer.peek_head_slot() else {
@@ -1988,6 +2120,22 @@ impl Subscription for ZenohSubscriber {
         if per_msg_cap == 0 || max_msgs == 0 {
             return Ok(0);
         }
+        #[cfg(feature = "safety-e2e")]
+        if self.companion.is_some() {
+            let limit = max_msgs.min(out_lens.len()).min(buf.len() / per_msg_cap);
+            let mut taken = 0;
+            while taken < limit {
+                let slot = &mut buf[taken * per_msg_cap..(taken + 1) * per_msg_cap];
+                match self.take_companion(slot)? {
+                    Some((n, _, _)) => {
+                        out_lens[taken] = n;
+                        taken += 1;
+                    }
+                    None => break,
+                }
+            }
+            return Ok(taken);
+        }
         let buffer = self.buf.get();
         let limit = max_msgs.min(out_lens.len());
         let need = limit
@@ -2035,6 +2183,12 @@ impl Subscription for ZenohSubscriber {
         &mut self,
         buf: &mut [u8],
     ) -> Result<Option<(usize, Option<nros_core::MessageInfo>)>, Self::Error> {
+        #[cfg(feature = "safety-e2e")]
+        if self.companion.is_some() {
+            return self
+                .take_companion(buf)
+                .map(|r| r.map(|(n, _, info)| (n, info.map(MessageInfo::to_core))));
+        }
         // Delegate to the inherent method which parses the zenoh attachment
         match self.take_with_info(buf)? {
             Some((len, zenoh_info)) => {
