@@ -421,6 +421,7 @@ rosidl_runtime_c__type_description__FieldType
 rosidl_typesupport_c
 send_request_async
 simplified_XXH3_128bits
+tf2_ros
 type_hashes
 validate_parameter_setting
 wait_for_server

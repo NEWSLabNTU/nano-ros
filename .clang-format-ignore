@@ -37,4 +37,5 @@ packages/api/nros-cpp/tests/compile/rcutils-autoware/ros_log_writer.cpp
 # fixture quotes Autoware as upstream writes it.
 packages/api/nros-tf2/include/**
 packages/api/nros-tf2-geometry-msgs/include/**
+packages/api/nros-tf2-eigen/include/**
 packages/api/nros-cpp/tests/compile/tf2_upstream_call_sites.hpp
