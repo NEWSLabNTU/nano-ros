@@ -277,6 +277,11 @@ pub unsafe extern "C" fn nros_cpp_subscription_create_with_options(
         None => ctx.executor.session_mut(),
     };
 
+    // GitHub #7352 -- a polling subscription's buffer has no room for an E2E
+    // companion frame: refused, never opened on the original topic.
+    if nros_node::companion::companion_data_id(topic_info.name).is_some() {
+        return crate::NROS_CPP_RET_UNSUPPORTED;
+    }
     match session.create_subscription(&topic_info, qos_settings) {
         Ok(handle) => {
             claim.keep();

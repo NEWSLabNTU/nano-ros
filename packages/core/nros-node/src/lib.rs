@@ -119,8 +119,9 @@ pub mod executor;
 pub mod lifecycle;
 pub mod limits;
 pub mod names;
-// GitHub #7325 -- topics received as E2E companion frames.
-#[cfg(feature = "safety-e2e")]
+// GitHub #7325 -- topics received as E2E companion frames. The table is always
+// present, so a contract's generated code can name it and refuse at compile
+// time (`companion::ENABLED`) rather than fail to resolve a path.
 pub mod companion;
 mod node;
 mod node_options;

@@ -381,6 +381,14 @@ crate = "nros-c"
 features = ["rmw-cffi"]
 lib = true
 
+# GitHub #7352 -- nros-c's E2E companion table and fault callback (`mod
+# e2e_companion`), which only does anything with `safety-e2e`.
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-c"
+features = ["rmw-cffi", "safety-e2e"]
+lib = true
+
 # GitHub #6518 -- nros-c's census build: a node-slot table the census reaches
 # must hold the census executor's nodes, and that is only compiled (const
 # assert) and tested (`census_slot_tests`) with the recorder on.

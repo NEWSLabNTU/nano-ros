@@ -162,6 +162,7 @@ NROS_DIAG_RT_UNBOUNDED_RELEASE	NROS_DIAG_RT_UNBOUNDED_RELEASE	build	a diagnostic
 NROS_DIAG_UNKNOWN_DIAG_CODE	NROS_DIAG_UNKNOWN_DIAG_CODE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DOMAIN_ID_EXPLICIT_ZERO	NROS_DOMAIN_ID_EXPLICIT_ZERO	build	build or configuration fact
 NROS_DOMAIN_ID_INHERIT	NROS_DOMAIN_ID_INHERIT	build	build or configuration fact
+NROS_E2E_COMPANION_H	NROS_E2E_COMPANION_H	build	build or configuration fact
 NROS_ENTRY_CONFIG_H	NROS_ENTRY_CONFIG_H	hook	defined by the application or entry, called by startup code
 NROS_ENTRY_DOMAIN_ID	NROS_ENTRY_DOMAIN_ID	hook	defined by the application or entry, called by startup code
 NROS_ENTRY_DOMAIN_ID_C_ABI	NROS_ENTRY_DOMAIN_ID_C_ABI	hook	defined by the application or entry, called by startup code

@@ -1,0 +1,5 @@
+{
+  "key": "rust:COMPANION_TYPE_NAME",
+  "verdict": "extension",
+  "why": "GitHub #7325/#7352: the topics an image receives as E2E companion frames from stock ROS 2 publishers (`nros::companion`), which rclcpp and rclrs have no counterpart for. The message type every companion topic carries (`std_msgs/msg/UInt8MultiArray`)."
+}

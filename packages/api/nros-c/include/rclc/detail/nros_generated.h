@@ -694,6 +694,28 @@ typedef enum rclc_qos_liveliness_t {
 } rclc_qos_liveliness_t;
 
 /**
+ * Why a companion frame could not be delivered.
+ */
+typedef enum rclc_e2e_companion_fault_kind_t {
+  /**
+   * Shorter than the frame header, or not a companion frame at all.
+   */
+  RCLC_E2E_COMPANION_SHORT_HEADER = 1,
+  /**
+   * The payload is not as long as the header declares: cut, or padded.
+   */
+  RCLC_E2E_COMPANION_LENGTH_MISMATCH = 2,
+  /**
+   * The CRC does not match: corrupted in transit.
+   */
+  RCLC_E2E_COMPANION_CRC_MISMATCH = 3,
+  /**
+   * An intact frame carrying another Data ID.
+   */
+  RCLC_E2E_COMPANION_WRONG_DATA_ID = 4,
+} rclc_e2e_companion_fault_kind_t;
+
+/**
  * Subscription state
  */
 typedef enum rclc_subscription_state_t {
@@ -2251,6 +2273,63 @@ typedef struct rcl_action_server_t {
  * `rclc_executor_add_action_server` take this.
  */
 typedef struct rcl_action_server_t rclc_action_server_t;
+
+/**
+ * One topic received as E2E companion frames.
+ */
+typedef struct rclc_e2e_companion_topic_t {
+  /**
+   * The original topic, fully resolved (`"/planning/trajectory"`), NUL
+   * terminated.
+   */
+  const char *topic;
+  /**
+   * The Data ID its frames carry.
+   */
+  uint16_t data_id;
+} rclc_e2e_companion_topic_t;
+
+/**
+ * A companion frame that could not be delivered.
+ */
+typedef struct rclc_e2e_companion_fault_t {
+  /**
+   * The original topic (not the companion topic), NUL terminated. Valid
+   * only during the callback.
+   */
+  const char *topic;
+  /**
+   * Why the frame was refused.
+   */
+  enum rclc_e2e_companion_fault_kind_t kind;
+  /**
+   * `RCLC_E2E_COMPANION_LENGTH_MISMATCH`: the payload bytes the header declares; else 0.
+   */
+  uint32_t declared;
+  /**
+   * `RCLC_E2E_COMPANION_SHORT_HEADER` and `RCLC_E2E_COMPANION_LENGTH_MISMATCH`: the bytes received; else 0.
+   */
+  uint32_t received;
+  /**
+   * `RCLC_E2E_COMPANION_WRONG_DATA_ID`: the Data ID the frame carries; else 0.
+   */
+  uint16_t carried;
+  /**
+   * `RCLC_E2E_COMPANION_WRONG_DATA_ID`: the Data ID the subscription expects; else 0.
+   */
+  uint16_t expected;
+  /**
+   * Frames this subscription has refused so far, this one included.
+   */
+  uint32_t refused;
+} rclc_e2e_companion_fault_t;
+
+/**
+ * The function told about every companion frame a subscription refuses.
+ * `fault` is valid only during the call; `context` is what was registered.
+ */
+typedef void (*rclc_e2e_companion_fault_callback_t)(const struct rclc_e2e_companion_fault_t *fault,
+                                                    void *context);
 
 /**
  * Message type descriptor: what `ROSIDL_GET_MSG_TYPE_SUPPORT(pkg, msg, Name)`
@@ -5749,6 +5828,51 @@ rcl_ret_t rclc_polling_action_server_set_get_result_wake_callback(struct rclc_po
                                                                   struct rclc_wake_state_t *state,
                                                                   void (*cb)(void*),
                                                                   void *ctx);
+
+/**
+ * Set the topics this image receives as E2E companion frames: `count` rows
+ * of `topics`, each a fully resolved topic and the Data ID its frames carry.
+ * `count == 0` clears the table.
+ *
+ * The array and its strings are not copied: keep them for the life of the
+ * process (a `static` array of string literals). Call it before creating
+ * any subscription; one created earlier is not affected.
+ *
+ * Returns `RCL_RET_INVALID_ARGUMENT` for a NULL array with rows, or a row
+ * whose topic is NULL or not absolute (`/...`), and `RCL_RET_UNSUPPORTED`
+ * without the `safety-e2e` capability.
+ *
+ * ```c
+ * static const rclc_e2e_companion_topic_t topics[] = {
+ *     {"/planning/scenario_planning/trajectory", 0x0101},
+ * };
+ * rclc_e2e_companion_set_table(topics, 1);
+ * ```
+ *
+ * # Safety
+ * `topics` must point to `count` rows, each `topic` a NUL-terminated string,
+ * all valid for the rest of the process.
+ */
+NROS_PUBLIC
+rcl_ret_t rclc_e2e_companion_set_table(const struct rclc_e2e_companion_topic_t *topics,
+                                       size_t count);
+
+/**
+ * Set the function told about every companion frame a subscription refuses
+ * (with `context` passed back), or clear it with NULL. It runs inside the
+ * subscription's take, on the executor's thread, so refusals are reported
+ * in arrival order between the messages delivered around them. Refusals are
+ * also logged (the first, then every 64th) whether or not a callback is set.
+ *
+ * Returns `RCL_RET_UNSUPPORTED` without the `safety-e2e` capability.
+ *
+ * # Safety
+ * `callback`, when non-NULL, must be safe to call with any `context` it was
+ * registered with, from the executor's thread, until it is replaced.
+ */
+NROS_PUBLIC
+rcl_ret_t rclc_e2e_companion_set_fault_callback(rclc_e2e_companion_fault_callback_t callback,
+                                                void *context);
 
 /**
  * Register a callback for `NROS_EVENT_LIVELINESS_CHANGED` — upstream

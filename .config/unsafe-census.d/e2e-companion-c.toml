@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 12
+reason = "The C companion table is a caller-owned static array read back through an AtomicPtr (rows checked non-NULL and NUL-terminated at registration); the C fault callback and the node-side companion lookup are fn pointers stored as raw pointers and transmuted back (only their setters store them); the C setters are extern \"C\" entry points, and the tests call them."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 5
+reason = "The C companion table is a caller-owned static array read back through an AtomicPtr (rows checked non-NULL and NUL-terminated at registration); the C fault callback and the node-side companion lookup are fn pointers stored as raw pointers and transmuted back (only their setters store them); the C setters are extern \"C\" entry points, and the tests call them."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "The C companion table is a caller-owned static array read back through an AtomicPtr (rows checked non-NULL and NUL-terminated at registration); the C fault callback and the node-side companion lookup are fn pointers stored as raw pointers and transmuted back (only their setters store them); the C setters are extern \"C\" entry points, and the tests call them."

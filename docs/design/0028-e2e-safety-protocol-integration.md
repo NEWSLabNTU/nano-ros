@@ -510,6 +510,23 @@ on to the next frame. So a refusal is reported in arrival order: after the
 messages delivered before it and before those after it, on the same thread.
 The L4 port raises its E2E fault event from the hook.
 
+**C and C++** (GitHub #7352). The same table and fault hook, set from C
+with `rclc_e2e_companion_set_table()` (rows of a fully resolved topic and a
+Data ID, over the caller's own static array, which nros-node asks through a
+lookup instead of copying) and `rclc_e2e_companion_set_fault_callback()` (a
+function and a context, told the reason and its detail: the declared and
+received lengths, or the carried and expected Data IDs). C++ wraps both as
+`rclcpp::e2e_companion::set_table()` / `set_fault_callback()`. A C or C++
+callback subscription goes through the executor's `open_subscription`, so
+it is routed like a Rust one.
+
+**Polling subscriptions are refused** on a companion topic, in Rust, C and
+C++: a polling handle copies into a buffer sized for the message, with no
+room for the frame, and its creation does not go through
+`open_subscription`, so it would otherwise open the original topic and wait
+for samples the stock publisher sends only as frames. Without `safety-e2e`
+every subscription on a companion topic is refused, for the same reason.
+
 **Where the carrier and Data ID are declared.** Open, for the user to rule.
 Proposed: the contract's endpoint row (`e2e: {carrier: companion, data_id}`),
 so one row feeds both the sending library's table and the receiving
@@ -519,8 +536,7 @@ code (`nros_node::companion::set_companion_table`), which the declaration
 will feed.
 
 **Not done yet.** The companion type's hash under Jazzy (the key expression
-names it; Humble's is `TypeHashNotSupported`); Cyclone; the C and C++ fault
-hook; receive sizing from T's stated bound in the sizing descriptor.
+names it; Humble's is `TypeHashNotSupported`); Cyclone; receive sizing from T's stated bound in the sizing descriptor.
 
 ### Feature wiring
 
