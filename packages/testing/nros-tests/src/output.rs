@@ -2805,6 +2805,13 @@ pub const ZEPHYR_LOG_MESSAGES_DROPPED: &str = "messages dropped";
 /// the one-shot counts records carrying this, never every record a sink saw.
 pub const EXECUTOR_ARENA_ADVISORY: &str = "arena larger than needed";
 
+// GitHub #7203.
+/// The stress binary's `spin-probe` mode has opened its session.
+pub const STRESS_ZENOH_SPIN_PROBE_READY: &str = "Ready: spin-probe";
+// GitHub #7203.
+/// The stress binary's `spin-probe` mode has finished.
+pub const STRESS_ZENOH_SPIN_PROBE_DONE: &str = "SPIN_PROBE_DONE:";
+
 /// GitHub #6623 -- `nros-bench/stress-zenoh`'s ready line for `MODE=pong`.
 pub const STRESS_ZENOH_PONG_READY: &str = "Ready: pong";
 /// GitHub #6623 -- `MODE=sink`'s ready line.

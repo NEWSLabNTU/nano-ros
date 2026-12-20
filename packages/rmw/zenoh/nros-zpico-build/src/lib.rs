@@ -478,7 +478,7 @@ pub fn config_header(
     // waits out a 5 s receive. The 99-session storm once blamed on 100 ms was
     // the broken clock, not the timeout. FreeRTOS and Zephyr already ran 100 ms
     // over the same slirp.
-    const SOCKET_TIMEOUT_MS: u32 = 100;
+    const SOCKET_TIMEOUT_MS: u32 = ZENOH_SOCKET_TIMEOUT_MS;
     // issue 0906 — this MUST NOT be shorter than the peer's keep-alive cadence,
     // and the peer here is the router ROS ships (RFC-0075).
     //
@@ -569,6 +569,22 @@ pub fn config_header(
     writeln!(header, "#define Z_RUNTIME_IDLE_READ_TASK_SLEEP 0").unwrap();
     writeln!(header, "#else").unwrap();
     writeln!(header, "#define Z_RUNTIME_IDLE_READ_TASK_SLEEP 1").unwrap();
+    writeln!(header, "#endif").unwrap();
+    writeln!(header, "#endif").unwrap();
+    // GitHub #7203 -- the same split: where the caller drives the executor,
+    // the session's reopen runs in the caller's spin, so the pinned fork makes
+    // it one bounded attempt per wake. A multi-threaded ThreadX build is
+    // caller-driven too, which zenoh-pico's own default
+    // (`Z_FEATURE_MULTI_THREAD == 0`) cannot see.
+    writeln!(header, "#ifndef Z_REOPEN_SINGLE_ATTEMPT").unwrap();
+    writeln!(
+        header,
+        "#if Z_FEATURE_MULTI_THREAD == 1 && !defined(ZENOH_THREADX)"
+    )
+    .unwrap();
+    writeln!(header, "#define Z_REOPEN_SINGLE_ATTEMPT 0").unwrap();
+    writeln!(header, "#else").unwrap();
+    writeln!(header, "#define Z_REOPEN_SINGLE_ATTEMPT 1").unwrap();
     writeln!(header, "#endif").unwrap();
     writeln!(header, "#endif").unwrap();
     writeln!(header, "#define Z_FEATURE_PUBLICATION 1").unwrap();
@@ -1391,8 +1407,31 @@ pub fn embedded_version_header(version: &str, template: &str) -> String {
         .replace("@ZENOH_PICO_PATCH@", patch)
 }
 
+// GitHub #7203 -- the zenoh-pico socket receive timeout every port builds
+// with; the reasons are where the header is written. nros-rmw-zenoh's
+// `[rmw.realtime.reconnect]` reads it through the `zenoh.socket_timeout_ms`
+// knob, so a test holds the two equal.
+const ZENOH_SOCKET_TIMEOUT_MS: u32 = 100;
+
 #[cfg(test)]
 mod tests {
+    // GitHub #7203.
+    #[test]
+    fn the_socket_timeout_is_the_one_the_reconnect_bound_reads() {
+        let row = nros_zephyr_build::knob_by_image_key("zenoh.socket_timeout_ms")
+            .expect("the zenoh.socket_timeout_ms knob");
+        let default = match row.default {
+            nros_zephyr_build::KnobDefault::Kconfig([only]) if only.when.is_none() => only.value,
+            _ => panic!("zenoh.socket_timeout_ms has one unconditional default"),
+        };
+        assert_eq!(
+            default,
+            ZENOH_SOCKET_TIMEOUT_MS.to_string(),
+            "the header's socket timeout and the knob nros-rmw-zenoh's reconnect bound \
+             reads disagree"
+        );
+    }
+
     use super::*;
 
     #[test]
