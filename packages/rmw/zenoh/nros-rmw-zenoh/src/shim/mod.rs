@@ -46,6 +46,7 @@ mod local_gids;
 mod matched;
 mod node_topic;
 pub mod occupancy;
+pub(crate) mod payload_route;
 pub mod publisher;
 pub mod qos;
 pub mod service;

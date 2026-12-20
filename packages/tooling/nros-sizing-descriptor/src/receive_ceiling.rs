@@ -181,7 +181,8 @@ pub fn unpriced_receive_warning(reason: &str, ceiling: Option<usize>) -> String 
         "this image's receive class has no size: {reason}. A received sample {over} \
          is dropped inside the transport with no error. State the largest sample this \
          image receives: `[image.<id>.knobs.zenoh] subscriber_large_bytes` and \
-         `max_large_subscribers` (or NROS_ZENOH_SUBSCRIBER_LARGE_BYTES / \
+         `[image.<id>.knobs.entity] max_large_subscribers` (or \
+         NROS_ZENOH_SUBSCRIBER_LARGE_BYTES / \
          NROS_ZENOH_MAX_LARGE_SUBSCRIBERS); on a host board the build then sizes the \
          reassembly ceiling from it."
     )
