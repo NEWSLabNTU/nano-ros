@@ -2306,8 +2306,22 @@ pub fn release_jitter_us(
     if !r.tick_released() {
         return Ok(j);
     }
-    let tick = overheads.tick.as_ref().ok_or(ReleaseUnstated::Tick)?;
-    Ok(j.saturating_add(tick.us))
+    tick_released_jitter_us(j, overheads.tick.as_ref().map(|t| t.us))
+}
+
+// GitHub #6791 -- the one rule, shared with the contract monitor's `min_rate`
+// tolerance so the monitor and the analysis cannot disagree.
+/// The release jitter, µs, of a release the kernel's timer makes, whose
+/// stated jitter is `stated_us`, on a kernel whose tick is `tick_us`: the
+/// stated jitter plus one tick, since the kernel makes the timer ready at the
+/// next tick. [`ReleaseUnstated::Tick`] when the tick is not stated: no tick
+/// is invented.
+pub fn tick_released_jitter_us(
+    stated_us: u64,
+    tick_us: Option<u64>,
+) -> Result<u64, ReleaseUnstated> {
+    let tick = tick_us.ok_or(ReleaseUnstated::Tick)?;
+    Ok(stated_us.saturating_add(tick))
 }
 
 /// The fact a tick-released record's release is missing: its release has no
@@ -7434,6 +7448,7 @@ mod tests {
                 fqn: fqn.into(),
                 min_rate_hz_milli: rate_milli,
                 min_rate_tolerance_us: None,
+                min_rate_note: None,
                 max_latency_ms: 0,
                 route_trigger: String::new(),
                 route_max_latency_ms: 0,

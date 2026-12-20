@@ -607,8 +607,24 @@ pub fn run(args: Args) -> Result<()> {
         )
         .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
         call_model = Some(model.model.clone());
+        // GitHub #6791 -- the tick of the timing profile the image selects, so a
+        // timer-produced rate's tolerance is the release the analysis charges.
+        let tick_us = {
+            let board = target
+                .as_deref()
+                .and_then(|t| bringup.system.image_for(t))
+                .and_then(|img| img.board);
+            crate::orchestration::image_facts::timing_profile(
+                &bringup.system,
+                target.as_deref(),
+                board.as_deref(),
+            )
+            .map_err(|e| eyre::eyre!("codegen-system: {e}"))?
+            .and_then(|t| t.tick_us)
+        };
         // R1-N1 — contracted-publisher monitors ride the bake.
-        model_monitors = crate::orchestration::model_ingest::monitor_rows(&model)?;
+        model_monitors =
+            crate::orchestration::model_ingest::monitor_rows_with_tick(&model, tick_us)?;
         // W3b.5 — subscriber age contracts ride alongside.
         model_ages = crate::orchestration::model_ingest::age_rows(&model)?;
         // phase-462 W3b -- the hazards this image observes, as rows of the two
@@ -617,7 +633,7 @@ pub fn run(args: Args) -> Result<()> {
             crate::orchestration::model_ingest::hazard_rows(&model, &model_monitors, &model_ages);
         // phase-462 W4 -- a mode is a variant of those tables, refused when it
         // would change which endpoints they watch.
-        model_modes = nros_orchestration_ir::mode_variants::all_variants(&model)
+        model_modes = nros_orchestration_ir::mode_variants::all_variants_with_tick(&model, tick_us)
             .map_err(|e| eyre::eyre!("codegen-system: {e}"))?
             .into_iter()
             .map(|(v, rows, ages)| {

@@ -632,6 +632,38 @@ fn run_entry(args: EntryArgs) -> Result<()> {
     // when a mode would change which endpoints they watch.
     // phase-462 W4c -- and, when there are modes, the model their switch budget
     // is checked against once the sched tasks (whose spin periods bound it) resolve.
+    // #6305 -- the image's timing profile, from the same `system.toml`. GitHub
+    // #6791 -- read before the monitor rows, whose `min_rate` tolerance takes its
+    // tick.
+    let system = match (&args.bringup_dir, &args.image) {
+        (Some(dir), Some(_)) => {
+            let path = nros_orchestration_ir::model_location::resolve_system_toml(dir);
+            let raw = nros_system_include::read_to_string(&path)
+                .map_err(|e| eyre!("codegen entry: {}: {e}", path.display()))?;
+            Some(
+                toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw)
+                    .map_err(|e| eyre!("codegen entry: {}: {e}", path.display()))?,
+            )
+        }
+        _ => None,
+    };
+    let timing = match &system {
+        Some(sys) => {
+            let board = args
+                .image
+                .as_deref()
+                .and_then(|id| sys.image_for(id))
+                .and_then(|img| img.board);
+            crate::orchestration::image_facts::timing_profile(
+                sys,
+                args.image.as_deref(),
+                board.as_deref(),
+            )
+            .map_err(|e| eyre!("codegen entry: {e}"))?
+        }
+        None => None,
+    };
+    let tick_us = timing.and_then(|t| t.tick_us);
     let mut switch_model: Option<ros_launch_manifest_model::SystemModel> = None;
     // GitHub #7061 -- a safety image (its contract supervises a deadline)
     // denies a scheduling plan the entry does not run.
@@ -641,24 +673,25 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             let model =
                 crate::orchestration::model_ingest::load_model(model_path, args.image.as_deref())?;
             safety_image = !nros_orchestration_ir::derive::supervised_nodes(&model).is_empty();
-            let modes = nros_orchestration_ir::mode_variants::all_variants(&model)
-                .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?
-                .into_iter()
-                .map(|(v, rows, ages)| {
-                    for n in &v.not_lowered {
-                        eprintln!(
-                            "nros dev codegen entry: mode `{}`: not lowered: {n}",
-                            v.name
-                        );
-                    }
-                    (v.name, rows, ages)
-                })
-                .collect::<Vec<_>>();
+            let modes =
+                nros_orchestration_ir::mode_variants::all_variants_with_tick(&model, tick_us)
+                    .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?
+                    .into_iter()
+                    .map(|(v, rows, ages)| {
+                        for n in &v.not_lowered {
+                            eprintln!(
+                                "nros dev codegen entry: mode `{}`: not lowered: {n}",
+                                v.name
+                            );
+                        }
+                        (v.name, rows, ages)
+                    })
+                    .collect::<Vec<_>>();
             if !modes.is_empty() {
                 switch_model = Some(model.model.clone());
             }
             (
-                crate::orchestration::model_ingest::monitor_rows(&model)?,
+                crate::orchestration::model_ingest::monitor_rows_with_tick(&model, tick_us)?,
                 crate::orchestration::model_ingest::age_rows(&model)?,
                 (!model.contracts.hazards.is_empty()).then_some(model.model),
                 modes,
@@ -711,35 +744,6 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                     .map_err(|e| eyre!("codegen entry: {e}"))?
             }
             None => Vec::new(),
-        };
-        // #6305 -- the image's timing profile, from the same `system.toml`.
-        let system = match (&args.bringup_dir, &args.image) {
-            (Some(dir), Some(_)) => {
-                let path = nros_orchestration_ir::model_location::resolve_system_toml(dir);
-                let raw = nros_system_include::read_to_string(&path)
-                    .map_err(|e| eyre!("codegen entry: {}: {e}", path.display()))?;
-                Some(
-                    toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw)
-                        .map_err(|e| eyre!("codegen entry: {}: {e}", path.display()))?,
-                )
-            }
-            _ => None,
-        };
-        let timing = match &system {
-            Some(sys) => {
-                let board = args
-                    .image
-                    .as_deref()
-                    .and_then(|id| sys.image_for(id))
-                    .and_then(|img| img.board);
-                crate::orchestration::image_facts::timing_profile(
-                    sys,
-                    args.image.as_deref(),
-                    board.as_deref(),
-                )
-                .map_err(|e| eyre!("codegen entry: {e}"))?
-            }
-            None => None,
         };
         // GitHub #6763 -- and the WCET profile it selects.
         let wcet = entry_wcet_profile(system.as_ref(), args.image.as_deref(), family)?;

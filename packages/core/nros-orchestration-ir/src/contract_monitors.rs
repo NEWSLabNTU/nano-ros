@@ -38,6 +38,15 @@ pub struct MonitorRow {
     /// never judged with a default.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub min_rate_tolerance_us: Option<u32>,
+    /// Why [`min_rate_tolerance_us`](Self::min_rate_tolerance_us) leaves out
+    /// what the analysis charges, when it does: a timer path's release is the
+    /// stated jitter plus one kernel tick, and with no `tick_us` in the image's
+    /// timing profile the tolerance is the jitter alone. A gap the
+    /// response-time analysis reports too (its `tick` premise); never a tick
+    /// value guessed. `None` when nothing is left out. Read by the build only:
+    /// the executor's row does not carry it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub min_rate_note: Option<String>,
     /// W3b.5 — node-path budget (ms) for paths whose output is this
     /// endpoint (`contracts.node_paths`). 0 = no latency contract.
     #[serde(skip_serializing_if = "is_zero", default)]
@@ -243,15 +252,42 @@ fn is_zero_u8(v: &u8) -> bool {
 /// the stated one is the tolerance: rlm's judge reduces over the stated
 /// jitters the same way, and the other path does not make the rate
 /// unverified.
-fn rate_tolerance_us(model: &SystemModel, ep_ref: &str) -> Option<u32> {
-    model
+///
+/// A timer path's release is the one the analysis charges
+/// ([`crate::rta::tick_released_jitter_us`]): its jitter plus one kernel tick,
+/// `tick_us`. With no tick stated the tolerance stays the jitter alone, and
+/// the second value says so (GitHub #6791): a gap of T + J + tick may then
+/// alarm though the analysis allows it. A safety image cannot reach that
+/// case: its analysis reports the missing tick as an `rt-premise` gap, which a
+/// safety image denies.
+fn rate_tolerance_us(
+    model: &SystemModel,
+    ep_ref: &str,
+    tick_us: Option<u64>,
+) -> (Option<u32>, Option<String>) {
+    let Some(j_us) = model
         .contracts
         .node_paths
         .iter()
         .filter(|(_, p)| p.output.iter().any(|o| o == ep_ref))
         .filter_map(|(path_ref, _)| crate::target_facts::timer_jitter_ms(model, path_ref))
         .reduce(f64::max)
-        .map(|ms| (ms * 1000.0).round().max(0.0).min(u32::MAX as f64) as u32)
+        .map(|ms| (ms * 1000.0).round().max(0.0).min(u32::MAX as f64) as u64)
+    else {
+        return (None, None);
+    };
+    let clamp = |us: u64| us.min(u32::MAX as u64) as u32;
+    match crate::rta::tick_released_jitter_us(j_us, tick_us) {
+        Ok(us) => (Some(clamp(us)), None),
+        Err(missing) => (
+            Some(clamp(j_us)),
+            Some(format!(
+                "the tolerance is the release jitter alone: the timing profile states no \
+                 `{}`, so a timer's rounding to the kernel tick is not in it",
+                missing.field()
+            )),
+        ),
+    }
 }
 
 /// W3b.5 — one contracted-subscriber row (`sub_endpoints.max_latency_ms` /
@@ -292,6 +328,22 @@ pub struct AgeRow {
 /// publisher. A contracted endpoint with NO owning topic in the wiring is
 /// a model inconsistency — fail loud.
 pub fn monitor_rows(model: &SystemModel) -> Result<Vec<MonitorRow>, ContractRowError> {
+    monitor_rows_with_tick(model, None)
+}
+
+// GitHub #6791.
+/// [`monitor_rows`] on a kernel whose tick is `tick_us` (the image's timing
+/// profile's `tick_us`): a timer-produced rate's tolerance then includes the
+/// tick, as the analysis charges it. [`monitor_rows`] is this with no tick
+/// stated.
+///
+/// # Errors
+///
+/// As [`monitor_rows`].
+pub fn monitor_rows_with_tick(
+    model: &SystemModel,
+    tick_us: Option<u64>,
+) -> Result<Vec<MonitorRow>, ContractRowError> {
     use std::collections::BTreeMap;
     // fqn -> (min_rate_milli, max_latency_ms); node_paths may add
     // latency-only rows for endpoints without a rate contract.
@@ -399,16 +451,17 @@ pub fn monitor_rows(model: &SystemModel) -> Result<Vec<MonitorRow>, ContractRowE
         if let Some(s) = supervision {
             sup.insert(ep_ref.clone(), s);
         }
-        let min_rate_tolerance_us = if min_milli > 0 {
-            rate_tolerance_us(model, &ep_ref)
+        let (min_rate_tolerance_us, min_rate_note) = if min_milli > 0 {
+            rate_tolerance_us(model, &ep_ref, tick_us)
         } else {
-            None
+            (None, None)
         };
         rows.push(MonitorRow {
             topic,
             fqn: ep_ref,
             min_rate_hz_milli: min_milli,
             min_rate_tolerance_us,
+            min_rate_note,
             max_latency_ms: lat_ms,
             route_trigger,
             route_max_latency_ms,
@@ -1209,6 +1262,7 @@ mod route_supervision_tests {
             fqn: fqn.into(),
             min_rate_hz_milli: 0,
             min_rate_tolerance_us: None,
+            min_rate_note: None,
             max_latency_ms: 0,
             route_trigger: if route_ms > 0 {
                 "/in".into()
@@ -1418,6 +1472,65 @@ mod hazard_row_tests {
         assert_eq!((ages[0].max_outage_ms, ages[0].deadline_ms), (100, 40));
         let (_, none, _) = lowered("      qos:\n        depth: 1\n", HAZARD);
         assert!(none.is_empty(), "{none:?}");
+    }
+
+    // GitHub #6791.
+    /// A timer-produced rate's tolerance is the release the analysis charges:
+    /// the timer's jitter plus one kernel tick, when the image's timing
+    /// profile states the tick. With no tick it stays the jitter alone, and
+    /// the row says the tick is left out; a tick is never invented.
+    #[test]
+    fn a_rate_rows_tolerance_adds_the_stated_kernel_tick() {
+        let timer =
+            "      trigger:\n        kind: timer\n        value:\n          rate_hz: 50.0\n";
+        let model = parse(
+            &model_yaml(
+                AGE_100,
+                &format!("{timer}      timer_jitter_ms: 2.5\n"),
+                HAZARD,
+                "",
+            )
+            .replace(
+                "pub_endpoints:\n",
+                "pub_endpoints:\n    /handler/stop:\n      min_rate_hz: 50.0\n",
+            ),
+        );
+        let stop = |tick: Option<u64>| {
+            monitor_rows_with_tick(&model, tick)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.fqn == "/handler/stop")
+                .unwrap()
+        };
+        let ticked = stop(Some(1_000));
+        assert_eq!(
+            ticked.min_rate_tolerance_us,
+            Some(3_500),
+            "J 2.5 ms + a 1 ms tick"
+        );
+        assert_eq!(ticked.min_rate_note, None);
+        let unticked = stop(None);
+        assert_eq!(
+            unticked.min_rate_tolerance_us,
+            Some(2_500),
+            "no tick: J alone, as before"
+        );
+        let note = unticked.min_rate_note.expect("the missing tick is noted");
+        assert!(note.contains("`tick_us`"), "{note}");
+        assert_eq!(
+            monitor_rows(&model).unwrap(),
+            monitor_rows_with_tick(&model, None).unwrap()
+        );
+        // A row with no producing jitter stays unverified whatever the tick.
+        let scan = monitor_rows_with_tick(&model, Some(1_000))
+            .unwrap()
+            .into_iter()
+            .find(|r| r.fqn == "/sensor/scan")
+            .unwrap();
+        assert_eq!(
+            (scan.min_rate_tolerance_us, scan.min_rate_note),
+            (None, None)
+        );
     }
 
     /// K14 (#6636): a `min_rate` row's tolerance is the release jitter of the
