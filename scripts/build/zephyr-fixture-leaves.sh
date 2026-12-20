@@ -682,7 +682,13 @@ while IFS=$'\x1f' read -r $west_leaf_vars; do
     # install, never a store copy off the pin), not a PATH lookup of its own:
     # a stranded copy on PATH would get the launcher RUSTC_WRAPPER refused.
     # Outside just, the same helper answers.
-    _sccache_real="${NROS_SCCACHE_REAL-$(. "$script_dir/../lib/sdk-pin.sh" && nros_sdk_tool_bin_or_path sccache 2>/dev/null)}"
+    # Resolved once per run, at the first leaf: the answer cannot change
+    # between leaves, and asking it was a subshell sourcing sdk-pin.sh for
+    # each of ~140 leaves.
+    if [ -z "${_sccache_resolved:-}" ]; then
+        _sccache_real="${NROS_SCCACHE_REAL-$(. "$script_dir/../lib/sdk-pin.sh" && nros_sdk_tool_bin_or_path sccache 2>/dev/null)}"
+        _sccache_resolved=1
+    fi
     if [ "$sccache_disable" = "0" ] && [ -n "$_sccache_real" ]; then
         sccache_launcher=1
         # issue 2284 — the launcher drops the jobserver, so a server this compile
