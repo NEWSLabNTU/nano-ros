@@ -17,10 +17,14 @@ head and the probe verdict is that run's job. From `workflow_dispatch` the
 commit is `--want-sha` (or main's tip), it must be on main, and the probe
 verdict is the newest host-tests run at that commit.
 
-Writes `go`, `sha` and `version` (`nightly-YYYY-MM-DD`, the UTC date the probe
-run started, or today for a dispatch) to `--github-output`. A night that fails
-either check writes `go=false` and exits 0: no publish is the designed outcome,
-and the reason goes to the step summary, naming the run it read.
+Writes `go`, `sha` and `version` to `--github-output`. The version is
+`nightly-YYYY-MM-DD` (the UTC date the probe run started, or today for a
+dispatch) for the date's first nightly, and `nightly-YYYY-MM-DD.N` for the N-th
+when earlier tags of that date name other commits (GitHub #7258). A commit
+that an existing tag of the date already names is that nightly's re-run: no
+new number, and `already=true`. A night that fails either check writes
+`go=false` and exits 0: no publish is the designed outcome, and the reason
+goes to the step summary, naming the run it read.
 
   nightly-select.py --repo O/R --event E [--run-id N --run-sha S --run-at T]
                     [--want-sha S] --github-output FILE
@@ -41,6 +45,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import gh_retry  # noqa: E402  issue 3102: a GitHub 5xx is retried, a 4xx never
+import nightly_version  # noqa: E402  GitHub #7258: the one parser of a nightly version
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
@@ -88,34 +93,46 @@ def decide(sha, probe, probe_where, gate_ok, gate_where):
     return True, f"{sha[:10]}: the installed probe ({probe_where}) and the queue's ci gate ({gate_where}) passed"
 
 
-def night_published(tag_commit, sha):
-    """Is this night's dated nightly already published, and at which commit?
-    None when the tag does not exist; "same" when it names `sha` (a re-run,
-    #5474: a re-run of one host-tests job re-fired this workflow at the
-    night's own commit); "other" when it names another commit.
+def choose(date, named, sha):
+    """Which nightly of `date` this run is. `named` maps each existing dated
+    tag's counter (1 for the bare date) to the commit it names.
 
-    Either way the night is published and the selector says no: publishing
-    again changes nothing at the same commit, and at another commit
-    publish-nightly.sh would refuse anyway (#6402), so a go there only built
-    both arches to have the publish fail and `watch` report a night that WAS
-    published as missed (#6415)."""
-    if not tag_commit:
-        return None
-    return "same" if tag_commit == sha else "other"
+    Returns `(n, already, note)`:
+      * a tag of the date already names `sha`: that tag's `n`, already=True.
+        It is a re-run (#5474: a re-run of one host-tests job re-fired this
+        workflow at the night's own commit), and it mints no new number.
+      * otherwise the next free counter (1 when the date has no nightly yet),
+        already=False. A tag is never moved (#6402), so a later commit on the
+        same date gets its own tag, `nightly-YYYY-MM-DD.N` (GitHub #7258),
+        rather than being refused until the next date.
+    `note` says which, naming the tags it read."""
+    for n in sorted(named):
+        if named[n] == sha:
+            t = nightly_version.tag(date, n)
+            return n, True, f"{t} already names {sha[:10]}: this nightly is published (a re-run, #5474)"
+    n = max(named) + 1 if named else 1
+    if not named:
+        return n, False, None
+    taken = ", ".join(f"{nightly_version.tag(date, k)} at {named[k][:10]}" for k in sorted(named))
+    return n, False, f"nightly {n} of {date} ({taken})"
 
 
-def published_refusal(tag, named, sha):
-    """Why the selector says no to a night whose dated tag `tag` already names
-    `named`, or None when the tag does not exist. The caller records it as
-    `already`, which `missed()` does not count: the night IS published."""
-    state = night_published(named, sha)
-    if state == "same":
-        return f"{tag} already names {sha[:10]}: this night is published (a re-run, #5474)"
-    if state == "other":
-        return (f"{tag} already names {named[:10]}, not {sha[:10]}: this night is published "
-                f"at another commit, and its tag is never moved (#6402); the next date's "
-                f"nightly carries {sha[:10]} (#6415)")
-    return None
+def date_tags(repo, date, run=gh_retry.run):
+    """`{n: commit}` for every dated tag of `date` on the remote (#7258)."""
+    prefix = nightly_version.tag(date)
+    out = run(["api", f"repos/{repo}/git/matching-refs/tags/{prefix}"], timeout=120)
+    if out.returncode != 0:
+        raise SystemExit(f"::error::gh api git/matching-refs/tags/{prefix} failed: {out.stderr.strip()}")
+    named = {}
+    for ref in json.loads(out.stdout or "[]"):
+        t = ref.get("ref", "").removeprefix("refs/tags/")
+        k = nightly_version.parse_tag(t)
+        # `matching-refs` is a PREFIX match: `…-12-1` would also return
+        # `…-12-19`. Only a tag of exactly this date counts.
+        if k is None or k[0] != date:
+            continue
+        named[k[1]] = tag_commit(repo, t, run=run)
+    return named
 
 
 def tag_commit(repo, tag, run=gh_retry.run):
@@ -133,18 +150,11 @@ def tag_commit(repo, tag, run=gh_retry.run):
 
 
 def newest_nightly_date(tags):
-    """The newest `nros-nightly-YYYY-MM-DD` date among release tags, or None.
-    The rolling `nros-nightly` tag carries no date and is not counted."""
-    best = None
-    for t in tags:
-        if not t.startswith(NIGHTLY_TAG_PREFIX):
-            continue
-        try:
-            d = dt.date.fromisoformat(t[len(NIGHTLY_TAG_PREFIX):])
-        except ValueError:
-            continue
-        best = d if best is None or d > best else best
-    return best
+    """The date of the newest dated nightly among release tags, or None. A
+    counter (`nros-nightly-YYYY-MM-DD.N`) is the same date; the rolling
+    `nros-nightly` tag carries no date and is not counted."""
+    dated = [k[0] for t in tags if (k := nightly_version.parse_tag(t)) is not None]
+    return max(dated) if dated else None
 
 
 def missed(go, reason, publish_result, newest, today, select_result="success",
@@ -217,8 +227,9 @@ def _lane_triage():
     return mod
 
 
-def version_for(when):
-    return "nightly-" + when.strftime("%Y-%m-%d")
+def version_for(when, n=1):
+    """The version of the `n`-th nightly of `when`'s UTC date."""
+    return nightly_version.version(when.astimezone(dt.timezone.utc).date(), n)
 
 
 def run_jobs(repo, run_id):
@@ -291,7 +302,20 @@ def tree_problems(wf=WF):
                            capture_output=True, text=True, env=env)
         if r.returncode != 0:
             out.append(f"publish-nightly.sh refused both arches (exit {r.returncode}): {r.stderr.strip()[:200]}")
+        # #7258: a counter version publishes; `.1` (never written) and `.02` do not.
+        for v, want in (("nightly-2026-12-04.2", 0), ("nightly-2026-12-04.10", 0),
+                        ("nightly-2026-12-04.1", 2), ("nightly-2026-12-04.02", 2)):
+            cmd = list(base)
+            cmd[cmd.index("--version") + 1] = v
+            r = subprocess.run(cmd + [str(d / "nros-linux-x86_64.tar.zst"),
+                                      str(d / "nros-linux-arm64.tar.zst")],
+                               capture_output=True, text=True, env=env)
+            if r.returncode != want:
+                out.append(f"publish-nightly.sh --version {v}: exit {r.returncode}, want {want}")
+            elif want == 0 and f"nros-{v}" not in r.stdout:
+                out.append(f"publish-nightly.sh --version {v} did not create the tag nros-{v}")
         out.extend(_same_date_problems(d, base[:-2]))
+        out.extend(_rolling_problems(d, base[:-2]))
     return out
 
 
@@ -303,7 +327,11 @@ def tree_problems(wf=WF):
 _STUB_GH = """#!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG"
 case "$1 $2" in
-  "release view") [ "$3" = "$STUB_TAG" ] && exit 0; exit 1 ;;
+  "release view")
+    if [ "$3" = nros-nightly ] && [ -n "${STUB_ROLLING:-}" ]; then
+      echo "$STUB_ROLLING"; exit 0
+    fi
+    [ "$3" = "$STUB_TAG" ] && exit 0; exit 1 ;;
   "api repos/o/r/git/ref/tags/$STUB_TAG")
     printf '{"object":{"type":"commit","sha":"%s"}}\n' "$STUB_SHA"; exit 0 ;;
   "api repos/o/r/git/ref/tags/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
@@ -341,6 +369,41 @@ def _same_date_problems(d, base):
                        f"{writes or 'nothing'} or did not name both commits (#6402)")
     return out
 
+
+# #7258: the rolling `nros-nightly` never moves back. publish-nightly.sh reads
+# the version it names from its title and refuses an older one before uploading
+# anything; the same version (a re-run) and a newer one go through.
+def _rolling_problems(d, base):
+    out = []
+    stub = d / "stub-bin"
+    assets = [str(d / "nros-linux-x86_64.tar.zst"), str(d / "nros-linux-arm64.tar.zst")]
+    for i, (rolling, want_rc, what) in enumerate((
+            ("nros nightly (nightly-2026-12-04.2)", 2, "names a later counter of the same date"),
+            ("nros nightly (nightly-2026-12-05)", 2, "names a later date"),
+            ("nros nightly (nightly-2026-12-04)", 0, "names this same version (a re-run)"),
+            ("nros nightly (nightly-2026-12-03.9)", 0, "names an older nightly"),
+            ("nros nightly", 2, "has a title naming no version"))):
+        log = d / f"gh-rolling-{i}.log"
+        env = {**os.environ, "GITHUB_REPOSITORY": "o/r", "PATH": f"{stub}:{os.environ['PATH']}",
+               "STUB_LOG": str(log), "STUB_TAG": "nros-nightly-2026-12-04", "STUB_SHA": "a" * 40,
+               "STUB_ROLLING": rolling}
+        env.pop("NROS_NIGHTLY_DRY_RUN", None)
+        r = subprocess.run(base + ["--arches", "x86_64 arm64"] + assets,
+                           capture_output=True, text=True, env=env)
+        calls = log.read_text().splitlines() if log.exists() else []
+        writes = [c for c in calls if c.startswith(("release upload", "release create",
+                                                     "release edit", "api -X PATCH"))]
+        moved = any(c.startswith("api -X PATCH repos/o/r/git/refs/tags/nros-nightly") for c in writes)
+        if r.returncode != want_rc:
+            out.append(f"publish-nightly.sh when the rolling tag {what}: exit {r.returncode}, "
+                       f"want {want_rc}: {r.stderr.strip()[:200]}")
+        elif want_rc == 2 and writes:
+            out.append(f"publish-nightly.sh when the rolling tag {what}: refused, but only after "
+                       f"writing {writes}")
+        elif want_rc == 0 and not moved:
+            out.append(f"publish-nightly.sh when the rolling tag {what}: it did not move the "
+                       "rolling tag")
+    return out
 
 def main(argv):
     if argv == ["--self-test"]:
@@ -419,10 +482,13 @@ def main(argv):
     version = version_for(when)
     already = False
     if go:
-        tag = f"nros-{version}"
-        refusal = published_refusal(tag, tag_commit(a.repo, tag), sha)
-        if refusal:
-            go, already, reason = False, True, refusal
+        n, already, note = choose(when.astimezone(dt.timezone.utc).date(),
+                                  date_tags(a.repo, when.astimezone(dt.timezone.utc).date()), sha)
+        version = version_for(when, n)
+        if already:
+            go, reason = False, note
+        elif note:
+            reason = f"{reason}; {note}"
     with open(a.github_output, "a") as f:
         f.write(f"go={'true' if go else 'false'}\nsha={sha}\nversion={version}\n"
                 f"already={'true' if already else 'false'}\n"
@@ -445,8 +511,26 @@ def _raises(fn):
     return False
 
 
+def _stub_refs(tags):
+    """A `run` for date_tags: `matching-refs` lists `tags` (a prefix match, as
+    GitHub's is), and each `git/ref/tags/<t>` names its commit."""
+    def run(args, timeout=None):
+        url = args[1]
+        if "/git/matching-refs/tags/" in url:
+            pre = url.split("/git/matching-refs/tags/", 1)[1]
+            refs = [{"ref": f"refs/tags/{t}"} for t in sorted(tags) if t.startswith(pre)]
+            return subprocess.CompletedProcess(args, 0, json.dumps(refs), "")
+        t = url.split("/git/ref/tags/", 1)[1]
+        if t not in tags:
+            return subprocess.CompletedProcess(args, 1, "", "gh: Not Found (HTTP 404)")
+        return subprocess.CompletedProcess(
+            args, 0, json.dumps({"object": {"type": "commit", "sha": tags[t]}}), "")
+    return run
+
+
 def self_test():
     ok = "a" * 40
+    D = dt.date(2026, 12, 19)
     cases = [
         ("both pass -> go", decide(ok, "success", "p", True, "g")[0] is True),
         ("a red probe -> no", decide(ok, "failure", "p", True, "g")[0] is False),
@@ -472,17 +556,24 @@ def self_test():
              missed("", "", "skipped", dt.date(2026, 12, 3), dt.date(2026, 12, 3), "failure"))),
         ("a go night whose publish failed is missed",
          missed("true", "r", "failure", dt.date(2026, 12, 3), dt.date(2026, 12, 3)) != []),
-        ("the night's tag at this commit is published, a re-run", night_published(ok, ok) == "same"),
-        ("the night's tag at another commit is published too (#6415)",
-         night_published("b" * 40, ok) == "other"),
-        ("no tag is not published", night_published(None, ok) is None),
-        ("no tag: the selector does not refuse", published_refusal("t", None, ok) is None),
-        ("a tag at another commit: the selector refuses, naming both commits (#6415)",
-         (lambda r: bool(r) and "b" * 10 in r and ok[:10] in r)(
-             published_refusal("t", "b" * 40, ok))),
-        ("a refusal for a night published at another commit is not missed (#6415)",
-         missed("false", published_refusal("t", "b" * 40, ok), "skipped",
-                dt.date(2026, 12, 4), dt.date(2026, 12, 4), already=True) == []),
+        # GitHub #7258: more than one nightly per UTC date, each tag one commit.
+        ("the date's first nightly is the bare date", choose(D, {}, ok)[:2] == (1, False)),
+        ("a second commit on the date gets .2, naming the tag it read",
+         (lambda r: r[:2] == (2, False) and "b" * 10 in r[2])(choose(D, {1: "b" * 40}, ok))),
+        ("a re-run at the first commit is that tag, already, and mints no .3",
+         (lambda r: r[:2] == (1, True) and "#5474" in r[2])(choose(D, {1: ok, 2: "b" * 40}, ok))),
+        ("a re-run at the .2 commit is .2",
+         choose(D, {1: "b" * 40, 2: ok}, ok)[:2] == (2, True)),
+        ("the next number follows the highest, not the count",
+         choose(D, {1: "b" * 40, 3: "c" * 40}, ok)[:2] == (4, False)),
+        ("a re-run (already) is not a missed night",
+         missed("false", choose(D, {1: ok}, ok)[2], "skipped", D, D, already=True) == []),
+        ("date_tags keeps only this date's tags and reads each commit",
+         date_tags("o/r", D, run=_stub_refs({
+             "nros-nightly-2026-12-19": ok, "nros-nightly-2026-12-19.2": "b" * 40,
+             "nros-nightly-2026-12-190": "c" * 40, "nros-nightly-2026-12-19.x": "d" * 40}))
+         == {1: ok, 2: "b" * 40}),
+        ("date_tags of a date with none is empty", date_tags("o/r", D, run=_stub_refs({})) == {}),
         ("a tag that does not exist is None (HTTP 404)",
          tag_commit("o/r", "t", run=lambda a, timeout=None: subprocess.CompletedProcess(
              a, 1, "", "gh: Not Found (HTTP 404)")) is None),
@@ -519,11 +610,21 @@ def self_test():
          newest_nightly_date(["nros-nightly", "nros-0.6.0-nros11", "nros-nightly-2026-12-01",
                               "nros-nightly-2026-12-03", "nros-nightly-bad"])
          == dt.date(2026, 12, 3)),
+        ("a counter's date is its date (#7258)",
+         newest_nightly_date(["nros-nightly-2026-12-02", "nros-nightly-2026-12-03.4"])
+         == dt.date(2026, 12, 3)),
         ("the missed issue body carries the reason",
          "no green merge-queue" in missed_body(["the selector refused: no green merge-queue"], "u")),
         ("the version is the UTC date",
          version_for(dt.datetime(2026, 12, 3, 3, 0, tzinfo=dt.timezone.utc)) == "nightly-2026-12-03"),
+        ("the N-th version carries .N (#7258)",
+         version_for(dt.datetime(2026, 12, 3, 3, 0, tzinfo=dt.timezone.utc), 2)
+         == "nightly-2026-12-03.2"),
+        ("the version's date is UTC, not the run's offset",
+         version_for(dt.datetime(2026, 12, 4, 1, 0, tzinfo=dt.timezone(dt.timedelta(hours=8))))
+         == "nightly-2026-12-03"),
     ]
+    cases += [(f"nightly_version: {n}", False) for n in nightly_version.self_test()]
     failed = [n for n, good in cases if not good]
     if failed:
         print("nightly-select: SELFTEST FAILED -- " + "; ".join(failed), file=sys.stderr)

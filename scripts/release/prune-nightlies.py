@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """prune-nightlies — delete nightlies older than the window (RFC-0148 D1, phase-595 W3).
 
-A dated nightly is the GitHub prerelease tagged `nros-nightly-YYYY-MM-DD`
-(`publish-nightly.sh`). One older than KEEP_DAYS is deleted, release AND tag.
+A dated nightly is the GitHub prerelease tagged `nros-nightly-YYYY-MM-DD`, or
+`nros-nightly-YYYY-MM-DD.N` for a later one of the same UTC date (GitHub #7258;
+`publish-nightly.sh`). One whose DATE is older than KEEP_DAYS is deleted,
+release AND tag; every nightly of a date is judged by that date.
 Never pruned:
 
   * the rolling `nros-nightly`, which carries no date and always holds the
     newest build;
-  * the newest dated nightly, however old: if nights stop publishing, the last
-    one stays installable (release-nightly's `watch` job is what reports the
+  * the newest dated nightly (by date, then counter), however old: if nights
+    stop publishing, the last one stays installable (release-nightly's `watch` job is what reports the
     gap);
-  * any tag that does not parse as `nros-nightly-<ISO date>` -- a name this
-    did not write is not this job's to delete.
+  * any tag that does not parse as `nros-nightly-<ISO date>[.N]` -- a name
+    this did not write is not this job's to delete.
 
 A project pinned to a pruned nightly is told so by `install.sh`, with the
 newest nightly and the newest stable release, when the launcher fetches it.
@@ -24,29 +26,27 @@ import datetime as dt
 import json
 import subprocess
 import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import nightly_version  # noqa: E402  GitHub #7258: the one parser of a nightly tag
 
-PREFIX = "nros-nightly-"
 KEEP_DAYS = 30
 
 
 def nightly_date(tag):
     """The date of a dated nightly's tag, or None for any other tag."""
-    if not tag.startswith(PREFIX):
-        return None
-    try:
-        return dt.date.fromisoformat(tag[len(PREFIX):])
-    except ValueError:
-        return None
+    k = nightly_version.parse_tag(tag)
+    return k[0] if k else None
 
 
 def to_prune(tags, today, keep_days=KEEP_DAYS):
     """The dated nightlies past the window, oldest first; never the newest one."""
-    dated = sorted((d, t) for t in tags if (d := nightly_date(t)) is not None)
+    dated = sorted((k, t) for t in tags if (k := nightly_version.parse_tag(t)) is not None)
     if not dated:
         return []
     newest = dated[-1][1]
     cutoff = today - dt.timedelta(days=keep_days)
-    return [t for d, t in dated if d < cutoff and t != newest]
+    return [t for (d, _n), t in dated if d < cutoff and t != newest]
 
 
 def gh(args):
@@ -80,7 +80,8 @@ def main(argv):
     today = dt.date.fromisoformat(a.today) if a.today else dt.datetime.now(dt.timezone.utc).date()
     tags = release_tags(a.repo)
     doomed = to_prune(tags, today, a.keep_days)
-    kept = sorted(t for t in tags if nightly_date(t) is not None and t not in doomed)
+    kept = sorted((t for t in tags if nightly_date(t) is not None and t not in doomed),
+                  key=nightly_version.parse_tag)
     print(f"prune-nightlies: {len(doomed)} past {a.keep_days} days (before "
           f"{today - dt.timedelta(days=a.keep_days)}); keeping {len(kept)} dated nightlies"
           + (f", newest {kept[-1]}" if kept else ""))
@@ -111,6 +112,20 @@ def self_test():
          == ["nros-nightly-2026-01-01"]),
         ("a lone old nightly stays", to_prune(["nros-nightly-2025-01-01"], today) == []),
         ("no nightlies, nothing to prune", to_prune(["nros-0.6.0-nros11", "nros-nightly"], today) == []),
+        # GitHub #7258: a date's counter tags are that date's nightlies.
+        ("a counter tag's date is its date",
+         nightly_date("nros-nightly-2026-12-03.2") == dt.date(2026, 12, 3)),
+        ("every nightly of an old date goes, the counter ones too, oldest first",
+         to_prune(["nros-nightly-2026-11-01.10", "nros-nightly-2026-11-01",
+                   "nros-nightly-2026-11-01.2", "nros-nightly-2026-12-20"], today)
+         == ["nros-nightly-2026-11-01", "nros-nightly-2026-11-01.2",
+             "nros-nightly-2026-11-01.10"]),
+        ("the newest is the highest counter of the newest date, and is kept",
+         to_prune(["nros-nightly-2026-01-01", "nros-nightly-2026-01-01.2",
+                   "nros-nightly-2026-01-01.10"], today)
+         == ["nros-nightly-2026-01-01", "nros-nightly-2026-01-01.2"]),
+        ("a `.1` tag (never written) is not this job's to delete",
+         to_prune(["nros-nightly-2026-01-01.1", "nros-nightly-2026-12-30"], today) == []),
         ("the rolling and stable tags are never listed",
          not {"nros-nightly", "nros-0.6.0-nros11"} & set(to_prune(tags, today, keep_days=1))),
     ]

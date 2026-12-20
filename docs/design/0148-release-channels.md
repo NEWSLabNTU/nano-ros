@@ -78,6 +78,13 @@ to measure.
   and the installed-CLI probe both pass at the same commit.
 - **What:** a GitHub prerelease tagged `nros-nightly-YYYY-MM-DD`. It is built
   by the existing `release-nros.yml` build, never on a developer machine.
+- **More than one a day:** the first nightly of a UTC date is
+  `nros-nightly-YYYY-MM-DD`; a later one that date, at another commit, is
+  `nros-nightly-YYYY-MM-DD.N`, the next free counter from 2. Each dated tag
+  names exactly one commit and is never moved. A run at a commit that a tag of
+  that date already names is a re-run of that nightly and mints no number. The
+  version the CLI reports is the tag minus `nros-` (`nightly-YYYY-MM-DD[.N]`),
+  and it orders by date, then by the counter as a number.
 - **Manifest:** the asset's manifest records `codegen` and the runtime commit,
   as for a stable release ([RFC-0097](0097-release-composition-and-version-axes.md)
   D7). A consumer can tell from it whether moving to that nightly re-emits
@@ -87,15 +94,18 @@ to measure.
   `.sha256`) replaced each night. Finding the newest nightly is then
   `releases/download/nros-nightly/<asset>`, the same shape without an API
   call that stable gets from `releases/latest/download/<asset>`.
+  It never moves back: a publish of a nightly older than the one it names
+  is refused before anything is uploaded.
 - **Opting in:** `install.sh --channel nightly` (or `NROS_INSTALL_CHANNEL=nightly`)
   installs the newest nightly, and `nros self update --channel nightly` (D7)
-  moves an existing install to it. `nros pin nightly-<date>` pins a project to
-  one. There is no `nros setup --channel`: `nros setup` provisions a board's
+  moves an existing install to it. `nros pin nightly-<date>[.N]` pins a project
+  to one. There is no `nros setup --channel`: `nros setup` provisions a board's
   toolchains and SDKs, not the `nros` CLI (amended 2026-12-04, user ruling).
 - **The installed channel is recorded** in `$NROS_HOME/channel`. `install.sh`
   writes it from `--channel` / `NROS_INSTALL_CHANNEL`, and `nros self update`
   (D7) and a plain re-run of `install.sh` read it.
-- **Pruning:** nightlies older than about 30 days are deleted, release and tag.
+- **Pruning:** nightlies older than about 30 days are deleted, release and tag;
+  every nightly of a date is judged by that date, and the newest is kept.
   A project pinned to a pruned nightly is told to move its pin; nothing is
   rebuilt silently.
 
@@ -236,3 +246,7 @@ were judged for the first time at the cut.
 - 2026-12-02: D8 (the release lanes stay green) and D9 (cheap release checks
   shift left), ruled by the user; the Why gains re-cut 7's costs and the
   blocker mix.
+- 2026-12-20: D1 allows more than one nightly per UTC date
+  (`nros-nightly-YYYY-MM-DD.N`), at the user's request (GitHub #7258). The
+  one-commit-per-tag rule is unchanged, and the rolling `nros-nightly` never
+  moves to an older nightly than the one it names.
