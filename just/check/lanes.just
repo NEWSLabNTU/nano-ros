@@ -2268,6 +2268,25 @@ cpp-runtime:
         -o "$gen/nros-cpp-tests-runtime"/publisher_publish_guards_initialized \
         packages/api/nros-cpp/tests/compile/publisher_publish_guards_initialized.cpp
     "$gen/nros-cpp-tests-runtime"/publisher_publish_guards_initialized
+    # GitHub #7303 -- publish_serialized refuses bytes past the type's stated
+    # bound before the transport (stubbed here, so "not reached" is asserted),
+    # and never refuses a type that states none.
+    test -f packages/api/nros-cpp/tests/compile/publisher_refuses_past_type_bound.cpp || { \
+        echo "ERROR: publisher_refuses_past_type_bound.cpp is MISSING -- this check" >&2; \
+        echo "       would pass on absence." >&2; \
+        exit 1; \
+    }
+    echo "  - publish_serialized refuses past the type's bound (runtime, c++14)"
+    "$_cxx" -std=c++14 -fno-exceptions -fno-rtti \
+        -I"$cppgen" \
+        -I"$cgen" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Wl,--unresolved-symbols=ignore-all \
+        -o "$gen/nros-cpp-tests-runtime"/publisher_refuses_past_type_bound \
+        packages/api/nros-cpp/tests/compile/publisher_refuses_past_type_bound.cpp
+    "$gen/nros-cpp-tests-runtime"/publisher_refuses_past_type_bound
     # phase-467 Row 11, C++ half — `rclcpp::init(argc, argv)` and
     # `rclcpp::init_in(argc, argv)` honour `--ros-args`. RUNTIME, and
     # with the five FFI entry points stubbed in the TU (same reason as the probe

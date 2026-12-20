@@ -236,6 +236,10 @@ struct FfiRenderSpec<'a> {
     /// GitHub #6840 -- for an action's RESULT part, the exported pair that
     /// writes and reads the whole `GetResult_Response` around it, ONE stream.
     get_result_response_fns: Option<(&'a str, &'a str)>,
+    /// GitHub #7303 -- the size past which the FFI publish refuses a sample
+    /// (`-23`, `NROS_CPP_RET_EXCEEDS_BOUND`): the message's receive bound,
+    /// `0` for no limit (an unbounded type, or a service / action part).
+    publish_limit: usize,
 }
 
 /// #6209 — the in-header `SERIALIZED_SIZE_MAX`, and the stack buffer the FFI
@@ -298,6 +302,7 @@ fn render_ffi_rs(spec: FfiRenderSpec<'_>) -> Result<GeneratedFfiRs, GeneratorErr
         view_repr_struct_name,
         deserialize_view_fn,
         ffi_deserialize_view_fn: format!("{}_view", spec.ffi_deserialize_fn),
+        publish_limit: spec.publish_limit,
         response_serialize_fn: spec
             .get_result_response_fns
             .map(|f| f.0.to_string())
@@ -473,6 +478,7 @@ pub fn generate_cpp_message_package_with_lookup(
         seq_structs: &seq_structs,
         serialized_size_max,
         get_result_response_fns: None,
+        publish_limit: bound.rx.unwrap_or(0),
     })?;
 
     Ok(GeneratedCppPackage {
@@ -635,6 +641,7 @@ pub fn generate_cpp_service_package(
         seq_structs: &req_seq_structs,
         serialized_size_max: req_serialized_size,
         get_result_response_fns: None,
+        publish_limit: 0,
     })?;
 
     let response_ffi = render_ffi_rs(FfiRenderSpec {
@@ -651,6 +658,7 @@ pub fn generate_cpp_service_package(
         seq_structs: &resp_seq_structs,
         serialized_size_max: resp_serialized_size,
         get_result_response_fns: None,
+        publish_limit: 0,
     })?;
 
     Ok(GeneratedCppServicePackage {
@@ -870,6 +878,7 @@ pub fn generate_cpp_action_package(
         seq_structs: &goal.seq_structs,
         serialized_size_max: goal.size,
         get_result_response_fns: None,
+        publish_limit: 0,
     })?;
 
     let result_ffi = render_ffi_rs(FfiRenderSpec {
@@ -886,6 +895,7 @@ pub fn generate_cpp_action_package(
         seq_structs: &result.seq_structs,
         serialized_size_max: result.size,
         get_result_response_fns: Some((&response_ser_fn, &response_deser_fn)),
+        publish_limit: 0,
     })?;
 
     let feedback_ffi = render_ffi_rs(FfiRenderSpec {
@@ -902,6 +912,7 @@ pub fn generate_cpp_action_package(
         seq_structs: &feedback.seq_structs,
         serialized_size_max: feedback.size,
         get_result_response_fns: None,
+        publish_limit: 0,
     })?;
 
     Ok(GeneratedCppActionPackage {

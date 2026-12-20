@@ -3716,6 +3716,14 @@ typedef struct rclc_integrity_status_t {
 #define RCL_RET_UNSUPPORTED -16
 
 /**
+ * A publish refused because the serialized sample is larger than its message
+ * type's stated bound: the size every receiver of the type is built to hold,
+ * so the sample is refused here instead of being lost silently at a receiver.
+ * A type that states no bound is never refused.
+ */
+#define RCLC_RET_EXCEEDS_BOUND -23
+
+/**
  * rcl_action's `GOAL_STATE_UNKNOWN`.
  */
 #define GOAL_STATE_UNKNOWN 0
@@ -8715,6 +8723,8 @@ rcl_ret_t rclc_publisher_init_with_options(struct rcl_publisher_t *publisher,
  * * `RCL_RET_OK` on success
  * * `RCL_RET_INVALID_ARGUMENT` if any pointer is NULL or len is 0
  * * `RCL_RET_NOT_INIT` if publisher is not initialized
+ * * `RCLC_RET_EXCEEDS_BOUND` if `len` is past the bound the publisher's type
+ *   states (the size its receivers are built to hold); nothing is sent
  * * `RCLC_RET_PUBLISH_FAILED` on publish failure
  *
  * # Safety
@@ -8767,6 +8777,8 @@ rcl_ret_t rclc_publish_serialized(const struct rcl_publisher_t *publisher,
  * * `RCL_RET_ERROR` — the message did not serialise (a field past its `.msg`
  *   bound, a NULL `data` with nonzero `size`, or larger than the image's
  *   message buffer)
+ * * `RCLC_RET_EXCEEDS_BOUND` — the serialized sample is past the bound the
+ *   type states (the size its receivers are built to hold); nothing is sent
  * * `RCLC_RET_PUBLISH_FAILED` — the backend refused the sample
  *
  * # Safety

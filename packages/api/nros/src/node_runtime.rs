@@ -3809,6 +3809,12 @@ fn capability_reason(e: &nros_node::NodeError) -> &'static str {
              executor, so their callback groups could not be told apart -- the log line \
              above names both nodes; rename either)"
         }
+        // GitHub #7303.
+        NodeError::ExceedsTypeBound { .. } => {
+            "ExceedsTypeBound (a published sample larger than its message type's stated \
+             bound, which every receiver of the type is sized from; it was refused rather \
+             than lost at a receiver)"
+        }
     }
 }
 

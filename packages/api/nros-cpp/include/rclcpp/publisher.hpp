@@ -21,8 +21,9 @@
 #include "rclcpp/executor.hpp"           // the graph counter these forward to
 #include "rclcpp/owned.hpp"              // `Publisher<M>::SharedPtr` IS `Owned<Publisher<M>>`
 #include "rclcpp/result.hpp"
-#if defined(NROS_CPP_STD) // hosted-family: ported-publish
-#include <rclc/log.h>     // `detail::report_failed_publish`
+#include "rclcpp/size_bound.hpp" // `detail::publish_limit`, the bound a publish is refused past
+#if defined(NROS_CPP_STD)        // hosted-family: ported-publish
+#include <rclc/log.h>            // `detail::report_failed_publish`
 #endif
 // NROS_CPP_ASSERT_MESSAGE_FORMAT, expanded in the creator below.
 #include "rclcpp/detail/serialization_format.hpp"
@@ -282,6 +283,13 @@ template <typename M> class Publisher {
     /// is a `(data, len)` pair, not an `rclcpp::SerializedMessage`, which owns
     /// a growable buffer through an allocator this API does not have.
     Result publish_serialized(const uint8_t* data, size_t len) const {
+        // Past the type's stated bound: refused here, before
+        // the transport, rather than lost at every receiver sized from it.
+        // First, because it is a property of the bytes alone.
+        if (::rclcpp::detail::publish_limit<M>::value != 0 &&
+            len > ::rclcpp::detail::publish_limit<M>::value) {
+            return Result(::rclcpp::ErrorCode::ExceedsBound);
+        }
         if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
         return Result(nros_cpp_publish_raw(storage_, data, len));
     }

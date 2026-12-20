@@ -319,6 +319,10 @@ pub const NROS_CPP_RET_SLOT_EXHAUSTED: nros_cpp_ret_t = -21;
 /// race; the caller may retry. The same value as C's
 /// `RCLC_RET_SLOT_CONTENDED`.
 pub const NROS_CPP_RET_SLOT_CONTENDED: nros_cpp_ret_t = -22;
+/// A publish refused because the serialized sample is larger than its message
+/// type's stated bound (the size every receiver of the type is built to hold).
+/// The same number as C's `RCLC_RET_EXCEEDS_BOUND`.
+pub const NROS_CPP_RET_EXCEEDS_BOUND: nros_cpp_ret_t = -23;
 /// Transport / connection error (C++-space extension; rcl_ret_t stops at -16).
 pub const NROS_CPP_RET_TRANSPORT_ERROR: nros_cpp_ret_t = -100;
 /// A subscription's QoS depth disagrees with the depth its
@@ -1914,6 +1918,8 @@ fn node_error_class(err: &nros_node::NodeError) -> u32 {
         E::InventoryRefused { .. } => 23,
         // GitHub #6877. APPENDED.
         E::NodeIdentityCollision => 24,
+        // GitHub #7303. APPENDED.
+        E::ExceedsTypeBound { .. } => 25,
     }
 }
 
@@ -2071,6 +2077,8 @@ pub(crate) fn node_error_to_cpp_ret(err: nros_node::NodeError) -> nros_cpp_ret_t
         // GitHub #6877 -- two nodes whose identity hashes are equal; the log
         // line before it names both. Renaming either node is the remedy.
         E::NodeIdentityCollision => NROS_CPP_RET_INVALID_ARGUMENT,
+        // GitHub #7303 -- a sample over its type's stated bound.
+        E::ExceedsTypeBound { .. } => NROS_CPP_RET_EXCEEDS_BOUND,
         // NO wildcard. Every `NodeError` variant is named above, and rustc
         // rejects a `_` arm here as unreachable — which is the property worth
         // keeping: adding a variant to `NodeError` now fails to compile until

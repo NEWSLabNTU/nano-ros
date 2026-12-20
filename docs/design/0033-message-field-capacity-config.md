@@ -163,6 +163,33 @@ later and less clearly than an honestly unbounded type does.
   question is which LEVEL to cap, and a bare "too big" does not answer it.
 - **A type with no budget is completely unaffected**: nothing is checked, nothing
   is emitted, and the derivation is byte-identical.
+- **On a type with NO derived bound it IS the bound** (amended 2026-12-20,
+  GitHub #7303). A `heap`- or `view`-mode field (or any uncapped one) leaves a
+  type unbounded, and before this amendment a `max_serialized` there was
+  ignored. Nothing else states a number for such a type, so the stated one
+  becomes its bound, without changing its storage mode: every pack exports it
+  (Rust `RosMessage::MAX_SERIALIZED_BOUND`, C `__TX/__RX_MAX_SERIALIZED_SIZE`
+  and the descriptor's `serialized_size_max`, C++ `tx/rx_size_bound`), every
+  receiver is sized from it (its receive buffer and, on a hosted zenoh image,
+  the reassembly ceiling), and a publish of a sample past it is refused before
+  the transport with one code on every surface (`RCLC_RET_EXCEEDS_BOUND` =
+  `NROS_CPP_RET_EXCEEDS_BOUND` = -23, `NodeError::ExceedsTypeBound`). TX takes
+  it exactly and RX framed to 4 bytes, like any receive bound; the budget check
+  compares the framed RX with the framed budget, so a limit never exceeds
+  itself. This is the same sentence as the ceiling above, "this type must fit in
+  N bytes"; for an unbounded type nothing else answers it.
+- **The limit does not propagate.** It applies where the type IS the sample. A
+  type CONTAINING a limited type derives its own bound from its members' shapes,
+  so an unbounded sequence of limited elements is still unbounded, and the
+  containing type states its own `max_serialized` if it wants one. (A limit is a
+  statement about whole samples of one topic type, not a per-element size the
+  derivation could multiply.)
+- **Publish refuses past ANY stated bound.** The same check applies to a bound
+  that is derived: an `inline` cap makes a Rust or C++ sample unable to exceed
+  it by construction, but a C sample can (its config cap only sizes `__Storage`,
+  and `data` may point anywhere), and so can a C++ `FixedSequence` whose public
+  `size` is set past its capacity, which now returns -23 instead of indexing
+  past the array.
 
 The chain is also exported unconditionally in `nros_message_bounds.json` /
 `.cmake` (`sequence_chains` / `_CHAIN_PATHS` + `_CHAIN_FACTORS` +
@@ -462,6 +489,13 @@ reason issue 1470 chose the workspace root over "any package that declares caps"
   on all three transports, so a total with five factors in it is legible whether
   or not a budget is stated. A config that states no budget is unaffected in
   every respect.
+- 2026-12-20 — **`max_serialized` on an unbounded type is its bound**
+  (GitHub #7303, user ruling). Before, a stated total on a type with no derived
+  bound was silently ignored; it is now that type's bound on every pack, sizes
+  its receivers, and a publish past any stated bound is refused with -23 on the
+  Rust, C and C++ surfaces. The limit does not propagate into a containing
+  type. No in-tree `nros-codegen.toml` stated `max_serialized` on an unbounded
+  type, so no in-tree image changes.
 - 2026-10-12 — the C emitter adopts rosidl's names and member shape
   (RFC-0089, "Messages take rosidl's C names AND its member shape"): strings and
   sequences become `data`/`size`/`capacity` over caller-owned bytes; `inline`
