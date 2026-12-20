@@ -2,22 +2,31 @@
 # publish-nightly.sh — publish one nightly's verified assets (RFC-0148 D1,
 # phase-595 W1). Called by release-nightly.yml after both checks passed.
 #
-#   publish-nightly.sh --version nightly-YYYY-MM-DD --sha <commit> --notes <file>
+#   publish-nightly.sh --version nightly-YYYY-MM-DD[.N] --sha <commit> --notes <file>
 #                      [--arches "x86_64 arm64"] <asset>...
 #
 # `--arches` names every host the nightly must carry; one missing refuses (exit 2).
 #
-# 1. The dated prerelease `nros-<version>` at <sha>, with every asset. A re-run
-#    of the same night AT THE SAME COMMIT replaces its assets rather than
-#    failing on the tag. A second run that night at a DIFFERENT commit is
-#    refused (exit 2) before anything is uploaded: replacing the assets would
-#    leave the dated tag on the first commit, so a pin of it would get source
-#    and binaries from two commits, and moving the tag would change what an
-#    existing pin means. The next date's run carries the new commit.
+# 1. The dated prerelease `nros-<version>` at <sha>, with every asset. The
+#    selector (nightly-select.py) chose <version>: the date's first nightly is
+#    `nightly-YYYY-MM-DD`, a later commit on the same UTC date
+#    `nightly-YYYY-MM-DD.N`, the next free counter (GitHub #7258). A re-run AT
+#    THE SAME COMMIT as an existing tag replaces that tag's assets rather than
+#    failing on it. If the tag this run was given already names a DIFFERENT
+#    commit, it is refused (exit 2) before anything is uploaded: replacing the
+#    assets would leave the tag on the first commit, so a pin of it would get
+#    source and binaries from two commits, and moving the tag would change what
+#    an existing pin means (#6402). The selector never asks for that; this is
+#    the backstop for a publish reached anyway.
 # 2. The rolling prerelease `nros-nightly`: its tag is moved to <sha>, its notes
 #    rewritten, and its assets replaced, so the newest nightly is always
 #    `releases/download/nros-nightly/<asset>` with no API call. It is created
-#    the first time.
+#    the first time. It never moves BACK: when it already names a nightly newer
+#    than <version> (by date, then counter; scripts/lib/nightly_version.py),
+#    the run is refused (exit 2) before anything is uploaded, so a hand run of
+#    an older nightly cannot regress the channel (GitHub #7258). The version
+#    it names is read from its title, `nros nightly (<version>)`, which only
+#    this script writes; a title that does not parse is refused too.
 #
 # Both are prereleases and never `latest`: `releases/latest/download/` stays the
 # stable channel's (RFC-0148 D5).
@@ -38,8 +47,9 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
-[[ "$version" =~ ^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
-    || { echo "publish-nightly: --version '$version' is not nightly-YYYY-MM-DD" >&2; exit 2; }
+# The shape has one spelling, scripts/lib/nightly_version.py (#7258).
+python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/nightly_version.py" --check "$version" \
+    || { echo "publish-nightly: --version '$version' is not nightly-YYYY-MM-DD or nightly-YYYY-MM-DD.N (N >= 2)" >&2; exit 2; }
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "publish-nightly: --sha '$sha' is not a full commit id" >&2; exit 2; }
 [ -s "$notes" ] || { echo "publish-nightly: --notes '$notes' is missing or empty" >&2; exit 2; }
@@ -72,6 +82,29 @@ exists() {
     gh release view "$1" --repo "$repo" >/dev/null 2>&1
 }
 
+nv="$(dirname "${BASH_SOURCE[0]}")/../lib/nightly_version.py"
+if exists "$ROLLING"; then
+    if ! rolling_name="$(gh release view "$ROLLING" --repo "$repo" --json name --jq .name)"; then
+        echo "publish-nightly: $ROLLING exists but its title could not be read; refusing rather than moving it blind" >&2
+        exit 2
+    fi
+    current="${rolling_name#nros nightly (}"
+    current="${current%)}"
+    cmp=0
+    python3 "$nv" --not-older "$version" "$current" || cmp=$?
+    case "$cmp" in
+        0) ;;
+        3)
+            echo "publish-nightly: $ROLLING names $current, which is newer than $version." >&2
+            echo "  Moving it to $version would take every nightly-channel install back. Refusing" >&2
+            echo "  before anything is uploaded; pin nros-$version to use that build." >&2
+            exit 2 ;;
+        *)
+            echo "publish-nightly: $ROLLING's title '$rolling_name' names no nightly version; refusing rather than moving it blind" >&2
+            exit 2 ;;
+    esac
+fi
+
 tag="nros-$version"
 if exists "$tag"; then
     # The commit the dated tag names, read by the selector's one reader (#6415)
@@ -87,10 +120,11 @@ if exists "$tag"; then
         echo "publish-nightly: $tag already names $tagged, and this run is $sha." >&2
         echo "  Replacing its assets would leave the tag on $tagged with binaries from $sha;" >&2
         echo "  moving the tag would change what an existing pin of $tag means. Refusing." >&2
-        echo "  The next date's nightly carries $sha." >&2
+        echo "  The selector gives a later commit of the same date the next counter (nightly-<date>.N);" >&2
+        echo "  re-run the selector for $sha rather than publishing it under $tag." >&2
         exit 2
     fi
-    echo "publish-nightly: $tag exists at $sha (a re-run of this night); replacing its assets"
+    echo "publish-nightly: $tag exists at $sha (a re-run of this nightly); replacing its assets"
     run gh release upload "$tag" --repo "$repo" --clobber "$@"
 else
     run gh release create "$tag" --repo "$repo" --target "$sha" --prerelease --latest=false \
@@ -100,7 +134,7 @@ fi
 rolling_notes="$(mktemp)"
 trap 'rm -f "$rolling_notes"' EXIT
 {
-    echo "The newest nightly: **$version** (\`$sha\`). This release's assets are replaced every night;"
+    echo "The newest nightly: **$version** (\`$sha\`). This release's assets are replaced by every nightly;"
     echo "pin \`$version\` to keep this exact build."
     echo
     cat "$notes"

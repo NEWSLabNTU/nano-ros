@@ -109,9 +109,10 @@ pub fn write_install_channel(home: &Path, channel: Channel) -> Result<()> {
     write().wrap_err_with(|| format!("could not write {}", path.display()))
 }
 
-/// The version-name prefix of a nightly toolchain (`nightly-YYYY-MM-DD`,
-/// RFC-0148 D1). Its tag is `nros-nightly-<date>`, so `install.sh --version
-/// nightly-<date>` installs it at `sdk/nros/nightly-<date>`.
+/// The version-name prefix of a nightly toolchain (`nightly-YYYY-MM-DD`, or
+/// `nightly-YYYY-MM-DD.N` for a later one of the same UTC date, GitHub #7258;
+/// RFC-0148 D1). Its tag is `nros-<version>`, so `install.sh --version
+/// nightly-<date>[.N]` installs it at `sdk/nros/nightly-<date>[.N]`.
 pub const NIGHTLY_PREFIX: &str = "nightly-";
 
 /// The channel an installed toolchain version belongs to.

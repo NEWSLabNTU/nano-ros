@@ -337,7 +337,7 @@ pub fn installed_versions(root: &Path, tool: &str) -> Vec<String> {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        // A nightly toolchain (`nightly-YYYY-MM-DD`, RFC-0148 D1) is a real
+        // A nightly toolchain (`nightly-YYYY-MM-DD[.N]`, RFC-0148 D1) is a real
         // install with a non-numeric name; which channel's version is the
         // default is decided by `default_version`, never by this sort.
         if !name.starts_with(|c: char| c.is_ascii_digit())
@@ -4125,6 +4125,48 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("'stable' or 'nightly'"), "{err}");
+        std::fs::remove_dir_all(&store).ok();
+    }
+
+    /// GitHub #7258: more than one nightly per UTC date, `nightly-<date>.N`
+    /// from the second. The store's sort must order them by date, then by the
+    /// counter NUMERICALLY (`.10` after `.9`), with the bare date first, so
+    /// the newest nightly is the one the nightly channel fronts.
+    #[test]
+    fn nightly_counters_sort_by_date_then_number() {
+        let store = tmp("nightly_counters");
+        std::fs::remove_dir_all(&store).ok();
+        let root = store.join("sdk");
+        let bin = store.join("bin");
+        let front = vec!["bin/nros".to_string()];
+        for v in [
+            "nightly-2026-12-04",
+            "nightly-2026-12-03.10",
+            "nightly-2026-12-03",
+            "nightly-2026-12-03.9",
+            "nightly-2026-12-03.2",
+        ] {
+            install_fake(&root, "nros", v, "bin/nros");
+        }
+        assert_eq!(
+            installed_versions(&root, "nros"),
+            [
+                "nightly-2026-12-03",
+                "nightly-2026-12-03.2",
+                "nightly-2026-12-03.9",
+                "nightly-2026-12-03.10",
+                "nightly-2026-12-04",
+            ]
+            .map(String::from)
+            .to_vec()
+        );
+        std::fs::remove_dir_all(root.join("nros").join("nightly-2026-12-04")).unwrap();
+        std::fs::write(store.join("channel"), "nightly\n").unwrap();
+        front_newest_into(&root, &bin, "nros", &front, None).unwrap();
+        assert_eq!(
+            std::fs::read_link(bin.join("nros")).unwrap(),
+            tool_prefix(&root, "nros", "nightly-2026-12-03.10").join("bin/nros")
+        );
         std::fs::remove_dir_all(&store).ok();
     }
 

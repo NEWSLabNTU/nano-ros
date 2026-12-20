@@ -18,7 +18,7 @@ fact the workflow already knows is never hand-copied into the page, because a
 copy is how it drifts, so a page that types the install line is refused.
 
   release_notes.py --check <version>        refuse a missing or empty page (the workflow's early step);
-                                            a `nightly-YYYY-MM-DD` version needs none (RFC-0148 D1)
+                                            a `nightly-YYYY-MM-DD[.N]` version needs none (RFC-0148 D1)
   release_notes.py --body <version> <out> --codegen <N> --repo <owner/name>
                                             write the release body (page + footer) to <out>
   release_notes.py --self-test              negative controls
@@ -32,12 +32,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 RELEASES = Path("book/src/migrating/releases")
 VERSION = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
-# RFC-0148 D1 / phase-595 W1: a nightly prerelease is versioned by its date, so
+# RFC-0148 D1 / phase-595 W1: a nightly prerelease is versioned by its date (and
+# a per-date counter, #7258), so
 # `nros pin nightly-<date>` and `install.sh --version nightly-<date>` name the
 # tag `nros-nightly-<date>` with no mapping. It has no book page: its body is
 # generated, because a nightly promises less than a stable release and the
 # page series is the stable channel's.
-NIGHTLY = re.compile(r"^nightly-\d{4}-\d{2}-\d{2}$")
+# GitHub #7258: a later nightly of the same date carries `.N`; the shape has
+# one spelling, nightly_version.py, beside this file.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nightly_version  # noqa: E402
+
+
+def is_nightly(version: str) -> bool:
+    return nightly_version.parse(version) is not None
 
 NIGHTLY_BODY = """Nightly prerelease of `main` (RFC-0148 D1).
 
@@ -59,7 +67,7 @@ def page(version: str, root: Path = ROOT) -> Path:
 
 
 def body(version: str, root: Path = ROOT) -> str:
-    if NIGHTLY.match(version):
+    if is_nightly(version):
         return NIGHTLY_BODY.format(version=version)
     p = page(version, root)
     rel = p.relative_to(root)
@@ -90,7 +98,7 @@ def footer(codegen: str, repo: str, version: str = "") -> str:
         raise Refused(f"codegen version `{codegen}` is not a number (from `nros --codegen-version`)")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
         raise Refused(f"`{repo}` is not <owner>/<name>")
-    install_env = f"NROS_INSTALL_VERSION={version} " if NIGHTLY.match(version) else ""
+    install_env = f"NROS_INSTALL_VERSION={version} " if is_nightly(version) else ""
     return "\n".join([
         "---",
         "",
@@ -191,6 +199,9 @@ def self_test(quiet: bool = False) -> None:
         # install line names its own version; a date that is not one is refused.
         cases.append(("a nightly passes with no page", not refused("nightly-2026-12-03")))
         cases.append(("a malformed nightly is refused", refused("nightly-2026-12-3")))
+        cases.append(("a later nightly of a date (.N) passes with no page (#7258)",
+                      not refused("nightly-2026-12-03.2")))
+        cases.append(("`.1` is never written, so it is refused", refused("nightly-2026-12-03.1")))
         cases.append(("a nightly body names its pin and the channel",
                       "nros pin nightly-2026-12-03" in body("nightly-2026-12-03", root)
                       and "--channel nightly" in body("nightly-2026-12-03", root)))
@@ -268,7 +279,7 @@ def main(argv) -> int:
         if argv[:1] == ["--check"] and len(argv) == 2:
             self_test(quiet=True)
             body(argv[1])
-            where = "generated, nightly" if NIGHTLY.match(argv[1]) else page(argv[1]).relative_to(ROOT)
+            where = "generated, nightly" if is_nightly(argv[1]) else page(argv[1]).relative_to(ROOT)
             print(f"release notes: OK ({where})")
             return 0
         if argv[:1] == ["--body"] and len(argv) == 7 and argv[3] == "--codegen" and argv[5] == "--repo":
