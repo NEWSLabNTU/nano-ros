@@ -511,8 +511,12 @@ fn resolve(
     }
 }
 
-/// `L` for one detector: the largest delay over the hops that reach it on
-/// its topic. Unstated when any hop is, or when no hop reaches it.
+// GitHub #6690 -- δmin was the worst hop's own, which understates the
+// spread when another publisher's hop is faster.
+/// `L` for one detector over the hops that reach it on its topic: δmax is the
+/// largest over those hops and δmin the least, so δmax − δmin spans every
+/// publisher's hop. The stages are the worst hop's, the ones that set δmax.
+/// Unstated when any hop is, or when no hop reaches it.
 #[must_use]
 pub fn transport_delay_for(hops: &[ResolvedHop], topic: &str, subscriber: &str) -> HopDelay {
     let mine: Vec<&ResolvedHop> = hops
@@ -524,7 +528,8 @@ pub fn transport_delay_for(hops: &[ResolvedHop], topic: &str, subscriber: &str) 
             reason: format!("no hop of `{topic}` to `{subscriber}` is lowered"),
         };
     }
-    let mut worst: Option<(u64, u64, &ResolvedHop)> = None;
+    let mut worst: Option<(u64, &ResolvedHop)> = None;
+    let mut least_dmin: Option<u64> = None;
     let mut unstated = Vec::new();
     for h in &mine {
         match &h.delay {
@@ -533,9 +538,10 @@ pub fn transport_delay_for(hops: &[ResolvedHop], topic: &str, subscriber: &str) 
             HopDelay::Known {
                 dmin_us, dmax_us, ..
             } => {
-                if worst.is_none_or(|(_, w, _)| *dmax_us > w) {
-                    worst = Some((*dmin_us, *dmax_us, h));
+                if worst.is_none_or(|(w, _)| *dmax_us > w) {
+                    worst = Some((*dmax_us, h));
                 }
+                least_dmin = Some(least_dmin.map_or(*dmin_us, |m| m.min(*dmin_us)));
             }
         }
     }
@@ -544,7 +550,8 @@ pub fn transport_delay_for(hops: &[ResolvedHop], topic: &str, subscriber: &str) 
             reason: unstated.join("; "),
         };
     }
-    let (dmin_us, dmax_us, h) = worst.expect("a hop, all known");
+    let (dmax_us, h) = worst.expect("a hop, all known");
+    let dmin_us = least_dmin.expect("a hop, all known");
     match &h.delay {
         HopDelay::Known { stages, .. } => HopDelay::Known {
             dmin_us,

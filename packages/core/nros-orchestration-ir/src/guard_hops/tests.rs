@@ -350,6 +350,38 @@ fn l_is_the_worst_publisher_and_any_gap_makes_it_unstated() {
     ));
 }
 
+// GitHub #6690.
+/// δmin is the least over the publishers' hops and δmax the largest, even
+/// when they come from different hops, so δmax − δmin spans them all.
+#[test]
+fn l_spans_the_fastest_and_the_slowest_publisher() {
+    let known = |p: &str, dmin_us: u64, dmax_us: u64| ResolvedHop {
+        topic: "/guard".into(),
+        publisher: p.into(),
+        subscriber: "/mon/take".into(),
+        delay: HopDelay::Known {
+            dmin_us,
+            dmax_us,
+            stages: vec![format!("link {p}")],
+        },
+    };
+    for hops in [
+        vec![known("/fast", 1, 10), known("/slow", 5, 40)],
+        vec![known("/slow", 5, 40), known("/fast", 1, 10)],
+    ] {
+        let HopDelay::Known {
+            dmin_us,
+            dmax_us,
+            stages,
+        } = transport_delay_for(&hops, "/guard", "/mon/take")
+        else {
+            panic!("all hops are known")
+        };
+        assert_eq!((dmin_us, dmax_us), (1, 40), "{hops:?}");
+        assert_eq!(stages, ["link /slow"], "the stages that set δmax");
+    }
+}
+
 // ---- lowering (#6597) ----
 
 use crate::ftti_budget::{Detector, HazardBudget};
