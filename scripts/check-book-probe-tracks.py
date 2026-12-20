@@ -64,9 +64,40 @@ def platforms() -> list[str]:
     return rows
 
 
-def extract(platform: str, out: Path) -> subprocess.CompletedProcess:
+def track_env(platform: str) -> "str | None":
+    """What `probe-track.py --shell <platform>` prints, read in-process by
+    the same function, or None (the harness then reads it itself, and
+    reports whatever went wrong)."""
+    import contextlib
+    import importlib.util
+    import io
+
+    global _TRACK
+    if _TRACK is None:
+        spec = importlib.util.spec_from_file_location("probe_track", TRACK_LIST)
+        _TRACK = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_TRACK)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = _TRACK.shell(platform)
+    return out.getvalue() if rc == 0 else None
+
+
+_TRACK = None
+
+
+def extract(platform: str, out: Path, steps_cache: "Path | None" = None) -> subprocess.CompletedProcess:
+    """One chapter through the harness's extract-only path. A run over many
+    chapters passes the track facts it read in-process and one shared
+    release-steps cache: the harness started three interpreters per chapter,
+    two of them answering what the caller already knew."""
     env = dict(os.environ, PROBE_TRACK="installed", PROBE_PLATFORM=platform,
                PROBE_EXTRACT_ONLY=str(out))
+    if steps_cache is not None:
+        env["PROBE_RELEASE_STEPS_CACHE"] = str(steps_cache)
+        facts = track_env(platform)
+        if facts is not None:
+            env["PROBE_TRACK_ENV"] = facts
     return _run(["bash", str(HARNESS)], env=env, cwd=REPO,
                           capture_output=True, text=True)
 
@@ -399,10 +430,22 @@ def main(argv: list[str]) -> int:
     failed = []
     names = platforms()
     with tempfile.TemporaryDirectory() as d:
+        steps = Path(d) / "release-steps"
         for p in names:
-            r = extract(p, Path(d) / f"{p}.sh")
+            r = extract(p, Path(d) / f"{p}.sh", steps)
             if r.returncode != 0:
                 failed.append((p, (r.stderr or r.stdout).strip()))
+        # The shortcut must change nothing: the last chapter (the cache is
+        # filled by the first, so the last reads it) once more down
+        # the harness's own path (it reads its track and extracts the release
+        # steps itself), and the two scripts byte for byte.
+        plain = Path(d) / "plain.sh"
+        r = extract(names[-1], plain)
+        fast = Path(d) / f"{names[-1]}.sh"
+        if r.returncode == 0 and fast.is_file() and plain.read_bytes() != fast.read_bytes():
+            failed.append((names[-1], "the extraction differs when the track facts and the "
+                                     "release steps are passed in rather than read by the "
+                                     "harness (PROBE_TRACK_ENV / PROBE_RELEASE_STEPS_CACHE)"))
     if failed:
         print(f"check-book-probe-tracks: {len(failed)} track(s) no longer extract:",
               file=sys.stderr)

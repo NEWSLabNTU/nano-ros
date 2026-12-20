@@ -60,6 +60,15 @@
 #                    two-image workspace run, phase-517 W4; see the case table below)
 #   PROBE_EXTRACT_ONLY=<path>  extract the probe script to <path> and exit
 #                    (drift check — no docker, no execution)
+#   PROBE_TRACK_ENV  what `probe-track.py --shell "$PROBE_PLATFORM"` prints,
+#                    supplied by a caller that already read it in-process
+#                    (check-book-probe-tracks, ~90 extractions in a row); unset
+#                    reads it here, as always
+#   PROBE_RELEASE_STEPS_CACHE=<dir>  with PROBE_EXTRACT_ONLY only: reuse the
+#                    installed track's release-step extraction across runs. It
+#                    depends only on the workflow at the commit under test and
+#                    PROBE_RELEASE_VERSION, never on the chapter, so a caller
+#                    extracting many chapters asks for it once
 #
 # THE INSTALLED TRACK (phase-447 A3)
 #
@@ -198,7 +207,9 @@ PROBE_VARIANT=""
 # language, prior chapters, awaits, twin facts) as shell assignments, each what
 # the matching `probe-track.py <flag>` prints. Five interpreter starts per
 # extraction were most of `check-book-probe-tracks`' CPU.
-if ! track_env="$(python3 "$SCRIPT_DIR/probe-track.py" --shell "$PROBE_PLATFORM")"; then
+if [[ -n "${PROBE_TRACK_ENV:-}" ]]; then
+    track_env="$PROBE_TRACK_ENV"
+elif ! track_env="$(python3 "$SCRIPT_DIR/probe-track.py" --shell "$PROBE_PLATFORM")"; then
     exit 2
 fi
 track_row="" PROBE_LANG="" PROBE_AFTER="" track_awaits="" twin_env=""
@@ -457,15 +468,34 @@ if [[ "$PROBE_TRACK" = "installed" ]]; then
         echo "probe: $under_test has no .github/workflows/release-nros.yml — the workflow the installed track builds its asset from" >&2
         exit 1
     fi
-    python3 "$SCRIPT_DIR/extract-workflow-steps.py" \
-        --workflow "$workdir/release-nros.yml" --job build \
-        --out "$workdir/release-steps.sh" \
-        --runner-image-out "$workdir/runner-image" \
-        --step "Build the CLI from source" \
-        --step "Record what this release is made of" \
-        --step "Stage the prefix" \
-        --expr "inputs.version=${PROBE_RELEASE_VERSION:-0.0.0-probe}" \
-        --expr "matrix.arch=x86_64"
+    # Keyed by everything the extraction reads: the workflow's bytes (from
+    # the commit under test) and the release version.
+    steps_cache=""
+    # Extract-only runs alone: there the steps are a drift check (does the
+    # extraction still succeed?) and never reach the script, so a cached
+    # answer cannot change a real run.
+    if [[ -n "${PROBE_RELEASE_STEPS_CACHE:-}" && -n "${PROBE_EXTRACT_ONLY:-}" ]]; then
+        steps_key="$( { cat "$workdir/release-nros.yml"; printf '\0%s' "${PROBE_RELEASE_VERSION:-0.0.0-probe}"; } | sha256sum | cut -c1-24)"
+        steps_cache="$PROBE_RELEASE_STEPS_CACHE/$steps_key"
+    fi
+    if [[ -n "$steps_cache" && -f "$steps_cache/release-steps.sh" && -f "$steps_cache/runner-image" ]]; then
+        cp "$steps_cache/release-steps.sh" "$steps_cache/runner-image" "$workdir/"
+    else
+        python3 "$SCRIPT_DIR/extract-workflow-steps.py" \
+            --workflow "$workdir/release-nros.yml" --job build \
+            --out "$workdir/release-steps.sh" \
+            --runner-image-out "$workdir/runner-image" \
+            --step "Build the CLI from source" \
+            --step "Record what this release is made of" \
+            --step "Stage the prefix" \
+            --expr "inputs.version=${PROBE_RELEASE_VERSION:-0.0.0-probe}" \
+            --expr "matrix.arch=x86_64"
+        if [[ -n "$steps_cache" ]]; then
+            mkdir -p "$steps_cache.tmp.$$"
+            cp "$workdir/release-steps.sh" "$workdir/runner-image" "$steps_cache.tmp.$$/"
+            mv -T "$steps_cache.tmp.$$" "$steps_cache" 2>/dev/null || rm -rf "$steps_cache.tmp.$$"
+        fi
+    fi
     RELEASE_BUILDER_IMAGE="$(cat "$workdir/runner-image")"
     PROBE_IMAGE="${PROBE_IMAGE:-${default_platform_image:-$RELEASE_BUILDER_IMAGE}}"
 fi
