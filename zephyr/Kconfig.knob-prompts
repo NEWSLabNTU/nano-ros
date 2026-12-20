@@ -92,6 +92,9 @@ config NROS_EXECUTOR_MAX_SHUTDOWN_CBS
 config NROS_EXECUTOR_MAX_VIOLATIONS
     int "Contract-violation ring depth per executor"
 
+config NROS_EXECUTOR_MEASURE_WHOLE_TAIL
+    bool "Hold the executor lock across a pass's whole tail (measurement only)"
+
 config NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES
     int "Parameter service request/reply buffer size (bytes) (-1 = derive)"
 

@@ -14,9 +14,10 @@
 //! mutex's to decide, not the executor's: the port states it, and the
 //! analysis reads both facts together.
 //!
-//! The `measure-whole-tail` feature turns the release off, so an image can be
-//! measured both ways from one source. An image built with it states
-//! [`TailLock::WholeTail`], which is true of it, and is for measurement only.
+//! The image knob `executor.measure_whole_tail` turns the release off, so an
+//! image can be measured both ways from one source. An image built with it
+//! states [`TailLock::WholeTail`], which is true of it, and is for measurement
+//! only.
 
 /// How the executor holds its lock across the pieces of a pass's tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub enum TailLock {
 }
 
 /// How this build of the executor holds its lock across a pass's tail.
-pub const TAIL_LOCK: TailLock = if cfg!(feature = "measure-whole-tail") {
+pub const TAIL_LOCK: TailLock = if cfg!(nros_measure_whole_tail) {
     TailLock::WholeTail
 } else {
     TailLock::PerPiece

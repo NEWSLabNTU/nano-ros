@@ -296,6 +296,8 @@ pub fn executor_pass(
         // GitHub #6832 -- the executor's wake sources, as the runtime the
         // probe linked states them.
         pass_wake: seen.wake.as_ref().map(|w| w.pass_wake()),
+        // GitHub #6820 -- an image fact the road sets, never the probe's.
+        measure_whole_tail: false,
     }
 }
 
@@ -399,6 +401,46 @@ pub fn knob_value(
         "true" | "TRUE" | "on" | "ON" | "y" | "Y" => Some(1.0),
         v => v.parse().ok(),
     }
+}
+
+// GitHub #6820.
+/// Whether `image_id` is built for measurement with the knob
+/// `executor.measure_whole_tail`, read over its knob rows
+/// ([`image_knob_rows`]) and the environment. The system's answer
+/// (`image_id` naming no image) reads the environment alone, as its build
+/// does. Rows that cannot be read count as not stated.
+pub fn measure_whole_tail_on(
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+) -> bool {
+    let rows = match image_id.filter(|id| sys.image.contains_key(*id)) {
+        Some(id) => image_knob_rows(sys, id, bringup_dir, nano_ros_root, Some(catalog)),
+        None => Some(Default::default()),
+    };
+    let env = |e: &str| nros_zephyr_build::knob(e).stated_str();
+    knob_value("executor.measure_whole_tail", rows.as_ref(), &env).is_some_and(|v| v != 0.0)
+}
+
+// GitHub #6820.
+/// [`measure_whole_tail_on`] for a road that holds no board catalog: the
+/// catalog is loaded as [`transport_for_image`] loads it.
+pub fn measure_whole_tail_for_image(
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+) -> bool {
+    use crate::orchestration::{board_descriptor::BoardCatalog, sched_task_resolver};
+    let catalog = match sched_task_resolver::target_board_id(sys, image_id) {
+        None => BoardCatalog::default(),
+        Some(_) => nano_ros_root
+            .and_then(|r| crate::cmd::board::catalog_for_dir(r, bringup_dir).ok())
+            .unwrap_or_default(),
+    };
+    measure_whole_tail_on(sys, image_id, bringup_dir, nano_ros_root, &catalog)
 }
 
 // GitHub #6852.
@@ -909,6 +951,9 @@ pub fn image_facts_with(
         transport: None,
         executors: None,
         rmw_write: None,
+        // GitHub #6820: each road sets it ([`measure_whole_tail_on`]), with
+        // the image's knobs this constructor is not handed.
+        measure_whole_tail: false,
     }
 }
 
@@ -1027,6 +1072,7 @@ mod tests {
                         registers_wake_source: false,
                         pass_tail: None,
                         pass_wake: None,
+                        measure_whole_tail: false,
                     }
                 ),
                 (

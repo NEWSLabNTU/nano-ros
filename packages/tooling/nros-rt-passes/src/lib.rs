@@ -828,10 +828,18 @@ pub fn lower(
     .with_session_drive(facts.session_drive_costed())
     // GitHub #6820: the port's lock handoff, which holds only on one core.
     .with_executors(facts.executors.as_ref().map(|c| {
-        nros_orchestration_ir::rta::with_port_handoff(
+        let mut by_node = nros_orchestration_ir::rta::with_port_handoff(
             &nros_orchestration_ir::rta::executors_by_node(model, c),
             caps.same_core_lock_handoff && schedule.cores.n_cores.unwrap_or(1) <= 1,
-        )
+        );
+        // GitHub #6820: an image built for measurement holds its lock across
+        // the whole tail, which the probe does not report.
+        if facts.measure_whole_tail {
+            for pass in by_node.values_mut() {
+                pass.measure_whole_tail = true;
+            }
+        }
+        by_node
     }))
     .with_clock_offsets(stamped_topics_offsets(model, &ir_hazards, facts))
     // #6597: a sibling image, or one the road cannot rule out, may publish

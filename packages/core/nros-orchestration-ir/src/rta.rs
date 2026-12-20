@@ -580,6 +580,12 @@ pub struct Core {
     /// when it states nothing (a missing fact wherever a tail can block).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pass_tail: Option<PassTail>,
+    // GitHub #6820.
+    /// A node on the core runs an image built for measurement
+    /// (`executor.measure_whole_tail`), whose pass tail is not the one the
+    /// executor states: a tail that can block is refused, never bounded.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pass_tail_measured: bool,
     /// The pieces each level's pass runs after its callbacks under the
     /// executor's lock ([`tail_pieces`]); a piece nobody observed absent is
     /// listed.
@@ -1194,6 +1200,7 @@ pub mod test_support {
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
             pass_tail: None,
+            pass_tail_measured: false,
             tail_pieces: Vec::new(),
             boot_level: None,
             drain_link: None,
@@ -1660,6 +1667,7 @@ pub(crate) fn core_from_levels(
         // safe direction.
         interrupts: overheads_interrupts,
         pass_tail: None,
+        pass_tail_measured: false,
         // GitHub #6820 -- every member's pieces, present until observed
         // absent (R4), their costs from `apply_tail_costs`.
         tail_pieces: tail::plan_pieces(plan, m1),
@@ -3119,6 +3127,11 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 }
                 missing.push(g);
             }
+        }
+        // GitHub #6820 -- an image built for measurement.
+        Err(tail::TailStop::Measured(r)) => {
+            gaps.push(gap("pass-tail-lock", &r.construct));
+            deferred.push((r, "S7.R1"));
         }
         Err(tail::TailStop::Refused(r)) => {
             gaps.push(gap("self-suspension", &r.construct));
@@ -6818,6 +6831,7 @@ mod tests {
                 registers_wake_source: false,
                 pass_tail: None,
                 pass_wake: None,
+                measure_whole_tail: false,
             };
             let narrow = ExecutorPass {
                 logical_execution_time: true,
@@ -6826,6 +6840,7 @@ mod tests {
                 registers_wake_source: false,
                 pass_tail: None,
                 pass_wake: None,
+                measure_whole_tail: false,
             };
             // Every node states the defaults: no gap, and no extra pass.
             let all: ExecutorFacts = BTreeMap::from([
@@ -7582,6 +7597,23 @@ mod tests {
             c.tasks
                 .push(task("slow", 1, 0, 30_000, 1_000_000, 1_000_000));
             assert_eq!(r_us(&c), base + 30_000);
+        }
+
+        // GitHub #6820.
+        #[test]
+        fn a_measurement_build_is_refused_where_its_tail_can_block() {
+            let mut c = measured_case(Some(PER_PIECE_HANDOFF), 10_000_000);
+            let bounded = r_us(&c);
+            c.pass_tail_measured = true;
+            let v = analyse(&c);
+            let why = refusal_of(&v, "urgent");
+            assert!(
+                why.contains("`executor.measure_whole_tail`") && why.contains("no bound"),
+                "{why}"
+            );
+            // The same image without the knob is bounded as before.
+            c.pass_tail_measured = false;
+            assert_eq!(r_us(&c), bounded);
         }
 
         #[test]

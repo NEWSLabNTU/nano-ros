@@ -1269,6 +1269,30 @@ the record. Raise it only when a burst must be kept whole.
 '''
 
 [[knob]]
+key = "executor.measure_whole_tail"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Hold the executor lock across a pass's whole tail (measurement only)"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+A MEASUREMENT switch, never for a shipped image. The executor gives its
+lock up for an instant between two pieces of a pass's tail (a component
+tick, one parameter or lifecycle request), so a more urgent level waits
+for one piece, not the whole tail. With this set it holds the lock from
+the first piece to the last, so one image source can be measured both
+ways.
+
+Measurement only; refused by the real-time analysis. The executor's
+statement of its tail reaches the analysis from the metadata probe, which
+is built without the image's knobs, so the analysis cannot see what an
+image built with this does, and gives it no bound where its tail can
+block.
+'''
+
+[[knob]]
 key = "executor.param_service_buffer_bytes"
 unit = "bytes"
 scope = "image"

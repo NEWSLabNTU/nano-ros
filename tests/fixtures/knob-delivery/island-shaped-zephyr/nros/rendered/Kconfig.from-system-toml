@@ -128,6 +128,10 @@ config NROS_EXECUTOR_MAX_SHUTDOWN_CBS
 config NROS_EXECUTOR_MAX_VIOLATIONS
     int
 
+# EXECUTOR_MEASURE_WHOLE_TAIL not stated: the module default (`knobs executor.measure_whole_tail`, `-DNROS_OVERRIDE_EXECUTOR_MEASURE_WHOLE_TAIL`)
+config NROS_EXECUTOR_MEASURE_WHOLE_TAIL
+    bool
+
 # EXECUTOR_PARAM_SERVICE_BUFFER_BYTES not stated: the module default (`knobs executor.param_service_buffer_bytes`, `-DNROS_OVERRIDE_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES`)
 config NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES
     int

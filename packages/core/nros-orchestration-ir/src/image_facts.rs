@@ -103,6 +103,12 @@ pub struct ImageFacts {
     /// nothing. The analysis joins it to the model's nodes
     /// ([`crate::rta::executors_by_node`]).
     pub executors: Option<std::collections::BTreeMap<String, crate::rta::ExecutorPass>>,
+    // GitHub #6820.
+    /// The image is built for measurement with the executor knob
+    /// `executor.measure_whole_tail`: it holds its lock across a pass's whole
+    /// tail, which the probe, built without the knob, does not report. The
+    /// real-time analysis refuses such an image rather than bound it.
+    pub measure_whole_tail: bool,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -173,6 +179,9 @@ impl ImageFactsFile {
             }
             if let Some(v) = f.arrival_waits_a_pass {
                 out.push_str(&format!("arrival_waits_a_pass = {v}\n"));
+            }
+            if f.measure_whole_tail {
+                out.push_str("measure_whole_tail = true\n");
             }
             // A stated empty list is not an absent one.
             if let Some(locks) = &f.rmw_locks {
@@ -302,6 +311,15 @@ impl ImageFactsFile {
                         origin.display()
                     )
                 })?),
+            };
+            let measure_whole_tail = match t.get("measure_whole_tail") {
+                None => false,
+                Some(v) => v.as_bool().ok_or_else(|| {
+                    format!(
+                        "{}: `{at}.measure_whole_tail` is not a boolean",
+                        origin.display()
+                    )
+                })?,
             };
             let timing = match t.get("timing") {
                 None => None,
@@ -483,6 +501,7 @@ impl ImageFactsFile {
                 rmw_write,
                 session_drive,
                 executors,
+                measure_whole_tail,
             })
         };
         let mut images = BTreeMap::new();
@@ -616,6 +635,7 @@ mod tests {
             rmw_tasks: None,
             session_drive: None,
             rmw_write: None,
+            measure_whole_tail: false,
         }
     }
 
@@ -702,6 +722,14 @@ mod tests {
     fn render_and_parse_round_trip() {
         let mut f = ImageFactsFile::default();
         f.images.insert(Some("board".into()), facts(Some(true)));
+        // GitHub #6820 -- a measurement build, and only it, says so.
+        f.images.insert(
+            Some("measured".into()),
+            ImageFacts {
+                measure_whole_tail: true,
+                ..facts(None)
+            },
+        );
         f.images.insert(Some("odd id".into()), facts(Some(false)));
         f.images.insert(
             Some("ticked".into()),
@@ -773,6 +801,7 @@ mod tests {
                             registers_wake_source: false,
                             pass_tail: None,
                             pass_wake: None,
+                            measure_whole_tail: false,
                         },
                     ),
                 ])),
@@ -907,6 +936,7 @@ mod tests {
                     ],
                 }]),
                 rmw_write: None,
+                measure_whole_tail: false,
             },
         );
         f.images.insert(
@@ -943,6 +973,7 @@ mod tests {
                 rmw_locks: Some(vec![]),
                 rmw_tasks: Some(vec![]),
                 rmw_write: None,
+                measure_whole_tail: false,
             },
         );
         let text = f.render();

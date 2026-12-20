@@ -1092,6 +1092,8 @@ fn derive_entry_sched_tasks(
         clocks.clone(),
         lifecycle_activation_us,
     )?;
+    // GitHub #6820 -- an image built for measurement is refused.
+    facts.measure_whole_tail = rt.measure_whole_tail;
     // GitHub #6713 -- this road generates the entry, so what each node's
     // executor runs is what its component's code set, which the fresh probe
     // sidecars of the workspace the model was synced in state.
@@ -1351,6 +1353,10 @@ pub struct RtRequest {
     pub levels: Option<nros_rt_driver::LevelsTo>,
     /// Set once the levels were written.
     pub written: std::cell::Cell<bool>,
+    // GitHub #6820.
+    /// The image is built for measurement (`executor.measure_whole_tail`),
+    /// which the analysis refuses to bound.
+    pub measure_whole_tail: bool,
 }
 
 impl RtRequest {

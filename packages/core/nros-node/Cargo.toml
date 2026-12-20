@@ -64,12 +64,6 @@ deprecate-node-name-setter = []
 # crate — the same dep `metadata-mode` itself names.
 registration-observer = ["nros-rmw/sync-spin", "nros-params/descriptor-text-observer"]
 
-# GitHub #6820 -- a MEASUREMENT switch: the executor keeps its lock across the
-# whole tail of a pass instead of giving it up between two pieces (a tick, a
-# parameter or lifecycle request), so one image source can be measured both
-# ways. A build with it states `whole_tail` (`executor::pass_tail`), which is
-# true of it. Never for a shipped image.
-measure-whole-tail = []
 
 # phase-463 W7 — the PROFILING half of the host census: per-callback
 # `max_observed` (ns, host monotonic clock) and the topics each invocation

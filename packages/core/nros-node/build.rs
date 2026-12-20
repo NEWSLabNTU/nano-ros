@@ -427,6 +427,15 @@ fn main() {
         println!("cargo:rustc-cfg=nros_arena_exhaustion_fatal");
     }
 
+    // GitHub #6820 -- the measurement switch `executor.measure_whole_tail`:
+    // the executor holds its lock across a pass's whole tail, and states it
+    // does (`executor::pass_tail`).
+    println!("cargo:rustc-check-cfg=cfg(nros_measure_whole_tail)");
+    println!("cargo:rerun-if-env-changed=NROS_EXECUTOR_MEASURE_WHOLE_TAIL");
+    if env::var("NROS_EXECUTOR_MEASURE_WHOLE_TAIL").is_ok_and(|v| truthy(&v)) {
+        println!("cargo:rustc-cfg=nros_measure_whole_tail");
+    }
+
     // Emit `has_rmw` when an RMW seam is compiled in.
     //
     // phase-347 W1 — this used to test four features:

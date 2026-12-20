@@ -2332,6 +2332,7 @@ mod tests {
                     rmw_tasks: None,
                     session_drive: None,
                     rmw_write: None,
+                    measure_whole_tail: false,
                 },
             )
         };
