@@ -126,6 +126,10 @@ log = ["dep:log"]
 
 # E2E safety protocol (CRC-32 + sequence tracking)
 safety-e2e = ["nros-rmw/safety-e2e", "nros-rmw-cffi/safety-e2e"]
+# Test fixtures only: arm one E2E fault (corrupted CRC, repeated, reordered or
+# lost sample) for the next sample published on a topic (`e2e_fault`). Requires
+# `safety-e2e`, whose CRC and sequence it alters; it does not turn it on.
+e2e-fault-injection = []
 
 # Zero-copy receive via z_bytes_get_contiguous_view (unstable zenoh-pico API)
 unstable-zenoh-api = ["zpico-sys/unstable-zenoh-api"]

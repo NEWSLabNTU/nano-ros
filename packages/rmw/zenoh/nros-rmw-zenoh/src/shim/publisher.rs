@@ -1151,6 +1151,26 @@ impl ZenohPublisher {
         ))
     }
 
+    // GitHub #7297.
+    /// The next sample's sequence number, and the mask its CRC is XORed with
+    /// (0 but under an armed test fault). `None` when an armed fault drops
+    /// the sample: its sequence number is used up and nothing is sent.
+    fn next_stamp(&self) -> Option<(i64, u32)> {
+        #[allow(clippy::useless_conversion)] // i32→i64 on embedded, no-op on std
+        let next = || -> i64 { (self.sequence_counter.fetch_add(1, Ordering::Relaxed) + 1).into() };
+        #[cfg(feature = "e2e-fault-injection")]
+        {
+            #[allow(clippy::useless_conversion)]
+            let last = || -> i64 { self.sequence_counter.load(Ordering::Relaxed).into() };
+            match crate::e2e_fault::stamp(self.name.as_str(), next, last) {
+                crate::e2e_fault::Stamp::Send { seq, crc_xor } => Some((seq, crc_xor)),
+                crate::e2e_fault::Stamp::Drop => None,
+            }
+        }
+        #[cfg(not(feature = "e2e-fault-injection"))]
+        Some((next(), 0))
+    }
+
     // Issue 2956.
     /// Publish `data` as a bare put on `key`, with this
     /// publisher's own sequence number and gid in the attachment, exactly as
@@ -1166,8 +1186,10 @@ impl ZenohPublisher {
         self.check_offered_deadline();
         self.check_liveliness_lost();
         self.matched.poll(now_ms());
-        #[allow(clippy::useless_conversion)] // i32→i64 on embedded, no-op on std
-        let seq: i64 = (self.sequence_counter.fetch_add(1, Ordering::Relaxed) + 1).into();
+        // GitHub #7297 -- a test fixture's armed fault may drop the sample.
+        let Some((seq, _crc_xor)) = self.next_stamp() else {
+            return Ok(());
+        };
         let ts = self.current_timestamp();
         let reliable = self.granted_qos.reliability == nros_rmw::QoSReliabilityPolicy::Reliable;
         let express = tx_express || self.granted_qos.tx_express;
@@ -1186,7 +1208,7 @@ impl ZenohPublisher {
                 ts,
                 (&mut att_buf[..RMW_ATTACHMENT_SIZE]).try_into().unwrap(),
             );
-            let crc = nros_rmw::crc32(data);
+            let crc = nros_rmw::crc32(data) ^ _crc_xor;
             att_buf[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE_WITH_CRC]
                 .copy_from_slice(&crc.to_le_bytes());
             context.put(key.as_nul_bytes(), data, Some(&att_buf), express, reliable)
@@ -1216,9 +1238,11 @@ impl Publisher for ZenohPublisher {
         // Issue 1972 — matched / incompatible-type, rate-limited graph walk.
         self.matched.poll(now_ms());
 
-        // Get next sequence number and timestamp atomically
-        #[allow(clippy::useless_conversion)] // i32→i64 on embedded, no-op on std
-        let seq: i64 = (self.sequence_counter.fetch_add(1, Ordering::Relaxed) + 1).into();
+        // Get next sequence number and timestamp atomically. GitHub #7297 --
+        // a test fixture's armed fault may drop the sample.
+        let Some((seq, _crc_xor)) = self.next_stamp() else {
+            return Ok(());
+        };
         let ts = self.current_timestamp();
 
         // Without safety-e2e: 33-byte attachment
@@ -1258,7 +1282,7 @@ impl Publisher for ZenohPublisher {
             );
 
             // Compute CRC-32 over CDR payload and append
-            let crc = nros_rmw::crc32(data);
+            let crc = nros_rmw::crc32(data) ^ _crc_xor;
             att_buf[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE_WITH_CRC]
                 .copy_from_slice(&crc.to_le_bytes());
 
