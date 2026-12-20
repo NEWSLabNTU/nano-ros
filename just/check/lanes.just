@@ -6262,12 +6262,14 @@ feature-sweep *args:
 workspace: workspace-fmt
     @echo "check-workspace: fmt only; host clippy is check-test-targets."
 
-# Run the host + embedded workspace clippy CONCURRENTLY. They share no
-# target-dir (host = `target/`, embedded = `target-embedded/`), so cargo's
-# build lock doesn't serialize them; sccache (global RUSTC_WRAPPER) shares the
-# dep cache across both. The `NROS_BUILD_JOBS` budget is split in half to each
-# via `CARGO_BUILD_JOBS` so total parallelism stays bounded (same knob the
-# build recipes thread — no hardcoded `-j`). Both still run standalone.
+# Run the embedded workspace clippy, then the host one, each with the whole
+# `NROS_BUILD_JOBS` budget (same knob the build recipes thread — no hardcoded
+# `-j`). They used to run CONCURRENTLY with half the budget each, but the
+# halves are far apart in size: measured on main with 2 jobs each, embedded
+# 49 s and host 597 s (the workspace, the per-crate loop, the CLI and its
+# aarch64 check), so half the runner sat idle for nine minutes while the
+# critical path ran at half width. The host clippy alone at 4 jobs: 301 s
+# against 435 s at 2. Both still run standalone.
 [private]
 [group('uses:root-target')]
 [metadata("tier", "build")]
@@ -6278,7 +6280,6 @@ workspace-all:
     #!/usr/bin/env bash
     set -uo pipefail
     jobs="${NROS_BUILD_JOBS:-$(nproc 2>/dev/null || echo 8)}"
-    half=$(( jobs / 2 )); [ "$half" -lt 1 ] && half=1
     # Issue 1868: install the pinned toolchain ONCE, before forking. Each half's
     # first `cargo` goes through the rustup proxy, which installs whatever the
     # toolchain file names that is missing. Two halves doing that at once race
@@ -6296,13 +6297,11 @@ workspace-all:
     # The HOST half is the real host clippy (`--workspace --all-targets`,
     # `-D warnings`, then per crate). It was `just check workspace`, an echo —
     # see that recipe for what that cost.
-    CARGO_BUILD_JOBS="$half" just check test-targets &
-    host=$!
-    CARGO_BUILD_JOBS="$half" just check workspace-embedded &
-    emb=$!
+    # Embedded first: it is the short one, so a failure there reports in
+    # under a minute.
     rc=0
-    wait "$host" || rc=1
-    wait "$emb" || rc=1
+    CARGO_BUILD_JOBS="$jobs" just check workspace-embedded || rc=1
+    CARGO_BUILD_JOBS="$jobs" just check test-targets || rc=1
     # phase-567 W4 -- the island-shaped workspace, AFTER the clippy halves so
     # it does not split their job budget a third way. It builds images (a
     # census and a board build), so this is the merge-queue job it belongs to.
