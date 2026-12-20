@@ -254,23 +254,36 @@ function(nros_seed_cargo_lock dir)
         if(EXISTS "${dir}/Cargo.lock")
             execute_process(
                 COMMAND "${_SL_TOOL}" dev lock check "${dir}" --nano-ros-path "${_SL_REPO}"
+                WORKING_DIRECTORY "${dir}"
                 RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
         endif()
     endif()
     if(_SL_TOOL AND EXISTS "${_SL_TOOL}" AND NOT _rc EQUAL 0)
         execute_process(
             COMMAND "${_SL_TOOL}" dev lock seed "${dir}" --nano-ros-path "${_SL_REPO}"
+            WORKING_DIRECTORY "${dir}"
             RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_VARIABLE _err)
         set(_why "${_err}")
     endif()
     if(_SL_TOOL AND EXISTS "${_SL_TOOL}" AND _rc EQUAL 0)
         # Complete it, in both cases. Cargo writes the lock only when the
         # resolution changes, so a lock that is already complete stays untouched.
+        #
+        # FROM THE ROOT'S OWN DIRECTORY, which is where its build runs cargo
+        # (the glue's custom command and Corrosion both use it). Cargo finds
+        # its config files by the working directory, not by --manifest-path,
+        # and a workspace's `.cargo/config.toml` (written by `nros configure`)
+        # carries `[patch]` rows. A patch the graph does not use is still
+        # recorded in the lock, as `[[patch.unused]]`. Completed from cmake's
+        # own working directory, outside the workspace, the lock lacked them,
+        # and the `--locked` build refused to add them (#7243, seen on the
+        # metadata probe's glue crate in a copied-out template).
         include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NanoRosRustTool.cmake")
         nros_rust_tool(_cargo cargo)
         execute_process(
             COMMAND "${_cargo}" metadata --offline --format-version 1
                     --manifest-path "${dir}/Cargo.toml"
+            WORKING_DIRECTORY "${dir}"
             RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_VARIABLE _err)
         if(_rc EQUAL 0)
             set(_ok TRUE)
