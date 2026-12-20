@@ -565,6 +565,8 @@ related_sample_identity
 # play_launch and ros-launch-manifest
 ChainFeasibleWithoutWcet
 MapperMiss::requires_detection
+PathDecl
+PathDecl::effective_trigger
 UPDATE_RANKED_PLAN_SNAPSHOT
 boundaries_without_wcet
 core_id
@@ -574,6 +576,7 @@ host_name
 max_age_ms
 node_exec_ms
 pub_contract
+reaction_hop_ms
 rt_priority_band
 
 # The ELF specification (System V gABI)
