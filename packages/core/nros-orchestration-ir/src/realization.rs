@@ -379,6 +379,7 @@ mod tests {
             n_cores,
             n_priorities: 32,
             low_number_is_high: true,
+            same_core_lock_handoff: false,
         }
     }
 

@@ -118,6 +118,35 @@ pub fn executors_by_node(
         .collect()
 }
 
+// GitHub #6820 -- RFC-0150 P-lock's handoff half, from the port.
+/// `facts` with the port's handoff applied to each executor's stated pass
+/// tail. The executor states whether it gives its lock up between the pieces
+/// of a tail; whether a release hands the lock to the waiter is the port's
+/// mutex's. `same_core_handoff` is the port's statement
+/// ([`crate::rtos_realizer::SchedCaps::same_core_lock_handoff`]), and holds
+/// only where the holder and the waiter share a core, so a caller passes it
+/// only for an image on one core. A tail held whole, or not stated, is left
+/// as it is.
+#[must_use]
+pub fn with_port_handoff(facts: &ExecutorFacts, same_core_handoff: bool) -> ExecutorFacts {
+    facts
+        .iter()
+        .map(|(node, pass)| {
+            let mut pass = pass.clone();
+            if let Some(t) = pass.pass_tail.as_mut()
+                && t.tail == super::TailLock::PerPiece
+            {
+                t.handoff = if same_core_handoff {
+                    super::Handoff::PriorityHandoff
+                } else {
+                    super::Handoff::None
+                };
+            }
+            (node.clone(), pass)
+        })
+        .collect()
+}
+
 /// Fill `core`'s pass facts from `facts`, over the core's one executor (see
 /// the module docs): every level takes the same answer. `None` leaves every
 /// level unstated, as nobody states them.
@@ -251,5 +280,41 @@ mod tests {
         assert_eq!(handler.len(), 1, "{handler:?}");
         assert_eq!(handler[0].name, "monitor window of `/handler/scan`");
         assert_eq!(handler[0].period_us, Some(100_000));
+    }
+
+    // GitHub #6820.
+    #[test]
+    fn a_port_handoff_reaches_only_a_tail_given_up_between_pieces() {
+        use super::super::{Handoff, PassTail, TailLock};
+        let stated = |tail| ExecutorPass {
+            pass_tail: Some(PassTail {
+                tail,
+                handoff: Handoff::None,
+            }),
+            ..ExecutorPass::default()
+        };
+        let facts: ExecutorFacts = [
+            ("/pieces".to_string(), stated(TailLock::PerPiece)),
+            ("/whole".to_string(), stated(TailLock::WholeTail)),
+            ("/silent".to_string(), ExecutorPass::default()),
+        ]
+        .into();
+        let tail = |f: &ExecutorFacts, n: &str| f[n].pass_tail.map(|t| t.handoff);
+
+        let on = with_port_handoff(&facts, true);
+        assert_eq!(tail(&on, "/pieces"), Some(Handoff::PriorityHandoff));
+        assert_eq!(
+            tail(&on, "/whole"),
+            Some(Handoff::None),
+            "nothing to hand over"
+        );
+        assert_eq!(
+            tail(&on, "/silent"),
+            None,
+            "a tail nobody states stays unstated"
+        );
+
+        let off = with_port_handoff(&on, false);
+        assert_eq!(tail(&off, "/pieces"), Some(Handoff::None));
     }
 }

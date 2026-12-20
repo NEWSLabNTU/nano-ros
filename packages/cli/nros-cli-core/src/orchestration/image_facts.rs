@@ -284,10 +284,15 @@ pub fn executor_pass(
         // GitHub #7140 -- a wake source the code registered runs its
         // next-deadline function in every pass.
         registers_wake_source: seen.registers_wake_source,
-        // GitHub #6820 -- the sidecar carries no pass-tail statement yet: the
-        // executor's runtime change states it, and until then every tail
-        // that can block is a gap.
-        pass_tail: None,
+        // GitHub #6820 -- the executor states how it holds its lock across the
+        // tail. Whether a release hands the lock over is the port's, applied
+        // where the board is known, so it starts at none here.
+        pass_tail: seen
+            .pass_tail
+            .map(|tail| nros_orchestration_ir::rta::PassTail {
+                tail,
+                handoff: nros_orchestration_ir::rta::Handoff::None,
+            }),
         // GitHub #6832 -- the executor's wake sources, as the runtime the
         // probe linked states them.
         pass_wake: seen.wake.as_ref().map(|w| w.pass_wake()),
@@ -941,6 +946,7 @@ mod tests {
                 trigger,
                 registers_wake_source: false,
                 wake: None,
+                pass_tail: None,
             })
         };
         // GitHub #6832 -- the executor's wake sources, in the recorder's
@@ -972,6 +978,7 @@ mod tests {
                     trigger: Trig::Any,
                     registers_wake_source: false,
                     wake: Some(wake.clone()),
+                    pass_tail: None,
                 }),
             ),
             // GitHub #7140 -- a registration that registered a wake source.
@@ -985,6 +992,22 @@ mod tests {
                     trigger: Trig::Any,
                     registers_wake_source: true,
                     wake: None,
+                    pass_tail: None,
+                }),
+            ),
+            // GitHub #6820 -- the executor's statement of its pass tail, which
+            // carries no handoff: that is the port's.
+            row(
+                "demo",
+                "pieces",
+                Some(ExecutorSettings {
+                    whole_program: false,
+                    opened: false,
+                    semantics: Sem::Standard,
+                    trigger: Trig::Any,
+                    registers_wake_source: false,
+                    wake: None,
+                    pass_tail: Some(nros_orchestration_ir::rta::TailLock::PerPiece),
                 }),
             ),
             // Two sidecars for one executable: neither is attributed.
@@ -1015,6 +1038,16 @@ mod tests {
                     },
                 ),
                 ("demo/talker".to_string(), ExecutorPass::default()),
+                (
+                    "demo/pieces".to_string(),
+                    ExecutorPass {
+                        pass_tail: Some(nros_orchestration_ir::rta::PassTail {
+                            tail: nros_orchestration_ir::rta::TailLock::PerPiece,
+                            handoff: nros_orchestration_ir::rta::Handoff::None,
+                        }),
+                        ..ExecutorPass::default()
+                    },
+                ),
                 (
                     "demo/waker".to_string(),
                     ExecutorPass {

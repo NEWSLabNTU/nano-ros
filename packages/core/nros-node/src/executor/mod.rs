@@ -157,6 +157,9 @@ pub mod wake_probe;
 // GitHub #6832 -- the executor's statement of its wake sources (RFC-0150
 // P-wake), copied by the metadata probe.
 pub mod wake_sources;
+// GitHub #6820 -- the executor's statement of how it holds its lock across a
+// pass's tail (RFC-0150 P-lock), copied by the metadata probe.
+pub mod pass_tail;
 
 #[cfg(any(has_rmw, test))]
 pub mod action;

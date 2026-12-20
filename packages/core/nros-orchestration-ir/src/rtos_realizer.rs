@@ -60,6 +60,16 @@ pub struct SchedCaps {
     /// (Zephyr/ThreadX); `false` when a higher number is higher urgency
     /// (FreeRTOS/POSIX/NuttX).
     pub low_number_is_high: bool,
+    // GitHub #6820 -- RFC-0150 P-lock, the handoff half.
+    /// The port's executor lock hands itself to the most urgent waiter on the
+    /// same core when it is released: the kernel wakes the highest-priority
+    /// waiter and lets it preempt at the unlock, so the releaser cannot take
+    /// the lock straight back. A property of how the PORT creates its
+    /// executor mutex and how its kernel wakes waiters, the same for every
+    /// board of the port. Stated `true` only where a port test shows an
+    /// urgent same-core waiter taking the lock between two pieces of a pass's
+    /// tail. It says nothing about a waiter on another core.
+    pub same_core_lock_handoff: bool,
 }
 
 /// How one requirement dimension was realized on this board.
@@ -164,7 +174,7 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             affinity: true,
             n_priorities: 99,
             n_cores: None,
-
+            same_core_lock_handoff: false,
             low_number_is_high: false,
         },
         // Zephyr: CONFIG_SCHED_DEADLINE (EDF), SMP cpu_mask; no reservation /
@@ -176,7 +186,7 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             affinity: true,
             n_priorities: 32,
             n_cores: None,
-
+            same_core_lock_handoff: false,
             low_number_is_high: true,
         },
         // FreeRTOS: fixed-priority only; SMP core affinity; high = high.
@@ -187,7 +197,7 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             affinity: true,
             n_priorities: 16,
             n_cores: None,
-
+            same_core_lock_handoff: false,
             low_number_is_high: false,
         },
         // ThreadX: native preemption-threshold; SMP core exclude
@@ -199,7 +209,7 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             affinity: true,
             n_priorities: 32,
             n_cores: None,
-
+            same_core_lock_handoff: false,
             low_number_is_high: true,
         },
         // NuttX: POSIX SCHED_SPORADIC (reservation); SMP affinity; high = high.
@@ -210,7 +220,7 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             affinity: true,
             n_priorities: 255,
             n_cores: None,
-
+            same_core_lock_handoff: false,
             low_number_is_high: false,
         },
         // Bare-metal (RTIC / Cortex-M NVIC): hardware priorities, single core,
@@ -222,7 +232,7 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             affinity: false,
             n_priorities: 8,
             n_cores: None,
-
+            same_core_lock_handoff: false,
             low_number_is_high: false,
         },
     }
@@ -701,6 +711,7 @@ mod tests {
             affinity: false,
             n_priorities: 32,
             low_number_is_high: low_high,
+            same_core_lock_handoff: false,
         }
     }
 

@@ -176,6 +176,11 @@ impl ExecGuard {
     /// may reach that executor.
     #[cfg(any(has_rmw, test))]
     pub fn yield_between(&mut self) {
+        // GitHub #6820 -- a build that states it holds the lock across the
+        // whole tail does so.
+        if super::pass_tail::TAIL_LOCK == super::pass_tail::TailLock::WholeTail {
+            return;
+        }
         drop(self.lock.filter(ExecLock::opens_windows).map(Window::open));
     }
 

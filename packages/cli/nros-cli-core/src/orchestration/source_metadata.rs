@@ -83,6 +83,12 @@ pub struct ExecutorSettings {
     /// probe, which states nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<SourceWake>,
+    // GitHub #6820 (schema v14).
+    /// The executor's own statement of how it holds its lock across the tail
+    /// of a pass, as the runtime the probe linked states it. Absent from an
+    /// older probe, which states nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_tail: Option<nros_orchestration_ir::rta::TailLock>,
 }
 
 // GitHub #6832 (schema v11).
