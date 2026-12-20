@@ -229,6 +229,11 @@ const uint8_t* nros_stub_rmw_last_response(const char* service_suffix, int64_t* 
  *  `NROS_RMW_RET_UNSUPPORTED`, as a backend that cannot name the entity does. */
 void nros_stub_rmw_set_entity_wake_supported(bool supported);
 
+/** GitHub #7083 — `false` makes `get_gid_for_publisher` answer
+ *  `NROS_RMW_RET_UNSUPPORTED`, as a backend with no publisher identity does
+ *  (uORB). `true` (the default) derives one from the topic name. */
+void nros_stub_rmw_set_gid_supported(bool supported);
+
 /** Issue 1940 — call the callback stored for @p kind (an `NROS_STUB_ENTITY_*`),
  *  as a real backend's arrival path would. Returns `false` when none is stored. */
 bool nros_stub_rmw_invoke_entity_wake(int kind);

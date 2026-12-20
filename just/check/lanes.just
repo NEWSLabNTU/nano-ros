@@ -3281,6 +3281,17 @@ cpp-runtime:
     "$_cxx" "${_ps_flags[@]}" -o "$gen/nros-cpp-tests-runtime"/ament_port_surface_runtime "$_ps" \
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/ament_port_surface_runtime
+    # GitHub #7083 -- Autoware's debug-utility publisher call sites, upstream's
+    # text: `get_gid()` returning `const rmw_gid_t&` keyed in a map (two
+    # publishers, two entries), and the zero-argument `get_subscription_count()`
+    # answering the graph's count or 1 where the graph cannot be read. A RUN.
+    _awp=packages/api/nros-cpp/tests/compile/autoware_publisher_call_sites_runtime.cpp
+    test -f "$_awp" || { echo "ERROR: $_awp is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - Autoware's publisher call sites: get_gid() and get_subscription_count() (runtime, GitHub #7083)"
+    "$_cxx" "${_ps_flags[@]}" -Ipackages/api/nros-cpp/tests/compile/autoware-utils-msgs \
+        -o "$gen/nros-cpp-tests-runtime"/autoware_publisher_call_sites_runtime "$_awp" \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/autoware_publisher_call_sites_runtime
     # GitHub #6969 -- a subscription in a callback group not added to the
     # executor is one nothing dispatches, read with `sub->take(msg, info)`; a
     # take() on a dispatched one is false and said once at error level.
@@ -3790,6 +3801,25 @@ cpp-runtime-scoped:
         "$gen/nros-cpp-tests-runtime-scoped"/stub_rmw_backend.o \
         "$pe_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime-scoped"/parameter_value_runtime
+    # GitHub #7083 -- the MPC controller's parameter callback in upstream's
+    # shape (`rclcpp::Node::OnSetParametersCallbackHandle`, std::bind,
+    # `SetParametersResult`): a rejecting callback blocks the write. A RUN.
+    _awm=packages/api/nros-cpp/tests/compile/autoware_param_callback_runtime.cpp
+    test -f "$_awm" || { echo "ERROR: $_awm is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - the MPC controller's parameter callback, upstream's shape (runtime, GitHub #7083)"
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+        -I"$(nros_locate_artifact cpp-include --placed-dir "$pe_dir/placed")" \
+        -I"$(nros_locate_artifact c-include --placed-dir "$pe_dir/placed")" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        -Ipackages/api/nros-cpp/tests/compile/autoware-utils-msgs \
+        -o "$gen/nros-cpp-tests-runtime-scoped"/autoware_param_callback_runtime "$_awm" \
+        "$gen/nros-cpp-tests-runtime-scoped"/stub_rmw_backend.o \
+        "$pe_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime-scoped"/autoware_param_callback_runtime
     # GitHub #4018 -- a declaration past the store's capacity latches the
     # node's error (NROS_CPP_RET_FULL) and logs the node, the parameter, the
     # capacity and the knob, where it used to return the code default in

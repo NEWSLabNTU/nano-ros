@@ -21,6 +21,28 @@
 #include "rclcpp/executor.hpp"           // the graph counter these forward to
 #include "rclcpp/owned.hpp"              // `Publisher<M>::SharedPtr` IS `Owned<Publisher<M>>`
 #include "rclcpp/result.hpp"
+#include "rclc/detail/message_info.h" // `rmw_gid_t`, what `get_gid()` returns
+#include "rclcpp/logging.hpp"         // rclcpp::detail::say_refused
+
+// The zero-argument `get_subscription_count()` could not read the graph. Short:
+// it is said at run time through nros_log, whose buffer bounds it.
+#define NROS_RCLCPP_SUBSCRIPTION_COUNT_UNKNOWN_RUNTIME                                             \
+    "get_subscription_count(): the graph could not be read, so it answers 1. "                     \
+    "get_subscription_count(executor, &n) returns the error."
+
+namespace rclcpp {
+namespace detail {
+/// Said once per process, however often it is called: a count read every
+/// publish must not flood the log.
+inline void say_subscription_count_unknown_once() {
+    static bool said = false;
+    if (!said) {
+        said = true;
+        NROS_RCLCPP_SAY_REFUSED(NROS_RCLCPP_SUBSCRIPTION_COUNT_UNKNOWN_RUNTIME);
+    }
+}
+} // namespace detail
+} // namespace rclcpp
 #if defined(NROS_CPP_STD) // hosted-family: ported-publish
 #include <rclc/log.h>     // `detail::report_failed_publish`
 #endif
@@ -222,6 +244,10 @@ template <typename M> class Publisher {
     /// Named here so a call site spells the size once and the compiler
     /// checks it, rather than copying a `24` that has already moved once.
     static constexpr size_t GID_SIZE = 24;
+
+    /// The `implementation_identifier` of a gid `get_gid()` minted locally
+    /// because the backend reports none (see `get_gid()`).
+    static constexpr const char* LOCAL_GID_IDENTIFIER = "nros_local";
 
     /// Publish a typed message.
     ///
@@ -477,13 +503,19 @@ template <typename M> class Publisher {
     /// `1` where upstream reads `0`, i.e. you do work nobody receives. Never
     /// the reverse.
     ///
-    /// **Takes the executor and an out-parameter**, neither of which upstream
-    /// does. The executor because we open ONE transport session per image and
-    /// it owns the session, so the graph is the executor's to read — the same
-    /// receiver difference as every `Executor::get_*` graph verb.
+    /// **This form takes the executor and an out-parameter**, neither of which
+    /// upstream does. The executor because we open ONE transport session per
+    /// image and it owns the session, so the graph is the executor's to read —
+    /// the same receiver difference as every `Executor::get_*` graph verb.
     /// The out-parameter because the C++ API has no exceptions, so the
-    /// error has to be the return value. Both weakenings are ones the compiler
-    /// makes a porter notice, which is the adoption rule's mechanical-edit test.
+    /// error has to be the return value. It is the form to call when the error
+    /// matters.
+    ///
+    /// Upstream's zero-argument form is below too, because ported code calls
+    /// it unchanged (Autoware's `PublishedTimePublisher`). An earlier version
+    /// of this comment kept only this form, on the ground that a porter should
+    /// notice the difference; ported call sites compiling unchanged decided
+    /// otherwise.
     ///
     /// Reports what has been DISCOVERED and never blocks, so a small answer
     /// right after startup is "not seen yet", never "not there"; a backend
@@ -492,6 +524,30 @@ template <typename M> class Publisher {
     Result get_subscription_count(::rclcpp::Executor& executor, size_t* out_count) const {
         if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
         return executor.count_subscribers(topic_name_, out_count);
+    }
+
+    /// Upstream's form, `size_t get_subscription_count() const`, reading the
+    /// graph of the executor this publisher's node was created on. The same
+    /// weaker question as the explicit form above (discovered, not matched).
+    ///
+    /// Upstream's cannot fail and ours can: a backend that cannot read the
+    /// graph, or a publisher that was never created. Then this answers `1`,
+    /// never `0`, because the use it exists for is "skip the work when nobody
+    /// is listening", and reporting fewer listeners than there may be would
+    /// silently drop work someone receives. The error is said once through
+    /// nros_log at error level. A caller that needs the error itself uses the
+    /// explicit form.
+    ///
+    /// The same on every target: it needs only the executor handle the node
+    /// already holds, no hosted facility.
+    size_t get_subscription_count() const {
+        size_t count = 0;
+        if (initialized_ && executor_ != nullptr &&
+            nros_cpp_executor_count_subscribers(executor_, topic_name_, &count) == 0) {
+            return count;
+        }
+        ::rclcpp::detail::say_subscription_count_unknown_once();
+        return 1;
     }
 
     /// Check if the publisher is initialized and valid.
@@ -507,7 +563,8 @@ template <typename M> class Publisher {
 
     // Move semantics (non-copyable). Relocation goes through the
     // `nros_cpp_publisher_relocate` runtime call.
-    Publisher(Publisher&& other) : initialized_(other.initialized_) {
+    Publisher(Publisher&& other)
+        : gid_(other.gid_), executor_(other.executor_), initialized_(other.initialized_) {
         if (other.initialized_) {
             nros_cpp_publisher_relocate(other.storage_, storage_);
             ::memcpy(topic_name_, other.topic_name_, sizeof(topic_name_));
@@ -524,6 +581,8 @@ template <typename M> class Publisher {
             if (other.initialized_) {
                 nros_cpp_publisher_relocate(other.storage_, storage_);
                 ::memcpy(topic_name_, other.topic_name_, sizeof(topic_name_));
+                gid_ = other.gid_;
+                executor_ = other.executor_;
                 initialized_ = true;
                 other.initialized_ = false;
             }
@@ -533,7 +592,7 @@ template <typename M> class Publisher {
 
     /// Default constructor — creates an uninitialized publisher.
     /// Use `Node::create_publisher()` to initialize.
-    Publisher() : storage_(), topic_name_{}, initialized_(false) {}
+    Publisher() : storage_(), topic_name_{}, gid_(), executor_(nullptr), initialized_(false) {}
 
     // ====================================================================
     // Status events
@@ -631,6 +690,26 @@ template <typename M> class Publisher {
         return Result(nros_cpp_publisher_get_gid(storage_, out_gid, GID_SIZE));
     }
 
+    /// Upstream's form, `const rmw_gid_t& get_gid() const`, which ported code
+    /// keys maps on (Autoware's `PublishedTimePublisher`).
+    ///
+    /// Read once when the publisher is created and kept with it, so the
+    /// reference stays valid as long as the publisher and every call returns
+    /// the same bytes.
+    ///
+    /// Upstream's cannot fail. Where the backend has no identity for this
+    /// publisher (the buffer form's `Unsupported`), this one returns a LOCAL
+    /// gid instead: unique among this image's publishers, never all-zero, and
+    /// marked by `implementation_identifier == LOCAL_GID_IDENTIFIER`
+    /// (`"nros_local"`). It keeps two publishers apart in a map, which an
+    /// all-zero answer would not. It is unique within ONE image only, so two
+    /// images can mint the same one: never compare it with a gid that came
+    /// from the wire (a received sample's, a graph query's). A backend gid has
+    /// a null identifier, as on a received sample. A caller that needs to know
+    /// the backend has none uses the buffer form, which still answers
+    /// `Unsupported`.
+    const ::rmw_gid_t& get_gid() const { return gid_; }
+
   private:
     Publisher(const Publisher&) = delete;
     Publisher& operator=(const Publisher&) = delete;
@@ -648,7 +727,24 @@ template <typename M> class Publisher {
     // runtime's, which it mutates under its own locking either way.
     alignas(8) mutable uint8_t storage_[NROS_CPP_PUBLISHER_STORAGE_SIZE];
     char topic_name_[::rclcpp::PUBLISHER_TOPIC_NAME_MAX];
+    // What `get_gid()` returns: filled by `cache_gid()` at creation.
+    ::rmw_gid_t gid_;
+    // The node's executor, recorded at creation: the graph the zero-argument
+    // `get_subscription_count()` reads.
+    void* executor_;
     bool initialized_;
+
+    // Read the backend's gid into `gid_`, once, right after creation. Where
+    // the backend has none, mint a local one (see `get_gid()`).
+    void cache_gid() {
+        gid_ = ::rmw_gid_t();
+        uint8_t buf[GID_SIZE] = {};
+        if (get_gid(buf).ok()) {
+            ::memcpy(gid_.data, buf, sizeof(buf));
+        } else if (nros_cpp_publisher_local_gid(gid_.data, GID_SIZE) == 0) {
+            gid_.implementation_identifier = LOCAL_GID_IDENTIFIER;
+        }
+    }
 };
 
 } // namespace rclcpp
@@ -676,6 +772,8 @@ Result Node::create_publisher(Publisher<M>& out, const char* topic, const ::rclc
         // fixed-size buffer. Truncation is silent.
         ::rclcpp::detail::assign_entity_name(out.topic_name_, topic);
         out.initialized_ = true;
+        out.executor_ = executor_handle_;
+        out.cache_gid();
     }
     return Result(ret);
 }
