@@ -203,6 +203,12 @@ run_in_clone() {
         cd "$clone" || exit 2
         unset NROS_CHECK_SKIP_STRICT NROS_SUBMODULE_PIN_BASELINE NROS_MAIN_BASELINE NROS_CHANGELOG_EVENT \
             GITHUB_ACTIONS CI GITHUB_EVENT_NAME GITHUB_EVENT_PATH
+        # GitHub #7300 -- the clone is ANOTHER checkout, so its lane gets its
+        # own run state. Inheriting the outer run's cache served the clone's
+        # family verdicts to the main tree's rules; inheriting its usage and
+        # skip records would mix two trees' records in one place.
+        unset NROS_GATE_CACHE_DIR NROS_GATE_TERMINATED_DIR NROS_GATE_RUN NROS_GATE_RUSAGE_DIR \
+            NROS_GATE_PRECONDITIONS NROS_GATE_SKIP_LEDGER
         if [ -n "$main_baseline" ]; then
             export NROS_MAIN_BASELINE="$main_baseline"
         fi

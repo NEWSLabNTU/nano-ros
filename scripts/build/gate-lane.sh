@@ -132,6 +132,21 @@ export NROS_GATE_TERMINATED_DIR="${NROS_GATE_TERMINATED_DIR:-$out_dir/terminated
 # It lives and dies with this run: a CLI answer depends on the tree, which the
 # next run may have edited. A nested lane keeps its parent's.
 export NROS_GATE_CACHE_DIR="${NROS_GATE_CACHE_DIR:-$out_dir/cache}"
+# GitHub #7300 -- and only in the SAME checkout. An inherited cache that
+# another checkout made is refused: its family verdicts and CLI answers are
+# about that tree, and reading them here reported them as this one's.
+. scripts/lib/gate-cache-owner.sh
+if ! cache_err="$(nros_gate_cache_claim_self_test 2>&1)"; then
+    echo "$0: the gate-cache ownership SELF-TEST FAILED ($cache_err); refusing to run" >&2
+    exit 2
+fi
+if ! cache_owner="$(nros_gate_cache_claim "$NROS_GATE_CACHE_DIR" "$(pwd -P)" 2>&1)"; then
+    echo "$0: REFUSING to run: the inherited NROS_GATE_CACHE_DIR ($NROS_GATE_CACHE_DIR)" >&2
+    echo "  belongs to another checkout, $cache_owner. A lane in a different" >&2
+    echo "  checkout must make its own run directory: unset NROS_GATE_CACHE_DIR" >&2
+    echo "  (and the rest of the outer run's NROS_GATE_* state) before starting it." >&2
+    exit 2
+fi
 trap 'rm -rf "$out_dir" "${NROS_GATE_PRECONDITIONS:-}"' EXIT
 
 # Tracked: a content hash of each file that differs from HEAD, so an edit that

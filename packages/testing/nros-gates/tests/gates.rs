@@ -128,6 +128,19 @@ fn self_test() -> ExitCode {
         unread.join(", ")
     );
     let mut bad = Vec::new();
+    // GitHub #7300 -- a family run is read only by the checkout and the lane
+    // that ran it: a nested lane in another tree (pristine-checkout's clone)
+    // or another scope gets a directory of its own.
+    let here = family_cache_scope(Path::new("/checkout/a"), "dev");
+    if here != family_cache_scope(Path::new("/checkout/a"), "dev") {
+        bad.push("one checkout's family runs under one lane got two cache directories");
+    }
+    if here == family_cache_scope(Path::new("/checkout/b"), "dev") {
+        bad.push("two checkouts share one family cache directory, so one tree's verdicts are read as the other's");
+    }
+    if here == family_cache_scope(Path::new("/checkout/a"), "pristine") {
+        bad.push("two lanes share one family cache directory, so one scope's verdicts are read as the other's");
+    }
     // GitHub #7184 -- a family rule's verdict file: only the exact shape reads.
     if parse_verdict("ok\t12\t5\nfine\n") != Some((Verdict::Ok, 12, 5, "fine\n")) {
         bad.push("a passing family verdict did not read");
@@ -631,7 +644,11 @@ fn family_of(root: &Path, target: &str) -> Option<String> {
 /// by hand with `--exact`): no sharing, and the rule runs alone.
 fn family_run_dir(root: &Path) -> Option<(PathBuf, bool)> {
     if let Some(d) = std::env::var_os("NROS_GATE_CACHE_DIR").filter(|d| !d.is_empty()) {
-        return Some((PathBuf::from(d), false));
+        let lane = std::env::var("NROS_GATE_LANE").unwrap_or_default();
+        return Some((
+            PathBuf::from(d).join(family_cache_scope(root, &lane)),
+            false,
+        ));
     }
     let id = std::env::var("NEXTEST_RUN_ID")
         .ok()
@@ -640,6 +657,22 @@ fn family_run_dir(root: &Path) -> Option<(PathBuf, bool)> {
 }
 
 const FAMILY_RUNS: &str = "build/gates/family-runs";
+
+/// GitHub #7300 -- the subdirectory of a lane run's cache that one
+/// checkout's family runs under one lane live in. A nested lane keeps its
+/// parent's cache, and pristine-checkout's nested lane ran in a CLONE (another
+/// tree, the `pristine` scope): keyed on the cache alone, its family verdicts
+/// were read back by the outer run's rules as the main tree's. Keyed on the
+/// checkout and the lane, a family run is only ever read by the tree and the
+/// scope that ran it.
+fn family_cache_scope(root: &Path, lane: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    canonical.hash(&mut h);
+    let lane = if lane.is_empty() { "all" } else { lane };
+    format!("families-{lane}-{:016x}", h.finish())
+}
 
 #[derive(Debug, PartialEq)]
 enum Verdict {
