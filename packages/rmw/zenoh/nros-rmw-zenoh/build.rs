@@ -356,6 +356,24 @@ fn main() {
         described_classes.map(|c| c.large_count),
         2,
     );
+    // GitHub #7310 -- every subscription that STATES a bound, against the
+    // classes this build resolved, by the rule `create_subscription` routes
+    // with (`shim/payload_route.rs`, compiled here too). A row no class holds,
+    // or more large-class rows than large blocks, would boot and then fail at
+    // `create_subscription` as `rmw_ret error`, with nothing left to say which
+    // class was missing. Rows that state no bound are skipped: their size is
+    // not known here.
+    if let Some(msg) = stated_bound_class_refusal(
+        sizing.as_ref(),
+        payload_route::ClassGeometry {
+            small_ceiling: size_threshold.min(sub_size),
+            small_size: sub_size,
+            large_size,
+            large_count: max_large,
+        },
+    ) {
+        panic!("nros-rmw-zenoh: {msg}");
+    }
     // Issue 1368 — the receive class against zenoh-pico's reassembly ceiling.
     // A sample larger than `max(frag, batch)` is dropped inside the transport
     // on a SUCCESS return, so the build refuses here instead. Only STATED
@@ -796,6 +814,57 @@ fn declared_app_queryables(desc: Option<&SizingDescriptor>, tl: Option<usize>) -
 ///
 /// The rule lives in `build_param_slot.rs` so a test can include it: a build
 /// script carries no `#[cfg(test)]` that anything runs (issue 1352).
+// GitHub #7310 -- the runtime's own routing rule, compiled into the build
+// script so the two cannot disagree.
+#[path = "src/shim/payload_route.rs"]
+#[allow(dead_code)]
+mod payload_route;
+
+/// GitHub #7310 -- the build-time refusal: `Some(message)` when a subscription
+/// that states its bound would get no receive block at `create_subscription`.
+fn stated_bound_class_refusal(
+    desc: Option<&SizingDescriptor>,
+    g: payload_route::ClassGeometry,
+) -> Option<String> {
+    let rows: Vec<_> = desc?
+        .endpoints
+        .iter()
+        .filter(|e| e.kind == EndpointKind::Subscription)
+        .filter_map(|e| e.wire_bound_bytes().stated().map(|&b| (e, b)))
+        .collect();
+    let bounds: Vec<usize> = rows.iter().map(|&(_, b)| b).collect();
+    let knobs = "`[image.<id>.knobs.zenoh] subscriber_large_bytes` (the large block's size, \
+                 NROS_ZENOH_SUBSCRIBER_LARGE_BYTES) and `[image.<id>.knobs.entity] \
+                 max_large_subscribers` (how many large blocks, NROS_ZENOH_MAX_LARGE_SUBSCRIBERS)";
+    match payload_route::check_stated_bounds(&bounds, g) {
+        Ok(()) => None,
+        Err(payload_route::ClassShortfall::NoClassHolds { index, bound }) => {
+            let (e, _) = rows[index];
+            Some(format!(
+                "subscription {} ({}) receives samples of up to {bound} bytes, and no receive \
+                 class in this image holds that: the small block is {} bytes and the large \
+                 class has {} block(s) of {} bytes. It would fail to be created at boot. \
+                 Raise {knobs}.",
+                e.topic, e.type_name, g.small_size, g.large_count, g.large_size
+            ))
+        }
+        Err(payload_route::ClassShortfall::TooFewLargeBlocks {
+            index,
+            needed,
+            large_count,
+        }) => {
+            let (e, _) = rows[index];
+            Some(format!(
+                "{needed} subscription(s) need the large receive class and this image has \
+                 {large_count} large block(s), so subscription {} ({}) would fail to be \
+                 created at boot. Raise `[image.<id>.knobs.entity] max_large_subscribers` \
+                 (NROS_ZENOH_MAX_LARGE_SUBSCRIBERS) to at least {needed}.",
+                e.topic, e.type_name
+            ))
+        }
+    }
+}
+
 #[path = "build_param_slot.rs"]
 mod param_slot;
 

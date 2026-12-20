@@ -637,44 +637,10 @@ const _: () = {
     );
 };
 
-/// Which payload class a receive hint goes to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PayloadRoute {
-    Small,
-    Large,
-    /// No class in the image holds the hint.
-    Refuse,
-}
-
-/// Route `hint` to a class whose block HOLDS it, preferring the small class
-/// up to its ceiling, then the large class, then the small block if it is the
-/// bigger one; refuse only when no block holds it.
-///
-/// GitHub #6990 -- routing used to send every hint above the small ceiling to
-/// the large class whether or not the large block could hold it. An image may
-/// raise the small block past the large one (the large-message probe's is
-/// 4195328 B against 16384 B), and a hint between the two then got a 16 KiB
-/// block: the create succeeded and every sample was dropped at the transport
-/// with no error. Phase 403 W4 closed the same defect only for the case where
-/// the large block is the bigger one. A pure function of the class
-/// geometry, so a test can state either shape without a special build.
-pub(super) const fn route_payload_class(
-    hint: usize,
-    small_ceiling: usize,
-    small_size: usize,
-    large_size: usize,
-    large_count: usize,
-) -> PayloadRoute {
-    if hint <= small_ceiling && hint <= small_size {
-        PayloadRoute::Small
-    } else if large_count > 0 && hint <= large_size {
-        PayloadRoute::Large
-    } else if hint <= small_size {
-        PayloadRoute::Small
-    } else {
-        PayloadRoute::Refuse
-    }
-}
+// GitHub #7310 -- the routing rule lives in `payload_route.rs`, which the
+// crate's build script also compiles (`#[path]`), so the build refuses a
+// configuration the runtime would refuse by the same rule.
+use super::payload_route::{PayloadRoute, route_payload_class};
 
 /// Reserve a payload block for a subscription whose receive-buffer hint is
 /// `rx_buffer_hint` bytes. Returns `(payload_base, payload_stride)` for
