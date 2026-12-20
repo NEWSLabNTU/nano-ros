@@ -181,6 +181,16 @@ int main() {
           "both items reached the handler, in order");
     CHECK(g_cam0.stop().ok() && g_cam.stopped, "stop reached the port");
 
+    // The slot view. This lane's archive has the default pool of 0 slots, so a
+    // claim refuses and the slot stays empty; the view of an empty slot is
+    // empty. The view over a claimed slot runs in C against a sized pool
+    // (nros-c's slot_pool_sized.c), through the same accessors.
+    nros_slot::Slot slot;
+    CHECK(nros_slot::Slot::claim(nros_slot::SlotClass::Small, slot) != 0 && !slot,
+          "with no slots configured, a claim is refused and the slot stays empty");
+    const nros_device_buffer_t view = nros_device::slot_view(slot);
+    CHECK(view.data == nullptr && view.size == 0, "the view of an empty slot is empty");
+
     if (g_failures != 0) {
         std::fprintf(stderr, "device_stage_source_runtime: %d failure(s)\n", g_failures);
         return 1;

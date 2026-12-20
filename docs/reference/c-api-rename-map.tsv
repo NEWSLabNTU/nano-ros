@@ -698,11 +698,13 @@ nros_declared_reliability	rclc_declared_reliability	ours	ours-only
 nros_declared_reliability_vs_passed__1_best_effort_2_reliable__at_line_	rclc_declared_reliability_vs_passed__1_best_effort_2_reliable__at_line_	ours	ours-only
 nros_depth	rclc_depth	ours	ours-only
 nros_depth_expr	rclc_depth_expr	ours	ours-only
+nros_device_buffer_t	nros_device_buffer_t	seam	declared by a port seam or the C++ FFI
 nros_device_callback_t	nros_device_callback_t	seam	the device extension hook board code and the device companion package build on: written against nano-ros, not ported
 nros_device_job_t	nros_device_job_t	seam	declared by a port seam or the C++ FFI
 nros_device_register_worker	nros_device_register_worker	seam	the device companion package: nano-ros-only, with no rclc counterpart
 nros_device_result_t	nros_device_result_t	seam	declared by a port seam or the C++ FFI
 nros_device_s	nros_device_s	seam	the device companion package: nano-ros-only, with no rclc counterpart
+nros_device_slot_view	nros_device_slot_view	seam	the device companion package: nano-ros-only, with no rclc counterpart
 nros_device_t	nros_device_t	seam	the device companion package: nano-ros-only, with no rclc counterpart
 nros_difference_times	rcl_difference_times	adopt	conforms to upstream `rcl_difference_times` (same)
 nros_dur_expr	rclc_dur_expr	ours	ours-only

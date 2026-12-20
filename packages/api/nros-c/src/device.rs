@@ -95,6 +95,37 @@ use nros_device::{
     Capture, DeviceError, Raw, Source, SourceHandle, Stage, Worker, WorkerHandle, sys,
 };
 
+/// A buffer view of the slot `*slot` owns, `{NULL, 0}` for a null pointer or
+/// an empty handle (which asserts in a debug build, as `nros_slot_data` does). The slot keeps ownership; the view is valid until it
+/// is released.
+///
+/// The same two accessors `<nros/slot.h>` exports, so the view and the slot
+/// API cannot disagree about a slot's bytes. Kept out of `<nros/slot.h>` so
+/// that header never includes the device port ABI.
+///
+/// # Safety
+/// `slot` is null or points to a slot handle.
+// Phase 579 W4 (#5981), the slot view agreed with W3b (#5980).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_device_slot_view(
+    slot: *const crate::slot::nros_slot_t,
+) -> sys::nros_device_buffer_t {
+    if slot.is_null() {
+        return sys::nros_device_buffer_t {
+            data: core::ptr::null_mut(),
+            size: 0,
+        };
+    }
+    // SAFETY: `slot` is non-null and points to a handle (the caller's
+    // contract); both accessors take exactly that.
+    unsafe {
+        sys::nros_device_buffer_t {
+            data: crate::slot::nros_slot_data(slot),
+            size: crate::slot::nros_slot_size(slot),
+        }
+    }
+}
+
 /// `NROS_DEVICE_OPAQUE_U64S` in `<nros/device.h>`.
 pub const NROS_DEVICE_OPAQUE_U64S: usize = 16;
 /// `NROS_STAGE_OPAQUE_U64S` in `<nros/device.h>`.

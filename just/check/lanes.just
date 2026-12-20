@@ -538,6 +538,35 @@ c: c-fmt c-link-smoke
         "$da_lib" -lpthread -ldl -lm \
         -o tmp/device_acceptance
     ./tmp/device_acceptance
+    echo "  - the slot API and the device slot view against a SIZED pool (2 small, 1 large)"
+    # The archive above has the default pool of 0 slots, so a claim can only
+    # refuse there (device_stage_source.c pins that). This is a second build of
+    # nros-c, in its own scoped target dir so it cannot replace that archive,
+    # with NROS_SLOT_SMALL_COUNT=2 and NROS_SLOT_LARGE_COUNT=1: the only C
+    # program in any lane linked against claimable slots. `test -f` first.
+    test -f packages/api/nros-c/tests/run/slot_pool_sized.c || { \
+        echo "ERROR: slot_pool_sized.c is MISSING -- this check passes on absence." >&2; \
+        exit 1; }
+    # Scoped off the checkout, not off the exported check-c dir.
+    slots_gen="$(CARGO_TARGET_DIR= nros_scoped_target_dir check-c-slots)"
+    slots_placed="$slots_gen/placed"
+    CARGO_TARGET_DIR="$slots_gen" NROS_SLOT_SMALL_COUNT=2 NROS_SLOT_LARGE_COUNT=1 \
+        nros_cargo_placed "$slots_placed" nros-c -- build -p nros-c --no-default-features \
+        --features "{{C_API_SHIPPED_FEATURES}}" --quiet
+    slots_cgen="$(nros_locate_artifact c-include --placed-dir "$slots_placed")"
+    # profile-literal-ok: unprofiled: the archive is from the plain `cargo build`
+    # above, so `target/debug/` IS its derived output dir.
+    cc -std=c11 -Wall -Wextra -Wmissing-prototypes -D_GNU_SOURCE -pthread \
+        -I"$slots_cgen" \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        packages/api/nros-c/tests/run/slot_pool_sized.c \
+        packages/api/nros-c/tests/run/stub_rmw_backend.c \
+        "$slots_gen/debug/libnros_c.a" -lpthread -ldl -lm \
+        -o tmp/slot_pool_sized
+    ./tmp/slot_pool_sized
     echo "  - issue 1385: a C executor INSTALLS the backend wake callback and HANDS IT BACK"
     # The FIFTH compile+link+run TU, and the first whose subject is a POINTER
     # the backend holds rather than a value a header states. Both halves of
