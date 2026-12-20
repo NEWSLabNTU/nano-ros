@@ -402,10 +402,10 @@ fn main() {
     // empty Rust bodies below: the record never existed, and the symbol a
     // debugger (or `nros_tests::zephyr`'s heap gate) reads was absent.
     println!("cargo:rustc-check-cfg=cfg(nros_boot_report)");
-    if nros_zephyr_build::knob("NROS_BOOT_REPORT")
-        .stated()
-        .is_some_and(|v| v != 0)
-    {
+    let boot_report = nros_zephyr_build::knob("NROS_BOOT_REPORT")
+        .stated_switch()
+        .unwrap_or(false);
+    if boot_report {
         println!("cargo:rustc-cfg=nros_boot_report");
     }
 
@@ -417,12 +417,11 @@ fn main() {
     // a development image where `BufferTooSmall`-and-log is what it has always
     // had. `NROS_ARENA_EXHAUSTION_IS_FATAL=0` turns it off explicitly.
     println!("cargo:rustc-check-cfg=cfg(nros_arena_exhaustion_fatal)");
-    println!("cargo:rerun-if-env-changed=NROS_ARENA_EXHAUSTION_IS_FATAL");
-    let truthy = |v: &str| !v.is_empty() && v != "0" && v != "n";
-    let arena_fatal = match env::var("NROS_ARENA_EXHAUSTION_IS_FATAL") {
-        Ok(v) => truthy(&v),
-        Err(_) => env::var("NROS_BOOT_REPORT").is_ok_and(|v| truthy(&v)),
-    };
+    // GitHub #7365: through the knob's ladder and the one spelling table, so
+    // `false` and `off` are off.
+    let arena_fatal = nros_zephyr_build::knob("NROS_ARENA_EXHAUSTION_IS_FATAL")
+        .stated_switch()
+        .unwrap_or(boot_report);
     if arena_fatal {
         println!("cargo:rustc-cfg=nros_arena_exhaustion_fatal");
     }
@@ -431,12 +430,10 @@ fn main() {
     // the executor holds its lock across a pass's whole tail, and states it
     // does (`executor::pass_tail`).
     println!("cargo:rustc-check-cfg=cfg(nros_measure_whole_tail)");
-    println!("cargo:rerun-if-env-changed=NROS_EXECUTOR_MEASURE_WHOLE_TAIL");
     // Read through the knob ladder and the registry's one spelling table, as
     // the analysis reads it, so `false` or `off` is off on both.
     if nros_zephyr_build::knob("NROS_EXECUTOR_MEASURE_WHOLE_TAIL")
-        .stated_str()
-        .and_then(|v| nros_zephyr_build::knob_switch(&v))
+        .stated_switch()
         .unwrap_or(false)
     {
         println!("cargo:rustc-cfg=nros_measure_whole_tail");

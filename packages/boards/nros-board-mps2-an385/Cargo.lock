@@ -382,6 +382,7 @@ name = "nros-baremetal-common"
 version = "0.4.0"
 dependencies = [
  "nros-platform-api",
+ "nros-zephyr-build",
  "zpico-alloc",
 ]
 
@@ -395,6 +396,7 @@ dependencies = [
  "nros-cc-flags",
  "nros-platform-config",
  "nros-sizing-descriptor",
+ "nros-zephyr-build",
  "serde",
  "toml",
 ]

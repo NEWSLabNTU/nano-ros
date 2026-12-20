@@ -472,6 +472,14 @@ node-ref-fresh-mint:
 # under just/, scripts/, tests/ (comments are prose; the definitions carry a
 # `host-tool-path-ok:` marker) and reports a stale allowlist entry. Buildless,
 # ~0.2 s; self-tests its matcher (a re-added literal must fail) on each run.
+#
+# Rule `hand-switch-rules`:
+# GitHub #7365 — a switch knob is read in build code by one reader,
+# `nros_zephyr_build::Knob::stated_switch` (or `knob_switch` on a raw value).
+# Three build scripts read `false`/`off`/`N` as ON by a rule of their own, and
+# two helpers read registry spellings as OFF. This refuses a `truthy` rule, a
+# `!= "0" &&` chain or an alternation of switch spellings in a `build.rs` or a
+# `*-build/src/` helper. Buildless; self-tests its matcher on each run.
 [group('units')]
 [metadata("topic", "spellings")]
 [metadata("family", "retired-spellings")]

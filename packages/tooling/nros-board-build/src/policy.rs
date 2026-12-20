@@ -96,11 +96,16 @@ pub fn link_build_knobs<'a>(endpoints: impl IntoIterator<Item = &'a str>) -> Vec
         .collect()
 }
 
-/// A [`LINK_BUILD_KNOBS`] knob is on: `1`, `true` or `on`. Anything else,
-/// unset included, leaves the link to its cargo feature. The reader's build
-/// script declares `rerun-if-env-changed` for each (`nros-zpico-build`).
+/// A [`LINK_BUILD_KNOBS`] knob is on, by the knob registry's one switch
+/// spelling table (`nros_zephyr_build::knob_switch`). Anything else, unset
+/// included, leaves the link to its cargo feature. The reader's build script
+/// declares `rerun-if-env-changed` for each (`nros-zpico-build`).
 fn knob_on(name: &str) -> bool {
-    matches!(env::var(name).ok().as_deref(), Some("1" | "true" | "on"))
+    // GitHub #7365: `TRUE`, `ON` and `y` were read as off.
+    env::var(name)
+        .ok()
+        .and_then(|v| nros_zephyr_build::knob_switch(&v))
+        == Some(true)
 }
 
 impl LinkFeatures {

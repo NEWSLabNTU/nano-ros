@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-zephyr-build"
+kind = "block"
+from = 12
+delta = 4
+reason = "GitHub #7365: the stated_switch test sets and removes environment variables only it reads (four test-only set_var/remove_var blocks); no production unsafe"

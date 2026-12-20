@@ -237,7 +237,11 @@ fn render(owner: &str, rows: &[Row], resolved: &[Resolved], typed: bool) -> Stri
         let raw = v.value.as_deref();
         match (r.meta.ty.as_deref(), raw) {
             (Some("bool"), Some(x)) => {
-                let b = matches!(x.trim(), "1" | "y" | "true");
+                // GitHub #7365: the registry's one switch spelling table, and a
+                // spelling it does not take is refused, never read as off.
+                let b = nros_zephyr_build::knob_switch(x).unwrap_or_else(|| {
+                    panic!("knob `{}` is a bool and `{x}` is not a switch", r.name)
+                });
                 let _ = writeln!(s, "pub const {name}: bool = {b};");
             }
             (Some("int" | "hex") | None, Some(x)) if parse_int(x).is_some() => {

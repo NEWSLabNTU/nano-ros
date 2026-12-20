@@ -1431,6 +1431,33 @@ impl<'a> Knob<'a> {
         self.stated().unwrap_or(default)
     }
 
+    // GitHub #7365 -- the one reader for a switch knob in a build script, so
+    // no build script carries its own rule for which spellings mean on.
+    /// The knob read as a switch, by [`knob_switch`]'s one spelling table:
+    /// the environment first (any spelling the table takes; an empty value
+    /// is unset), then `$DOTCONFIG` and the ladder's rungs (`y` or a number,
+    /// on unless 0). `None` when nothing states it.
+    ///
+    /// # Panics
+    ///
+    /// On a value the table does not take: a switch nobody can read is
+    /// refused, never guessed.
+    #[must_use]
+    pub fn stated_switch(&self) -> Option<bool> {
+        if let Some((name, raw)) = env_spelled(self.env_name, true)
+            && !raw.trim().is_empty()
+        {
+            match knob_switch(&raw) {
+                Some(on) => return Some(on),
+                None => panic!(
+                    "nros-zephyr-build: {name}='{raw}' is not a switch; write 0 or 1, \
+                     false or true, off or on, n or y"
+                ),
+            }
+        }
+        self.kconfig_rung().or(self.rung).map(|v| v != 0)
+    }
+
     /// Rungs 1–2 as a STRING, for a knob a later ladder consumes as text.
     ///
     /// The env arm takes the value VERBATIM, because this accessor doubles as
@@ -1586,6 +1613,40 @@ mod tests {
         for neither in ["", "yes-please", "maybe"] {
             assert_eq!(knob_switch(neither), None, "{neither:?}");
         }
+    }
+
+    // GitHub #7365 -- a build script's switch reads every spelling the table
+    // takes from the environment, and refuses one it does not. Only the
+    // environment rung: the `$DOTCONFIG` rung is another test's variable.
+    #[test]
+    fn a_stated_switch_reads_the_environment_by_the_one_table() {
+        for (i, (v, want)) in [
+            ("false", false),
+            ("off", false),
+            ("N", false),
+            ("0", false),
+            ("true", true),
+            ("ON", true),
+            ("y", true),
+            ("1", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!("NROS_TEST_7365_SWITCH_{i}");
+            // SAFETY: a variable no other test reads or writes.
+            unsafe { env::set_var(&name, v) };
+            assert_eq!(knob(&name).stated_switch(), Some(want), "{v:?}");
+            // SAFETY: as above.
+            unsafe { env::remove_var(&name) };
+        }
+        let name = "NROS_TEST_7365_SWITCH_BAD";
+        // SAFETY: as above.
+        unsafe { env::set_var(name, "maybe") };
+        let refused = std::panic::catch_unwind(|| knob(name).stated_switch());
+        // SAFETY: as above.
+        unsafe { env::remove_var(name) };
+        assert!(refused.is_err(), "a value that is not a switch is refused");
     }
 
     /// phase-581 W3 — the catalog fallthrough: a package knob's Kconfig symbol

@@ -35,6 +35,8 @@
 NROS_ACTION_INBOX_BYTES | pool | nros_rmw_zenoh::shim::service::ACTION_INBOX | slot bytes of each action-family inbox ring; the element is an `InboxStorage` struct (ring header + slots), so only the compiler knows the product
 NROS_ACTION_INBOX_DEPTH | pool | nros_rmw_zenoh::shim::service::ACTION_INBOX | ring depth of each action-family inbox; same `InboxStorage` element
 NROS_BOOT_REPORT | pool | nros_node::boot_report::NROS_BOOT_REPORT | a switch, not a count: on (the native_sim default since issue 1424, and wherever CONFIG_NROS_BOOT_REPORT=y) it links the one boot-record static, measured per image by `mem-report`; off, it links nothing
+NROS_ARENA_EXHAUSTION_IS_FATAL | not-a-size | | a switch: on, an executor arena that cannot fit a registration halts through the platform's fatal hook instead of returning BufferTooSmall; it changes no storage
+NROS_HEAP_EXHAUSTION_IS_FATAL | not-a-size | | a switch: on, a heap refusal halts through the platform's fatal hook instead of returning NULL; it changes no storage
 NROS_EXECUTOR_MEASURE_WHOLE_TAIL | not-a-size | | a measurement switch: on, the executor holds its lock across a pass's whole tail instead of giving it up between pieces; it changes no storage
 NROS_RMW_MATCHED_ONLY_WIRE | not-a-size | | a switch: publish on the wire only while a remote subscriber is matched (RFC-0125 D2)
 NROS_VIOLATION_DRAIN_REPORT | not-a-size | | a switch: whether a new executor drains its violation ring every spin and logs each entry (phase-474 I1)
