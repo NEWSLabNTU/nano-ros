@@ -9,6 +9,7 @@
 //! 2. **`crc32_single_bit_detection`** — flipping any single bit in 1-byte data changes CRC
 //! 3. **`validator_sequence_monotonicity`** — normal message increments expected_seq
 //! 4. **`gap_detection_completeness`** — gap equals msg_seq - expected_seq when msg_seq > expected_seq
+//! - **`failing_crc_leaves_validator_unchanged`** — a frame whose CRC fails does not move the tracker
 //! 5. **`is_valid_correctness`** — is_valid iff gap==0, not duplicate, CRC checked and good
 //!
 //! ## Trust levels
@@ -130,7 +131,14 @@ pub open spec fn validate_spec(
     crc_known: bool,
     crc_ok: bool,
 ) -> (SafetyValidatorGhost, IntegrityStatusGhost) {
-    if !v.initialized {
+    if crc_known && !crc_ok {
+        // A failing CRC covers the header too: no gap, no duplicate, and the
+        // tracker is left as it was (GitHub #6037).
+        (
+            v,
+            IntegrityStatusGhost { gap: 0i64, duplicate: false, crc_known, crc_ok, late: false },
+        )
+    } else if !v.initialized {
         // First message — establish baseline
         (
             SafetyValidatorGhost { expected_seq: (msg_seq + 1) as i64, initialized: true },
@@ -264,6 +272,22 @@ proof fn crc32_single_bit_detection(data: Seq<u8>, pos: int)
 // ======================================================================
 // Validator Proofs
 // ======================================================================
+
+/// A frame whose CRC fails leaves the validator exactly as it was, whatever
+/// its sequence number, and reports neither a gap nor a duplicate. Models the
+/// early return in `SafetyValidator::validate_frame` (GitHub #6037): the CRC
+/// covers the header, so a failing frame's sequence number cannot be trusted.
+proof fn failing_crc_leaves_validator_unchanged(v: SafetyValidatorGhost, msg_seq: i64)
+    ensures
+        ({
+            let (new_v, status) = validate_spec(v, msg_seq, true, false);
+            &&& new_v == v
+            &&& status.gap == 0
+            &&& !status.duplicate
+            &&& !integrity_is_valid(status)
+        }),
+{
+}
 
 /// **Proof 3: `validator_sequence_monotonicity`**
 ///

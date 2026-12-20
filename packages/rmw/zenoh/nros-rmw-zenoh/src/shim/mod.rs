@@ -110,9 +110,62 @@ pub(crate) const RMW_ATTACHMENT_SIZE: usize = 8 + 8 + 1 + RMW_GID_SIZE;
 #[cfg(feature = "safety-e2e")]
 pub(crate) const SAFETY_CRC_SIZE: usize = 4;
 
-/// Total attachment size with safety CRC (37 bytes)
+/// The safety tail after the RMW header: the CRC, then the version of what it
+/// covers (`[crc32:4][version:1]`). The CRC's offset is the same in every
+/// version, so a receiver of any version finds it where it always was.
 #[cfg(feature = "safety-e2e")]
-pub(crate) const RMW_ATTACHMENT_SIZE_WITH_CRC: usize = RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE;
+pub(crate) const SAFETY_TAIL_SIZE: usize = SAFETY_CRC_SIZE + 1;
+
+/// Total attachment size with the safety tail (38 bytes).
+#[cfg(feature = "safety-e2e")]
+pub(crate) const RMW_ATTACHMENT_SIZE_WITH_CRC: usize = RMW_ATTACHMENT_SIZE + SAFETY_TAIL_SIZE;
+
+/// Write the safety tail of `att`, whose first `RMW_ATTACHMENT_SIZE` bytes
+/// are the frame's RMW header: the version 2 CRC over the endpoint's Data ID,
+/// that header, the version and `payload`, then the version. The one encoder
+/// every safety publish uses.
+// GitHub #6037 -- the Data ID is 0 until an endpoint can state one.
+#[cfg(feature = "safety-e2e")]
+pub(crate) fn seal_safety_tail(
+    att: &mut [u8; RMW_ATTACHMENT_SIZE_WITH_CRC],
+    data_id: u16,
+    payload: &[u8],
+) {
+    let crc = nros_rmw::frame_crc(data_id, &att[..RMW_ATTACHMENT_SIZE], payload);
+    att[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE]
+        .copy_from_slice(&crc.to_le_bytes());
+    att[RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE] = nros_rmw::CRC_INPUT_VERSION;
+}
+
+/// Flip the sealed CRC of `att` by `xor`. Zero (every publish outside an
+/// armed test fault) leaves it as sealed.
+// GitHub #7297 -- the test-only E2E fault hook corrupts the CRC this way.
+#[cfg(feature = "safety-e2e")]
+pub(crate) fn xor_safety_crc(att: &mut [u8; RMW_ATTACHMENT_SIZE_WITH_CRC], xor: u32) {
+    let crc = &mut att[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE];
+    let sealed = u32::from_le_bytes([crc[0], crc[1], crc[2], crc[3]]);
+    crc.copy_from_slice(&(sealed ^ xor).to_le_bytes());
+}
+
+/// The CRC verdict of a received attachment: `Some(true)` or `Some(false)`
+/// for a version 2 tail whose CRC matches or not (a mismatch is corruption or
+/// another Data ID, which a receiver cannot tell apart), and `None` for no
+/// tail, a version 1 tail (37 bytes: a CRC over the payload alone, which a
+/// version 2 receiver does not check) or an unknown version. The one decoder.
+#[cfg(feature = "safety-e2e")]
+pub(crate) fn safety_tail_verdict(attachment: &[u8], payload: &[u8], data_id: u16) -> Option<bool> {
+    if attachment.len() < RMW_ATTACHMENT_SIZE_WITH_CRC
+        || attachment[RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE] != nros_rmw::CRC_INPUT_VERSION
+    {
+        return None;
+    }
+    let mut b = [0u8; SAFETY_CRC_SIZE];
+    b.copy_from_slice(&attachment[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE]);
+    Some(
+        u32::from_le_bytes(b)
+            == nros_rmw::frame_crc(data_id, &attachment[..RMW_ATTACHMENT_SIZE], payload),
+    )
+}
 
 /// Null-terminated locator string buffer size.
 pub(crate) const LOCATOR_BUFFER_SIZE: usize = 128;
@@ -175,7 +228,7 @@ const QOS_STRING_SIZE: usize = 72;
 #[allow(dead_code)]
 pub(crate) const TIMESTAMP_INCREMENT_NS: i64 = 1_000_000;
 
-/// Attachment buffer size: 33 bytes normally, 37 with safety CRC
+/// Attachment buffer size: 33 bytes normally, 38 with the safety tail
 #[cfg(not(feature = "safety-e2e"))]
 pub(crate) const SUBSCRIBER_ATTACHMENT_BUF_SIZE: usize = RMW_ATTACHMENT_SIZE;
 #[cfg(feature = "safety-e2e")]
@@ -2240,20 +2293,20 @@ mod ghost_checks {
     // E2E Safety Protocol Unit Tests
     // ========================================================================
 
-    /// Helper: build a valid 37-byte safety attachment from seq, timestamp, and payload CRC.
+    /// Helper: build a valid 38-byte safety attachment (version 2 tail, Data
+    /// ID 0) from seq, timestamp and payload, through the one encoder.
     #[cfg(feature = "safety-e2e")]
     fn build_safety_attachment(
         seq: i64,
         ts: i64,
         payload: &[u8],
     ) -> [u8; RMW_ATTACHMENT_SIZE_WITH_CRC] {
-        let crc = nros_rmw::crc32(payload);
         let mut att = [0u8; RMW_ATTACHMENT_SIZE_WITH_CRC];
         att[0..8].copy_from_slice(&seq.to_le_bytes());
         att[8..16].copy_from_slice(&ts.to_le_bytes());
         att[16] = RMW_GID_SIZE as u8; // VLE GID length
         // GID bytes 17..33 left as zero
-        att[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE_WITH_CRC].copy_from_slice(&crc.to_le_bytes());
+        seal_safety_tail(&mut att, 0, payload);
         att
     }
 
@@ -2265,6 +2318,65 @@ mod ghost_checks {
         validator: &mut nros_rmw::SafetyValidator,
     ) -> nros_rmw::IntegrityStatus {
         super::subscriber::validate_attachment(payload, attachment, validator, 0)
+    }
+
+    /// Every row of the E2E design's version 2 receiver table, through real
+    /// attachment bytes: what `crc_valid` reads, and whether the tracker
+    /// moved (the next frame's gap tells: a tracker that took frame 5 expects
+    /// 6, one that did not still expects 2). GitHub #6037.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn every_row_of_the_version_2_receiver_table() {
+        let payload = b"payload";
+        // Frame 1 sets the baseline; `row` is frame 5; frame 6 then reports a
+        // gap of 0 if the row advanced the tracker, else of 4 (expected 2).
+        fn check(row: &[u8], want: Option<bool>, advances: bool, what: &str) {
+            let payload = b"payload";
+            let mut v = nros_rmw::SafetyValidator::new();
+            let _ =
+                validate_from_buffers(payload, &build_safety_attachment(1, 1000, payload), &mut v);
+            let status = validate_from_buffers(payload, row, &mut v);
+            assert_eq!(status.crc_valid, want, "{what}: crc_valid");
+            let next =
+                validate_from_buffers(payload, &build_safety_attachment(6, 6000, payload), &mut v);
+            assert_eq!(
+                next.gap,
+                if advances { 0 } else { 4 },
+                "{what}: tracker moved?"
+            );
+        }
+        let good = build_safety_attachment(5, 5000, payload);
+        // No header (under 33 bytes): unchecked; no sequence number, so the
+        // tracker reads it as sequence 0 (a duplicate) and stays at 2.
+        check(&good[..20], None, false, "no header");
+        // Header, no tail (33..36 bytes): a sender without safety.
+        check(&good[..RMW_ATTACHMENT_SIZE], None, true, "header, no tail");
+        check(
+            &good[..RMW_ATTACHMENT_SIZE + 3],
+            None,
+            true,
+            "header, short tail",
+        );
+        // A version 1 tail (37 bytes: the CRC over the payload alone), even
+        // one whose CRC is right: not checked by a version 2 receiver.
+        let mut v1 = [0u8; RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE];
+        v1.copy_from_slice(&good[..RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE]);
+        v1[RMW_ATTACHMENT_SIZE..].copy_from_slice(&nros_rmw::crc32(payload).to_le_bytes());
+        check(&v1, None, true, "version 1 tail");
+        // A version 2 tail whose CRC matches.
+        check(&good, Some(true), true, "version 2, CRC matches");
+        // A version 2 tail whose CRC fails: a flipped header byte (the
+        // sequence number), a flipped payload, or another Data ID.
+        let mut flipped = good;
+        flipped[0] ^= 0x01;
+        check(&flipped, Some(false), false, "version 2, header corrupted");
+        let mut other_id = good;
+        seal_safety_tail(&mut other_id, 0x0101, payload);
+        check(&other_id, Some(false), false, "version 2, another Data ID");
+        // A tail with an unknown version.
+        let mut unknown = good;
+        unknown[RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE] = 3;
+        check(&unknown, None, true, "unknown version");
     }
 
     #[cfg(feature = "safety-e2e")]
@@ -2370,6 +2482,8 @@ mod ghost_checks {
             let payload = seq.to_le_bytes();
             let mut att = build_safety_attachment(seq, seq * 1000, &payload);
             att[17..17 + RMW_GID_SIZE].fill(gid);
+            // The CRC covers the header, GID included: seal it again.
+            seal_safety_tail(&mut att, 0, &payload);
             (payload, att)
         }
         let mut validator = nros_rmw::SafetyValidator::new();
@@ -2479,12 +2593,12 @@ mod ghost_checks {
     #[test]
     fn test_safety_attachment_format() {
         let payload = b"test payload for CRC";
-        let expected_crc = nros_rmw::crc32(payload);
 
         let attachment = build_safety_attachment(42, 999999, payload);
 
-        // Verify format: 37 bytes total
-        assert_eq!(attachment.len(), 37);
+        // Verify format: 38 bytes total (version 2 tail)
+        assert_eq!(attachment.len(), 38);
+        let expected_crc = nros_rmw::frame_crc(0, &attachment[..33], payload);
 
         // Bytes 0..8: sequence number (LE)
         assert_eq!(i64::from_le_bytes(attachment[0..8].try_into().unwrap()), 42);
@@ -2498,9 +2612,11 @@ mod ghost_checks {
         // Byte 16: GID VLE length
         assert_eq!(attachment[16], 16);
 
-        // Bytes 33..37: CRC-32 of payload (LE)
+        // Bytes 33..37: the version 2 CRC (Data ID 0, header, version,
+        // payload), LE; byte 37: the version.
         let crc = u32::from_le_bytes(attachment[33..37].try_into().unwrap());
         assert_eq!(crc, expected_crc);
+        assert_eq!(attachment[37], nros_rmw::CRC_INPUT_VERSION);
     }
 
     // ========================================================================

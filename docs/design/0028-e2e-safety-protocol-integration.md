@@ -330,6 +330,11 @@ below (phase-598).
 
 ### Data ID and header coverage (2026-12-03)
 
+> **Status:** the wire revision (W1) is implemented, with the Data ID fixed at
+> `0` (`nros_rmw::frame_crc`, the zenoh shim's `seal_safety_tail` and
+> `safety_tail_verdict`; GitHub #6037). Stating the Data ID (W2) and the
+> contract's Data ID (W3) follow.
+
 Implements rulings (c) and (d). It changes what the CRC covers, so it is one wire
 revision, the CRC input's version 2. Version 1 is the input before it: the CRC over
 the payload alone, with no version on the wire.

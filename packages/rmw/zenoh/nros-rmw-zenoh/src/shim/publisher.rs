@@ -1208,9 +1208,8 @@ impl ZenohPublisher {
                 ts,
                 (&mut att_buf[..RMW_ATTACHMENT_SIZE]).try_into().unwrap(),
             );
-            let crc = nros_rmw::crc32(data) ^ _crc_xor;
-            att_buf[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE_WITH_CRC]
-                .copy_from_slice(&crc.to_le_bytes());
+            super::seal_safety_tail(&mut att_buf, 0, data);
+            super::xor_safety_crc(&mut att_buf, _crc_xor);
             context.put(key.as_nul_bytes(), data, Some(&att_buf), express, reliable)
         };
         let result = result.map_err(TransportError::from);
@@ -1271,7 +1270,7 @@ impl Publisher for ZenohPublisher {
             r
         };
 
-        // With safety-e2e: 37-byte attachment (33 + 4-byte CRC of payload)
+        // With safety-e2e: 38-byte attachment (33 + the CRC + its version)
         #[cfg(feature = "safety-e2e")]
         let result: Result<(), Self::Error> = {
             let mut att_buf = [0u8; RMW_ATTACHMENT_SIZE_WITH_CRC];
@@ -1281,10 +1280,8 @@ impl Publisher for ZenohPublisher {
                 (&mut att_buf[..RMW_ATTACHMENT_SIZE]).try_into().unwrap(),
             );
 
-            // Compute CRC-32 over CDR payload and append
-            let crc = nros_rmw::crc32(data) ^ _crc_xor;
-            att_buf[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE_WITH_CRC]
-                .copy_from_slice(&crc.to_le_bytes());
+            super::seal_safety_tail(&mut att_buf, 0, data);
+            super::xor_safety_crc(&mut att_buf, _crc_xor);
 
             #[cfg(feature = "std")]
             log::trace!(
@@ -1292,7 +1289,7 @@ impl Publisher for ZenohPublisher {
                 data.len(),
                 seq,
                 ts,
-                crc,
+                u32::from_le_bytes([att_buf[33], att_buf[34], att_buf[35], att_buf[36]]),
             );
 
             let r = self
