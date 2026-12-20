@@ -637,6 +637,8 @@ pub unsafe extern "C" fn rclc_publisher_init_with_options(
 /// * `RCL_RET_OK` on success
 /// * `RCL_RET_INVALID_ARGUMENT` if any pointer is NULL or len is 0
 /// * `RCL_RET_NOT_INIT` if publisher is not initialized
+/// * `RCLC_RET_EXCEEDS_BOUND` if `len` is past the bound the publisher's type
+///   states (the size its receivers are built to hold); nothing is sent
 /// * `RCLC_RET_PUBLISH_FAILED` on publish failure
 ///
 /// # Safety
@@ -659,6 +661,10 @@ pub unsafe extern "C" fn rclc_publish_serialized(
         publisher,
         rclc_publisher_state_t::RCLC_PUBLISHER_STATE_INITIALIZED
     );
+    // GitHub #7303 -- before the transport sees it.
+    if exceeds_type_bound(publisher, len) {
+        return RCLC_RET_EXCEEDS_BOUND;
+    }
 
     #[cfg(feature = "rmw-cffi")]
     {
@@ -724,6 +730,8 @@ pub unsafe extern "C" fn rclc_publish_serialized(
 /// * `RCL_RET_ERROR` — the message did not serialise (a field past its `.msg`
 ///   bound, a NULL `data` with nonzero `size`, or larger than the image's
 ///   message buffer)
+/// * `RCLC_RET_EXCEEDS_BOUND` — the serialized sample is past the bound the
+///   type states (the size its receivers are built to hold); nothing is sent
 /// * `RCLC_RET_PUBLISH_FAILED` — the backend refused the sample
 ///
 /// # Safety
@@ -781,6 +789,58 @@ unsafe fn publish_staged<const N: usize>(
     }
     // SAFETY: `publisher` was validated by the caller; `buf[..len]` is live.
     Some(unsafe { rclc_publish_serialized(publisher, buf.as_ptr(), len) })
+}
+
+/// GitHub #7303 -- the publisher's type's stated bound, 0 when it states none
+/// (or the publisher has no descriptor).
+///
+/// `serialized_size_max` is the type's receive bound: the size every receiver
+/// of the type is built to hold, its reassembly ceiling included. A sample past
+/// it is refused before the transport, instead of being lost at a receiver.
+fn type_bound(publisher: &rcl_publisher_t) -> usize {
+    // SAFETY: `type_support` is NULL or the descriptor the publisher was
+    // created with, which outlives it.
+    unsafe { publisher.type_support.as_ref() }.map_or(0, |t| t.serialized_size_max)
+}
+
+/// Is `len` bytes past the publisher's type's stated bound?
+fn exceeds_type_bound(publisher: &rcl_publisher_t, len: usize) -> bool {
+    let bound = type_bound(publisher);
+    bound != 0 && len > bound
+}
+
+/// The streamed publish's callbacks, relayed so the total the bound check
+/// asked for is the one the backend is told, and the caller's size callback
+/// runs once.
+#[cfg(feature = "rmw-cffi")]
+struct StreamRelay {
+    total: usize,
+    chunk_cb: unsafe extern "C" fn(*mut u8, usize, *mut usize, *mut c_void),
+    user_ctx: *mut c_void,
+}
+
+#[cfg(feature = "rmw-cffi")]
+unsafe extern "C" fn relay_size(out_total_len: *mut usize, ctx: *mut c_void) {
+    // SAFETY: `ctx` is the `StreamRelay` `rclc_publisher_publish_streamed`
+    // built for this call.
+    let relay = unsafe { &*ctx.cast::<StreamRelay>() };
+    if !out_total_len.is_null() {
+        // SAFETY: the backend's out-parameter.
+        unsafe { *out_total_len = relay.total };
+    }
+}
+
+#[cfg(feature = "rmw-cffi")]
+unsafe extern "C" fn relay_chunk(
+    out_buf: *mut u8,
+    cap: usize,
+    out_written: *mut usize,
+    ctx: *mut c_void,
+) {
+    // SAFETY: as `relay_size`.
+    let relay = unsafe { &*ctx.cast::<StreamRelay>() };
+    // SAFETY: the caller's chunk callback, with the caller's context.
+    unsafe { (relay.chunk_cb)(out_buf, cap, out_written, relay.user_ctx) }
 }
 
 /// Streamed publish.
@@ -857,8 +917,33 @@ pub unsafe extern "C" fn rclc_publisher_publish_streamed(
             return RCL_RET_OK;
         }
         let pub_handle = &*(publisher._opaque.as_ptr() as *const nros::internals::RmwPublisher);
+        // GitHub #7303 -- a type that states a bound has the total asked for
+        // HERE, before the transport, and the backend is handed a size
+        // callback that answers the same number without calling the caller's
+        // again (its contract is "invoked once").
+        let bound = type_bound(publisher);
+        let mut relay = StreamRelay {
+            total: 0,
+            chunk_cb,
+            user_ctx,
+        };
+        let (size_cb, chunk_cb, user_ctx) = if bound != 0 {
+            // SAFETY: the caller's size callback, with the caller's context.
+            unsafe { size_cb(&mut relay.total, user_ctx) };
+            if relay.total > bound {
+                return RCLC_RET_EXCEEDS_BOUND;
+            }
+            (
+                relay_size as unsafe extern "C" fn(*mut usize, *mut c_void),
+                relay_chunk as unsafe extern "C" fn(*mut u8, usize, *mut usize, *mut c_void),
+                (&mut relay as *mut StreamRelay).cast::<c_void>(),
+            )
+        } else {
+            (size_cb, chunk_cb, user_ctx)
+        };
         // SAFETY: this C entry point is unsafe; callers must keep
-        // `user_ctx` valid for the synchronous callback sequence.
+        // `user_ctx` valid for the synchronous callback sequence. `relay`
+        // outlives the call it is handed to.
         match unsafe { pub_handle.publish_streamed(size_cb, chunk_cb, user_ctx) } {
             Ok(()) => RCL_RET_OK,
             // Issue 2978 -- the backend's own refusal (a sample too large is

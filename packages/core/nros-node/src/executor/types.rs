@@ -832,6 +832,17 @@ pub enum NodeError {
     Deserialization,
     /// Buffer too small for message.
     BufferTooSmall,
+    /// GitHub #7303 -- a publish refused because the serialized sample is larger
+    /// than its message type's stated bound (`len` bytes against `bound`): the
+    /// bound every receiver of the type is sized from, so it is refused here
+    /// rather than dropped silently at a receiver. A type that states no bound
+    /// never refuses.
+    ExceedsTypeBound {
+        /// The serialized sample's size, CDR header included.
+        len: usize,
+        /// The type's stated bound (`RosMessage::MAX_SERIALIZED_BOUND`).
+        bound: usize,
+    },
     /// Action server/client creation failed.
     ActionCreationFailed,
     /// Service request failed.
@@ -1003,6 +1014,10 @@ impl core::fmt::Display for NodeError {
             NodeError::Serialization => f.write_str("CDR serialization failed"),
             NodeError::Deserialization => f.write_str("CDR deserialization failed"),
             NodeError::BufferTooSmall => f.write_str("buffer too small for message"),
+            NodeError::ExceedsTypeBound { len, bound } => write!(
+                f,
+                "the serialized sample is {len} bytes, over its type's stated bound of {bound} bytes"
+            ),
             NodeError::ActionCreationFailed => f.write_str("action server/client creation failed"),
             NodeError::ServiceRequestFailed => f.write_str("service request failed"),
             NodeError::ServiceReplyFailed => f.write_str("service reply failed"),

@@ -54,8 +54,12 @@ pub unsafe extern "C" fn {{ ffi_serialize_fn }}(
         Ok(w) => w,
         Err(_) => return -1,
     };
-    if {{ serialize_fn }}(msg, &mut writer).is_err() {
-        return -1;
+    match {{ serialize_fn }}(msg, &mut writer) {
+        Ok(()) => {}
+        // GitHub #7303 -- a sequence past its capacity is past the bound
+        // the type derives from it (NROS_CPP_RET_EXCEEDS_BOUND).
+        Err(SerError::SequenceTooLong) => return -23,
+        Err(_) => return -1,
     }
     unsafe { *out_len = writer.position(); }
     0
@@ -113,11 +117,22 @@ pub unsafe extern "C" fn {{ ffi_publish_fn }}(
             Ok(w) => w,
             Err(_) => return -1,
         };
-        if {{ serialize_fn }}(msg, &mut writer).is_err() {
-            return -1;
+        match {{ serialize_fn }}(msg, &mut writer) {
+            Ok(()) => {}
+            // GitHub #7303 -- a sequence past its capacity is past the bound
+            // the type derives from it (NROS_CPP_RET_EXCEEDS_BOUND).
+            Err(SerError::SequenceTooLong) => return -23,
+            Err(_) => return -1,
         }
         let len = writer.position();
         drop(writer);
+{%- if publish_limit > 0 %}
+        // GitHub #7303 -- past the type's stated bound, which every receiver
+        // is sized from: refused here (NROS_CPP_RET_EXCEEDS_BOUND), never sent.
+        if len > {{ publish_limit }} {
+            return -23;
+        }
+{%- endif %}
         unsafe { nros_cpp_publish_raw(handle, buf as *const u8, len) }
     })();
     unsafe { nros_platform_free(buf as *mut core::ffi::c_void); }
@@ -129,8 +144,12 @@ pub unsafe extern "C" fn {{ ffi_publish_fn }}(
         Ok(w) => w,
         Err(_) => return -1,
     };
-    if {{ serialize_fn }}(msg, &mut writer).is_err() {
-        return -1;
+    match {{ serialize_fn }}(msg, &mut writer) {
+        Ok(()) => {}
+        // GitHub #7303 -- a sequence past its capacity is past the bound
+        // the type derives from it (NROS_CPP_RET_EXCEEDS_BOUND).
+        Err(SerError::SequenceTooLong) => return -23,
+        Err(_) => return -1,
     }
     let len = writer.position();
     drop(writer);

@@ -189,6 +189,7 @@ impl<M: RosMessage> EmbeddedPublisher<M> {
         msg.serialize(&mut writer)
             .map_err(|_| NodeError::Serialization)?;
         let len = writer.position();
+        check_type_bound::<M>(len)?;
         self.bump_monitor();
         self.observe_publish_stamp(&buffer[..len]);
         self.handle
@@ -232,6 +233,7 @@ impl<M: RosMessage> EmbeddedPublisher<M> {
         if self.gate.drops(self.handle.topic_name()) {
             return Ok(());
         }
+        check_type_bound::<M>(data.len())?;
         self.bump_monitor();
         self.handle
             .publish_raw(data)
@@ -576,6 +578,23 @@ pub(crate) struct EventReg {
     /// Type-erased destructor. Calls `Box::from_raw` w/ the originating
     /// monomorphic type, dropping the closure + freeing the heap slot.
     pub(crate) drop_fn: unsafe fn(*mut core::ffi::c_void),
+}
+
+/// GitHub #7303 -- refuse a sample larger than its type's stated bound, before
+/// the transport sees it.
+///
+/// `MAX_SERIALIZED_BOUND` is the size every receiver of `M` is built to hold
+/// (its receive buffer and the transport's reassembly ceiling are sized from
+/// it), so a larger sample would be dropped at each of them without an error.
+/// An inline-capped type cannot exceed it by construction; a heap-storage type
+/// with a stated `max_serialized` can, and this is where it is caught. A type
+/// that states no bound (`None`) is never refused.
+#[inline]
+fn check_type_bound<M: RosMessage>(len: usize) -> Result<(), NodeError> {
+    match M::MAX_SERIALIZED_BOUND {
+        Some(bound) if len > bound => Err(NodeError::ExceedsTypeBound { len, bound }),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -3563,6 +3582,63 @@ fn parse_result_response<A: RosAction>(
     let result =
         A::Result::deserialize(&mut reader).map_err(|_| NodeError::ServiceRequestFailed)?;
     Ok((status, result))
+}
+
+#[cfg(test)]
+mod type_bound_tests {
+    // GitHub #7303 -- a publish past the type's stated bound is refused before
+    // the transport; a type that states no bound is never refused.
+    use super::check_type_bound;
+    use crate::executor::types::NodeError;
+    use nros_core::RosMessage;
+
+    macro_rules! probe {
+        ($name:ident, $bound:expr) => {
+            #[derive(Debug, Default)]
+            struct $name;
+            impl RosMessage for $name {
+                const TYPE_NAME: &'static str = "test_msgs::msg::dds_::Probe_";
+                const TYPE_HASH: &'static str = "h";
+                const MAX_SERIALIZED_BOUND: Option<usize> = $bound;
+            }
+            impl nros_core::Serialize for $name {
+                fn serialize(
+                    &self,
+                    _: &mut nros_core::CdrWriter,
+                ) -> Result<(), nros_core::SerError> {
+                    Ok(())
+                }
+            }
+            impl nros_core::Deserialize for $name {
+                fn deserialize(
+                    _: &mut nros_core::CdrReader,
+                ) -> Result<Self, nros_core::DeserError> {
+                    Ok(Self)
+                }
+            }
+        };
+    }
+    probe!(Limited, Some(64));
+    probe!(Unbounded, None);
+
+    #[test]
+    fn a_sample_past_the_stated_bound_is_refused() {
+        assert_eq!(
+            check_type_bound::<Limited>(65),
+            Err(NodeError::ExceedsTypeBound { len: 65, bound: 64 })
+        );
+    }
+
+    #[test]
+    fn a_sample_at_the_stated_bound_is_published() {
+        assert_eq!(check_type_bound::<Limited>(64), Ok(()));
+        assert_eq!(check_type_bound::<Limited>(4), Ok(()));
+    }
+
+    #[test]
+    fn a_type_that_states_no_bound_is_never_refused() {
+        assert_eq!(check_type_bound::<Unbounded>(usize::MAX), Ok(()));
+    }
 }
 
 #[cfg(test)]

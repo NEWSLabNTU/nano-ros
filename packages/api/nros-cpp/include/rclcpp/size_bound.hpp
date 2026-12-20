@@ -183,6 +183,18 @@ template <class M> struct hint_bounds<M, bound_shape::unbounded> {
     static constexpr size_t rx = 0;
 };
 
+/// The size past which a publish of `M` is refused: the type's
+/// receive bound where it states one, `0` ("no limit") otherwise. Every
+/// receiver of `M` is sized from that bound, so a sample past it would be
+/// lost at each of them without an error. A legacy type's estimate is not a
+/// limit, and an unbounded type has none; neither arm touches the poison.
+template <class M, bound_shape = shape_of<M>()> struct publish_limit {
+    static constexpr size_t value = 0;
+};
+template <class M> struct publish_limit<M, bound_shape::derived> {
+    static constexpr size_t value = M::RX_MAX_SERIALIZED_SIZE;
+};
+
 } // namespace detail
 
 /// Does `M` state a DERIVED serialized-size bound?

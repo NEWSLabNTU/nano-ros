@@ -221,6 +221,7 @@ static rclc_executor_t s_executor;
 static rcl_node_t s_node;
 static rcl_publisher_t s_publisher;
 static rcl_publisher_t s_named_publisher;
+static rcl_publisher_t s_limited_publisher;
 
 static void rcl_publish_serialises_through_the_descriptor(void) {
     nros_stub_rmw_set_accept_entities(true);
@@ -285,6 +286,44 @@ static void rcl_publish_serialises_through_the_descriptor(void) {
     big.data.capacity = sizeof huge;
     rc = rcl_publish(&s_publisher, &big, NULL);
     CHECK(rc == RCL_RET_ERROR, "an over-image-buffer message was not refused (%d)", rc);
+
+    /* GitHub #7303 -- a type that STATES a bound (here a copy of String's
+     * descriptor limited to 32 bytes) refuses a sample past it before the
+     * backend sees it, with its own code, on both publish paths; a sample
+     * within it still goes out. `big` above went out against String's own
+     * descriptor, which states no bound (0), and was refused only by the image
+     * buffer, never by a bound it does not have. */
+    static rclc_message_type_t limited;
+    limited = std_msgs__msg__String__nros_type;
+    limited.serialized_size_max = 32;
+    rc = rclc_publisher_init_default(&s_limited_publisher, &s_node, &limited, "limited");
+    CHECK(rc == RCL_RET_OK, "rclc_publisher_init_default (limited): %d", rc);
+    std_msgs__msg__String over;
+    char over_text[] = "forty characters, past a 32-byte bound!!";
+    over.data.data = over_text;
+    over.data.size = sizeof over_text - 1;
+    over.data.capacity = sizeof over_text;
+    before = nros_stub_rmw_publish_count();
+    rc = rcl_publish(&s_limited_publisher, &over, NULL);
+    CHECK(rc == RCLC_RET_EXCEEDS_BOUND, "a sample past the type's bound was not refused (%d)", rc);
+    size_t over_len = 0;
+    CHECK(std_msgs__msg__String__serialize(&over, s_wire, sizeof s_wire, &over_len) == 0 &&
+              over_len > 32,
+          "the over-bound sample did not serialise past 32 bytes (%zu)", over_len);
+    rc = rclc_publish_serialized(&s_limited_publisher, s_wire, over_len);
+    CHECK(rc == RCLC_RET_EXCEEDS_BOUND, "serialized bytes past the bound were not refused (%d)",
+          rc);
+    CHECK(nros_stub_rmw_publish_count() == before, "the backend saw a refused sample");
+    std_msgs__msg__String under;
+    char under_text[] = "short";
+    under.data.data = under_text;
+    under.data.size = sizeof under_text - 1;
+    under.data.capacity = sizeof under_text;
+    rc = rcl_publish(&s_limited_publisher, &under, NULL);
+    CHECK(rc == RCL_RET_OK, "a sample within the bound was refused (%d)", rc);
+    CHECK(nros_stub_rmw_publish_count() == before + 1,
+          "the backend saw no publish within the bound");
+    (void)rcl_publisher_fini(&s_limited_publisher, &s_node);
 
     (void)rcl_publisher_fini(&s_named_publisher, &s_node);
     (void)rcl_publisher_fini(&s_publisher, &s_node);

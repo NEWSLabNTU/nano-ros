@@ -1756,6 +1756,13 @@ typedef uint32_t nros_cpp_shutdown_callback_handle_t;
 #define NROS_CPP_RET_SLOT_CONTENDED -22
 
 /**
+ * A publish refused because the serialized sample is larger than its message
+ * type's stated bound (the size every receiver of the type is built to hold).
+ * The same number as C's `RCLC_RET_EXCEEDS_BOUND`.
+ */
+#define NROS_CPP_RET_EXCEEDS_BOUND -23
+
+/**
  * Transport / connection error (C++-space extension; rcl_ret_t stops at -16).
  */
 #define NROS_CPP_RET_TRANSPORT_ERROR -100

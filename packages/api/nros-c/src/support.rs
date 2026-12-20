@@ -87,6 +87,8 @@ pub(crate) fn node_error_to_ret(err: nros_node::NodeError) -> rcl_ret_t {
         // GitHub #6877 -- two nodes whose identity hashes are equal; the log
         // line before it names both. Renaming either node is the remedy.
         E::NodeIdentityCollision => RCL_RET_INVALID_ARGUMENT,
+        // GitHub #7303 -- a sample over its type's stated bound.
+        E::ExceedsTypeBound { .. } => RCLC_RET_EXCEEDS_BOUND,
     }
 }
 

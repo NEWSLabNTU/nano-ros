@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 6
+reason = "The C publish bound check reads the publisher descriptor (type_support), and the streamed publish relays the caller callbacks through a stack StreamRelay so the backend sees the checked total; each new site is a pointer deref or extern \"C\" callback trampoline over caller-validated pointers."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 5
+reason = "The C publish bound check reads the publisher descriptor (type_support), and the streamed publish relays the caller callbacks through a stack StreamRelay so the backend sees the checked total; each new site is a pointer deref or extern \"C\" callback trampoline over caller-validated pointers."

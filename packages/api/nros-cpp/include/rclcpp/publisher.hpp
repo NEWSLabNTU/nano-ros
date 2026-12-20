@@ -23,6 +23,7 @@
 #include "rclcpp/result.hpp"
 #include "rclc/detail/message_info.h" // `rmw_gid_t`, what `get_gid()` returns
 #include "rclcpp/logging.hpp"         // rclcpp::detail::say_refused
+#include "rclcpp/size_bound.hpp" // `detail::publish_limit`, the bound a publish is refused past
 
 // The zero-argument `get_subscription_count()` could not read the graph. Short:
 // it is said at run time through nros_log, whose buffer bounds it.
@@ -308,6 +309,13 @@ template <typename M> class Publisher {
     /// is a `(data, len)` pair, not an `rclcpp::SerializedMessage`, which owns
     /// a growable buffer through an allocator this API does not have.
     Result publish_serialized(const uint8_t* data, size_t len) const {
+        // Past the type's stated bound: refused here, before
+        // the transport, rather than lost at every receiver sized from it.
+        // First, because it is a property of the bytes alone.
+        if (::rclcpp::detail::publish_limit<M>::value != 0 &&
+            len > ::rclcpp::detail::publish_limit<M>::value) {
+            return Result(::rclcpp::ErrorCode::ExceedsBound);
+        }
         if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
         return Result(nros_cpp_publish_raw(storage_, data, len));
     }
