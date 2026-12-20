@@ -58,5 +58,6 @@
         "call_site": "`Executor::wake`"
       }
     ]
-  }
+  },
+  "pass_tail": "per_piece"
 }
