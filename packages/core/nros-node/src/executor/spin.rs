@@ -10930,9 +10930,10 @@ impl<'s> Executor<'s> {
             // Phase 392 W3a — the TYPE's bound, not `RX_BUF`. The arena slot
             // size says nothing about the message: a 64-byte type and a 4 KiB
             // type both hinted the same number, so the class was chosen from a
-            // value unrelated to what arrives. Falls back to `RX_BUF` for an
-            // unbounded type, where no bound exists to state (phase 380).
-            backend_hint: Some(crate::rmw_type_registry::subscription_rx_hint::<M>(RX_BUF)),
+            // value unrelated to what arrives. For an unbounded type, the size
+            // the caller stated (`.rx_buffer::<N>()`), else nothing: `RX_BUF`
+            // here is the default buffer, not a claim (GitHub #6991).
+            backend_hint: crate::rmw_type_registry::subscription_rx_hint::<M>(rx_bytes),
             slot_bytes,
             // A typed Rust callback takes `&M` and nothing else, so borrowed
             // bytes are enough: deserialize straight from the backend's slot.

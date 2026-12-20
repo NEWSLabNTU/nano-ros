@@ -154,10 +154,13 @@ pub fn register_type<M: MessageForRmw>() -> Result<(), crate::NodeError> {
 /// 64-byte type and a 4 KiB type produced the same hint, and the backend's size
 /// class was chosen from a number that says nothing about either.
 ///
-/// Returns the type's own bound when there is one, and `default` (the arena
-/// size) otherwise. `None` from `max_serialized_bound` means "no bound EXISTS",
-/// which the sizing rules are explicit must not be turned into a guess — for an
-/// unbounded type there is nothing better to say than what we say today.
+/// Returns the type's own bound when there is one; otherwise the size the
+/// caller STATED (`.rx_buffer::<N>()`, the `_sized` forms), and otherwise
+/// nothing, so the backend uses its image default. A buffer the caller did not
+/// name is not a claim about the samples: handing it over is how a polling
+/// subscription of an unbounded type was refused past zenoh's largest class,
+/// and C, C++ and Rust polling already state nothing there. One rule for every
+/// road.
 ///
 /// One arm on every backend: the bound is read from
 /// `RosMessage::MAX_SERIALIZED_BOUND`, which codegen emits for every generated
@@ -169,10 +172,11 @@ pub fn register_type<M: MessageForRmw>() -> Result<(), crate::NodeError> {
 /// still gates on the arena knob, and sizing the arena per type needs a
 /// const-generic argument only codegen can supply. What it does
 /// is make the number the backend routes on describe the message.
-pub const fn subscription_rx_hint<M: MessageForRmw>(default: usize) -> usize {
+// GitHub #6984 (the polling refusal), #6991 (one rule for every road).
+pub const fn subscription_rx_hint<M: MessageForRmw>(stated: Option<usize>) -> Option<usize> {
     match <M as RosMessage>::MAX_SERIALIZED_BOUND {
-        Some(bound) => bound,
-        None => default,
+        Some(bound) => Some(bound),
+        None => stated,
     }
 }
 

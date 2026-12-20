@@ -688,9 +688,9 @@ impl<'a> NodeHandle<'a> {
         // 16 KiB, and an unbounded `UInt8MultiArray` was routed to a large
         // block smaller than the image's small one and lost every sample
         // (GitHub #6984; #6639 is the same class on the raw path).
-        let topic = match crate::rmw_type_registry::subscription_rx_hint::<M>(0) {
-            0 => topic,
-            bound => topic.with_rx_buffer_hint(bound),
+        let topic = match crate::rmw_type_registry::subscription_rx_hint::<M>(None) {
+            None => topic,
+            Some(bound) => topic.with_rx_buffer_hint(bound),
         };
         // The declared endpoint inventory, before anything exists.
         let claim = crate::declared_inventory::admit(
@@ -4684,6 +4684,39 @@ mod builder_tests {
             .expect("unbounded subscription");
         let hints = exec.session().rx_hints.borrow().clone();
         assert_eq!(hints, [(std::string::String::from("unbounded"), 0)]);
+    }
+
+    /// GitHub #6991 -- the executor's callback registration follows the same
+    /// rule as polling: a type with no bound hints nothing unless the caller
+    /// states a size (`.rx_buffer::<N>()`), and a bounded type hints its bound,
+    /// not the buffer it is read into. Before, the callback road handed the
+    /// buffer, which zenoh refuses past its largest class.
+    #[test]
+    fn a_callback_subscription_hints_the_bound_or_what_the_caller_stated() {
+        let mut exec: Executor = Executor::from_session(MockSession::new());
+        let mut node = exec.create_node("listener").expect("node");
+        node.subscription("unbounded_default")
+            .typed::<TestMsg>()
+            .build(|_: &TestMsg| {})
+            .expect("unbounded, default buffer");
+        node.subscription("unbounded_stated")
+            .typed::<TestMsg>()
+            .rx_buffer::<4096>()
+            .build(|_: &TestMsg| {})
+            .expect("unbounded, stated buffer");
+        node.subscription("bounded_default")
+            .typed::<BoundedMsg>()
+            .build(|_: &BoundedMsg| {})
+            .expect("bounded, default buffer");
+        let hints = exec.session().rx_hints.borrow().clone();
+        assert_eq!(
+            hints,
+            [
+                (std::string::String::from("unbounded_default"), 0),
+                (std::string::String::from("unbounded_stated"), 4096),
+                (std::string::String::from("bounded_default"), 12),
+            ]
+        );
     }
 
     #[test]
