@@ -117,6 +117,14 @@ pub use keyexpr::{QosKeyExpr, ServiceKeyExpr, TopicKeyExpr};
 #[cfg(feature = "safety-e2e")]
 pub use nros_rmw::{IntegrityStatus, SafetyValidator, crc32};
 
+// GitHub #7297.
+#[cfg(all(feature = "e2e-fault-injection", not(feature = "safety-e2e")))]
+compile_error!(
+    "`e2e-fault-injection` alters the safety-e2e sequence and CRC: enable `safety-e2e` too"
+);
+#[cfg(feature = "e2e-fault-injection")]
+pub mod e2e_fault;
+
 // ============================================================================
 // Phase 115.M.3 — C-vtable register entry (folded in from the
 // retired `nros-rmw-zenoh-cffi` crate).

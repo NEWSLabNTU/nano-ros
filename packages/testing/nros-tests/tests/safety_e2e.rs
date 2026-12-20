@@ -8,8 +8,8 @@
 use nros_tests::fixtures::{
     ManagedProcess, RequireFixture, Rmw, ZenohRouter, build_message_info_observer,
     build_native_c_example_rmw, build_native_cpp_example_rmw,
-    build_native_declarative_safety_listener, build_native_listener_safety,
-    build_native_talker_safety, require_zenohd, zenohd_unique,
+    build_native_declarative_safety_listener, build_native_e2e_fault_talker,
+    build_native_listener_safety, build_native_talker_safety, require_zenohd, zenohd_unique,
 };
 use rstest::rstest;
 use std::time::Duration;
@@ -357,6 +357,111 @@ fn test_cpp_safety_listener_validates_crc(zenohd_unique: ZenohRouter) {
         "Expected >=3 validated CRCs from the C++ API, got {crc_ok}. Output:\n{output}"
     );
     assert_eq!(crc_fail, 0, "Expected no CRC failures. Output:\n{output}");
+}
+
+// GitHub #7297.
+/// A sample's status in the safety listener's line: its sequence gap, whether
+/// it was a duplicate, and its CRC verdict.
+type Status = (i64, bool, String);
+
+// GitHub #7297.
+/// One `[SAFETY]` status line of the safety listener: the sample's data and
+/// its status.
+fn safety_line(line: &str) -> Option<(i32, i64, bool, String)> {
+    let field = |name: &str| -> Option<&str> {
+        let rest = &line[line.find(name)? + name.len()..];
+        rest.split_whitespace().next()
+    };
+    Some((
+        field("data=")?.parse().ok()?,
+        field("seq_gap=")?.parse().ok()?,
+        field("dup=")?.parse().ok()?,
+        field("crc=")?.to_string(),
+    ))
+}
+
+// GitHub #7297.
+/// Each E2E fault class, injected by a real nano-ros publisher and judged by a
+/// real subscriber. The talker arms the fault for the sample with data 10
+/// (`e2e-fault-talker`), and the listener's status for samples 9 to 12 must
+/// show exactly that fault, with the samples around it clean: the check is
+/// the subscriber's, not a model's.
+#[rstest]
+#[case::corruption("corrupt")]
+#[case::repetition("repeat")]
+#[case::reordering("reorder")]
+#[case::loss("loss")]
+fn an_injected_e2e_fault_is_reported_by_the_subscriber(
+    zenohd_unique: ZenohRouter,
+    #[case] fault: &str,
+) {
+    use std::{collections::BTreeMap, process::Command};
+    require_zenohd();
+    let talker_path = build_native_e2e_fault_talker().require("e2e fault talker");
+    let listener_path = build_native_listener_safety().require("safety listener");
+    let locator = zenohd_unique.locator();
+
+    let mut listener_cmd = Command::new(listener_path);
+    listener_cmd
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let mut listener = ManagedProcess::spawn_image(listener_cmd, "safety-listener")
+        .expect("start the safety listener");
+    listener
+        .wait_for_output_pattern(
+            nros_tests::output::SAFETY_LISTENER_READY_MARKER,
+            Duration::from_secs(10),
+        )
+        .expect("listener did not start");
+    let mut talker_cmd = Command::new(talker_path);
+    talker_cmd
+        .arg(fault)
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let _talker = ManagedProcess::spawn_image(talker_cmd, "e2e-fault-talker")
+        .expect("start the fault talker");
+
+    let output = listener
+        .wait_for_output_pattern("data=13 ", Duration::from_secs(30))
+        .expect("the listener did not receive sample 13");
+    let seen: BTreeMap<i32, Status> = output
+        .lines()
+        .filter_map(safety_line)
+        .map(|(data, gap, dup, crc)| (data, (gap, dup, crc)))
+        .collect();
+    let clean = (0, false, "ok".to_string());
+    let status = |d: i32| seen.get(&d).cloned();
+    assert_eq!(
+        status(9),
+        Some(clean.clone()),
+        "sample 9, before the fault:\n{output}"
+    );
+    let want: [(i32, Option<Status>); 3] = match fault {
+        "corrupt" => [
+            (10, Some((0, false, "FAIL".to_string()))),
+            (11, Some(clean.clone())),
+            (12, Some(clean.clone())),
+        ],
+        "repeat" => [
+            (10, Some((0, true, "ok".to_string()))),
+            (11, Some(clean.clone())),
+            (12, Some(clean.clone())),
+        ],
+        "reorder" => [
+            (10, Some((1, false, "ok".to_string()))),
+            (11, Some((0, true, "ok".to_string()))),
+            (12, Some(clean.clone())),
+        ],
+        "loss" => [
+            (10, None),
+            (11, Some((1, false, "ok".to_string()))),
+            (12, Some(clean.clone())),
+        ],
+        other => unreachable!("no such fault {other}"),
+    };
+    for (data, expected) in want {
+        assert_eq!(status(data), expected, "{fault}: sample {data}:\n{output}");
+    }
 }
 
 /// RFC-0051 §7c (phase-511) — the cases this file runs are exactly the

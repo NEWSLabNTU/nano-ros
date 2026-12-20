@@ -1,0 +1,40 @@
+[workspace]
+
+[package]
+name = "e2e-fault-talker"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "E2E fault-injection talker fixture: publishes std_msgs/Int32 on /chatter every 200 ms with the zenoh backend's safety-e2e attach, and arms the fault named on its command line (corrupt, repeat, reorder or loss) for the sample with data 10. Cross-process publisher for tests/safety_e2e.rs, paired with safety-chatter-listener over zenohd."
+
+[[bin]]
+name = "e2e-fault-talker"
+path = "src/main.rs"
+
+[dependencies]
+nros = { path = "../../../../api/nros", default-features = false, features = [
+    "log", "alloc", "env",
+    "rmw-cffi",
+    "ros-humble",
+    "safety-e2e",
+] }
+nros-platform-cffi = { path = "../../../../platform/nros-platform-cffi", features = ["posix-c-port"] }
+nros-rmw-zenoh = { path = "../../../../rmw/zenoh/nros-rmw-zenoh", default-features = false, features = [
+    "std",
+    "platform-posix",
+    "ros-humble",
+    # The CRC attach (publisher) + validate (subscriber) live behind the
+    # BACKEND's own safety-e2e feature; `nros/safety-e2e` does not forward to it,
+    # so it must be enabled directly or no CRC goes on the wire.
+    "safety-e2e",
+    # Test fixture only: the fault hook (`nros_rmw_zenoh::e2e_fault`).
+    "e2e-fault-injection",
+] }
+std_msgs = { path = "generated/std_msgs", default-features = false }  # nros-managed
+log = "0.4"
+env_logger = "0.11"
+
+[patch.crates-io]
+nros-core = { path = "../../../../core/nros-core" }
+nros-serdes = { path = "../../../../core/nros-serdes" }

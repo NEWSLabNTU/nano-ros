@@ -74,6 +74,7 @@ static NATIVE_LIFECYCLE_NODE_BINARY: OnceCell<PathBuf> = OnceCell::new();
 /// Cached path to the `safety-chatter-talker` fixture bin (phase-277 W3.a —
 /// was the talker `safety-e2e` feature build).
 static NATIVE_TALKER_SAFETY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_E2E_FAULT_TALKER_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_TALKER_HEADER_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// Cached paths to the three `contract-monitor` parity-fixture bins
@@ -8160,6 +8161,23 @@ pub fn build_native_talker_safety() -> TestResult<&'static Path> {
             )?;
             let profile = cargo_target_profile_dir();
             let rel = PathBuf::from(format!("{profile}/safety-chatter-talker"));
+            require_prebuilt_row_binary_fresh(row, &rel)
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7297.
+/// Resolve the prebuilt `e2e-fault-talker` fixture (cached): the safety
+/// talker with the zenoh backend's test-only fault hook, which arms the fault
+/// named on its command line for one sample.
+pub fn build_native_e2e_fault_talker() -> TestResult<&'static Path> {
+    NATIVE_E2E_FAULT_TALKER_BINARY
+        .get_or_try_init(|| {
+            let row = crate::fixtures::groups::select_sole_row(
+                "packages/testing/nros-tests/bins/e2e-fault-talker",
+            )?;
+            let profile = cargo_target_profile_dir();
+            let rel = PathBuf::from(format!("{profile}/e2e-fault-talker"));
             require_prebuilt_row_binary_fresh(row, &rel)
         })
         .map(|p| p.as_path())
