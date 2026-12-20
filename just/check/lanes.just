@@ -2021,12 +2021,15 @@ cpp: cpp-fmt cpp-runtime cpp-runtime-scoped cpp-headers cpp-clippy
 # The C++ runtime probes on the shipped-feature archive and the stub RMW
 # backend: create/abort, logging, executors, clocks, clients, actions,
 # components, the stock rclcpp examples. Split out of `cpp` (issue 2683).
+# GitHub #7074 -- `needs:submodules`: the Eigen probe reads third-party/eigen/eigen,
+# the [[provision.submodule]] row whose `reads` names this gate.
 [private]
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
 [metadata("topic", "compile-lanes")]
 [metadata("issue", "#5763")]
+[group('needs:submodules')]
 cpp-runtime:
     #!/usr/bin/env bash
     set -e

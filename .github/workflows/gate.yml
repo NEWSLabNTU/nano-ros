@@ -2409,6 +2409,23 @@ jobs:
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
+      # GitHub #7074 -- the submodules the gates below read, from the table
+      # that says so (.config/gate-lanes.toml `[[provision.submodule]]`, the rows
+      # whose `reads` names a gate): `cpp-runtime`'s Eigen probe reads
+      # third-party/eigen/eigen. This job runs gates by name, not a lane, so no
+      # lane provisioner covers it; `check-gate-lane-provisioned` holds the step
+      # to the gates it runs. Eigen landing without it ejected #7287 here.
+      - name: Provision the submodules the C++ lanes read
+        if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) }}
+        timeout-minutes: 8
+        run: |
+          if ! paths="$(python3 scripts/lib/lane_provision.py submodules --read-by cpp-runtime)"; then
+            echo "::error::the provisioning table names no submodule for cpp-runtime" >&2
+            exit 1
+          fi
+          mapfile -t subs <<<"$paths"
+          scripts/ci/net-retry.sh --timeout 300 -- git submodule update --init --depth 1 -- "${subs[@]}"
+
       # Issue 3016 -- the C++ runtime, scoped and header lanes of `check cpp`,
       # under BOTH compilers, once per merge-queue batch. Until this step they
       # ran only inside `check build` (schedule / dispatch), so no merge-gating
