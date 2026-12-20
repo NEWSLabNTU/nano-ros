@@ -9,7 +9,7 @@
 //!
 //! Provenance. Both files under
 //! `fixtures/contract_derived_chain_parity/` are copies of
-//! ros-launch-manifest TAG v0.3.52 - the tag this repository pins
+//! ros-launch-manifest TAG v0.3.63 - the tag this repository pins
 //! (phase-495 W1) - byte for byte, with one exception: the resolved model
 //! spells the subscriber bound `max_outage_ms` where rlm's copy still says
 //! `max_age_ms`, because nano-ros retired that key (#6880). The ranking does
@@ -56,7 +56,7 @@ const ISLAND_FIXTURE: &str =
 
 /// The rlm tag both copies came from. Named here so a pin bump that forgets
 /// to re-copy them is visible in the diff of this file.
-const RLM_TAG: &str = "v0.3.52";
+const RLM_TAG: &str = "v0.3.63";
 
 fn model(yaml: &str) -> SystemModel {
     SystemModel::from_yaml_str(yaml).expect("the fixture parses as a SystemModel")

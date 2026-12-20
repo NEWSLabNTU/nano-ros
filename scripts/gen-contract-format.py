@@ -233,7 +233,7 @@ def render(upstream: str, tag: str, commit: str) -> str:
 # Upstream's ids that `scrub_ids` (written for ours) does not reach.
 # A nano-ros issue cited upstream (`nano-ros #6880`) is one of them: upstream
 # text that cites our tracker would put our id on our own user surface.
-UP_CITE = r"(?:(?:play_launch )?[Pp]hase \d{1,3}(?: [A-Z]\d*)?|nano-ros #\d{3,5})"
+UP_CITE = r"(?:(?:play_launch )?[Pp]hase \d{1,3}(?: [A-Z]\d*)?|nano-ros #\d{3,5}|nano-ros RFC-\d{4})"
 ANY_ID = re.compile(r"\b[Pp]hase[- ]\d{1,4}\b|\b[Ii]ssues?[- ]#?\d{3,4}\b|\bRFC-?\d{4}\b"
                     r"|\bnano-ros #\d{3,5}\b")
 
@@ -310,6 +310,8 @@ def self_test() -> None:
     assert scrub("Refused since v0.3.48 (nano-ros #6880): a") == "Refused since v0.3.48: a"
     assert scrub("(v0.3.48, nano-ros #6880): a") == "(v0.3.48): a"
     assert refused(lambda: scrub("see nano-ros #6880 for why")), "a remaining nano-ros id passed"
+    assert scrub("(`native`: the transport's own header, nano-ros RFC-0028). a") == \
+        "(`native`: the transport's own header). a"
     assert escape_cell_pipes("| `k` | `{ a | b }` |") == "| `k` | `{ a \\| b }` |"
     assert escape_cell_pipes("prose `a | b`") == "prose `a | b`"
     out = render(md, "v1.2.3", "a" * 40)

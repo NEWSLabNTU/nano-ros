@@ -872,6 +872,14 @@ was = ["realtime/safety-protocol.md"]
 note = "Safety (W10): rewritten around the safety workspace. Its implementation-change list and memory table were cut (the table had drifted: the validator is 16 bytes, not about 24); delay and masquerade are stated as not built"
 
 [[page]]
+book = "user"
+path = "background/what-nano-ros-guarantees.md"
+action = "new guarantees-board"
+batch = "guarantees-board"
+generated = "scripts/gen-guarantees-page.py"
+note = "What nano-ros guarantees: committed, rendered from ros-launch-manifest's guarantees ledger at the tag the CLI pins; the gate re-renders it from cargo's checkout of that commit and resolves the ledger's nano-ros evidence pointers in this tree"
+
+[[page]]
 old = "concepts/ros2-comparison.md"
 book = "user"
 path = "background/differences-from-ros2.md"
