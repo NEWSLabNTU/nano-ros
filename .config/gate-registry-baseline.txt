@@ -14,7 +14,6 @@ arch-profile-resolution
 artifact-identity-budget
 atomic-sync-writes
 baseline-shape
-board-abi-mirror
 board-alias-unique
 board-build-target
 board-cargo-config-shape
@@ -76,7 +75,6 @@ core-crates-are-no-std
 core-only-predicate
 cpp-capability-layout
 cpp-clippy
-cpp-ffi-error-mapping
 cpp-fmt
 cpp-freestanding-includes
 cpp-headers
@@ -121,7 +119,6 @@ executor-backing-arena-pairing
 eyre-context-alias
 feature-contract
 feature-set-ssot
-ffi-struct-mirrors
 fixture-artifact-dir-inputs
 fixture-binary-names
 fixture-boards-declared
@@ -145,7 +142,6 @@ generated-leaf-regenerable
 generated-output-collisions
 generated-schema-coverage
 generator-output-glob
-goal-cdr-stripped
 hook-repo-side-effects
 host-platform-vocabulary
 image-panic-policy
@@ -207,7 +203,6 @@ nuttx-integration-makefile
 nuttx-links-snapshot
 nuttx-shared-tree-headers
 one-producer-per-tool
-opaque-storage-guards
 package-directories
 package-routing
 package-xml-comments
@@ -216,7 +211,6 @@ path-env-fingerprints
 payload-class-ceiling
 peer-sweep-lanes
 phase-item-status
-platform-abi-mirror
 platform-port-arms
 platform-provider-features
 platform-rmws
@@ -241,14 +235,12 @@ required-contexts-reportable
 required-features-reachable
 required-features-tests
 resolved-seed
-ret-code-citations
 rfc-phase-tracking
 rmw-abi-shape
 rmw-alloc-sites
 rmw-api-comparison
 rmw-api-parity
 rmw-cyclonedds
-rmw-descriptors
 rmw-feature-matrix
 rmw-force-link-anchor
 rmw-required-slots
@@ -256,7 +248,6 @@ rmw-ret-sign
 rmw-slot-producers
 rmw-slot-table
 rmw-uorb
-rmw-vtable-order
 rmw-xrce
 road-dispatch-platform-family
 roadmap-claims
@@ -275,9 +266,7 @@ sched-task-spin-gap
 scope-namespace
 sdk-guard-can-fire
 sdk-store-not-enumerated
-serdes-descriptors
 shared-class-premise
-single-rust-staticlib
 site-config
 sizes-header-mirrors
 skip-marker-matching
@@ -302,7 +291,6 @@ third-party-is-submodules
 tier-has-ci-owner
 vendor-fetch-pinned
 version-lockstep
-weak-symbols
 west-leaf-vocabulary
 workflow-checkout-before-repo-path
 workflow-doctor-after-setup

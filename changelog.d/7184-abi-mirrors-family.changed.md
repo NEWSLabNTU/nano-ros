@@ -1,0 +1,1 @@
+Eighteen gates that check a hand-written mirror of the C ABI against its header or binding run as one gate, `just check abi-mirrors`, in one process. Each old gate is a rule with its own verdict, as `fast::check::abi-mirrors#<old name>`. Run one rule with `NROS_GATE_UNIT=<rule> just check abi-mirrors`.

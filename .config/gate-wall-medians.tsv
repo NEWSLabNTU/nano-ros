@@ -18,7 +18,7 @@
 1412	fast::check::backend-dispatch-declared
 1364	fast::check::baremetal-platform-arms
 1614	fast::check::baseline-shape
-2596	fast::check::board-abi-mirror
+2596	fast::check::abi-mirrors#board-abi-mirror
 1388	fast::check::board-alias-unique
 1515	fast::check::board-build-target
 1443	fast::check::board-build-wiring
@@ -29,7 +29,7 @@
 1385	fast::check::board-descriptor-single-source
 194466	fast::check::board-examples
 3128	fast::check::board-facts-delivery
-1515	fast::check::board-hook-weak-ref
+1515	fast::check::abi-mirrors#board-hook-weak-ref
 1360	fast::check::board-key-family-sites
 1415	fast::check::board-module-path
 1364	fast::check::board-name-reach
@@ -92,8 +92,8 @@
 6414	fast::check::census-prepass-parallel
 5235	fast::check::census-road-coverage
 6064	fast::check::census-step
-2955	fast::check::c-executor-remove-coverage
-1618	fast::check::cffi-cfg-implication
+2955	fast::check::abi-mirrors#c-executor-remove-coverage
+1618	fast::check::abi-mirrors#cffi-cfg-implication
 1514	fast::check::cffi-swallowed-status
 1720	fast::check::cffi-tests-serial
 3306	fast::check::c-fmt
@@ -172,8 +172,8 @@
 1362	fast::check::core-crates-are-no-std
 3274	fast::check::core-only-predicate
 35604	fast::check::cpp-capability-layout
-1463	fast::check::cpp-destroy-shape
-1515	fast::check::cpp-ffi-error-mapping
+1463	fast::check::abi-mirrors#cpp-destroy-shape
+1515	fast::check::abi-mirrors#cpp-ffi-error-mapping
 2267	fast::check::cpp-fmt
 2012	fast::check::cpp-freestanding-includes
 1791	fast::check::cpp-freestanding-mechanisms
@@ -194,7 +194,7 @@
 3372	fast::check::cyclonedds-descriptor-cap
 1636	fast::check::cyclone-domain-not-pinned
 2396	fast::check::dds-isolation-symmetry
-1235	fast::check::ddsrt-funnel-producers
+1235	fast::check::abi-mirrors#ddsrt-funnel-producers
 1864	fast::check::declared-fact-carriers
 1714	fast::check::declared-platform
 4830	fast::check::declared-qos-header
@@ -244,7 +244,7 @@
 9519	fast::check::feature-contract
 2419	fast::check::feature-set-ssot
 1966	fast::check::ffi-executor-derive
-1414	fast::check::ffi-struct-mirrors
+1414	fast::check::abi-mirrors#ffi-struct-mirrors
 1490	fast::check::fixture-artifact-dir-inputs
 2314	fast::check::fixture-binary-names
 1388	fast::check::fixture-boards-declared
@@ -294,7 +294,7 @@
 1514	fast::check::generated-schema-coverage
 1436	fast::check::generator-output-glob
 7582	fast::check::git-dir-layout-assumptions
-1336	fast::check::goal-cdr-stripped
+1336	fast::check::abi-mirrors#goal-cdr-stripped
 1616	fast::check::green-gate-run
 1890	fast::check::guideline-gate-links
 1538	fast::check::guideline-index
@@ -425,7 +425,7 @@
 1690	fast::check::nuttx-state-outside-tree
 1566	fast::check::offline-build-warmed
 1912	fast::check::one-producer-per-tool
-1362	fast::check::opaque-storage-guards
+1362	fast::check::abi-mirrors#opaque-storage-guards
 1590	fast::check::package-directories
 2470	fast::check::package-lookup-sites
 1465	fast::check::package-routing
@@ -440,7 +440,7 @@
 1712	fast::check::pinned-make-path-exported
 1564	fast::check::pinned-root-reconfigure
 1564	fast::check::pinned-tool-one-lookup
-3520	fast::check::platform-abi-mirror
+3520	fast::check::abi-mirrors#platform-abi-mirror
 1465	fast::check::platformio-codegen-anchor
 1414	fast::check::platform-lane-cells
 1437	fast::check::platform-name-answered
@@ -511,7 +511,7 @@
 2418	fast::check::required-contexts-reportable
 8510	fast::check::required-features-reachable
 6584	fast::check::resolved-seed
-3424	fast::check::ret-code-citations
+3424	fast::check::abi-mirrors#ret-code-citations
 2022	fast::check::retired-spellings#book-retired-names
 8111	fast::check::retired-spellings#retired-cmake-keywords
 1717	fast::check::retired-spellings#retired-cmake-names
@@ -529,7 +529,7 @@
 9041	fast::check::rmw-api-parity
 1462	fast::check::rmw-backend-list
 1419	fast::check::rmw-choice
-1412	fast::check::rmw-descriptors
+1412	fast::check::abi-mirrors#rmw-descriptors
 6072	fast::check::rmw-doc-slot-names
 2168	fast::check::rmw-feature-matrix
 1743	fast::check::rmw-force-link-anchor
@@ -538,7 +538,7 @@
 14434	fast::check::rmw-ret-sign
 7934	fast::check::rmw-slot-producers
 1363	fast::check::rmw-slot-table
-1362	fast::check::rmw-vtable-order
+1362	fast::check::abi-mirrors#rmw-vtable-order
 1414	fast::check::road-dispatch-platform-family
 1462	fast::check::roadmap-claims
 5655	fast::check::roadmap-commit-refs
@@ -591,7 +591,7 @@
 11074	fast::check::sdk-store-not-enumerated
 1362	fast::check::self-pkg-package-xml
 3271	fast::check::semihosting-traps
-1414	fast::check::serdes-descriptors
+1414	fast::check::abi-mirrors#serdes-descriptors
 35945	fast::check::shared-build-dir
 119612	fast::check::shared-cache
 2446	fast::check::tool-tests#shared-cargo-dir-witness
@@ -608,9 +608,9 @@
 1914	fast::check::shell-lint#set-e-bare-assignment
 3625	fast::check::shim-codegen-target
 1240	fast::check::sidecar-endpoint-keys
-1864	fast::check::single-rust-staticlib
+1864	fast::check::abi-mirrors#single-rust-staticlib
 1590	fast::check::site-config
-2744	fast::check::size-markers-unlinked
+2744	fast::check::abi-mirrors#size-markers-unlinked
 3540	fast::check::sizing-descriptor-reader
 1282	fast::check::skip-marker-matching
 1158	fast::check::skippable-tests-tolerant
@@ -663,7 +663,7 @@
 1110	fast::check::version-lockstep
 1440	fast::check::violation-record
 8679	fast::check::wall-clock-readers
-3802	fast::check::weak-symbols
+3802	fast::check::abi-mirrors#weak-symbols
 2816	fast::check::west-leaf-vocabulary
 1134	fast::check::west-qemu-user-net
 1662	fast::check::west-update-patchset

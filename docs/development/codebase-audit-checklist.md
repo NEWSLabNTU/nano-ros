@@ -35,7 +35,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
 | [GL-0007](../guidelines/0007-unsafe-has-safety-comment.md) | B1 | Every `unsafe` block has a `// SAFETY:` rationale | convention | 0 |
-| [GL-0008](../guidelines/0008-ffi-boundary-repr-c.md) | B2 | FFI types are `#[repr(C)]`, and symbols are defined once | `ffi-struct-mirrors`, `platform-abi-mirror`, `board-abi-mirror` | 0 |
+| [GL-0008](../guidelines/0008-ffi-boundary-repr-c.md) | B2 | FFI types are `#[repr(C)]`, and symbols are defined once | `abi-mirrors` | 0 |
 | [GL-0009](../guidelines/0009-no-unwrap-on-embedded-runtime.md) | B3 | No `unwrap`, `expect` or `panic!` on embedded runtime paths | convention | 0 |
 | [GL-0010](../guidelines/0010-no-dead-code-sprawl.md) | B4 | Dead code is removed, not allowed | convention | 0 |
 | [GL-0011](../guidelines/0011-core-crates-no-std.md) | B5 | Core crates stay `no_std` | `std-census` | 1 |

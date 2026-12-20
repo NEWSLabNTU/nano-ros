@@ -27,15 +27,6 @@
 abi-bindings:
     @bash scripts/gen-abi-bindings.sh --check
 
-# Phase 176.4 — verify <nros/board.h> matches the Rust extern block
-# and the `nros_board_export!` macro emission in nros-board-cffi.
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("guideline", "GL-0008")]
-board-abi-mirror:
-    @bash scripts/check-board-abi-mirror.sh
-
 # Issue 0452 — the committed cbindgen headers must match a fresh generation.
 # The Rust->C mirror of `check-abi-bindings`, which has guarded the C->Rust
 # direction since RFC-0054. Builds no longer regenerate these in place, so
@@ -63,57 +54,6 @@ cbindgen-headers:
 cbindgen-pin:
     @bash scripts/check-cbindgen-pin.sh
 
-# Issue 1496 — a `nros_cpp_*_destroy` whose `drop_in_place` runs NOTHING must say
-# so. Three of the nine are that shape (both arena action entities and the guard
-# condition), and the one this issue measured kept dispatching goals through the
-# destroyed object's storage. The classification is `needs_drop` asserts in
-# `packages/api/nros-cpp/src/destroy_shape.rs` — the compiler's answer, not a
-# grep's — and this gate holds the two sides together: every destroy FFI has a
-# row, every row names a real function and the type it really drops, and a NO_OP
-# is documented as one.
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-1496")]
-cpp-destroy-shape:
-    @python3 scripts/check-cpp-destroy-shape.py
-
-# Issue 1609 — the C surface's form of the same class: an entity the C executor
-# can ADD (`rclc_executor_add_*` / `rclc_executor_attach_*`) must have a
-# `nros_executor_remove_*` taking the same type, because its `fini` is handed
-# only the entity and cannot undo the arena entry, `handle_count` or the trigger
-# table. Kinds still without one are debt rows naming their open issue (1631);
-# a row whose remover has landed fails as stale, so the table only shrinks.
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-1609")]
-c-executor-remove-coverage:
-    @python3 scripts/check-c-executor-remove-coverage.py
-
-# Issue 1633 — both roads that compile Cyclone from source (cmake's
-# ProvideCycloneDDS, Zephyr's nros_rmw_cyclonedds.cmake) define
-# NROS_DDSRT_PLATFORM_FUNNEL, so ddsrt's heap is the nros platform funnel and
-# never a port's libc malloc. Only the cmake road did; a Zephyr Cyclone image
-# allocated from picolibc's arena.
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-1633")]
-ddsrt-funnel-producers:
-    @python3 scripts/check-ddsrt-funnel-producers.py
-
-# Issue 0586 — the C++ FFI must not discard a backend error in favour of
-# `-100 TRANSPORT_ERROR`, the code its own source documents as the catch-all for
-# UNMAPPED variants. Also holds the two mappers exhaustive, so a NEW variant
-# fails to compile until someone maps it (issue 0557 is what the collapse cost).
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-0586")]
-cpp-ffi-error-mapping:
-    @python3 scripts/check-cpp-ffi-error-mapping.py
-
 # Issue 2758 — every enum in a header bindgen reads (parsed from
 # gen-abi-bindings.sh, never listed) carries a 0x7fffffff width pin and a
 # `sizeof == sizeof(int)` static assert. The Rust side is host bindgen output
@@ -125,59 +65,6 @@ cpp-ffi-error-mapping:
 [metadata("issue", "docs-2758")]
 abi-enum-width:
     @python3 scripts/check/check-abi-enum-width.py
-
-# Issue 0160 — hand-mirrored FFI structs (component.h vs cbindgen's
-# nros_cpp_ffi.h) must not drift on append (the #131 stale-mirror ABI class).
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-0160")]
-[metadata("guideline", "GL-0008")]
-ffi-struct-mirrors:
-    @bash scripts/check-ffi-struct-mirrors.sh
-
-# Issue 0454 / phase-354 W3 — an FFI taking `goal_cdr` must strip the
-# encapsulation header before handing bytes to `send_goal_raw`, which takes
-# FIELDS and appends them after a header the writer already wrote.
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-0454")]
-goal-cdr-stripped:
-    @python3 scripts/check-goal-cdr-stripped.py
-
-# Issue 0472 — every `*_OPAQUE_U64S` macro must have a compile-time size guard,
-# so a probe that under-states a size is a build error and not a short buffer
-# written past in C.
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-0472")]
-opaque-storage-guards:
-    @python3 scripts/check-opaque-storage-guards.py
-
-# Phase 121.4.b — verify <nros/platform.h> matches the Rust extern block
-# and the `nros_platform_export_*!` macro emissions in nros-platform-cffi.
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("guideline", "GL-0008")]
-platform-abi-mirror:
-    @bash scripts/check-platform-abi-mirror.sh
-
-# Issue 1126 — a doc may not name a return code neither ABI defines.
-#
-# `rcl_ret_t` and `nros_rmw_ret_t` share a prefix family and not a vocabulary,
-# in BOTH directions: `BUFFER_TOO_SMALL` is RMW-only, `TRY_AGAIN` user-only.
-# Both headers are in scope in the same TU, so a comment naming the wrong half
-# reads as fact and compiles to nothing — the caller who copies it gets
-# "undeclared identifier" with nothing pointing back at the doc. The issue
-# reported one site and argued against a gate from a ONE-SPELLING grep; the
-# general question found five, including one in `rmw_vtable.h`, the header a
-# third-party backend author writes against. Buildless, ~0.2 s, fast line.
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-1126")]
-ret-code-citations:
-    @python3 scripts/check-ret-code-citations.py
 
 # Phase 376 W5 — the campaign's claim, re-proven per commit.
 #
@@ -241,41 +128,6 @@ rmw-api-parity:
 upstream-edition:
     @python3 scripts/check-upstream-edition.py --check
 
-# phase-340 W2 — the preconditions for putting a platform's rows in a SHARED
-# cargo target dir. A group writes into one flat `<profile>/` namespace, and
-# cargo does not hash the final artifact name the way it hashes `deps/`, so two
-# rows in one group producing a binary of the same name overwrite each other
-# and one test silently runs the other's binary. Nothing checked this: the one
-# migrated platform (baremetal) is collision-free by luck, and `linux`
-# — the next candidate — is not.
-#
-# `check-fast`: buildless and source-free (it reads examples/fixtures.toml and
-# the tracked leaf Cargo.tomls, invokes no cargo and no rustc), so it runs green
-# on the pristine per-push checkout the tier is measured against.
-#
-# phase-343 W3 — the gate itself is tripwired. It has been widened twice (W1's
-# row-keyed owners, B1's unhashed LIB artifacts) and both widenings were verified
-# by hand into a commit message, which is not something a later reader can
-# re-run. `fixture_group_collision_gate.sh` collides a binary name and a
-# staticlib name on real leaf manifests and asserts the gate REPORTS each by
-# name — matching the message, not just the exit code, because a malformed
-# perturbation exits non-zero too (the first draft's T2 passed with B1 reverted,
-# on a TOMLDecodeError). Each arm was confirmed to fail when its half of the gate
-# is disabled.
-# phase-347 W2 — the RMW descriptors (RFC-0071) agree with the live lowering.
-#
-# W2 adds `nros-rmw.toml` per backend and changes nothing else, so a descriptor
-# is a SECOND derivation of what `resolve_rmw()` already computes. This gate is
-# what makes it one: while both exist they must agree, and W3 may only delete
-# the closed lists once this has been green. Buildless — it reads the generated
-# `NanoRosRmwDispatch.cmake`, which is itself gated for staleness against the
-# resolver, so agreeing with it IS agreeing with the resolver.
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-rmw-descriptors:
-    @python3 scripts/check-rmw-descriptors.py
-
 # Issue 0773 — the length-or-status shape, gated.
 #
 # This script was a REPORT (`just rmw-ret-sign`), on no lane, because its job
@@ -319,72 +171,6 @@ rmw-slot-producers:
 rmw-slot-table:
     @python3 scripts/gen-rmw-slot-table.py --check
 
-# Issue 0780 — a POSITIONAL vtable initialiser must agree with the header.
-#
-# Two backends fill `nros_rmw_vtable_t`'s 70-odd slots positionally, annotated
-# only by `/*slot*/` comments that nothing checks. Insert a slot mid-header and
-# every line below initialises its neighbour while still carrying the old name.
-# The compiler catches that only when the shifted types disagree — which is
-# luck: adjacent slots sharing a signature swap silently.
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-0780")]
-rmw-vtable-order:
-    @python3 scripts/check-vtable-positional-order.py
-
-# phase-421 W4 / RFC-0088 — the `serdes` provider descriptors. Catches: an
-# `impl` that is not "schema"/"codegen"; a `format_id` that is missing, not an
-# integer, or outside 1..=255; an unknown key under `[serdes]`, which lowers to
-# nothing while reading like a decision; two providers claiming one name or —
-# the wire-visible one — one `format_id`; a descriptor whose reserved
-# discriminant disagrees with `nros_serdes::format::SerializationFormatId`
-# (`cdr = 1`, `uorb = 2` are written in both places, and this is what stops them
-# diverging), in EITHER direction; and a package announcing
-# `<nano_ros_provides kind="serdes"/>` with no descriptor beside it, whose
-# symptom is otherwise a defaulted `impl` nobody chose. Runs its own selftest on
-# the normal path. Buildless: TOML plus a regex over one Rust file.
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-serdes-descriptors:
-    @python3 scripts/check-serdes-descriptors.py
-
-# issue 0734 — a binary links exactly ONE nano-ros Rust staticlib. A staticlib
-# bundles its whole dependency closure, so linking two duplicates it — and
-# because they are separate cargo builds with different `-C metadata`, the
-# duplicated statics do not collide and BOTH get allocated. Sibling if/else arms
-# are fine and expected; the gate only flags two umbrellas on ONE branch.
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-0734")]
-single-rust-staticlib:
-    @python3 scripts/check-single-rust-staticlib.py
-
-# Phase 247 W2 (issue 0050) — fast source-level weak-symbol gate: fail when an
-# owned C/C++/asm file outside the audited allowlist
-# (scripts/weak-symbols-allowlist.txt, shared with weak_symbol_audit.rs)
-# introduces a weak symbol, or a listed file's count drifts. Buildless + fast.
-# The deeper image gate is `just check weak-symbols-image` (needs fixtures).
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-0050")]
-weak-symbols:
-    @bash scripts/check-weak-symbols.sh
-
-# Issue 2761 (after 1459) -- an optional board hook (a `void(void)` whose weak
-# default body a public header emits) is never a plain `extern` in a runner.
-# The body exists only where the header is included, so a plain reference
-# fails the link of an image whose entry does not include it. Every runner
-# goes through `nros_board_optional_hook.h`. Buildless, ~0.1 s; self-tests its
-# patterns on each run.
-[private]
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-2761")]
-board-hook-weak-ref:
-    @python3 scripts/check/check-board-hook-weak-ref.py
-
 # Phase 247 W1 (issue 0050) — image-level weak-symbol gate: assert each
 # override-default weak symbol is STRONG-overridden in the final linked images
 # (firmware ELFs / executables), not silently left weak. Needs prebuilt
@@ -396,21 +182,6 @@ board-hook-weak-ref:
 [metadata("issue", "docs-0050")]
 weak-symbols-image:
     @bash scripts/check-weak-symbols-image.sh
-
-# Issue 1765 — the `__NROS_SIZE_*` size-probe markers are PROBE-ONLY. They are
-# zero-filled statics whose byte size IS the measured number, and while
-# `nros-c`/`nros-cpp` requested `ffi-size-markers` on their own `nros` dep they
-# were linked into every C/C++ image's `.text` (111,252 B of a 587,256 B
-# FreeRTOS C talker; 327,784 B of the AN536 Cyclone C++ entry with a carved
-# parameter store). Buildless SOURCE rules, which reach every road because each
-# compiles `nros` through cargo with features named in a tracked file: every
-# marker item is `cfg`'d on its probe-only feature, nothing but the probe
-# enables that feature, and `nros/build.rs` refuses it outside the probe.
-[metadata("topic", "abi-mirrors")]
-[metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-1765")]
-size-markers-unlinked:
-    @python3 scripts/check-size-markers-unlinked.py
 
 # Issue 1765, the IMAGE half: no final linked image under the manifest-derived
 # fixture roots (cmake leaves and workspaces, cargo groups, west leaves, the
@@ -456,6 +227,47 @@ size-markers-image:
 c-array-guard-probe:
     @python3 scripts/check-c-array-guard-probe.py
 
+# phase-463 W5 I2 (issue 1419) -- the nros-cpp public surface is identical with
+# the census on and off. The census binary IS the native boot binary, so a
+# declaration conditional on `metadata-mode` / `profile-mode` would make the
+# census observe code the RTOS image does not compile. Refuses any such
+# preprocessor conditional in the tracked headers, and requires the census pair
+# to stay declared; a planted `#ifdef NROS_METADATA_MODE` is its negative control.
+[metadata("topic", "knobs")]
+[metadata("issue", "docs-1419")]
+census-no-conditional-api:
+    @python3 scripts/check-census-no-conditional-api.py
+
+# GitHub #7184 -- the gates that check a hand-written mirror of the C ABI
+# against the header or binding it mirrors, as ONE process: each old gate is a
+# rule of this family (scripts/check/families/abi-mirrors.py, run by
+# scripts/check/gate_family.py), with its own verdict and nextest id
+# `fast::check::abi-mirrors#<rule>`. One rule alone:
+# `NROS_GATE_UNIT=<rule> just check abi-mirrors`. The module names the
+# same-topic gates that stay recipes of their own, and why. Each rule's own
+# rationale follows, under its name.
+#
+# Rule `board-abi-mirror`:
+# Phase 176.4 — verify <nros/board.h> matches the Rust extern block
+# and the `nros_board_export!` macro emission in nros-board-cffi.
+#
+# Rule `board-hook-weak-ref`:
+# Issue 2761 (after 1459) -- an optional board hook (a `void(void)` whose weak
+# default body a public header emits) is never a plain `extern` in a runner.
+# The body exists only where the header is included, so a plain reference
+# fails the link of an image whose entry does not include it. Every runner
+# goes through `nros_board_optional_hook.h`. Buildless, ~0.1 s; self-tests its
+# patterns on each run.
+#
+# Rule `c-executor-remove-coverage`:
+# Issue 1609 — the C surface's form of the same class: an entity the C executor
+# can ADD (`rclc_executor_add_*` / `rclc_executor_attach_*`) must have a
+# `nros_executor_remove_*` taking the same type, because its `fini` is handed
+# only the entity and cannot undo the arena entry, `handle_count` or the trigger
+# table. Kinds still without one are debt rows naming their open issue (1631);
+# a row whose remover has landed fails as stale, so the table only shrinks.
+#
+# Rule `cffi-cfg-implication`:
 # issue 1449 — an exported `extern "C"` fn must not be reachable in a build
 # where what it calls is not. `nros_cpp_executor_wake_handle` was
 # `cfg(feature = "rmw-cffi")` and called `Executor::wake_raw_ptr`, which is
@@ -468,20 +280,120 @@ c-array-guard-probe:
 # without `std` hits `#[panic_handler] function required` and then `no global
 # memory allocator found`, because on a real board the platform crate supplies
 # both. The RELATION needs no build.
-[private]
+#
+# Rule `cpp-destroy-shape`:
+# Issue 1496 — a `nros_cpp_*_destroy` whose `drop_in_place` runs NOTHING must say
+# so. Three of the nine are that shape (both arena action entities and the guard
+# condition), and the one this issue measured kept dispatching goals through the
+# destroyed object's storage. The classification is `needs_drop` asserts in
+# `packages/api/nros-cpp/src/destroy_shape.rs` — the compiler's answer, not a
+# grep's — and this gate holds the two sides together: every destroy FFI has a
+# row, every row names a real function and the type it really drops, and a NO_OP
+# is documented as one.
+#
+# Rule `cpp-ffi-error-mapping`:
+# Issue 0586 — the C++ FFI must not discard a backend error in favour of
+# `-100 TRANSPORT_ERROR`, the code its own source documents as the catch-all for
+# UNMAPPED variants. Also holds the two mappers exhaustive, so a NEW variant
+# fails to compile until someone maps it (issue 0557 is what the collapse cost).
+#
+# Rule `ddsrt-funnel-producers`:
+# Issue 1633 — both roads that compile Cyclone from source (cmake's
+# ProvideCycloneDDS, Zephyr's nros_rmw_cyclonedds.cmake) define
+# NROS_DDSRT_PLATFORM_FUNNEL, so ddsrt's heap is the nros platform funnel and
+# never a port's libc malloc. Only the cmake road did; a Zephyr Cyclone image
+# allocated from picolibc's arena.
+#
+# Rule `ffi-struct-mirrors`:
+# Issue 0160 — hand-mirrored FFI structs (component.h vs cbindgen's
+# nros_cpp_ffi.h) must not drift on append (the #131 stale-mirror ABI class).
+#
+# Rule `goal-cdr-stripped`:
+# Issue 0454 / phase-354 W3 — an FFI taking `goal_cdr` must strip the
+# encapsulation header before handing bytes to `send_goal_raw`, which takes
+# FIELDS and appends them after a header the writer already wrote.
+#
+# Rule `opaque-storage-guards`:
+# Issue 0472 — every `*_OPAQUE_U64S` macro must have a compile-time size guard,
+# so a probe that under-states a size is a build error and not a short buffer
+# written past in C.
+#
+# Rule `platform-abi-mirror`:
+# Phase 121.4.b — verify <nros/platform.h> matches the Rust extern block
+# and the `nros_platform_export_*!` macro emissions in nros-platform-cffi.
+#
+# Rule `ret-code-citations`:
+# Issue 1126 — a doc may not name a return code neither ABI defines.
+#
+# `rcl_ret_t` and `nros_rmw_ret_t` share a prefix family and not a vocabulary,
+# in BOTH directions: `BUFFER_TOO_SMALL` is RMW-only, `TRY_AGAIN` user-only.
+# Both headers are in scope in the same TU, so a comment naming the wrong half
+# reads as fact and compiles to nothing — the caller who copies it gets
+# "undeclared identifier" with nothing pointing back at the doc. The issue
+# reported one site and argued against a gate from a ONE-SPELLING grep; the
+# general question found five, including one in `rmw_vtable.h`, the header a
+# third-party backend author writes against. Buildless, ~0.2 s, fast line.
+#
+# Rule `rmw-descriptors`:
+# phase-347 W2 — the RMW descriptors (RFC-0071) agree with the live lowering.
+#
+# W2 adds `nros-rmw.toml` per backend and changes nothing else, so a descriptor
+# is a SECOND derivation of what `resolve_rmw()` already computes. This gate is
+# what makes it one: while both exist they must agree, and W3 may only delete
+# the closed lists once this has been green. Buildless — it reads the generated
+# `NanoRosRmwDispatch.cmake`, which is itself gated for staleness against the
+# resolver, so agreeing with it IS agreeing with the resolver.
+#
+# Rule `rmw-vtable-order`:
+# Issue 0780 — a POSITIONAL vtable initialiser must agree with the header.
+#
+# Two backends fill `nros_rmw_vtable_t`'s 70-odd slots positionally, annotated
+# only by `/*slot*/` comments that nothing checks. Insert a slot mid-header and
+# every line below initialises its neighbour while still carrying the old name.
+# The compiler catches that only when the shifted types disagree — which is
+# luck: adjacent slots sharing a signature swap silently.
+#
+# Rule `serdes-descriptors`:
+# phase-421 W4 / RFC-0088 — the `serdes` provider descriptors. Catches: an
+# `impl` that is not "schema"/"codegen"; a `format_id` that is missing, not an
+# integer, or outside 1..=255; an unknown key under `[serdes]`, which lowers to
+# nothing while reading like a decision; two providers claiming one name or —
+# the wire-visible one — one `format_id`; a descriptor whose reserved
+# discriminant disagrees with `nros_serdes::format::SerializationFormatId`
+# (`cdr = 1`, `uorb = 2` are written in both places, and this is what stops them
+# diverging), in EITHER direction; and a package announcing
+# `<nano_ros_provides kind="serdes"/>` with no descriptor beside it, whose
+# symptom is otherwise a defaulted `impl` nobody chose. Runs its own selftest on
+# the normal path. Buildless: TOML plus a regex over one Rust file.
+#
+# Rule `single-rust-staticlib`:
+# issue 0734 — a binary links exactly ONE nano-ros Rust staticlib. A staticlib
+# bundles its whole dependency closure, so linking two duplicates it — and
+# because they are separate cargo builds with different `-C metadata`, the
+# duplicated statics do not collide and BOTH get allocated. Sibling if/else arms
+# are fine and expected; the gate only flags two umbrellas on ONE branch.
+#
+# Rule `size-markers-unlinked`:
+# Issue 1765 — the `__NROS_SIZE_*` size-probe markers are PROBE-ONLY. They are
+# zero-filled statics whose byte size IS the measured number, and while
+# `nros-c`/`nros-cpp` requested `ffi-size-markers` on their own `nros` dep they
+# were linked into every C/C++ image's `.text` (111,252 B of a 587,256 B
+# FreeRTOS C talker; 327,784 B of the AN536 Cyclone C++ entry with a carved
+# parameter store). Buildless SOURCE rules, which reach every road because each
+# compiles `nros` through cargo with features named in a tracked file: every
+# marker item is `cfg`'d on its probe-only feature, nothing but the probe
+# enables that feature, and `nros/build.rs` refuses it outside the probe.
+#
+# Rule `weak-symbols`:
+# Phase 247 W2 (issue 0050) — fast source-level weak-symbol gate: fail when an
+# owned C/C++/asm file outside the audited allowlist
+# (scripts/weak-symbols-allowlist.txt, shared with weak_symbol_audit.rs)
+# introduces a weak symbol, or a listed file's count drifts. Buildless + fast.
+# The deeper image gate is `just check weak-symbols-image` (needs fixtures).
+[group('units')]
 [metadata("topic", "abi-mirrors")]
 [metadata("family", "abi-mirrors")]
-[metadata("issue", "docs-1449")]
-cffi-cfg-implication:
-    @python3 scripts/check-cffi-cfg-implication.py
-
-# phase-463 W5 I2 (issue 1419) -- the nros-cpp public surface is identical with
-# the census on and off. The census binary IS the native boot binary, so a
-# declaration conditional on `metadata-mode` / `profile-mode` would make the
-# census observe code the RTOS image does not compile. Refuses any such
-# preprocessor conditional in the tracked headers, and requires the census pair
-# to stay declared; a planted `#ifdef NROS_METADATA_MODE` is its negative control.
-[metadata("topic", "knobs")]
-[metadata("issue", "docs-1419")]
-census-no-conditional-api:
-    @python3 scripts/check-census-no-conditional-api.py
+[metadata("issue", "#7184")]
+[metadata("guideline", "GL-0008")]
+abi-mirrors:
+    @python3 scripts/check/gate_family.py abi-mirrors
