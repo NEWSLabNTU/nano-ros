@@ -2,7 +2,8 @@
 #
 #   job       was          publishes
 #   deploy    docs.yml     the user book, nano-ros Internals and the API docs,
-#                          to NEWSLabNTU.github.io/nano-ros-book
+#                          to <owner>.github.io/nano-ros-book (vars.NROS_PAGES_OWNER
+#                          overrides <owner>)
 #   ci-base   images.yml   ghcr.io/<owner>/nano-ros-ci
 #   zephyr    images.yml   ghcr.io/<owner>/nano-ros-zephyr-ci
 #   starter   (dispatch)   ghcr.io/<owner>/nano-ros-starter, through starter-image.yml
@@ -659,9 +660,15 @@ jobs:
       # NEWSLabNTU.github.io today and to nano-ros-project.github.io after the
       # org move (#7334), with no edit in between. PAGES_DEPLOY_KEY must be a
       # deploy key (write) of that owner's `<owner>.github.io` repository.
+      #
+      # `vars.NROS_PAGES_OWNER` overrides the owner, so the book can move to
+      # the nano-ros-project site BEFORE the repository itself moves (#7334,
+      # user 2026-12-21: the book site moves first). Unset, the owner is the
+      # repository's, exactly as before; set it together with a
+      # PAGES_DEPLOY_KEY of that owner's site, never one without the other.
       - name: Deploy to the owner's Pages site
         env:
-          OWNER: ${{ github.repository_owner }}
+          OWNER: ${{ vars.NROS_PAGES_OWNER || github.repository_owner }}
         run: |
           site="${OWNER}.github.io"
           echo "Deploying the book to ${site}/nano-ros-book"
