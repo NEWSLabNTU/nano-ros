@@ -516,7 +516,8 @@ Data ID, over the caller's own static array, which nros-node asks through a
 lookup instead of copying) and `rclc_e2e_companion_set_fault_callback()` (a
 function and a context, told the reason and its detail: the declared and
 received lengths, or the carried and expected Data IDs). C++ wraps both as
-`rclcpp::e2e_companion::set_table()` / `set_fault_callback()`. A C or C++
+`nros_e2e::companion::set_table()` / `set_fault_callback()` in
+`<nros/e2e_companion.hpp>` (nano-ros-only C++ API has its own namespace). A C or C++
 callback subscription goes through the executor's `open_subscription`, so
 it is routed like a Rust one.
 
