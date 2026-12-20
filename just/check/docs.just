@@ -63,14 +63,6 @@ ledger-orphan-refs:
 ledger-key-spelling:
     @python3 scripts/check-ledger-key-spelling.py
 
-# Check the API-parity ledger and the correlator's matching rules.
-[group("check")]
-[metadata("topic", "docs")]
-[metadata("family", "tool-tests")]
-api-parity-ledger:
-    @python3 scripts/api-parity.py --self-test
-    @python3 scripts/gen-api-comparison.py --self-test
-
 # phase-515 W0.d — a code comment may not quote a symbol that exists nowhere.
 # The ledger's prose has been held to the tree since W0.b/W0.c; comments under
 # `packages/` and `examples/` quoted 2,365 names that resolved nowhere when this
@@ -469,20 +461,6 @@ issue-ids:
 [metadata("topic", "docs")]
 diag-codes:
     @scripts/ci/diag-codes-check.sh --no-remote
-
-# The one issue lookup (`scripts/lib/issue_status.py`, phase-596 W11f): every
-# gate that asks "is issue N open?" calls it, for an old docs/issues id (through
-# docs/issues/MIGRATED.jsonl once it moved) and for a GitHub `issue #N` (through
-# the `issues-mirror` branch). Its self-test runs both spellings, a moved issue
-# whose file still says open while its GitHub issue is closed, a bare `#N`
-# refused as a possible pull request, and an unreadable mirror answering
-# NOT VERIFIED rather than either verdict. Hermetic, offline, ~0.1 s.
-[private]
-[metadata("topic", "docs")]
-[metadata("family", "tool-tests")]
-[metadata("guideline", "none", "phase-596 W11f's issue lookup; no guideline states it yet")]
-issue-resolver:
-    @python3 scripts/lib/issue_status.py --self-test
 
 # The api-parity ledger's schema has ONE home (issue 1095). It used to be copied
 # into all 17 shards, so a schema change touched 17 files and concurrent PRs

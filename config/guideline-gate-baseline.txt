@@ -8,7 +8,6 @@ address-sanitizer
 allocator-never-waits
 ament-census-sizing
 api-parity
-api-parity-ledger
 arch-profile-resolution
 archive-lang-items
 artifact-identity-budget
@@ -48,7 +47,6 @@ boot-report-layout
 borrowed-e2e
 bounds-fragment-configure
 bringup-workspace-root
-build-gate-shards
 build-profile-literals
 build-python-stdlib
 build-root
@@ -117,7 +115,6 @@ cli-noop-build
 cli-old-spellings
 cli-planning-set
 cli-reference
-cli-submodule-sync
 cli-tests
 clock-board-freertos
 clock-epoch-store
@@ -262,9 +259,7 @@ gate-lane-jobs
 gate-lane-preflight
 gate-lane-provisioned
 gate-order
-gate-units
 gate-visibility
-gc-shared-cargo-selftest
 generated-cmake-keywords
 generated-leaf-regenerable
 generated-output-collisions
@@ -301,7 +296,6 @@ just-recipe-paths
 just-recipe-refs
 kconfig-knob-forwarding
 kconfig-number-defaults
-knob-delivery
 knob-ends
 knob-env-refusal
 knob-one-pass
@@ -334,7 +328,6 @@ linux-check
 live-peer-board-build
 load-sampler
 locate-configure-inputs
-log-first-errors
 make-stall-watchdog
 managed-msg-deps
 manifests-parse
@@ -345,13 +338,11 @@ merge-group-gates
 message-bound-knobs
 message-crate-identity
 miri-executor-reentry
-mirror-header-precedence
 msg-dep-is-path
 named-lane-fails
 nested-cargo-build-dir
 nested-cargo-lock-discipline
 nested-workspace-excludes
-next-stable-advisory
 nextest-gates
 nextest-test-filters
 no-absolute-model-paths
@@ -429,7 +420,6 @@ prose-issue-refs
 provider-announcements
 provider-index
 provisioned-root-guard-reach
-prune-keeps-kept-rows
 px4-archive-header-pairing
 px4-thread-stacks
 px4-uorb-nuttx-compile
@@ -438,16 +428,13 @@ python
 python-entry-provenance
 qos-mask-derivation
 qos-profile-ssot
-queue-notify-decision
 queue-runner-label
 queue-timeout-selftest
 quiet-run-diagnostics
 r5f-hard-float-abi
 rclcpp-examples-table
 refusal-needles
-release-branch-frozen
 release-fixture-intermediates
-release-lanes-green
 release-manifest
 release-notes
 release-rehearsal
@@ -493,12 +480,10 @@ rtos-service-heap
 rtos-target-os
 runner-bootstrap-src-sync
 runner-context-golden
-runner-doctor-sdk-resolution
 runner-host-label
 runner-sweep-eviction-order
 runner-sweep-hardlink
 runner-token-argv
-runner-wait-triage
 runtime-interface-types-roads
 rust-one-node-type
 rust-stdio-on-zephyr
@@ -510,7 +495,6 @@ sched-dim-arms
 sched-matrix
 sched-task-priority-plan
 sched-task-priority-plan-image
-sched-task-priority-plan-image-selftest
 sched-task-spin-gap
 schema-reader-provenance
 scope-namespace
@@ -520,7 +504,6 @@ sdk-lock-ignored
 self-pkg-package-xml
 serdes-descriptors
 shared-build-dir
-shared-cargo-dir-witness
 shared-class-premise
 shared-image-crate-race
 shim-codegen-target
@@ -564,7 +547,6 @@ tiarmclang-image
 toolchain-change-reconfigure
 tracked-generated-codegen-version
 unignored-build-writes
-unwind-table
 upstream-edition
 user-surface
 user-surface-ids
@@ -594,8 +576,6 @@ workspace-exclude-list
 workspace-features
 workspace-fixture-lang-reach
 workspace-fixture-road
-workspace-fixture-signature-batch
-workspace-fixture-units
 workspace-fmt
 workspace-generated-ignored
 workspace-order

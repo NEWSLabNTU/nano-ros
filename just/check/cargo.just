@@ -963,39 +963,6 @@ third-party-is-submodules:
 retired-submodule-refs:
     @bash scripts/check-retired-submodule-refs.sh
 
-# Issue 0945 item 1 — the SELF-TEST half of the shared-cargo-dir witness.
-#
-# The witness itself is a BUILD-time check (it needs an artifact and a build
-# dir, so there is nothing for it to look at here) armed by
-# `nros_assert_shared_cargo_dir_used()` on every Corrosion leaf that shares.
-# What this lane keeps honest is the check's own logic: five fixtures covering
-# the healthy state and the four ways the redirect can be dead, including the
-# one only the symlink arm can catch. A witness that silently stopped
-# witnessing would be the defect it exists to prevent, one level up.
-[metadata("topic", "cargo-workspace")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-0945")]
-shared-cargo-dir-witness:
-    @bash scripts/check-shared-cargo-dir-used.sh --self-test
-
-# Issue 2222 -- the SELF-TEST of `just gc-shared-cargo`'s folder rule. A shared
-# store is live while any leaf links to it, but each build dir adds its own
-# Corrosion folder there (`<build>/cargo/<root>_<5 hex>`), so a folder whose
-# build dir is gone is only visible one level down; one store grew to 410 GB.
-# The GC deletes, so its negative controls are what keep it from deleting the
-# wrong thing: an orphan folder in a live store is reported, while a folder a
-# live `build.ninja` names, a store whose linking build dir has no
-# `build.ninja`, and a store a build file names directly (the NuttX road) are
-# left alone. Synthetic tree under `tmp/`, ~0.1 s. Since issue 2676 it also
-# covers the metadata probe's shared image roots: one a generated build file
-# names stays, an unnamed one and its lock go, and nothing goes while a
-# linking build dir cannot be read.
-[metadata("topic", "cargo-workspace")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-2222")]
-gc-shared-cargo-selftest:
-    @python3 scripts/build/gc-shared-cargo.py --self-test
-
 # Issue 2676 -- the metadata probe's equal workspaces share one generated image
 # root, at a path named by its content (`NROS_SHARED_IMAGE_CRATE_ROOT`), and
 # several probes generate it at once. Eight parallel script-mode generations of
@@ -1167,15 +1134,3 @@ deny:
         cargo deny --manifest-path "$m" --config deny.toml --locked check || rc=1
     done
     exit "$rc"
-
-# `just bump-manifest` refreshes every tracked lock that holds
-# ros-launch-manifest, except one that reaches it only through another
-# repository's pin (nros-launch-resolve, through play_launch): that lock is
-# skipped and named. The rule's helper self-tests here: a graph holding a
-# bumped manifest follows our pins, a submodule-only graph does not, and no
-# answer from cargo refreshes as before. Buildless.
-[metadata("topic", "cargo-workspace")]
-[metadata("family", "tool-tests")]
-[metadata("guideline", "none", "a tool's own rule, not a code convention")]
-bump-manifest-lock-rule:
-    @python3 scripts/lib/lock_follows_pins.py --self-test

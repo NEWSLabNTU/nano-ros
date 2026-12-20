@@ -10,7 +10,6 @@ abi-bindings
 abi-enum-width
 absolute-paths
 activate-shells
-api-parity-ledger
 arch-profile-resolution
 artifact-identity-budget
 atomic-sync-writes
@@ -58,7 +57,6 @@ ci-no-verb-fallback
 cli-fmt
 cli-fresh
 cli-source-dirs
-cli-submodule-sync
 cli-tests
 cmake-find-program-shadowed
 cmake-image-policy
@@ -159,13 +157,11 @@ interlock-visibility
 interop-cell-runners
 interop-verdict-ledger
 issue-ids
-issue-resolver
 ivc-fsp
 just-recipe-paths
 just-recipe-refs
 kconfig-knob-forwarding
 kconfig-overridden-values
-knob-delivery
 knob-one-pass
 knob-resolved-once
 knob-single-reader
@@ -187,7 +183,6 @@ manifests-parse
 markdown-links
 mem-report
 message-bound-knobs
-mirror-header-precedence
 msg-dep-is-path
 named-lane-fails
 nested-cargo-lock-discipline
@@ -239,7 +234,6 @@ provider-index
 px4-archive-header-pairing
 python
 qos-profile-ssot
-queue-notify-decision
 queue-runner-label
 readiness-marker-literals
 reconfigure-stale
@@ -277,7 +271,6 @@ roadmap-status
 ros-env-spelling
 rosdep-snapshot
 rtos-target-os
-runner-doctor-sdk-resolution
 runner-sweep-eviction-order
 runner-sweep-hardlink
 runtime-interface-types-roads
@@ -290,7 +283,6 @@ scope-namespace
 sdk-guard-can-fire
 sdk-store-not-enumerated
 serdes-descriptors
-shared-cargo-dir-witness
 shared-class-premise
 single-rust-staticlib
 site-config
@@ -315,7 +307,6 @@ test-scripts-have-callers
 test-targets
 third-party-is-submodules
 tier-has-ci-owner
-unwind-table
 vendor-fetch-pinned
 version-lockstep
 weak-symbols
@@ -331,7 +322,6 @@ workflow-sparse-imports
 workspace-all
 workspace-build-output
 workspace-features
-workspace-fixture-signature-batch
 workspace-fmt
 workspace-generated-ignored
 workspace-order

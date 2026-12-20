@@ -227,9 +227,9 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0128](../guidelines/0128-triage-a-red-lane-by-step.md) | — | Triage a red lane by the step that failed | `lane-stage-reporting` | 0 |
 | [GL-0129](../guidelines/0129-runner-deps-in-the-image.md) | — | A missing dependency on a self-hosted runner is fixed in its image | convention | 0 |
 | [GL-0156](../guidelines/0156-agent-fork-push-permissions.md) | — | An agent pushes a vendored fork only fast-forward, to its recorded branch | convention | 0 |
-| [GL-0157](../guidelines/0157-scratch-repos-outside-checkout.md) | — | A scratch repository or `TMPDIR` never sits inside a checkout | `gate-scratch` | 0 |
+| [GL-0157](../guidelines/0157-scratch-repos-outside-checkout.md) | — | A scratch repository or `TMPDIR` never sits inside a checkout | `tool-tests` | 0 |
 | [GL-0158](../guidelines/0158-oneshot-scripts-in-scripts-oneshot.md) | — | A one-shot script that is kept lives in `scripts/oneshot/` | convention | 0 |
-| [GL-0159](../guidelines/0159-the-diff-picks-the-tier.md) | — | The diff picks the tier; there is no knob | `gate-tier`, `quick-scope` | 0 |
+| [GL-0159](../guidelines/0159-the-diff-picks-the-tier.md) | — | The diff picks the tier; there is no knob | `gate-tier`, `tool-tests` | 0 |
 | [GL-0163](../guidelines/0163-measurement-states-cache-state.md) | — | A timing states its cache state, and both sides of a comparison share it | convention | 0 |
 | [GL-0166](../guidelines/0166-check-ignore-before-deleting-output.md) | — | Delete build output only after `git check-ignore` confirms each path | convention | 0 |
 | [GL-0167](../guidelines/0167-never-edit-a-running-script.md) | — | Never edit a script while it runs | convention | 0 |

@@ -194,19 +194,6 @@ knob-env-refusal:
 zephyr-heap-param-floor:
     @bash scripts/check/check-zephyr-heap-param-floor.sh
 
-# phase-593 W2 -- on a rest-of-RAM Zephyr image the heap is the SRAM above the
-# image's highest placement, so a section the link puts there would be handed
-# out and overwritten. `scripts/nros-heap-end-check.py` runs after every such
-# link (a Zephyr post-build command) and refuses it, naming the section. Its
-# negative controls run here: a section at the top of RAM, one straddling
-# `_end`, and s32z270's `.last_section` marker, which sits below the arena
-# only while the load region ends past it. Buildless, ~0.1 s.
-[metadata("topic", "zephyr")]
-[metadata("family", "tool-tests")]
-[metadata("guideline", "none", "phase-593 W2's heap-placement check; no guideline states it yet")]
-zephyr-heap-end-of-ram:
-    @python3 scripts/nros-heap-end-check.py --self-test
-
 # The global C++ operators (`zephyr/nros_cxx_heap.cpp`) put every C++
 # allocation on the nros heap. Under Zephyr's minimal C++ library (the 3.7
 # default) the library defines them too, in `libzephyr.a`, linked whole, so a
@@ -1185,35 +1172,6 @@ ivc-fsp:
 declared-fact-carriers:
     @python3 scripts/check-declared-fact-carriers.py
 
-# phase-412 W4 — the value that reaches the COMPILE is the value the resolver
-# produced. The knob gates beside this one check whether the derived number is
-# RIGHT; this one checks whether it ARRIVED, which is a different question and
-# the one that kept going wrong. W1 shipped six delivery failures in one wave
-# with every other gate green: a second consumer reading raw CONFIG_*, a name
-# that resolved to empty, a C consumer with no default under rung 4, a loader
-# whitelist that dropped symbols at a function boundary, and a knob resolved
-# twice where the second call won with the DERIVE sentinel. Two of those were
-# live in pushed work, and one built the zenoh session with 8 subscriber slots
-# for 10 subscriptions — a runtime failure, invisible at link.
-#
-# Self-test only here: the end-to-end assertion needs a CONFIGURED build dir,
-# which the fast tier does not have. Point it at one by hand:
-#     python3 scripts/check-knob-delivery.py <build-dir>
-#
-# phase-412 #7 — the STATIC half runs here too, deliberately. `DERIVED_PAIRS` is
-# an authored map and an authored map drifts (the rmw-api-parity lesson), so
-# `check_registry_against_source` harvests the `_nros_resolve_derivable_knob`
-# call sites out of `nros_cargo_build.cmake` and requires the map to match them
-# in both directions. It reads one cmake file, so it is affordable on this lane;
-# putting it behind the build-dir argument would mean no lane ever ran it. The
-# map also stopped being 1:1 — one fact feeds two resolved knobs twice over, and
-# a value that arrived at one and was dropped at the other used to be green.
-[private]
-[metadata("topic", "knobs")]
-[metadata("family", "tool-tests")]
-knob-delivery:
-    @python3 scripts/check-knob-delivery.py --self-test
-
 # phase-530 W7 (RFC-0120 D5) — a configure takes ONE pass. Issue 1002's
 # fixpoint gate configured until nothing moved; the fixed point that made
 # several passes necessary is deleted, so this asks the stronger question: a
@@ -1760,19 +1718,6 @@ sched-task-priority-plan:
 # issue 0599's rule. Buildless (reads `.config`, builds nothing).
 sched-task-priority-plan-image config="":
     @python3 scripts/check-sched-task-priority-plan-image.py {{config}}
-
-# Issue 1583 — the image gate's buildless half, on the FAST line. The gate above
-# runs only where Zephyr images are built (the tier-2 nightly and the platform
-# sweep), so its rules had no per-push verdict. This one needs no image: the
-# band arithmetic against the real zephyr/Kconfig, and the ATTRIBUTION — every
-# bringup that authors a `[tasks.*.zephyr]` pin is built by a Zephyr row in
-# examples/fixtures.toml, so no pin can drift into "judged against nothing".
-[private]
-[metadata("topic", "platforms")]
-[metadata("family", "tool-tests")]
-[metadata("issue", "docs-1583")]
-sched-task-priority-plan-image-selftest:
-    @python3 scripts/check-sched-task-priority-plan-image.py --selftest
 
 # Issue 0636 option 3 — every sched task spin loop reaches a scheduling point.
 [group("check")]

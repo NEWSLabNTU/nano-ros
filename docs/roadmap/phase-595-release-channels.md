@@ -80,7 +80,8 @@ writes down the policy.
   a rewind, a `cut/` tag off main, and any commit that is not a `-x` pick. A branch with no
   `cut/` tag (nros12 and older) keeps phase-567's rule. The lanes are read on the branch
   (`release-lanes-green.py --branch/--head`, used for nros12). AGENTS.md "Release branches"
-  is rewritten. Evidence: both self-tests in `just check release-branch-frozen`, with
+  is rewritten. Evidence: the rules `release-branch-frozen` and `cut-branch` of
+  `just check tool-tests`, with
   mutations (the re-cut and off-main-tag checks each removed fail them). The server-side
   rulesets are active since 2026-12-04: `release-branches-never-rewritten` (`release/*`:
   no deletion, no non-fast-forward) and `release-cut-tags-immutable` (`cut/*`: no deletion,

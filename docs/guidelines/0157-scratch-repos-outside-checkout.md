@@ -5,7 +5,7 @@ category: L
 status: active
 source: []
 gate:
-- gate-scratch
+- tool-tests
 nets: []
 incidents:
 - 2240
