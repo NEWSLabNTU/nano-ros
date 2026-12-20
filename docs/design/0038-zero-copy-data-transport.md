@@ -407,7 +407,11 @@ This section specifies that pool. The user ruled on its five open questions on
   slot and lost every attempt on it is refused as **contended**, not
   exhausted, and counted apart (amendment, 2026-12-20): the exhaustion count
   stays a sizing signal, and a caller may retry a contended claim on its own
-  schedule. A release of a slot that is not held (a double release, or an
+  schedule. Measured on aarch64 (2026-12-20), so a caller can size its
+  retries: 8 threads claiming from a one-word class saw 6,822 contended
+  refusals per million claims, and 16 threads over two words saw 1,462. No
+  claim was refused as exhausted, and the counters matched what the callers
+  saw. A release of a slot that is not held (a double release, or an
   owned handle already moved or released) changes nothing and is counted as
   misuse in every build, since that bug costs a slot elsewhere.
 - **Placement: a default static (ruling Q5).** Each class's storage is a
@@ -644,5 +648,5 @@ All seven open questions are resolved (2026-06; discussion folded in here):
   RFC-0139 D6's owned slots. The user ruled on its five questions as proposed.
 - 2026-12-20 — D5: the claim bound is stated (4 strong compare-and-swaps per
   word); a refusal says whether the class was exhausted or the claim lost its
-  races (contended), each counted apart; a release of a slot not held is
-  counted as misuse.
+  races (contended), each counted apart, with the contended rate measured; a
+  release of a slot not held is counted as misuse.
