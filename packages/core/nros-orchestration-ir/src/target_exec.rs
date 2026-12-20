@@ -646,9 +646,10 @@ pub fn fvp_param_error(p: &str) -> Option<String> {
 ///
 /// They become a RunPlan's QEMU `args` through [`BoardRun::qemu_plan_args`],
 /// which `nros_qemu_ladder::plan_line` renders in one fixed order
-/// (`qemu-system-<system> [-cpu] -machine -nographic [-icount]
+/// (`qemu-system-<system> [-cpu] -machine <console> [-icount]
 /// [-semihosting-config] [-nic] [-smp] -kernel`), with the kernel appended by the
-/// caller. A board whose QEMU line does not fit this shape (the NuttX and
+/// caller; `<console>` is `-display none` for a semihosting console and
+/// `-nographic` otherwise (`nros_qemu_ladder::console_args`). A board whose QEMU line does not fit this shape (the NuttX and
 /// ThreadX riscv64 boards, whose NIC is a virtio-mmio device the harness
 /// varies per pair) states only `emulator` and keeps its line in
 /// `nros-qemu-ladder`.

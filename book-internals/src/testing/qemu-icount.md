@@ -56,12 +56,17 @@ All networked QEMU MPS2-AN385 launches include `-icount shift=auto`:
 qemu-system-arm \
     -cpu cortex-m3 \
     -machine mps2-an385 \
-    -nographic \
+    -display none \
     -icount shift=auto \
     -semihosting-config enable=on,target=native \
     -kernel firmware.elf \
     -nic tap,ifname=tap-qemu0,script=no,downscript=no,model=lan9118
 ```
+
+A board whose console is semihosting runs with `-display none`, not
+`-nographic`: the stdio mux `-nographic` opens makes QEMU's stdout
+non-blocking, and the guest's semihosting writes to a full pipe were then
+dropped instead of stalling the guest (`nros_qemu_ladder::console_args`).
 
 This is configured in:
 - **Test infrastructure**: `packages/testing/nros-tests/src/qemu.rs` —
