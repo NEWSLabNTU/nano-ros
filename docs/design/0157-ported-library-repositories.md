@@ -132,19 +132,47 @@ publishes `nano-ros-ports.repos`, a `vcs`-format file naming each port repositor
 pinned tag. It is GENERATED from the D4 rows, never authored, so it cannot disagree with
 what nano-ros was tested against.
 
-- **rosup.** A rosup project adds it as a source:
+- **rosup.** A rosup project adds the file as a source, by the URL of the release
+  asset, so the user guide needs no download step:
   ```toml
   [[resolve.sources]]
-  name  = "nano-ros-ports"
-  repos = "nano-ros-ports.repos"
+  name     = "nano-ros-ports"
+  repos    = "https://<the release's asset URL>/nano-ros-ports.repos"
+  packages = ["tf2", "tf2_*", "angles", "tl_expected"]
   ```
-  Then `tf2` resolves to the port before rosdep and rosdistro: rosup's resolution order
-  puts registered sources at step 3, ahead of the ament environment, rosdep and rosdistro.
+  - `repos` also takes a local path. rosup caches a remote file for 24 hours
+    (`rosup resolve --refresh` refreshes it at once), and with `--offline` it uses the
+    cached copy.
+  - `packages` scopes what the source may supply. The guide recommends it because,
+    without it, a source supplies everything its repositories hold, so a port
+    repository added in a later release could take over a package the user still
+    gets from ROS. The list names this release's ports and grows with them; `tf2_*`
+    already covers `tf2_ros` when it is ported into `geometry2`.
+  - Then `tf2` resolves to the port ahead of the ament environment, rosdep and
+    rosdistro, since registered sources come before all three in rosup's resolution
+    order. `rosup resolve` prints each package it takes this way ("tf2 comes from
+    nano-ros-ports, shadowing ros"), and `rosup.lock` records the repository and
+    commit of each.
+  - A ROS binary that depends on a shadowed package was built against the stock
+    one. rosup rebuilds such a dependency from its rosdistro release, and warns
+    for one already installed in the ament environment. The guide says so, since
+    it is the cost of shadowing a package as widely used as `tf2`.
 - **colcon.** Users run `vcs import < nano-ros-ports.repos`.
 
-rosup is a supported front door. So the release workflow tests the file: it builds a
-fixture rosup project that names `tf2_eigen`, resolves it through the file, and asserts
-the resolved commit is the pinned one. The user guide documents both routes.
+rosup is a supported front door. So the release workflow tests the file:
+- it builds a fixture rosup project that names `tf2_eigen`, with the source declared as
+  above;
+- it asserts that `rosup.lock` records `tf2_eigen` with `repository = "nano-ros-ports"`
+  and the `commit` the D4 row pins;
+- it asserts that the project builds.
+
+The fixture runs a rosup RELEASE pinned by version, never rosup's development branch,
+so the test is reproducible and a rosup change reaches it as a deliberate bump. The
+scoped, URL-capable sources it relies on are on rosup's main branch but not yet in a
+crates.io release. A rosup release carrying them is therefore a precondition of the
+first port release.
+
+The user guide documents both routes.
 
 **D6 — Upstream parity, per repository.** A port repository's CI runs each package's
 runtime test twice:
@@ -264,3 +292,9 @@ None.
   supported front door; port CI pins a nano-ros release for the shims; the audience is
   nano-ros users only. D7's image gate is a nano-ros-owned fixture, never another
   project's lane.
+- 2026-12 — D5 follows rosup's repository sources as implemented: `repos` takes the
+  release asset's URL (cached 24 hours, usable with `--offline`); the guide
+  recommends scoping the source with `packages`; and the release fixture asserts
+  `tf2_eigen`'s repository and commit in `rosup.lock`, running a pinned rosup release.
+  It also states what shadowing a ROS package costs: rosup rebuilds the dependents
+  that were built against the stock package.
