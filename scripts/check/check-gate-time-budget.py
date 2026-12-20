@@ -72,7 +72,8 @@ subprocesses) is visible even while it passes.
 The budgets file is a ratchet (`--ratchet`, a fast-line gate of its own):
 against the branch's base, an entry may be removed or lowered, never added
 or raised, unless a commit that changes files carries
-`Gate-Budget: <gate> <why>` (or `Gate-Budget: default|total|cap|scale <why>`).
+`Gate-Budget: <gate> <why>` (or `Gate-Budget: default|total|cap|scale <why>`,
+or `Gate-Budget: arch:<machine> <why>` for an architecture's floor).
 
 Usage:
   check-gate-time-budget.py --records <dir>        judge one run
@@ -86,6 +87,7 @@ Usage:
 from __future__ import annotations
 
 import os
+import platform
 import resource
 import statistics
 import subprocess
@@ -131,6 +133,9 @@ class Budgets:
     hosted_cpu_scale: float = 1.0
     gates: dict[str, float] = field(default_factory=dict)  # name -> cpu_s
     reasons: dict[str, str] = field(default_factory=dict)
+    # GitHub #7275: a floor under the host factor per CPU architecture
+    # (`platform.machine()`), from `[fast.arch_cpu_scale]`.
+    arch_cpu_scale: dict[str, float] = field(default_factory=dict)
 
 
 def parse_budgets(text: str) -> Budgets:
@@ -141,6 +146,11 @@ def parse_budgets(text: str) -> Budgets:
                 float(fast.get("hosted_cpu_scale", 1.0)))
     if b.hosted_cpu_scale < 1:
         raise ValueError("hosted_cpu_scale is below 1")
+    for arch, f in (fast.get("arch_cpu_scale") or {}).items():
+        f = float(f)
+        if f < 1:
+            raise ValueError("arch_cpu_scale.%s is %g, below 1" % (arch, f))
+        b.arch_cpu_scale[arch] = f
     for g in doc.get("gate", []):
         name = g["name"]
         if name in b.gates:
@@ -184,25 +194,36 @@ def wall_limit(median: float) -> float:
     return max(WALL_FACTOR * median, median + WALL_SLACK_S)
 
 
-def host_factor(fast: dict, b: Budgets) -> float:
+def host_factor(fast: dict, b: Budgets, machine: str = "") -> float:
     """Off a hosted runner: this host's CPU per gate over the budgets' basis,
-    clamped to [1, hosted_cpu_scale]. 1 for a partial run (no mean to trust)."""
+    clamped to [1, hosted_cpu_scale]. 1 for a partial run (no mean to trust).
+
+    Never below the architecture's measured floor (`arch_cpu_scale`, GitHub
+    #7275): the mean absorbs a machine that slows every gate alike, and an
+    architecture does not. On aarch64 a gate that is mostly process start-ups
+    (`just`, Python) costs ~3x its x86 CPU while the tier's mean moves 1.2-1.8x,
+    so those gates read red on every run there however clean the tree.
+    The floor may sit above hosted_cpu_scale: it is that architecture's own
+    measured cost, not a hosted runner's, and it raises the cap with it."""
+    floor = b.arch_cpu_scale.get(machine, 1.0)
     if not fast or len(fast) < TOTAL_COVERAGE * b.total_gates:
-        return 1.0
+        return floor
     mean = sum(cpu for _, cpu in fast.values()) / len(fast)
     basis = b.total_cpu_s / b.total_gates
-    return min(max(mean / basis, 1.0), b.hosted_cpu_scale)
+    return min(max(mean / basis, floor, 1.0), max(b.hosted_cpu_scale, floor))
 
 
 def judge_run(records, b: Budgets, medians, on_hosted: bool,
-              remeasure=None) -> tuple[list[str], list[str]]:
+              remeasure=None, machine: str | None = None) -> tuple[list[str], list[str]]:
     """(refusals, report lines) for one run's fast-tier records.
 
     `remeasure(name)` runs one gate alone and returns its CPU seconds, or None
     if it could not be measured; None (the default) refuses on the run alone."""
     fast = {n: v for n, v in records.items() if n.startswith(TIER)}
     bad, report = [], []
-    scale = b.hosted_cpu_scale if on_hosted else host_factor(fast, b)
+    if machine is None:
+        machine = platform.machine()
+    scale = b.hosted_cpu_scale if on_hosted else host_factor(fast, b, machine)
     over = [n for n, (_, c) in fast.items()
             if c > cpu_limit(b.gates.get(n, b.default_cpu_s) * scale)]
     confirm = remeasure is not None and len(over) <= MAX_REMEASURE
@@ -250,6 +271,10 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool,
         report.append("  a GitHub-hosted runner: CPU budgets x %g (hosted_cpu_scale)." % scale)
     else:
         mean = total / len(fast) if fast else 0.0
+        floor = b.arch_cpu_scale.get(machine)
+        if floor is not None:
+            report.append("  this host is %s: its CPU budgets are never scaled below x%g "
+                          "(arch_cpu_scale, GitHub #7275)." % (machine, floor))
         report.append("  this host: CPU budgets x %.2f = this run's %.2f s CPU per gate over the "
                       "budgets' %.2f s (%g s / %d gates), clamped to [1, %g]%s. The total is "
                       "not judged against that factor (it is measured from the total); it is "
@@ -336,6 +361,9 @@ def raised(old: Budgets | None, new: Budgets) -> list[str]:
     for name, cpu in new.gates.items():
         if name not in old.gates or cpu > old.gates[name]:
             keys.append(name)
+    for arch, f in new.arch_cpu_scale.items():
+        if f > old.arch_cpu_scale.get(arch, 1.0):
+            keys.append("arch:" + arch)
     return keys
 
 
@@ -492,6 +520,14 @@ reason = "builds a crate"
 """
 
 
+def _refuses(text: str) -> bool:
+    try:
+        parse_budgets(text)
+    except ValueError:
+        return True
+    return False
+
+
 def self_test(quiet: bool = False) -> int:
     failures = []
 
@@ -546,6 +582,30 @@ def self_test(quiet: bool = False) -> int:
     bad, _ = judge_run(many, b, med, False, alone(1.0))
     expect("past MAX_REMEASURE gates over, none is re-run and all are refused",
            not asked and sum("not re-measured" in x for x in bad) == MAX_REMEASURE + 1)
+    # GitHub #7275: an architecture's floor under the host factor. 142's
+    # aarch64 numbers in miniature: the run's mean leaves the factor at 1,
+    # and one start-up-bound gate is 2.5x its budget on that machine.
+    arch = parse_budgets(SAMPLE.replace("hosted_cpu_scale = 1.6\n",
+                                        "hosted_cpu_scale = 1.6\n[fast.arch_cpu_scale]\naarch64 = 1.6\n"))
+    r = dict(ok, **{"fast::check::b": (25, 25)})
+    bad, _ = judge_run(r, arch, med, False, None, "aarch64")
+    expect("an aarch64 run is judged against its architecture's floor", not bad)
+    bad, _ = judge_run(r, arch, med, False, None, "x86_64")
+    expect("...and the same numbers on x86_64 are still refused, by name",
+           any("cpu   fast::check::b:" in x for x in bad))
+    bad, _ = judge_run(dict(ok, **{"fast::check::b": (75, 73)}), arch, med, False, None, "aarch64")
+    expect("...and the floor does not wave a runaway gate through on aarch64",
+           any("cpu   fast::check::b:" in x for x in bad))
+    expect("a floor below 1 does not parse", _refuses(
+        SAMPLE.replace("hosted_cpu_scale = 1.6\n", "hosted_cpu_scale = 1.6\n[fast.arch_cpu_scale]\naarch64 = 0.9\n")))
+    high = parse_budgets(SAMPLE.replace(
+        "hosted_cpu_scale = 1.6\n", "hosted_cpu_scale = 1.6\n[fast.arch_cpu_scale]\naarch64 = 2.8\n"))
+    expect("a floor above hosted_cpu_scale is that architecture's, and lifts its cap",
+           host_factor({}, high, "aarch64") == 2.8
+           and host_factor({}, high, "x86_64") == 1.0)
+    expect("a new architecture floor is a raise a trailer must name",
+           raised(b, arch) == ["arch:aarch64"])
+    expect("removing the floor raises nothing", raised(arch, b) == [])
     r = dict(ok, **{"fast::check::a": (40, 3)})
     expect("a hosted wall time over 3x the median + 30 s is refused",
            any(x.startswith("  wall  fast::check::a") for x in one(r, hosted_=True)))
