@@ -1721,22 +1721,25 @@ mod tests {
             assert!(s.params.is_empty());
             assert_eq!(s.entries.len(), cbs);
         }
-        // The region placed right before the parameters is the per-slot tags,
-        // so whether this sweep reaches a misaligned offset is a property of
-        // the tag's size. A 6-byte tag reached one; since the tag carries its
-        // callback group it is 8 bytes, a multiple of the slot's alignment,
-        // and on this target no count can misalign the region any more. The
-        // empty-region carve itself is covered directly by
+        // The region placed right before the parameters is the per-slot
+        // callback counters (#6328), after the per-slot tags, so whether this
+        // sweep reaches a misaligned offset is a property of the counters'
+        // size and alignment: a region aligned at least as strictly as the
+        // slot, and a multiple of it, leaves the parameters aligned whatever
+        // the tags before it hold. A 6-byte tag reached a misaligned offset
+        // while the tags sat right before the parameters. The empty-region
+        // carve itself is covered directly by
         // `an_empty_region_at_a_misaligned_offset_carves_to_an_empty_slice`;
         // what this asserts is that the premise is gone for the stated reason
         // rather than silently.
-        let tag = size_of::<super::super::types::SlotTag>();
+        let counters = size_of::<super::super::callback_counters::CallbackCounters>();
+        let counters_align = align_of::<super::super::callback_counters::CallbackCounters>();
         assert!(
-            misaligned > 0 || tag.is_multiple_of(align),
+            misaligned > 0 || (counters.is_multiple_of(align) && counters_align >= align),
             "no swept layout leaves the empty parameter region misaligned for \
-             ParameterSlot (align {align}) although the {tag}-byte slot tag \
-             could misalign it — widen the sweep, or this test no longer covers \
-             issue 1771"
+             ParameterSlot (align {align}) although the {counters}-byte callback \
+             counters (align {counters_align}) could misalign it — widen the sweep, \
+             or this test no longer covers issue 1771"
         );
     }
 

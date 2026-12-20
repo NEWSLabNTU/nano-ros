@@ -334,7 +334,14 @@ impl<const N: usize> RankedFifoSet<N> {
 
     /// Pop the most urgent job whose level is in `lo..hi`: the lowest level
     /// present there, and inside it the lowest `desc_idx`.
+    #[cfg(test)]
     pub fn pop_in(&mut self, lo: u8, hi: u8) -> Option<super::types::ActiveJob> {
+        self.pop_in_level(lo, hi).map(|(_, j)| j)
+    }
+
+    // GitHub #7317.
+    /// [`Self::pop_in`], with the level the job was queued at.
+    pub fn pop_in_level(&mut self, lo: u8, hi: u8) -> Option<(u8, super::types::ActiveJob)> {
         let below_hi = if hi as usize >= 32 {
             u32::MAX
         } else {
@@ -350,7 +357,37 @@ impl<const N: usize> RankedFifoSet<N> {
         if self.levels[l].bits_empty() {
             self.present &= !(1u32 << l);
         }
-        job
+        job.map(|j| (l as u8, j))
+    }
+
+    /// Every queued `desc_idx`, at any level.
+    pub fn queued(&self) -> SlotMask {
+        let mut out = SlotMask::EMPTY;
+        let mut present = self.present;
+        while present != 0 {
+            let l = present.trailing_zeros() as usize;
+            present &= present - 1;
+            out |= self.levels[l].bits;
+        }
+        out
+    }
+
+    /// Take `desc_idx` out of the set, at whatever level it is queued.
+    /// Returns the level it was at.
+    pub fn remove(&mut self, desc_idx: usize) -> Option<u8> {
+        let mut present = self.present;
+        while present != 0 {
+            let l = present.trailing_zeros() as usize;
+            present &= present - 1;
+            if self.levels[l].bits.test(desc_idx) {
+                self.levels[l].bits.clear(desc_idx);
+                if self.levels[l].bits_empty() {
+                    self.present &= !(1u32 << l);
+                }
+                return Some(l as u8);
+            }
+        }
+        None
     }
 
     /// Pop the most urgent job at any level.
@@ -411,6 +448,26 @@ mod tests {
     use super::*;
     extern crate alloc;
     use alloc::{vec, vec::Vec};
+
+    // GitHub #7317.
+    #[test]
+    fn ranked_fifo_removes_a_job_at_any_level_and_reports_what_is_queued() {
+        let mut r: RankedFifoSet<64> = RankedFifoSet::new();
+        let job = |i: u16| ActiveJob {
+            sort_key: i as u32,
+            desc_idx: i as DescIdx,
+        };
+        r.insert_at(1, job(5)).unwrap();
+        r.insert_at(3, job(2)).unwrap();
+        let mut want = SlotMask::EMPTY;
+        want.set(5);
+        want.set(2);
+        assert_eq!(r.queued(), want);
+        assert_eq!(r.remove(2), Some(3));
+        assert_eq!(r.remove(2), None);
+        assert_eq!(r.pop_in_level(0, 8), Some((1, job(5))));
+        assert_eq!(r.pop_in_level(0, 8), None, "level 3 emptied by the remove");
+    }
 
     #[test]
     fn fifo_empty_after_new() {

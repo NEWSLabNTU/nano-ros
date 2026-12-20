@@ -7176,6 +7176,126 @@ impl<'s> Executor<'s> {
         Ok(())
     }
 
+    // GitHub #7317, RFC-0155 D10 case 12.
+    /// Bind one precedence set: `order` lists
+    /// registered callbacks in the order they dispatch when released together.
+    /// Among the set's callbacks queued in one pass of one worker, the earliest
+    /// in `order` runs first, ahead of its level and rank; rank, then
+    /// registration order, still orders every callback against those the set
+    /// does not relate. A data-flow producer is listed before its consumer, so
+    /// the consumer reads what the producer published in the same release.
+    ///
+    /// A callback already in a set moves to this one. An image that binds no
+    /// set dispatches exactly as before. A callback queued on an EDF context
+    /// is not reordered.
+    ///
+    /// [`NodeError::InvalidSchedContextBinding`] for a handle that names no
+    /// live callback, or for a set of more than 255 callbacks; nothing is
+    /// bound then.
+    pub fn bind_precedence(&mut self, order: &[HandleId]) -> Result<(), NodeError> {
+        if order.len() > u8::MAX as usize {
+            return Err(NodeError::InvalidSchedContextBinding);
+        }
+        if let Some(why) = Self::precedence_unhonoured(&self.trigger, self.semantics) {
+            nros_log::log_error!(
+                nros_log::get_logger("nros"),
+                "bind_precedence: refused: {}",
+                why
+            );
+            return Err(NodeError::InvalidSchedContextBinding);
+        }
+        for (n, &h) in order.iter().enumerate() {
+            let i = self.live_slot(h);
+            if self.entries.get(i).is_none_or(|e| e.is_none()) {
+                return Err(NodeError::InvalidSchedContextBinding);
+            }
+            // One callback listed twice has no single position.
+            if order[..n].iter().any(|&o| self.live_slot(o) == i) {
+                return Err(NodeError::InvalidSchedContextBinding);
+            }
+        }
+        let used = self.slot_tags.iter().map(|t| t.prec_set).max().unwrap_or(0);
+        let set = used
+            .checked_add(1)
+            .ok_or(NodeError::InvalidSchedContextBinding)?;
+        for (pos, &h) in order.iter().enumerate() {
+            let i = self.live_slot(h);
+            if let Some(tag) = self.slot_tags.get_mut(i) {
+                tag.prec_set = set;
+                tag.prec_pos = pos as u8;
+            }
+        }
+        Ok(())
+    }
+
+    // GitHub #7317.
+    /// Why a precedence set would not be honoured under `trigger` and
+    /// `semantics`, or `None` when it would be. Only the drain orders by the
+    /// table. A trigger other than `Any` or `Always` fires the due timers in a
+    /// sweep of their own whenever it fails, in slot order, with nothing they
+    /// publish taken first. Logical execution time samples every input before
+    /// the first callback, so a consumer cannot read what its producer
+    /// published in the same release.
+    fn precedence_unhonoured(
+        trigger: &Trigger,
+        semantics: ExecutorSemantics,
+    ) -> Option<&'static str> {
+        if !matches!(trigger, Trigger::Any | Trigger::Always) {
+            return Some(
+                "a trigger other than Any or Always fires due timers in slot order when it fails",
+            );
+        }
+        if matches!(semantics, ExecutorSemantics::LogicalExecutionTime) {
+            return Some(
+                "logical execution time samples every input before the pass, so a consumer \
+                 cannot read its producer's sample of the same release",
+            );
+        }
+        None
+    }
+
+    // GitHub #7317.
+    /// Report, once per change, a trigger or semantics that leaves a bound
+    /// precedence set unhonoured. The change itself stands: the setters have
+    /// no error to return.
+    fn report_unhonoured_precedence(&self) {
+        if self.slot_tags.iter().any(|t| t.prec_set != 0)
+            && let Some(why) = Self::precedence_unhonoured(&self.trigger, self.semantics)
+        {
+            nros_log::log_error!(
+                nros_log::get_logger("nros"),
+                "a bound precedence set is no longer honoured: {}",
+                why
+            );
+        }
+    }
+
+    // GitHub #7317, RFC-0155 D10 case 12.
+    /// The queued callback that must run before slot `i`: the earliest of
+    /// `i`'s precedence set queued in `queued` ahead of it, or `None` when
+    /// nothing queued precedes it.
+    fn precedence_first(
+        slot_tags: &[super::types::SlotTag],
+        queued: super::slot_mask::SlotMask,
+        i: usize,
+    ) -> Option<usize> {
+        let tag = slot_tags.get(i)?;
+        if tag.prec_set == 0 {
+            return None;
+        }
+        let mut first: Option<(u8, usize)> = None;
+        for k in queued.iter_ones() {
+            let Some(t) = slot_tags.get(k) else { continue };
+            if t.prec_set == tag.prec_set
+                && t.prec_pos < tag.prec_pos
+                && first.is_none_or(|(p, _)| t.prec_pos < p)
+            {
+                first = Some((t.prec_pos, k));
+            }
+        }
+        first.map(|(_, k)| k)
+    }
+
     /// Bind the contract rank of one registered callback: it then dispatches
     /// at `rank` (0 is the most urgent) inside its sched context's bucket.
     /// Registration gives a callback its group's rank (or its node's); this
@@ -9377,6 +9497,7 @@ impl<'s> Executor<'s> {
         #[cfg(not(feature = "registration-observer"))]
         let _ = any;
         self.trigger = trigger;
+        self.report_unhonoured_precedence();
     }
 
     /// Set the executor data communication semantics.
@@ -9394,6 +9515,7 @@ impl<'s> Executor<'s> {
             },
         );
         self.semantics = semantics;
+        self.report_unhonoured_precedence();
     }
 
     /// Set the invocation mode for a specific handle.
@@ -9830,6 +9952,9 @@ impl<'s> Executor<'s> {
             tag.rank = 0;
             tag.group_node = super::types::SlotTag::NO_GROUP_NODE;
             tag.group = super::types::SlotTag::DEFAULT_GROUP;
+            // GitHub #7317 -- in no precedence set until one is bound.
+            tag.prec_set = 0;
+            tag.prec_pos = 0;
             tag.reset_flags();
         }
         true
@@ -10351,6 +10476,9 @@ impl<'s> Executor<'s> {
             // (`apply_node_default_sched`).
             tag.group_node = super::types::SlotTag::NO_GROUP_NODE;
             tag.group = super::types::SlotTag::DEFAULT_GROUP;
+            // GitHub #7317 -- in no precedence set until one is bound.
+            tag.prec_set = 0;
+            tag.prec_pos = 0;
             // phase-509 P9b item 4 -- the level being set up owns it.
             tag.level = self.worker.registering_level;
             tag.reset_flags();
@@ -15543,8 +15671,28 @@ impl<'s> Executor<'s> {
                 }
                 let (level_lo, level_hi) =
                     super::sched_context::Priority::from_index(bucket).level_range();
-                if let Some(job) = fifo.pop_in(level_lo, level_hi) {
-                    next = Some(job);
+                if let Some((level, job)) = fifo.pop_in_level(level_lo, level_hi) {
+                    // GitHub #7317 (RFC-0155 D10 case 12) -- precedence. Inside
+                    // a set, table order beats level and rank; outside it, rank
+                    // then registration order decide, as before. A callback
+                    // goes back to wait only for a set member that is ALREADY
+                    // queued ahead of it: a producer that is not ready never
+                    // holds its consumer back, so nothing waits on a release
+                    // that may not come, and no cycle can stall the pass (the
+                    // earliest queued member always runs). A job on an EDF
+                    // context is not reordered.
+                    let i = job.desc_idx as usize;
+                    match Self::precedence_first(s.slot_tags, fifo.queued(), i) {
+                        Some(k) => {
+                            fifo.remove(k);
+                            let _ = fifo.insert_at(level, job);
+                            next = Some(super::types::ActiveJob {
+                                sort_key: k as u32,
+                                desc_idx: k as super::types::DescIdx,
+                            });
+                        }
+                        None => next = Some(job),
+                    }
                     break;
                 }
             }

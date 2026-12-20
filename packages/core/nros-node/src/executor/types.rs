@@ -1247,6 +1247,14 @@ pub(crate) struct SlotTag {
     /// name is interned. Every member of one group shares one rank and one
     /// dispatch level (`Executor::group_split_guard`).
     pub(crate) group: u8,
+    // GitHub #7317, RFC-0155 D10 case 12.
+    /// The precedence set the occupant belongs to
+    /// (`Executor::bind_precedence`): 0 = none, `n` = set `n`. Among the
+    /// set's items queued in one pass, the lowest
+    /// [`prec_pos`](Self::prec_pos) runs first, whatever their level or rank.
+    pub(crate) prec_set: u8,
+    /// The occupant's position in [`prec_set`](Self::prec_set), 0 first.
+    pub(crate) prec_pos: u8,
 }
 
 #[cfg(any(has_rmw, test))]
@@ -1286,6 +1294,8 @@ impl SlotTag {
             flags: portable_atomic::AtomicU8::new(0),
             group_node: 0,
             group: 0,
+            prec_set: 0,
+            prec_pos: 0,
         }
     }
 
