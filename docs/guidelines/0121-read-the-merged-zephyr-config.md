@@ -6,7 +6,7 @@ status: active
 source: []
 gate:
 - kconfig-overridden-values
-- nsos-single-source
+- platform-lint
 - board-conf-first
 - zephyr-board-conf-order
 nets: []

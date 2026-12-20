@@ -60,7 +60,7 @@ TOPICS = {
 # The scanner families of the audit's structure (GitHub #7178, #7184).
 FAMILIES = ("retired-spellings", "shell-lint", "rust-test-lint", "knob-readers", "gate-map",
             "skip-protocol", "abi-mirrors", "docs-refs", "fmt", "tool-tests",
-            "zephyr-source", "workflow-lint")
+            "zephyr-source", "workflow-lint", "platform-lint")
 ISSUE_RX = re.compile(r"^(#\d+|docs-\d{4})$")
 GUIDE_RX = re.compile(r"^GL-\d{4}(?:\s*,\s*GL-\d{4})*$")
 BUDGET_RX = re.compile(r"^\d+(?:\.\d+)?s$")

@@ -3,7 +3,7 @@
 # The board inputs of `build-nuttx.sh`, resolved ONCE (issues 2914, 2915).
 #
 # Sourced, never run. Self-test: `scripts/nuttx/check-build-inputs.sh`
-# (`just check nuttx-build-inputs`).
+# (rule `nuttx-build-inputs` of `just check platform-lint`).
 
 # nros_nuttx_resolve_defconfig <given> <caller-cwd>
 #

@@ -199,7 +199,7 @@ Two real archives from two real cargo invocations, then paired crosswise:
     header A + archive B  (issue 1050)  -> FAIL, naming both variants
     header A + archive A                -> PASS
 
-`just check px4-archive-header-pairing` runs the real cmake predicate against
+rule `px4-archive-header-pairing` of `just check platform-lint` runs the real cmake predicate against
 fixtures in both directions on every invocation — 11 cases, 0.12 s, no PX4 tree
 and no cargo build. Six exercise the predicate (match, mismatch, **surviving
 generated dir with no header — this issue verbatim**, stampless header, missing

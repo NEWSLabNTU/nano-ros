@@ -6,7 +6,7 @@ status: active
 source: []
 gate:
 - cyclone-domain-not-pinned
-- literal-domain-id
+- platform-lint
 nets: []
 incidents: []
 since: 2026-12

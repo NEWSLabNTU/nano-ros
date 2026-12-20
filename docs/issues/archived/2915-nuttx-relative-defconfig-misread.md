@@ -40,4 +40,4 @@ fails naming the file.
 
 ## Resolution
 
-Fixed 2026-11-24. `build-nuttx.sh` resolves `NUTTX_DEFCONFIG` against the caller's cwd before any `cd` (`nros_nuttx_resolve_defconfig` in `scripts/nuttx/build-inputs.sh`) and refuses a path that is not a file, naming it as given and as resolved, so the `CONFIG_ARCH` read only meets a file that exists. Gate: `just check nuttx-build-inputs`, whose negative control is the same relative path resolved from inside a NuttX tree.
+Fixed 2026-11-24. `build-nuttx.sh` resolves `NUTTX_DEFCONFIG` against the caller's cwd before any `cd` (`nros_nuttx_resolve_defconfig` in `scripts/nuttx/build-inputs.sh`) and refuses a path that is not a file, naming it as given and as resolved, so the `CONFIG_ARCH` read only meets a file that exists. Gate: rule `nuttx-build-inputs` of `just check platform-lint`, whose negative control is the same relative path resolved from inside a NuttX tree.
