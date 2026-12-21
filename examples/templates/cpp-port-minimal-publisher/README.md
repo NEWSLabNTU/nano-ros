@@ -106,9 +106,10 @@ Under QEMU's user networking the host is `192.0.3.1` on FreeRTOS and `10.0.2.2`
 on Zephyr.
 
 Zephyr's `native_sim` is **not** a target for this. A ported program needs the
-full C++ standard library. On `native_sim` Zephyr links its own C library, which
-the host's libstdc++ cannot run on, so the
-port uses a Cortex-M board instead.
+full C++ standard library. On `native_sim` that is the host's libstdc++, which
+brings the host's C library headers into the build, and Zephyr's own networking
+sources then stop compiling (`redefinition of 'struct iovec'`). So the port uses
+a Cortex-M board instead.
 
 `port_templates_e2e` runs all three builds: posix, FreeRTOS and Zephyr. They
 are the `Workload::Port` cells of `matrix::CELLS`.

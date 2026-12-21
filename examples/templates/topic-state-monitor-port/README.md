@@ -84,7 +84,8 @@ lambda subscription pattern.
    upstream source includes.
 3. Land the 209.A `std::function`-subscription follow-up so the upstream
    captured-lambda callbacks compile unchanged.
-4. `cmake --build` + boot under `native_sim` (Zephyr) + verify the diagnostics
+4. `cmake --build` + boot on `mps2/an385` under QEMU (Zephyr; `native_sim`
+   cannot build a ported node) + verify the diagnostics
    message stream matches the upstream behaviour.
 5. Distill the workflow into a book page (`book/src/getting-started/
    port-a-ros2-node.md`).

@@ -51,8 +51,9 @@ Each directory beside `src/` is a root that configures the same two packages.
 | `mps2-an385-freertos/` | `find_package(nano_ros)`; the board comes from `system.toml` | `nros build` in the directory |
 | `zephyr/` | `find_package(Zephyr)` then `find_package(nano_ros)`; the board comes from `system.toml` | `nros configure && nros build` in the directory |
 
-On Zephyr the target is `mps2/an385` under QEMU; `native_sim` cannot run a
-ported node. `system.toml` names the board package `mps2-an385-zephyr`, which
+On Zephyr the target is `mps2/an385` under QEMU. `native_sim` cannot build a
+ported node: the full libstdc++ it needs brings the host's C library headers
+into the build, and Zephyr's networking sources then stop compiling. `system.toml` names the board package `mps2-an385-zephyr`, which
 lowers to `west build -b mps2_an385` and carries the QEMU network Kconfig, so a
 copy of this template names nothing outside itself.
 
