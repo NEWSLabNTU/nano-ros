@@ -1,0 +1,58 @@
+# The types grouped_layout_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg grouped_layout_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+
+[type."action/FollowRoute"]
+rihs01 = "RIHS01_b32602305875d39bafc83861f3b2b26b5d1620659d31757a767e4db87e789c47"
+
+[type."action/FollowRoute_Feedback"]
+rihs01 = "RIHS01_0bfacf62552a174b4c1b775d03b2396e168badebb89958c0e010aca083eb1d91"
+
+[type."action/FollowRoute_FeedbackMessage"]
+rihs01 = "RIHS01_a84b5bce25db2bf197375cd8ee45a6e88d9108e668bb8741e64ca29044280623"
+
+[type."action/FollowRoute_GetResult"]
+rihs01 = "RIHS01_3c5569263e4f10b6962031c370b4cefc98cdebe586bbf11af810db2ea2a59232"
+
+[type."action/FollowRoute_GetResult_Event"]
+rihs01 = "RIHS01_45a7ef125f418588d8995cbe5a76ebce9bdedc6f3253a3a1925b6923e54fc70f"
+
+[type."action/FollowRoute_GetResult_Request"]
+rihs01 = "RIHS01_30da376ba265195ab20975a1b08445fd6434458f3fe6d6e81bae39e6b7599809"
+
+[type."action/FollowRoute_GetResult_Response"]
+rihs01 = "RIHS01_460d45d63132267ef014e8ed72ff065aa8f46eec30f295f5158856df22b3e60b"
+
+[type."action/FollowRoute_Goal"]
+rihs01 = "RIHS01_ab25d080e5fdd925034706292ab7ab37db74706540ba4ea87ce2698f84a1fa44"
+
+[type."action/FollowRoute_Result"]
+rihs01 = "RIHS01_5030507cb9710180defb1b6e9774bc5a7c1dd960a7205450f6212c75fe1251d5"
+
+[type."action/FollowRoute_SendGoal"]
+rihs01 = "RIHS01_061780daf8bc72f7e106106f9f312329450746939155dbdf43444370e9ffafe3"
+
+[type."action/FollowRoute_SendGoal_Event"]
+rihs01 = "RIHS01_ae99da4f4cf563b4c3a34755bc86dd99746e6516826e299379d9d5e8d6476347"
+
+[type."action/FollowRoute_SendGoal_Request"]
+rihs01 = "RIHS01_be3c13c1a61ba45112396a2e6b9a94cddb86521ca1b5ab5867665d8fc0a4aca7"
+
+[type."action/FollowRoute_SendGoal_Response"]
+rihs01 = "RIHS01_7e05845bc4d3de8c8f39700686039c644cca68e8ea8169353bacf779990df617"
+
+[type."msg/SystemState"]
+rihs01 = "RIHS01_0c64c3cfc6689509d05166f233c5bc8638cd7d75d649ac58ea00207523fff9ae"
+
+[type."srv/ChangeOperation"]
+rihs01 = "RIHS01_5aaac52556643c042933ed8c4c9a82e50ca62aaa5c335ad2bccfad28cb534728"
+
+[type."srv/ChangeOperation_Event"]
+rihs01 = "RIHS01_b8c09f244b5b152ed03890386e61542755754ca5404a0e53559045c6fdf3b0ea"
+
+[type."srv/ChangeOperation_Request"]
+rihs01 = "RIHS01_d25d785f38c0e5c0c5f02d1f760658a8de50347965a0943465cafaee5d25da84"
+
+[type."srv/ChangeOperation_Response"]
+rihs01 = "RIHS01_fb5dd990e0c2d476ed57da102c64d99750b7a1d360dbd6faa4b868f17f694c4e"

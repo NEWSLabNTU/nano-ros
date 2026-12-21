@@ -1,0 +1,7 @@
+string[] waypoints
+float64 speed_limit 8.33
+---
+bool reached
+---
+uint32 waypoint_index
+float64 remaining_distance

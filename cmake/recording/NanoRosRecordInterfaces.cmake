@@ -66,7 +66,9 @@ endfunction()
 function(_nros_record_write target files deps)
     set(_lines "")
     foreach(_a IN LISTS files)
-        # `<absolute>:<relative>` tuple, as rosidl_adapter passes them.
+        # `<absolute base>:<relative>` tuple, as rosidl_adapter passes them:
+        # the file is `<base>/<relative>`, as rosidl_generate_interfaces
+        # resolves it (GitHub #6337: the corpus's nested_path_msgs).
         # (CMAKE_MATCH_n is read in a SEPARATE if: `${...}` in the same
         # condition expands before MATCHES runs, so it would be stale.)
         set(_is_tuple FALSE)
@@ -78,7 +80,7 @@ function(_nros_record_write target files deps)
             endif()
         endif()
         if(_is_tuple)
-            set(_abs "${_m1}")
+            set(_abs "${_m1}/${_m2}")
             set(_rel "${_m2}")
         elseif(IS_ABSOLUTE "${_a}")
             set(_abs "${_a}")

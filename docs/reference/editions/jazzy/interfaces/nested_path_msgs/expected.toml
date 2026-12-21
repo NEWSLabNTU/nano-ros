@@ -1,0 +1,10 @@
+# The types nested_path_msgs defines and the RIHS01 hash ROS computes for each, read
+# from the type descriptions rosidl installs. Generated; do not edit:
+#   scripts/gen-interface-corpus.py --edition jazzy --pkg nested_path_msgs
+# image: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+
+[type."msg/Path2D"]
+rihs01 = "RIHS01_bc752136ec19981be8bc4e4580e27d57f78d9e906afdb445042e5d3989ee486d"
+
+[type."msg/Pose2D"]
+rihs01 = "RIHS01_5429bba9e76d6f6a1211bdd662b3cf00db836ebfeb632ee9fd564946f6b46d74"
