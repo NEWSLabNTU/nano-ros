@@ -82,7 +82,8 @@ over the payload alone (37 bytes, no version byte): a receiver does not
 check a CRC of another version, and reports it `None`. A message whose CRC
 fails reports no gap and no duplicate, because its sequence number is
 covered by the CRC it failed, and the next good message is judged against
-the last good one. The first message a subscriber sees sets the expected
+the last good one: its gap counts the corrupted message as lost. The first
+message a subscriber sees sets the expected
 sequence, so joining late is not a gap.
 
 The CRC is CRC-32/ISO-HDLC, the Ethernet polynomial, through a lookup table
