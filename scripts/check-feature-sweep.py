@@ -215,7 +215,12 @@ CRATES = {
     "nros-rmw-zenoh": {
         "base": "std,alloc,platform-posix",
         "axes": [""],
-        "expected": {},
+        "expected": {
+            # GitHub #7297 -- the test fault hook alters the safety tail's
+            # sequence and CRC, so it refuses to build without `safety-e2e`
+            # rather than turning it on behind the fixture's back.
+            ("e2e-fault-injection", ""): "alters the safety-e2e sequence and CRC",
+        },
         "skip": {
             **{p: _CROSS for p in _ZPICO_PLATFORMS},
             "platform-nuttx": _CROSS,
