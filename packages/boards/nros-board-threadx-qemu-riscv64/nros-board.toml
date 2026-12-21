@@ -97,6 +97,12 @@ type = "::nros_board_threadx_qemu_riscv64::ThreadxQemuRiscv64"
 [board.run]
 emulator = "qemu:rv-virt"
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The machine: QEMU's `virt`, started with no `-smp`, so one hart. The kernel:
+# ThreadX's single-core sources (`common`, not `common_smp`).
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true

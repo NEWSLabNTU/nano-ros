@@ -79,6 +79,12 @@ host = true
 [board.console]
 kind = "stdio"
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The kernel: FreeRTOS's POSIX port runs one task at a time whatever the host
+# has, and `config/FreeRTOSConfig.h` sets `configNUMBER_OF_CORES` to 1.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true

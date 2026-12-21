@@ -101,6 +101,8 @@ emulator = "qemu-user:aarch64"
 [board.console]
 kind = "stdio"
 
+# `[board.sched] cores` is not stated: the machine the image runs on decides it.
+
 [board.capabilities]
 heap = true
 atomics = true

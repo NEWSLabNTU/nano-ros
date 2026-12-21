@@ -1,0 +1,1 @@
+Every in-tree board descriptor now states how many cores one image's kernel runs on (`[board.sched] cores`), except Linux hosts and NuttX on Arm. `nros build` therefore refuses a Zephyr image built for more CPUs than its board states on every Zephyr board, not only on three.

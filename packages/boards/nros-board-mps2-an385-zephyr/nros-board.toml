@@ -71,6 +71,12 @@ cpu = "cortex-m3"
 icount = "shift=auto"
 nic_model = "lan9118"
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The chip: one Cortex-M3 (QEMU's `mps2-an385` takes at most one CPU). The
+# kernel: Zephyr's default, CONFIG_MP_MAX_NUM_CPUS=1.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true

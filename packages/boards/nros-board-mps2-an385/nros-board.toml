@@ -125,6 +125,12 @@ panic = "own"
 flash = 4194304
 ram = 4194304
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The chip: one Cortex-M3 (QEMU's `mps2-an385` takes at most one CPU). There
+# is no kernel; the image runs on that core.
+[board.sched]
+cores = 1
+
 # RFC-0042 D2 / phase-241 wave C — declared capabilities (SSoT).
 #
 # issue 1512 — `heap` was `false`, commented "Pure bare-metal: no heap (static

@@ -75,6 +75,13 @@ ram = 4194304
 # Real hardware runs `s32z270-freertos-rtd`, whose NXP port owns the GIC and
 # the tick, and which states the JTAG flash method.
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The chip: two RTUs of four Cortex-R52 each (Zephyr's `s32z2xxdc2` board
+# page); an image runs on one core of RTU0. The kernel:
+# `configNUMBER_OF_CORES` is not set, and FreeRTOS defaults it to 1.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true
@@ -150,6 +157,13 @@ command = "{tool:s32z-jtag-load} {elf} {probe}"
 [board.console]
 kind = "serial"
 baud = 115200
+
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# As `s32z270-freertos` above: one core of RTU0. `config-rtd/FreeRTOSConfig.h`
+# sets no `configNUMBER_OF_CORES` either. NXP's kernel is licensed and not in
+# the tree, so that its default is 1, as upstream's is, was not read.
+[board.sched]
+cores = 1
 
 [board.capabilities]
 heap = true
