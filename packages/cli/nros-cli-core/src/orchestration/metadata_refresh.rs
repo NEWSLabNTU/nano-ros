@@ -799,22 +799,18 @@ fn probe_build_present(probe_root: &Path, tables_needed: Option<&[String]>) -> b
 }
 
 /// Issue 2721 -- the interface packages the probe must hold a bound table for:
-/// the closure over the workspace's C/C++ components, by the seed's own
-/// function. `None` when it cannot be resolved.
+/// the closure over the workspace's C/C++ components and the workspace packages
+/// they reach, by the seed's own functions. `None` when it cannot be resolved.
 fn probe_tables_needed(
     ws_root: &Path,
     declarations: &[ComponentDeclaration],
 ) -> Option<Vec<String>> {
-    let dirs: Vec<PathBuf> = declarations
+    let members: Vec<(&str, &Path)> = declarations
         .iter()
         .filter(|d| d.config.language != ComponentLanguage::Rust)
-        .map(|d| d.package_root.clone())
+        .map(|d| (d.config.package.as_str(), d.package_root.as_path()))
         .collect();
-    // No `--base-paths`: the declarations come from `Workspace::discover`,
-    // which walks the flagless root set.
-    let search = crate::cmd::configure::interface_search_path_for(ws_root, &[]);
-    crate::message_bound_knobs::interface_closure(&dirs, search.as_deref().and_then(|s| s.to_str()))
-        .ok()
+    crate::orchestration::metadata_probe_cmake::tables_needed(ws_root, &members)
 }
 
 /// Issue 2238 -- the probe options of a C/C++ component whatever its

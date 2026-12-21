@@ -7985,7 +7985,10 @@ fn launch_closure(
 }
 
 /// [`launch_closure`] over the launch-named package names `launched`.
-fn package_closure<'a>(
+///
+/// Also what the metadata probe generates bound tables over (#7086): the seed
+/// reads them for this closure, so the two walk one graph.
+pub(crate) fn package_closure<'a>(
     root: &std::path::Path,
     base_paths: &[PathBuf],
     launched: impl IntoIterator<Item = &'a str>,
