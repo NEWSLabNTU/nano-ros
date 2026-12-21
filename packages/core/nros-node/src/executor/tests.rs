@@ -26829,6 +26829,41 @@ mod rta_bound {
         }
     }
 
+    /// GitHub #7443 -- a trigger holds a ready callback back for as long as
+    /// its own handle stays without data, however many passes run, so no
+    /// response time bounds it. The analysis answers "not bounded".
+    #[test]
+    fn a_trigger_holds_a_ready_callback_through_any_number_of_passes() {
+        use crate::executor::Trigger;
+        let ran = alloc::sync::Arc::new(std::sync::Mutex::new(0));
+        let mut executor: Executor = executor_with_clock(MockSession::new());
+        let nid = executor.node_builder("n").build().unwrap();
+        let r = ran.clone();
+        let ready = executor
+            .node_mut(nid)
+            .create_subscription::<TestMsg, _>("/ready", move |_: &TestMsg| {
+                *r.lock().unwrap() += 1;
+            })
+            .unwrap();
+        let idle = executor
+            .node_mut(nid)
+            .create_subscription::<TestMsg, _>("/idle", |_: &TestMsg| {})
+            .unwrap();
+        let off = executor.entries[ready.slot()].as_ref().unwrap().offset;
+        let mock = (executor.arena.as_ptr() as *const u8).wrapping_add(off);
+        let (d, n) = encode_test_msg(0);
+        // SAFETY: as in `deliver`.
+        unsafe { &*(mock as *const MockSubscriber) }.load(d, n);
+        executor.set_trigger(Trigger::One(idle));
+        for _ in 0..100 {
+            let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        }
+        assert_eq!(*ran.lock().unwrap(), 0, "held back through 100 passes");
+        executor.set_trigger(Trigger::Any);
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        assert_eq!(*ran.lock().unwrap(), 1, "it was ready all along");
+    }
+
     /// No callback of a random one-level set takes longer than its bound on
     /// the executor itself.
     ///

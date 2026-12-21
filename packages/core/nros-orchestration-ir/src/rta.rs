@@ -573,6 +573,12 @@ pub struct Core {
     /// unstated level is a gap, because a `false` `extra_pass` that should be
     /// `true` turns a miss into a meet.
     pub pass_facts: Option<std::collections::BTreeMap<usize, String>>,
+    // GitHub #7443.
+    /// Why no callback of the core has a bound, whatever else is stated: what
+    /// its one executor was seen to do that no term charges (a trigger that
+    /// holds ready callbacks back, a wake source of the application's own).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pass_unbounded: Vec<String>,
     /// Whether the RMW's slots make an arrival wait a pass is not stated
     /// (the caller does not know the image's RMW): a gap.
     pub slot_rmw_unstated: bool,
@@ -1202,6 +1208,7 @@ pub mod test_support {
             overheads: Overheads::zero(),
             spans_cores: false,
             pass_facts: Some(std::collections::BTreeMap::new()),
+            pass_unbounded: Vec::new(),
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
@@ -1676,6 +1683,7 @@ pub(crate) fn core_from_levels(
         overheads,
         spans_cores: false,
         pass_facts: None,
+        pass_unbounded: Vec::new(),
         slot_rmw_unstated: slot_rmw.is_none(),
         rmw_locks: None,
         // Every source the board states, on every core: nothing yet says
@@ -3031,6 +3039,11 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
     // refusal wins over them, because stating them would not give a bound
     // (GitHub #6705, #6711).
     let mut missing: Vec<Gap> = me.unbounded.iter().cloned().collect();
+    // GitHub #7443 -- a gap too, so a reader keyed on the dim still sees it.
+    for why in &core.pass_unbounded {
+        gaps.push(gap("pass-facts", why));
+        missing.push(gap("pass-facts", why));
+    }
     let verdict = |outcome: Outcome, rule: &'static str, gaps: Vec<Gap>| Verdict {
         callback: me.name.clone(),
         rule,
@@ -7632,7 +7645,8 @@ mod tests {
             let mut narrowed = all.clone();
             narrowed.insert("/b".into(), narrow);
             let c = core(&narrowed);
-            assert!(only_timers_wait(&c));
+            // Its logical execution time counts too, beside the trigger.
+            assert!(c.tasks.iter().all(|t| t.extra_pass));
             for task in ["/b/srv", "/a/tick"] {
                 let why = gap_of(&c, task).expect("every level keeps its gap");
                 assert!(why.contains("`/b`") && why.contains("trigger"), "{why}");
@@ -7676,6 +7690,91 @@ mod tests {
                 why.contains("`/a`") && why.contains("not observed"),
                 "{why}"
             );
+        }
+
+        // GitHub #7443 -- what the code was seen to set and nothing charges
+        // leaves no callback of the core a bound: a trigger that holds ready
+        // callbacks back, a wake source of the application's own. A setting
+        // nobody saw is a premise: the number stays, with its gap.
+        #[test]
+        fn a_seen_setting_nothing_charges_leaves_no_bound() {
+            use std::collections::BTreeMap;
+            let verdicts = |b: Option<ExecutorPass>| {
+                let mut c = core_from_levels(
+                    &plan(),
+                    &m1(),
+                    &|_| false,
+                    Some(false),
+                    Overheads::default(),
+                );
+                let mut facts: ExecutorFacts = BTreeMap::from([
+                    ("/a".into(), ExecutorPass::default()),
+                    ("/c".into(), ExecutorPass::default()),
+                ]);
+                facts.extend(b.map(|b| ("/b".to_string(), b)));
+                apply_executor_facts(&mut c, &m1(), Some(&facts));
+                c.pass_wake = Some(PassWake {
+                    complete: true,
+                    unattributed: Vec::new(),
+                    sources: Vec::new(),
+                });
+                analyse(&c)
+            };
+            let held = |v: &Verdict| {
+                matches!(&v.outcome, Outcome::Unbounded { missing }
+                    if missing.iter().any(|g| g.dim == "pass-facts" && g.reason.contains("`/b`")))
+            };
+            let gap = |v: &Verdict| v.gaps.iter().any(|g| g.dim == "pass-facts");
+            let seen = |narrow_trigger, registers_wake_source| ExecutorPass {
+                narrow_trigger,
+                registers_wake_source,
+                ..ExecutorPass::default()
+            };
+            for b in [seen(true, false), seen(false, true)] {
+                let v = verdicts(Some(b.clone()));
+                assert!(
+                    !v.is_empty() && v.iter().all(|v| held(v) && gap(v)),
+                    "{b:?}: {v:?}"
+                );
+            }
+            let own = ExecutorPass {
+                opens_own_executor: true,
+                ..ExecutorPass::default()
+            };
+            for b in [Some(own), None] {
+                let v = verdicts(b.clone());
+                assert!(v.iter().all(|v| !held(v) && gap(v)), "{b:?}: {v:?}");
+            }
+            let v = verdicts(Some(ExecutorPass::default()));
+            assert!(v.iter().all(|v| !held(v) && !gap(v)), "{v:?}");
+        }
+
+        // GitHub #7443 -- logical execution time makes every arrival wait a
+        // pass whatever is not known of another node. A gap used to drop it,
+        // which left the number beside the gap too small.
+        #[test]
+        fn a_gap_does_not_hide_logical_execution_time() {
+            let mut c = core_from_levels(
+                &plan(),
+                &m1(),
+                &|_| false,
+                Some(false),
+                Overheads::default(),
+            );
+            let facts: ExecutorFacts = [(
+                "/b".to_string(),
+                ExecutorPass {
+                    logical_execution_time: true,
+                    ..ExecutorPass::default()
+                },
+            )]
+            .into();
+            apply_executor_facts(&mut c, &m1(), Some(&facts));
+            assert!(
+                !c.pass_facts.as_ref().unwrap().is_empty(),
+                "`/a` is not seen"
+            );
+            assert!(c.tasks.iter().all(|t| t.extra_pass));
         }
 
         #[test]

@@ -301,6 +301,17 @@ pub(crate) fn place_by_analysis(
         input.spans_cores = n_cores > 1;
         a.rmw.apply(&mut input, a.m1);
         crate::rta::apply_executor_facts(&mut input, a.m1, a.executors);
+        // GitHub #7443 -- what leaves every callback of an executor without a
+        // bound does so on any core, so it says nothing about this one. The
+        // trial compares cores without it; the image's own verdicts have it.
+        let held = std::mem::take(&mut input.pass_unbounded);
+        if !held.is_empty()
+            && let Some(facts) = input.pass_facts.as_mut()
+        {
+            for t in &input.tasks {
+                facts.entry(t.level).or_insert_with(|| held.join("; "));
+            }
+        }
         crate::rta::apply_tail_costs(&mut input, a.tail);
         // GitHub #6852: a known optimism. A trial charges no session drain:
         // neither the drain's load and blocking (`rta::charge_drain`) nor the
@@ -669,6 +680,28 @@ mod tests {
             p.degradations.iter().any(|d| d
                 .reason
                 .contains("served by a budget and states no release")),
+            "{:#?}",
+            p.degradations
+        );
+        // GitHub #7443 -- a trigger that leaves the node without a bound does
+        // so on every core, so the node is placed all the same, and the
+        // placement says why no bound holds.
+        let mut narrow = executors.clone();
+        narrow.get_mut("/s").unwrap().narrow_trigger = true;
+        let mut plain = served.clone();
+        (plain.release, plain.source) = (ReleaseKind::Sporadic, ReleaseSource::MaxRate);
+        (plain.period_us, plain.jitter_us) = (Some(1_000_000), Some(0));
+        (plain.budget_us, plain.budget_period_us) = (None, None);
+        plain.suspension = Some(crate::rta::Suspension::None);
+        let a = Analysis {
+            executors: Some(&narrow),
+            m1: std::slice::from_ref(&plain),
+            ..a
+        };
+        let p = place_by_analysis(&free, &[], 2, &a);
+        assert_eq!(p.cores.get("/s"), Some(&0), "{:#?}", p.degradations);
+        assert!(
+            p.degradations.iter().any(|d| d.reason.contains("trigger")),
             "{:#?}",
             p.degradations
         );

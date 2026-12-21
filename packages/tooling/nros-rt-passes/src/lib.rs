@@ -945,7 +945,9 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              backend's `[rmw.facts]` in its `nros-rmw.toml`"
         }
         "pass-facts" => {
-            "state whether an arrival waits one more pass of its level for each callback the \
+            "remove what the reason names when it is a trigger other than the default one or a \
+             wake source the code registers, because no stated fact bounds either; otherwise \
+             state whether an arrival waits one more pass of its level for each callback the \
              reason names: its trigger's semantics in the contract"
         }
         "merge-release" => {

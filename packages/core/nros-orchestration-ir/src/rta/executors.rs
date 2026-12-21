@@ -175,6 +175,7 @@ pub fn apply_executor_facts(
 ) {
     let Some(facts) = facts else {
         core.pass_facts = None;
+        core.pass_unbounded = Vec::new();
         core.pass_tail = None;
         core.pass_tail_measured = false;
         core.pass_wake = None;
@@ -215,9 +216,15 @@ pub fn apply_executor_facts(
         .map(|n| facts.get(*n).and_then(|p| p.pass_wake.clone()))
         .collect::<Option<Vec<_>>>()
         .and_then(|all| all.into_iter().reduce(super::PassWake::worst));
+    // GitHub #7443 -- what a node's code was seen to set and the analysis has
+    // no charge for: a number beside it is no bound. A setting nobody saw is a
+    // premise, which leaves the number with a gap.
+    let mut unbounded = Vec::new();
     let mut why = Vec::new();
     let mut lets = false;
     for node in nodes {
+        // Known whatever else is known of the node, or of another one.
+        lets |= facts.get(node).is_some_and(|p| p.logical_execution_time);
         match facts.get(node) {
             None => why.push(format!(
                 "the settings of the executor that runs `{node}` were not observed"
@@ -226,18 +233,17 @@ pub fn apply_executor_facts(
                 "the component that launches `{node}` opens an executor of its own, so the \
                  settings its code set cannot be attributed to the executor that runs `{node}`"
             )),
-            Some(p) if p.narrow_trigger => why.push(format!(
+            Some(p) if p.narrow_trigger => unbounded.push(format!(
                 "the executor that runs `{node}` has a trigger that can hold a ready \
                  callback back, which the analysis does not bound"
             )),
             // GitHub #7140 -- the function runs in every pass of every level on
             // the core, so its cost is in every level's response time.
-            Some(p) if p.registers_wake_source => why.push(format!(
+            Some(p) if p.registers_wake_source => unbounded.push(format!(
                 "the code of `{node}` registers a wake source, whose next-deadline \
                  function the executor calls on every pass under its lock: a cost no \
                  timing profile states"
             )),
-            Some(p) if p.logical_execution_time => lets = true,
             Some(_) => {}
         }
     }
@@ -247,12 +253,13 @@ pub fn apply_executor_facts(
         let why = why.join("; ");
         levels.into_iter().map(|l| (l, why.clone())).collect()
     };
-    if lets && gaps.is_empty() {
+    if lets {
         for t in &mut core.tasks {
             t.extra_pass = true;
         }
     }
     core.pass_facts = Some(gaps);
+    core.pass_unbounded = unbounded;
 }
 
 #[cfg(test)]
