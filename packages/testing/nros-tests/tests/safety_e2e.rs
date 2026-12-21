@@ -437,9 +437,13 @@ fn an_injected_e2e_fault_is_reported_by_the_subscriber(
         "sample 9, before the fault:\n{output}"
     );
     let want: [(i32, Option<Status>); 3] = match fault {
+        // GitHub #6037 (the E2E design's ruling g): a failed CRC covers the
+        // header too, so the corrupted sample does not move the tracker and
+        // the next good one is judged against sample 9: a gap of 1, which
+        // counts the corrupted sample as lost.
         "corrupt" => [
             (10, Some((0, false, "FAIL".to_string()))),
-            (11, Some(clean.clone())),
+            (11, Some((1, false, "ok".to_string()))),
             (12, Some(clean.clone())),
         ],
         "repeat" => [
