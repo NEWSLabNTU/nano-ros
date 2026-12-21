@@ -25,6 +25,9 @@
 //! 3. `NROS_DECLARED_MAX_{STRING_VALUE_LEN,ARRAY_LEN,STRING_ARRAY_LEN,BYTE_ARRAY_LEN}`, the
 //!    parameter store, when the contract declared `params:`. A REFUSED
 //!    declaration stops the build rather than size the store from defaults.
+//! 4. With `--census-host` (the census's own host build): each table the
+//!    census host floors, at the image's derived count when that is above the
+//!    floor (`entity_census::census_host_raised_floors`).
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +45,11 @@ pub struct EntityFactsArgs {
     /// The sizing descriptor to name to cargo.
     #[arg(long)]
     pub sizing_descriptor: Option<PathBuf>,
+
+    /// This is the census's own host build: also raise each table it floors
+    /// to the image's derived count when that count is above the floor.
+    #[arg(long)]
+    pub census_host: bool,
 }
 
 /// The parameter-store rows: the cargo name each derived value travels as.
@@ -121,9 +129,31 @@ pub fn rows(inventory: Option<&Path>, sizing: Option<&Path>) -> Result<Vec<Strin
     Ok(out)
 }
 
+/// The census host build's rows: each table it floors, raised to the
+/// image's derived count where the inventory states one above the floor. No
+/// inventory, or every count at or under its floor, gives no row, so such a
+/// build keeps the shared runtime's key.
+pub fn census_host_rows(inventory: Option<&Path>) -> Result<Vec<String>, String> {
+    let Some(p) = inventory else {
+        return Ok(Vec::new());
+    };
+    let text = std::fs::read_to_string(p).map_err(|e| {
+        format!(
+            "the entity inventory {} cannot be read ({e}). Run `nros configure` for the \
+             image, or name the inventory its configure wrote.",
+            p.display()
+        )
+    })?;
+    let vars = crate::message_bound_knobs::cmake_set_values(&text);
+    Ok(crate::cmd::entity_census::census_host_raised_floors(&vars))
+}
+
 pub fn run(args: EntityFactsArgs) -> Result<()> {
-    let rows = rows(args.inventory.as_deref(), args.sizing_descriptor.as_deref())
+    let mut rows = rows(args.inventory.as_deref(), args.sizing_descriptor.as_deref())
         .map_err(|e| eyre::eyre!(e))?;
+    if args.census_host {
+        rows.extend(census_host_rows(args.inventory.as_deref()).map_err(|e| eyre::eyre!(e))?);
+    }
     for r in rows {
         println!("{r}");
     }
@@ -132,7 +162,7 @@ pub fn run(args: EntityFactsArgs) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::rows;
+    use super::{census_host_rows, rows};
     use std::path::Path;
 
     fn inv(body: &str) -> tempfile::NamedTempFile {
@@ -189,5 +219,32 @@ mod tests {
         );
         let id = regex::Regex::new(r"(?i)\b(issue|phase|rfc)[ -]?\d").unwrap();
         assert!(!id.is_match(&e), "{e}");
+    }
+
+    /// An image the inventory derives past the census host's floors takes its
+    /// own counts, and the tables at or under their floor keep the floor (no
+    /// row, so the shared runtime keeps its key).
+    #[test]
+    fn a_census_host_takes_every_derived_count_above_its_floor() {
+        let f = inv("set(NROS_DERIVED_EXECUTOR_MAX_CBS 300)\n\
+             set(NROS_DERIVED_EXECUTOR_MAX_NODES 4)\n\
+             set(NROS_DERIVED_EXECUTOR_MAX_SC 270)\n\
+             set(NROS_DERIVED_EXECUTOR_MAX_MONITORS 256)\n\
+             set(NROS_DERIVED_EXECUTOR_MAX_AGE_MONITORS 281)\n\
+             set(NROS_DERIVED_RUNTIME_MAX_CELL_ENTITIES 70)\n");
+        assert_eq!(
+            census_host_rows(Some(f.path())).unwrap(),
+            [
+                "NROS_EXECUTOR_MAX_CBS=300",
+                "NROS_EXECUTOR_MAX_SC=270",
+                "NROS_EXECUTOR_MAX_AGE_MONITORS=281",
+                "NROS_RUNTIME_MAX_CELL_ENTITIES=70",
+            ]
+        );
+        // Not a census host: the same inventory raises nothing.
+        assert!(rows(Some(f.path()), None).unwrap().is_empty());
+        let small = inv("set(NROS_DERIVED_EXECUTOR_MAX_CBS 92)\n");
+        assert!(census_host_rows(Some(small.path())).unwrap().is_empty());
+        assert!(census_host_rows(None).unwrap().is_empty());
     }
 }

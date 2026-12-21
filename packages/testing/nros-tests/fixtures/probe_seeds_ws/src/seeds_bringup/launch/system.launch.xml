@@ -13,4 +13,9 @@
     <param name="ctrl_period_ms" value="25"/>
     <param name="gain_03" value="9"/>
   </node>
+  <!-- GitHub #7402: two instances of a 40-timer component take the image past
+       64 executor callback slots, so its census host build must be sized from
+       the derived count, not the 64 floor. -->
+  <node pkg="seeds_many_pkg" exec="seeds_many" name="seeds_many_a"/>
+  <node pkg="seeds_many_pkg" exec="seeds_many" name="seeds_many_b"/>
 </launch>

@@ -24,3 +24,251 @@ nodes:
       on_timer:
         trigger: { timer: { rate: 40Hz } }
         output: []
+
+  # GitHub #7402 -- two instances of the 40-timer component: one path per
+  # timer, all at 20 ms (50 Hz). The census checks every timer against a path.
+  seeds_many_a:
+    paths:
+      tick_00:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_01:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_02:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_03:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_04:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_05:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_06:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_07:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_08:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_09:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_10:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_11:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_12:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_13:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_14:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_15:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_16:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_17:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_18:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_19:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_20:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_21:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_22:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_23:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_24:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_25:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_26:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_27:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_28:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_29:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_30:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_31:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_32:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_33:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_34:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_35:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_36:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_37:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_38:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_39:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+
+  seeds_many_b:
+    paths:
+      tick_00:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_01:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_02:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_03:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_04:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_05:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_06:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_07:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_08:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_09:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_10:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_11:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_12:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_13:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_14:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_15:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_16:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_17:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_18:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_19:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_20:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_21:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_22:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_23:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_24:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_25:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_26:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_27:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_28:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_29:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_30:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_31:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_32:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_33:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_34:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_35:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_36:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_37:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_38:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+      tick_39:
+        trigger: { timer: { rate: 50Hz } }
+        output: []

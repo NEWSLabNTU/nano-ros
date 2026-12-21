@@ -194,3 +194,47 @@ fn the_census_host_build_holds_every_declared_parameter() {
         );
     }
 }
+
+/// GitHub #7402 -- the same census host build, for an image past the 64
+/// callback slots that build is floored at: `seeds_many_pkg` holds 40 timers
+/// and the launch starts it twice. The image's inventory derives more than 64,
+/// and the census host build must take that count. At the floor, the second
+/// instance's timers found the callback table full (`ExecutorFull`), the
+/// census was never written and the cross image could not be built. The
+/// census the build left records all 40 timers of both instances.
+#[test]
+fn the_census_host_build_holds_an_image_past_64_callbacks() {
+    const TIMERS: usize = 40;
+    fixtures::build_workspace_cmake_generated_entry(
+        "workspace-probe-seeds-census",
+        "freertos_posix_entry",
+    )
+    .require("prebuilt probe_seeds_ws freertos_posix_entry");
+    let path = project_root()
+        .join(WS)
+        .join("build/nros/models/seeds_bringup/system_model.census.json");
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let census: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
+    let nodes = census["census"]["nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the census records nodes: {text}"));
+    let mut total = 0;
+    for name in ["seeds_many_a", "seeds_many_b"] {
+        let node = nodes
+            .iter()
+            .find(|n| n["id"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("the census records node `{name}`: {text}"));
+        let timers = node["timers"].as_array().map_or(0, Vec::len);
+        assert!(
+            timers >= TIMERS,
+            "the census records all {TIMERS} timers of `{name}`, got {timers}: {text}"
+        );
+        total += timers;
+    }
+    assert!(
+        total > 64,
+        "the fixture must hold more callbacks than the census host floor: {total}"
+    );
+}

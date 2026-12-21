@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>seeds_many_pkg</name>
+  <version>0.1.0</version>
+  <description>A C component holding 40 timer callbacks; launched twice, it takes the image past 64 executor callback slots.</description>
+  <maintainer email="dev@example.com">Developer</maintainer>
+  <license>Apache-2.0</license>
+  <export>
+    <build_type>nros_cmake</build_type>
+  </export>
+</package>

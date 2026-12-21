@@ -19,6 +19,13 @@ pkg = "seeds_cpp_pkg"
 class = "seeds_cpp_pkg::Controller"
 name = "seeds_cpp"
 
+# GitHub #7402 -- 40 timers, launched twice (`seeds_many_a`, `seeds_many_b`):
+# the image needs more than 64 callback slots.
+[[component]]
+pkg = "seeds_many_pkg"
+class = "seeds_many_pkg::Ticker"
+name = "seeds_many_a"
+
 [image.linux]
 board = "linux"
 
@@ -26,6 +33,7 @@ board = "linux"
 # census HOST build: one that names no sizing descriptor and shares a runtime
 # across takes. Both components declare 41 parameters, more than a store at
 # its crate default holds (32), so a census host left at the crate defaults
-# cannot construct them. Built, never run.
+# cannot construct them. Built, never run. GitHub #7402 -- and the image needs
+# more than the 64 callback slots the census host build is floored at.
 [image.freertos_posix]
 board = "freertos-posix"
