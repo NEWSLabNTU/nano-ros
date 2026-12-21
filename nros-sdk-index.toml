@@ -2092,10 +2092,10 @@ pip = "lark"
 # `check ported-store-identity` holds every manifest-listed header of a store
 # copy byte-identical to the in-tree one.
 [source.geometry2]
-version = "0.25.24-nros.1"
+version = "0.25.24-nros.2"
 location = "store"
 git = "https://github.com/nano-ros-project/geometry2.git"
-ref = "e96c883293fbd6ed44175a015ba9fd496217fc85"
+ref = "edfe8fd3c293bbd90dd2faac4d238d93379e7181"
 
 [source.angles]
 version = "1.15.0-nros.1"
