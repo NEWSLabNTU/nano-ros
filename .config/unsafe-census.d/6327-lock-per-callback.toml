@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 2
+reason = "two test-only blocks (GitHub #6327): the second thread takes the executor lock through the shared pointer, and the control test builds a lock with no thread identity"
