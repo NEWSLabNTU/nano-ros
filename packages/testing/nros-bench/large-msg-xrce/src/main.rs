@@ -37,12 +37,17 @@ fn main() {
     let mut executor = Executor::open(&config).expect("Failed to open XRCE session");
     eprintln!("Session created");
 
-    // Create publisher (Int32 type — we'll publish raw bytes)
+    // A RAW publisher, typed `Int32` on the wire only: a typed one refuses a
+    // sample past its type's bound, 12 bytes for `Int32` (#7460).
     let mut node = executor
         .create_node("xrce_large_msg")
         .expect("Failed to create node");
     let publisher = node
-        .create_publisher::<Int32>("/large_msg_test")
+        .create_publisher_raw(
+            "/large_msg_test",
+            <Int32 as nros::RosMessage>::TYPE_NAME,
+            <Int32 as nros::RosMessage>::TYPE_HASH,
+        )
         .expect("Failed to create publisher");
     eprintln!("Publisher created on /large_msg_test");
 

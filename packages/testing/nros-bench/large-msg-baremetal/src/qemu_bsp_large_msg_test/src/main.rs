@@ -82,6 +82,61 @@ fn build_payload(buf: &mut [u8], seq: u32, size: usize) {
     }
 }
 
+/// Publish every size and print the verdict. Its own function, never inlined, so
+/// the publisher and the 1 KiB buffer are not in the frame of the closure
+/// `run_bare` runs, which already holds the executor.
+#[inline(never)]
+fn publish_all(executor: &mut Executor<'static>) -> Result<(), NodeError> {
+    let mut node = executor.create_node("large_msg_test")?;
+
+    println!("Large message publish test");
+    println!("=========================");
+
+    // RAW, typed `Int32` on the wire only: a typed publisher refuses a sample
+    // past its type's bound, 12 bytes for `Int32` (#7460).
+    let publisher = node.create_publisher_raw(
+        "/large_msg_test",
+        <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+        <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
+    )?;
+
+    // Poll to establish connection
+    for _ in 0..50 {
+        executor.spin_once(core::time::Duration::from_millis(10));
+    }
+
+    let test_sizes: &[usize] = &[64, 128, 256, 512, 768, 1024];
+    let mut buf = [0u8; 1024];
+    let mut passed = 0u32;
+    let mut failed = 0u32;
+
+    for (seq, &size) in test_sizes.iter().enumerate() {
+        build_payload(&mut buf, seq as u32, size);
+        match publisher.publish_serialized(&buf[..size]) {
+            Ok(()) => {
+                println!("[PASS] publish size={}", size);
+                passed += 1;
+            }
+            Err(e) => {
+                println!("[FAIL] publish size={}: {:?}", size, e);
+                failed += 1;
+            }
+        }
+        // Allow network processing between publishes
+        for _ in 0..10 {
+            executor.spin_once(core::time::Duration::from_millis(10));
+        }
+    }
+
+    println!("");
+    if failed == 0 {
+        println!("All tests passed ({} sizes)", passed);
+    } else {
+        println!("FAILED: {} passed, {} failed", passed, failed);
+    }
+    Ok(())
+}
+
 #[nros_board_mps2_an385::entry]
 fn main() -> ! {
     // Phase 212.M-F.18 — build-time `Config` literal supersedes
@@ -119,48 +174,6 @@ fn main() -> ! {
             Ok(executor) => executor,
             Err(e) => return Err(e.clone()),
         };
-        let mut node = executor.create_node("large_msg_test")?;
-
-        println!("Large message publish test");
-        println!("=========================");
-
-        let publisher = node.create_publisher::<std_msgs::msg::Int32>("/large_msg_test")?;
-
-        // Poll to establish connection
-        for _ in 0..50 {
-            executor.spin_once(core::time::Duration::from_millis(10));
-        }
-
-        let test_sizes: &[usize] = &[64, 128, 256, 512, 768, 1024];
-        let mut buf = [0u8; 1024];
-        let mut passed = 0u32;
-        let mut failed = 0u32;
-
-        for (seq, &size) in test_sizes.iter().enumerate() {
-            build_payload(&mut buf, seq as u32, size);
-            match publisher.publish_serialized(&buf[..size]) {
-                Ok(()) => {
-                    println!("[PASS] publish size={}", size);
-                    passed += 1;
-                }
-                Err(e) => {
-                    println!("[FAIL] publish size={}: {:?}", size, e);
-                    failed += 1;
-                }
-            }
-            // Allow network processing between publishes
-            for _ in 0..10 {
-                executor.spin_once(core::time::Duration::from_millis(10));
-            }
-        }
-
-        println!("");
-        if failed == 0 {
-            println!("All tests passed ({} sizes)", passed);
-        } else {
-            println!("FAILED: {} passed, {} failed", passed, failed);
-        }
-
-        Ok::<(), NodeError>(())
+        publish_all(executor)
     })
 }

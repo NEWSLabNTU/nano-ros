@@ -72,6 +72,10 @@ fn validate_payload(data: &[u8], expected_size: usize) -> (u32, bool) {
     (seq, true)
 }
 
+// Every publisher here is RAW. The payloads are bytes of any size, typed
+// `Int32` on the wire only so the two ends match, and a typed publisher refuses
+// a sample past its type's bound (12 bytes for `Int32`).
+// GitHub #7303, #7460.
 fn run_talker() {
     let payload_size: usize = std::env::var("PAYLOAD_SIZE")
         .ok()
@@ -115,8 +119,10 @@ fn run_talker() {
         .expect("Failed to create node");
 
     let publisher = node
-        .create_publisher_with_qos::<std_msgs::msg::Int32>(
+        .create_publisher_raw_with_qos(
             "/stress_test",
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
             nros::QoSProfile::RELIABLE.tx_express(tx_express),
         )
         .expect("Failed to create publisher");
@@ -337,7 +343,12 @@ fn run_ping() {
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("bench_ping").expect("create node");
     let publisher = node
-        .create_publisher_with_qos::<std_msgs::msg::Int32>("/nros_ping", nros::QoSProfile::RELIABLE)
+        .create_publisher_raw_with_qos(
+            "/nros_ping",
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
+            nros::QoSProfile::RELIABLE,
+        )
         .expect("ping publisher");
     let mut pong = node
         .create_polling_subscription_raw_sized::<FLOOD_MAX>(
@@ -455,7 +466,12 @@ fn run_pong() {
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("bench_pong").expect("create node");
     let publisher = node
-        .create_publisher_with_qos::<std_msgs::msg::Int32>("/nros_pong", nros::QoSProfile::RELIABLE)
+        .create_publisher_raw_with_qos(
+            "/nros_pong",
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
+            nros::QoSProfile::RELIABLE,
+        )
         .expect("pong publisher");
     let mut ping = node
         .create_polling_subscription_raw_sized::<FLOOD_MAX>(
@@ -529,8 +545,10 @@ fn run_source() {
     let mut executor: Executor = Executor::open(&config).expect("Failed to open session");
     let mut node = executor.create_node("bench_source").expect("create node");
     let publisher = node
-        .create_publisher_with_qos::<std_msgs::msg::Int32>(
+        .create_publisher_raw_with_qos(
             "/nros_flood",
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as RosMessage>::TYPE_HASH,
             nros::QoSProfile::RELIABLE,
         )
         .expect("flood publisher");
