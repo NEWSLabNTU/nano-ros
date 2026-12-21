@@ -19964,9 +19964,21 @@ fn declare_remap_into_a_full_runtime_table_is_table_full() {
 
 private_test_clock!(timer_call_info_clock);
 
+/// A steady timer's lateness is `ms`, plus the host time between the pass's
+/// clock read and the callback, which a test on a private clock cannot stop.
+#[track_caller]
+fn assert_late_by(info: &crate::TimerCallInfo, ms: i64, why: &str) {
+    let late = info.lateness_ns();
+    let slack = 1_000_000_000;
+    assert!(
+        (ms * 1_000_000..ms * 1_000_000 + slack).contains(&late),
+        "{why}: late by {late} ns, not by {ms} ms"
+    );
+}
+
 /// Issue 1974 — a `*_with_info` timer receives the dispatcher's call info:
-/// `actual - expected` is exactly how far the activation ran past its
-/// deadline, and is never negative.
+/// `actual - expected` is how far the activation ran past its deadline, and is
+/// never negative.
 ///
 /// On a PRIVATE spin clock so each step is the delta it names: a 25 ms step
 /// against a 10 ms period is due 15 ms late, and (`Skip`) the 5 ms remainder
@@ -20004,12 +20016,89 @@ fn timer_with_info_reports_expected_and_actual_call_times() {
             "an activation can never run BEFORE its deadline: {info:?}"
         );
     }
-    assert_eq!(
-        seen[0].lateness_ns(),
-        15_000_000,
-        "25 ms of elapsed time against a 10 ms period is 15 ms late"
+    assert_late_by(
+        &seen[0],
+        15,
+        "25 ms of elapsed time against a 10 ms period is 15 ms late",
     );
-    assert_eq!(seen[1].lateness_ns(), 0, "back on the phase grid");
+    assert_late_by(&seen[1], 0, "back on the phase grid");
+}
+
+#[cfg(feature = "sim-time")]
+private_test_clock!(timer_waits_in_pass_clock);
+
+// GitHub #7454.
+/// A timer that waited behind another callback of its pass is told so: two
+/// 10 ms timers are due together, the first runs for 5 s, and the second is
+/// 5 s late. Its due time stays on the grid and its call time is when it
+/// started. On the steady clock and on ROS time, in the pass that queues the
+/// timers and in the sweep a held trigger leaves them to.
+///
+/// Only the callback is told: on the steady clock neither timer counts a missed
+/// activation for the wait, and each is 2 ms into its next period, from when
+/// the pass began.
+#[cfg(feature = "sim-time")]
+#[test]
+fn a_timers_lateness_counts_the_callbacks_it_waited_behind() {
+    use nros_core::clock::Clock;
+    use std::sync::{Arc, Mutex};
+    timer_waits_in_pass_clock::claim_at_us(1_000_000);
+    let _sim_time = SimTimeGuard::acquire();
+    const MS: i64 = 1_000_000;
+    const T0: i64 = 10_000 * MS;
+    for source in [
+        super::arena::TimerClockSource::Steady,
+        super::arena::TimerClockSource::Ros,
+    ] {
+        for held in [false, true] {
+            let what = std::format!("{source:?}, trigger held: {held}");
+            Clock::set_ros_time_override(T0);
+            let mut executor: Executor =
+                executor_with_clock_fn(MockSession::new(), timer_waits_in_pass_clock::now_us);
+            if held {
+                let _ = executor.register_guard_condition(|| {}).unwrap();
+                executor.set_trigger(Trigger::Predicate(|_| false));
+            }
+            let seen: Arc<Mutex<Vec<crate::TimerCallInfo>>> = Arc::default();
+            let ids = [true, false].map(|burns| {
+                let sink = seen.clone();
+                executor
+                    .register_timer_with_info(
+                        TimerDuration::from_millis(10),
+                        source,
+                        true,
+                        move |info| {
+                            sink.lock().unwrap().push(*info);
+                            if burns {
+                                timer_waits_in_pass_clock::advance_ms(5_000);
+                                Clock::set_ros_time_override(T0 + 5_012 * MS);
+                            }
+                        },
+                    )
+                    .unwrap()
+            });
+            Clock::set_ros_time_override(T0 + 12 * MS);
+            let _ = timer_waits_in_pass_clock::elapse_then_spin_once(&mut executor, 12);
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 2, "{what}");
+            assert_late_by(&seen[0], 2, &what);
+            assert_late_by(&seen[1], 5_002, &what);
+            // A ROS timer is credited the clock as its own turn comes, so the
+            // wait is in its count already; a steady one waits for the next pass.
+            if source == super::arena::TimerClockSource::Steady {
+                for id in ids {
+                    assert_eq!(executor.timer_overruns(id), Some(0), "{what}");
+                    assert_eq!(executor.timer_elapsed_us(id), Some(2_000), "{what}");
+                }
+            }
+            if source == super::arena::TimerClockSource::Ros {
+                for (info, ran_at) in seen.iter().zip([12, 5_012]) {
+                    assert_eq!(info.expected_call_time, T0 + 10 * MS, "{what}");
+                    assert_eq!(info.actual_call_time, T0 + ran_at * MS, "{what}");
+                }
+            }
+        }
+    }
 }
 
 private_test_clock!(timer_autostart_clock);
@@ -20125,7 +20214,7 @@ private_test_clock!(node_timer_info_clock);
 
 /// Issue 1974 — the node-level spelling, `Node::create_timer_with_info`,
 /// reaches the same dispatcher: `autostart = false` waits for `reset_timer`,
-/// and the activation reports `actual >= expected` with the exact lateness.
+/// and the activation reports `actual >= expected` with its lateness.
 #[test]
 fn a_node_level_timer_with_info_honours_autostart_and_reports_lateness() {
     use std::sync::{Arc, Mutex};
@@ -20157,11 +20246,7 @@ fn a_node_level_timer_with_info_honours_autostart_and_reports_lateness() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1, "one period after the reset");
     assert!(seen[0].actual_call_time >= seen[0].expected_call_time);
-    assert_eq!(
-        seen[0].lateness_ns(),
-        7_000_000,
-        "27 ms against a 20 ms period"
-    );
+    assert_late_by(&seen[0], 7, "27 ms against a 20 ms period");
     assert_eq!(seen[0].clock, crate::executor::TimerClockSource::Steady);
 }
 

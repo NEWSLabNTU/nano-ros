@@ -10145,8 +10145,35 @@ impl<'s> Executor<'s> {
             .then_some((hdr.elapsed_us, hdr.period_us))
     }
 
+    // GitHub #7454 -- a steady-clock timer about to fire is told the pass's
+    // instant on the steady clock its call info is on: now, less the time from
+    // the pass's read of the executor's clock to this dispatch's, `start_us`.
+    // `pre` is `timer_steady_state`'s.
+    fn note_timer_pass(
+        meta: &CallbackMeta,
+        arena_ptr: *mut u8,
+        pre: Option<(u64, u64)>,
+        delta_us: u64,
+        pass_us: Option<u64>,
+        start_us: Option<u64>,
+    ) {
+        if !pre.is_some_and(|(elapsed, period)| elapsed.saturating_add(delta_us) >= period) {
+            return;
+        }
+        let since_us = start_us
+            .zip(pass_us)
+            .map_or(0, |(start, pass)| start.saturating_sub(pass));
+        let since_ns = i64::try_from(since_us.saturating_mul(1_000)).unwrap_or(i64::MAX);
+        let now_ns = nros_core::clock::Clock::steady().now().to_nanos();
+        // SAFETY: `pre` is `Some` for a `Timer` entry only, whose slot starts
+        // with `TimerHeader`'s fields; the pass owns the entry (its lock held,
+        // the entry marked running) and holds no reference to it here.
+        let hdr = unsafe { &mut *(arena_ptr.add(meta.offset) as *mut super::arena::TimerHeader) };
+        hdr.last_clock_ns = now_ns.saturating_sub(since_ns);
+    }
+
     // #6572 -- when a timer that fired was due, on the executor's clock: the
-    // pass's instant less how far the timer ran past its period (the lateness
+    // pass's instant less how far the timer ran past its period (the due time
     // `timer_call_info` computes from the same comparison). A zero-period
     // timer is due whenever it runs.
     fn timer_release_us(
@@ -15297,6 +15324,14 @@ impl<'s> Executor<'s> {
                     let sweep_clock = s.clock_us_fn;
                     let start_us = sweep_clock.map(|c| c());
                     Self::begin_dispatch(s.slot_tags, i);
+                    Self::note_timer_pass(
+                        meta,
+                        arena_ptr,
+                        timer_pre,
+                        delta_us,
+                        now_us_this_spin,
+                        start_us,
+                    );
                     // phase-509 P9b item 2 -- the callback window: see the
                     // drain below.
                     let mut rec = super::exec_lock::Running {
@@ -15996,6 +16031,15 @@ impl<'s> Executor<'s> {
                 let start_us = measure_us.then(read_us);
                 let took_before = result.subscriptions_processed;
                 Self::begin_dispatch(s.slot_tags, i);
+                let timer_pre = Self::timer_steady_state(&meta, arena_ptr);
+                Self::note_timer_pass(
+                    &meta,
+                    arena_ptr,
+                    timer_pre,
+                    delta_us,
+                    now_us_this_spin,
+                    start_us,
+                );
                 // phase-509 P9b item 2 (RFC-0108 "As built in P9b") -- the
                 // callback window. With a lock that can tell threads apart,
                 // a shared or band pass gives it for the callback, so a more
@@ -16015,7 +16059,6 @@ impl<'s> Executor<'s> {
                 // until it is derived afresh below.
                 let link = window_lock.map(|_| unsafe { Self::link_window(this, &mut rec) });
                 let window = window_lock.map(super::exec_lock::Window::open);
-                let timer_pre = Self::timer_steady_state(&meta, arena_ptr);
                 let took = dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
                 let did_work = matches!(took, Took::Work);
                 let end_us = start_us.map(|_| read_us());

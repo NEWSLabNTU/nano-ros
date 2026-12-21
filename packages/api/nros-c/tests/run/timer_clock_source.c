@@ -82,6 +82,16 @@ static void info_timer_cb(struct rcl_timer_t* timer, const struct rcl_timer_call
     s_info_fires++;
 }
 
+/* GitHub #7454 — a callback that takes until `s_busy_until` on the ROS clock. */
+static struct rcl_clock_t* s_busy_clock = NULL;
+static int64_t s_busy_until = 0;
+
+static void busy_timer_cb(struct rcl_timer_t* timer, const struct rcl_timer_call_info_t* info) {
+    (void)timer;
+    (void)info;
+    (void)rcl_set_ros_time_override(s_busy_clock, s_busy_until);
+}
+
 static int64_t s_late_last_call_time = -1;
 
 static void late_timer_cb(struct rcl_timer_t* timer, int64_t last_call_time) {
@@ -311,6 +321,35 @@ int main(void) {
                 s_late_fires, s_group_fires, (long long)s_last_info.expected_call_time,
                 (long long)s_last_info.actual_call_time);
     }
+
+    /* --- 5. GitHub #7454: the wait behind another callback of the same spin.
+     * Two 10 ms timers are due together at t1 + 10 ms and run from t1 + 12 ms.
+     * The first takes until t1 + 500 ms, so the second is 490 ms late. */
+    CHECK_RET(rclc_executor_remove_timer(&executor, &info_timer), RCL_RET_OK, "info removed");
+    CHECK_RET(rclc_executor_remove_timer(&executor, &late_timer), RCL_RET_OK, "late removed");
+    CHECK_RET(rclc_executor_remove_timer(&executor, &s_group.timer), RCL_RET_OK, "group removed");
+    const int64_t t1 = t0 + 45000000ll;
+    s_busy_clock = &ros_clock;
+    s_busy_until = t1 + 500000000ll;
+    struct rcl_timer_t busy_timer = rcl_get_zero_initialized_timer();
+    CHECK_RET(rclc_timer_init_with_info(&busy_timer, &ros_clock, 10000000ull, busy_timer_cb, true),
+              RCL_RET_OK, "the busy timer");
+    CHECK_RET(rclc_executor_add_timer(&executor, &busy_timer), RCL_RET_OK, "busy registered");
+    struct rcl_timer_t waiting_timer = rcl_get_zero_initialized_timer();
+    CHECK_RET(
+        rclc_timer_init_with_info(&waiting_timer, &ros_clock, 10000000ull, info_timer_cb, true),
+        RCL_RET_OK, "the waiting timer");
+    CHECK_RET(rclc_executor_add_timer(&executor, &waiting_timer), RCL_RET_OK, "waiter registered");
+    s_info_fires = 0;
+    CHECK_RET(rcl_set_ros_time_override(&ros_clock, t1 + 12000000ll), RCL_RET_OK, "/clock +12 ms");
+    for (int i = 0; i < 10 && s_info_fires == 0; ++i) {
+        spin_n(&executor, 1);
+    }
+    CHECK(s_info_fires == 1, "the waiting timer fired");
+    CHECK(s_last_info.expected_call_time == t1 + 10000000ll,
+          "a wait inside the spin does not move the time the timer was due");
+    CHECK(s_last_info.actual_call_time == t1 + 500000000ll,
+          "actual_call_time is when the callback ran, not when the spin began");
 
     CHECK_RET(rclc_timer_init_with_info(&rejected, NULL, 1000000ull, NULL, true),
               RCL_RET_INVALID_ARGUMENT, "a call-info timer needs a callback");
