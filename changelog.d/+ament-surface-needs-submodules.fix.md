@@ -1,0 +1,1 @@
+The scheduled tier 1 and tier 2 runs on the self-hosted runner no longer fail their fast-tier preflight on the CMake ament-surface check. That check reads the Eigen submodule, which those lanes do not check out, so they now skip it; hosted and developer lanes still run it.
