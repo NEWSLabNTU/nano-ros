@@ -236,6 +236,26 @@ pub fn render_probe_cmakelists(comps: &[CmakeProbeOptions]) -> String {
         let _ = writeln!(out, "add_subdirectory({} {name})", dir.to_string_lossy());
     }
     out.push('\n');
+    let tables = probe_table_packages(comps);
+    if !tables.is_empty() {
+        out.push_str(
+            "# Every interface package an image of these components reaches, at\n\
+             # run time included: the sizing seed reads the bound table that\n\
+             # generating each one writes. After the components, whose own CMake\n\
+             # settles the language of what it uses. Here find_package() must\n\
+             # generate; it only validates by default.\n\
+             set(NROS_FIND_PACKAGE_VALIDATE_ONLY OFF)\n\
+             foreach(_pkg IN ITEMS",
+        );
+        for pkg in &tables {
+            let _ = write!(out, "\n  {pkg}");
+        }
+        out.push_str(
+            ")\n  if(NOT TARGET ${_pkg}__nano_ros_c AND NOT TARGET ${_pkg}__nano_ros_cpp)\n\
+             \x20   find_package(${_pkg} QUIET)\n  endif()\nendforeach()\n",
+        );
+        out.push('\n');
+    }
     for c in comps {
         let _ = writeln!(
             out,
@@ -261,6 +281,43 @@ pub fn render_probe_cmakelists(comps: &[CmakeProbeOptions]) -> String {
         );
     }
     out
+}
+
+/// The interface packages the sizing seed reads a bound table for, over the
+/// probed components: [`tables_needed`], or none when it cannot be resolved
+/// (the seed then reports the same reason).
+fn probe_table_packages(comps: &[CmakeProbeOptions]) -> Vec<String> {
+    let Some(first) = comps.first() else {
+        return Vec::new();
+    };
+    let Ok(ws) = nros_orchestration_ir::model_location::workspace_root(&first.package_dir) else {
+        return Vec::new();
+    };
+    let members: Vec<(&str, &Path)> = comps
+        .iter()
+        .map(|c| (c.package.as_str(), c.package_dir.as_path()))
+        .collect();
+    tables_needed(&ws, &members).unwrap_or_default()
+}
+
+/// #7086 -- the interface packages an image launching `members` (package name
+/// and directory) needs a bound table for, by the seed's own two rules: the
+/// workspace packages those reach (`build::package_closure`, run-time
+/// dependencies included), and the interface packages each of them reaches
+/// (`message_bound_knobs::interface_closure`). The probe generates this set and
+/// its completeness check asks for it, so neither can fall short of the seed.
+/// `None` when it cannot be resolved.
+pub(crate) fn tables_needed(ws: &Path, members: &[(&str, &Path)]) -> Option<Vec<String>> {
+    let mut dirs: Vec<PathBuf> = members.iter().map(|(_, d)| d.to_path_buf()).collect();
+    let reached =
+        crate::cmd::build::package_closure(ws, &[], members.iter().map(|(name, _)| *name)).ok()?;
+    dirs.extend(reached.into_iter().map(|(_, d)| d));
+    dirs.sort();
+    dirs.dedup();
+    // No `--base-paths`: the members come from the flagless root set.
+    let search = crate::cmd::configure::interface_search_path_for(ws, &[]);
+    crate::message_bound_knobs::interface_closure(&dirs, search.as_deref().and_then(|s| s.to_str()))
+        .ok()
 }
 
 /// The workspace interface packages the probe builds: the set
@@ -2015,6 +2072,58 @@ mod tests {
         assert_eq!(
             txt.matches("nros_workspace_interfaces(").count(),
             1,
+            "{txt}"
+        );
+    }
+
+    /// #7086 -- the probe generates every interface package the sizing seed
+    /// reads a bound table for, not only those a component's own CMake finds. A
+    /// stock ament package finds its build dependencies and leaves an
+    /// `<exec_depend>` out, while the Zephyr application reaches it, so the seed
+    /// asked for a table nothing had written.
+    #[test]
+    fn the_probe_finds_the_interface_packages_a_run_time_dependency_reaches() {
+        use std::fs;
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join(".colcon_workspace"), "").unwrap();
+        // The node reaches the messages through a library it needs at run time
+        // only, as a stock package can.
+        let pkg = |name: &str, dep: &str| {
+            let d = t.path().join("src").join(name);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(
+                d.join("package.xml"),
+                format!(
+                    "<package format=\"3\"><name>{name}</name><version>1.0.0</version>\
+                     <description>d</description>{dep}</package>\n"
+                ),
+            )
+            .unwrap();
+            fs::write(d.join("CMakeLists.txt"), format!("project({name} CXX)\n")).unwrap();
+            d
+        };
+        let node = pkg("controller", "<exec_depend>logutils</exec_depend>");
+        pkg("logutils", "<depend>std_msgs</depend>");
+        let comp = CmakeProbeOptions {
+            package: "controller".into(),
+            package_dir: node.clone(),
+            ..opts()
+        };
+        let txt = render_probe_cmakelists(std::slice::from_ref(&comp));
+
+        let needed = tables_needed(t.path(), &[("controller", node.as_path())]).unwrap();
+        assert!(needed.contains(&"std_msgs".to_string()), "{needed:?}");
+        let list = format!("foreach(_pkg IN ITEMS\n  {})", needed.join("\n  "));
+        let at = txt
+            .find(&list)
+            .unwrap_or_else(|| panic!("no table for {needed:?}:\n{txt}"));
+        assert!(
+            txt.find("add_subdirectory(").expect("the component") < at,
+            "the component settles the language of what it uses first:\n{txt}"
+        );
+        // Without it find_package() stops at "the package exists".
+        assert!(
+            txt[..at].contains("set(NROS_FIND_PACKAGE_VALIDATE_ONLY OFF)"),
             "{txt}"
         );
     }
