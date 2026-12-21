@@ -2,5 +2,5 @@
   "key": "cpp:Publisher::make_shared",
   "disposition": "absent",
   "verdict": "declined",
-  "why": "no allocator; see the `no-shared-ptr` rule. AMENDED 2026-09-21 (phase-456 W5): still declined, and now it is structural rather than a policy — `Publisher<M>::SharedPtr` is `nros::Owned<Publisher<M>>`, a value, so there is no refcounted type for a factory to make. `make_unique` likewise: `Owned<T>` IS unique ownership and `Publisher<M>::UniquePtr` is the same type as `SharedPtr`."
+  "why": "no allocator; see the `no-shared-ptr` rule. AMENDED 2026-09-21 (phase-456 W5): still declined, and now it is structural rather than a policy — `Publisher<M>::SharedPtr` is `nros::Owned<Publisher<M>>`, a value, so there is no refcounted type for a factory to make. `make_unique` likewise: `Owned<T>` IS unique ownership and `Publisher<M>::UniquePtr` is the same type as `SharedPtr`.\n\nAMENDED 2026-12 (GitHub #7083) -- still declined, but the structural reason above changed: `Publisher<M>::SharedPtr` IS a refcounted handle now (`rclcpp::SharedPublisher`), whose block comes from the runtime's pool, not from a caller's allocator. A factory would still have nothing to do that `Node::create_publisher` does not, because a publisher is only ever made by a node."
 }

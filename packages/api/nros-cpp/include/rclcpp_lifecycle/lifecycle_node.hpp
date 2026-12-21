@@ -1233,10 +1233,11 @@ ManagedEntityInterface::operator=(ManagedEntityInterface&& other) noexcept {
 /// you need to know.
 template <typename M> class LifecyclePublisher : public SimpleManagedEntity {
   public:
-    /// What `rclcpp_lifecycle::LifecycleNode::create_publisher<M>` returns:
-    /// move-only, no allocator, every target (as `rclcpp::Publisher<M>::SharedPtr`
-    /// is). The managed-entity link survives the moves.
-    using SharedPtr = ::rclcpp::Owned<LifecyclePublisher>;
+    /// What `rclcpp_lifecycle::LifecycleNode::create_publisher<M>` returns: a
+    /// copyable, reference-counted handle, as `rclcpp::Publisher<M>::SharedPtr`
+    /// is. The publisher stays in its block for its whole life, so the
+    /// managed-entity link to it never moves.
+    using SharedPtr = ::rclcpp::SharedPublisher<LifecyclePublisher>;
 
     LifecyclePublisher() = default;
     LifecyclePublisher(LifecyclePublisher&&) noexcept = default;
@@ -1482,7 +1483,7 @@ class LifecycleNode : public ::rclcpp::Node, public node_interfaces::LifecycleNo
     create_publisher(const char* topic,
                      const ::rclcpp::QoS& qos = ::rclcpp::QoS::default_profile()) {
         typename LifecyclePublisher<M>::SharedPtr out{LifecyclePublisher<M>()};
-        if (!this->::rclcpp::Node::create_publisher(out->publisher(), topic, qos).ok()) {
+        if (!out || !this->::rclcpp::Node::create_publisher(out->publisher(), topic, qos).ok()) {
             return typename LifecyclePublisher<M>::SharedPtr();
         }
         (void)engine_.add_managed_entity(out.get());

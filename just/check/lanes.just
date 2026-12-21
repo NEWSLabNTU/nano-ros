@@ -2208,6 +2208,16 @@ cpp-runtime:
     nros_cpp_lib="$gen/debug/libnros_cpp.a"
     mkdir -p "$gen/nros-cpp-tests-runtime"
     echo "Checking C++ runtime probes..."
+    # GitHub #7083 -- the shared publisher blocks' STATIC pool, which every
+    # target but the native host uses: it holds exactly the declared count,
+    # refuses the next block, and hands a block out again only once it is
+    # FREED (its count reaching zero is not enough). Rust unit tests, run with
+    # the pool forced on and three blocks declared, in their own target dir so
+    # the feature flip does not rebuild the archive above.
+    echo "  - the shared publisher-block pool: declared count, refusal, reuse only after free (unit)"
+    CARGO_TARGET_DIR="$(nros_scoped_target_dir check-cpp-publisher-pool)" NROS_PUBSUB_MAX_PUBLISHER_BLOCKS=3 \
+        bash scripts/test/gate-nextest.sh publisher-block-pool -p nros-cpp --lib --no-default-features \
+        --features alloc,env,log,rmw-cffi,publisher-block-pool publisher_block
     # phase-428 W5 finding 9 — a failed `rclcpp::Node::create_*` must ABORT,
     # not hand back a shared_ptr to a dead entity. RUNTIME, and forking,
     # because the defect was that nothing happened: a compile probe cannot tell
@@ -3281,6 +3291,15 @@ cpp-runtime:
     "$_cxx" "${_ps_flags[@]}" -o "$gen/nros-cpp-tests-runtime"/ament_port_surface_runtime "$_ps" \
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/ament_port_surface_runtime
+    # GitHub #7083 -- a publisher's `SharedPtr` copies (Autoware's TimeKeeper
+    # keeps one): copies share one publisher, the last one destroys it, and a
+    # count raced from four threads lands where it started. A RUN.
+    _sp=packages/api/nros-cpp/tests/compile/shared_publisher_runtime.cpp
+    test -f "$_sp" || { echo "ERROR: $_sp is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - a publisher's SharedPtr copies; the last copy destroys it; the count is thread-safe (runtime)"
+    "$_cxx" "${_ps_flags[@]}" -o "$gen/nros-cpp-tests-runtime"/shared_publisher_runtime "$_sp" \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/shared_publisher_runtime
     # GitHub #6969 -- a subscription in a callback group not added to the
     # executor is one nothing dispatches, read with `sub->take(msg, info)`; a
     # take() on a dispatched one is false and said once at error level.

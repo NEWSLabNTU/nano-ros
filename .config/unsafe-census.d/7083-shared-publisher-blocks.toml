@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 13
+reason = "GitHub #7083: the shared publisher-block pool, extern \"C\" entry points C++ calls to acquire, retain, release and free a block holding one publisher; each dereferences a block pointer the caller holds a handle on."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 5
+reason = "GitHub #7083: the shared publisher-block pool, extern \"C\" entry points C++ calls to acquire, retain, release and free a block holding one publisher; each dereferences a block pointer the caller holds a handle on."
