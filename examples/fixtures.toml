@@ -3401,6 +3401,20 @@ dir = "packages/testing/nros-tests/bins/contract-monitor-cpp"
 bringup = "src/contract_monitor_cpp_bringup"
 image = "linux"
 
+# GitHub #7388 -- the C++ publisher's upstream-shaped accessors against a real
+# backend: two publishers, the zero-argument get_subscription_count() of each
+# read from the zenoh graph while `int32-sink-zenoh` subscribes to one, and
+# both forms of get_gid(). Consumed by tests/cpp_publisher_graph_gid_e2e.rs,
+# the cell (Linux, Cpp, Zenoh, AdvertisedState, Workspace).
+[[workspace_fixture]]
+id = "publisher-graph-gid-probe-cpp"
+platform = "linux"
+lang = "cpp"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/bins/publisher-graph-gid-probe-cpp"
+bringup = "src/publisher_graph_gid_probe_cpp_bringup"
+image = "linux"
+
 # issue 0441 — the zero-copy pair. Both halves are the MessageInfo OBSERVER, not
 # the listener example: `CallbackCtx` exposes no MessageInfo, so no example
 # written against the Node API can observe the receive path this feature

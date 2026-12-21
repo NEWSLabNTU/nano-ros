@@ -2091,6 +2091,32 @@ pub const ADV_SUB_MATCHED_ROSE: &str = "ADV_SUB_MATCHED_ROSE";
 /// …and came back to 0 after that peer left.
 pub const ADV_SUB_MATCHED_FELL: &str = "ADV_SUB_MATCHED_FELL";
 
+// ---------------------------------------------------------------------------
+// GitHub #7388 -- the C++ publisher graph/gid probe
+// (`bins/publisher-graph-gid-probe-cpp`): two publishers, the zero-argument
+// `get_subscription_count()` of each and both forms of `get_gid()`.
+// ---------------------------------------------------------------------------
+
+/// Both publishers exist and their gid lines are printed.
+pub const PUB_GRAPH_GID_READY: &str = "pub-graph-gid-probe-cpp: READY";
+
+/// One publisher's gids: `pub=<name> upstream=<hex> identifier=<null|text>
+/// buffer=<hex> buffer_rc=<n>`.
+pub const PUB_GRAPH_GID_LINE: &str = "pub-graph-gid-probe-cpp: GID ";
+
+/// The two zero-argument counts, `listened=<n> unlistened=<n>`: the first
+/// reading, then each change.
+pub const PUB_GRAPH_GID_COUNT: &str = "pub-graph-gid-probe-cpp: COUNT ";
+
+/// The control run's count on a never-created publisher, `count=<n>`.
+pub const PUB_GRAPH_GID_CONTROL: &str = "pub-graph-gid-probe-cpp: CONTROL ";
+
+/// The line the zero-argument `get_subscription_count()` logs, once, when it
+/// cannot read the graph and answers 1 (`rclcpp/publisher.hpp`'s
+/// `NROS_RCLCPP_SUBSCRIPTION_COUNT_UNKNOWN_RUNTIME`, its first sentence).
+pub const SUBSCRIPTION_COUNT_FALLBACK_LOG: &str =
+    "get_subscription_count(): the graph could not be read";
+
 pub const ERRNO_ISOLATION_FAIL: &str = "errno-isolation: verdict FAIL shared errno";
 pub const ERRNO_ISOLATION_SETUP: &str = "errno-isolation: verdict SETUP failed";
 
