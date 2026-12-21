@@ -281,7 +281,8 @@ def _collect(scope: str) -> list[dict]:
 
 def self_test(quiet: bool = False) -> None:
     """The cache answers what `_collect` answered: a stored list reads back
-    equal, another key or scope is a miss, and the count is bounded."""
+    equal, another key or scope is a miss, a truncated entry is a miss, and the
+    count is bounded."""
     import tempfile
 
     pkgs = [{"name": "a", "manifest_path": "/x/a/Cargo.toml", "lib": None,
@@ -294,6 +295,16 @@ def self_test(quiet: bool = False) -> None:
         assert cache_load(root, "k", "packages") == pkgs, "the cached list differs"
         assert cache_load(root, "k2", "packages") is None, "another tree's list was read"
         assert cache_load(root, "k", "examples") is None, "another scope's list was read"
+        # The entry is one JSON list, so any cut leaves its bracket open and
+        # the parse fails: no trailer is needed, but the format must stay one.
+        entry = root / "k-packages.json"
+        whole = entry.read_text()
+        for cut in range(len(whole)):
+            entry.write_text(whole[:cut])
+            assert cache_load(root, "k", "packages") is None, (
+                f"an entry cut to {cut} of {len(whole)} characters was read")
+        entry.write_text(whole)
+        assert cache_load(root, "k", "packages") == pkgs, "the restored entry differs"
         for i in range(CACHE_KEEP + 3):
             cache_store(root, f"old{i}", "packages", pkgs)
         left = list(root.glob("*.json"))
