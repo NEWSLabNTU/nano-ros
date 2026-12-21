@@ -399,6 +399,7 @@ get_rmw_implementation_identifier
 get_ros_domain_id
 get_user_data_key
 if_condition
+int64_values
 is_cancel_requested
 keyexpr_to_qos
 manual_composition
@@ -421,8 +422,10 @@ rosidl_runtime_c__type_description__FieldType
 rosidl_typesupport_c
 send_request_async
 simplified_XXH3_128bits
+string_values
 tf2_ros
 type_hashes
+uint64_values
 validate_parameter_setting
 wait_for_server
 
