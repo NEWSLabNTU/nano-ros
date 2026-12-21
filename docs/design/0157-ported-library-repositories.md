@@ -54,8 +54,8 @@ repositories are created in January 2027, after the organization move (#7334).
 ## Design
 
 **D1 — Repository map.** One repository per upstream repository, with upstream's
-repository name, under `nano-ros-project`. The branch is named after the distro, as
-upstream's are (`humble`).
+repository name, under `nano-ros-project`. Each is a GitHub fork of its upstream
+repository, and its patch branch is named after the distro (D10).
 
 | Repository | Upstream repository (rosdistro humble) | Packages | Today |
 |---|---|---|---|
@@ -237,9 +237,39 @@ Stays in nano-ros:
 - RFC-0156, whose D1, D6 and D7 this RFC amends: D1's location, D6's resolution through
   the store, and D7's acceptance split between the two repositories.
 
-History is preserved: each repository is created by extracting its packages' paths
-from nano-ros's history (`git filter-repo --path …`), so `git log` on a carried header
-still shows its provenance.
+History: a port repository is a fork, so its history is UPSTREAM's (D10), which is
+what a diff against upstream needs. The port's own history in nano-ros is not copied in.
+Each package enters the patch branch as one import commit naming the nano-ros commit it
+was taken from, and `UPSTREAM.toml` records the provenance of every carried file as
+before.
+
+**D10 — Each port repository is a fork of its upstream repository.** Created with
+GitHub's fork, not as a new repository, so GitHub knows the relationship: a pull request
+to upstream opens from it directly, and `compare` shows what the port changed.
+
+- **Branches.** Upstream's branches are kept as upstream has them and are never
+  committed to, so they mirror upstream. The patch line is `nros/<distro>`, for example
+  `nros/humble`, branched from the upstream release tag whose files are carried (D3). It
+  is the default branch, and the only branch the D3 tags and nano-ros's pins name. A
+  distro bump starts a new `nros/<distro>` from that distro's release tag; the old one
+  stays, for the nano-ros releases that pin it.
+- **What is on the patch line.** Upstream's whole tree at that tag, plus nano-ros's
+  changes as individual commits: the authored replacements (RFC-0156 D3), the
+  `package.xml`/`CMakeLists.txt` changes D2 needs, and a `COLCON_IGNORE` in every
+  package directory that is not ported (`tf2_ros` until it is, `tf2_py`, `test_tf2`,
+  and the like), so `vcs import` plus `colcon build` builds only what nano-ros supports.
+  `git diff <tag>..nros/<distro>` is then exactly the port. The patch commits are not
+  squashed (the vendored-fork rules in CLAUDE.md).
+- **Contributing upstream** is a separate line, as for every fork here: a topic branch
+  from upstream's branch, opened as a pull request against upstream. It may differ in
+  shape from the patch commit, and the patch line does not wait for it.
+- **Access.** A `ports` team in the organization has write access to the port
+  repositories; organization owners administer them. D8's ruleset applies to the patch
+  branches.
+- **Repositories** (D1's table): `geometry2` forks `ros2/geometry2`, `angles` forks
+  `ros/angles`, and `cpp_polyfills` forks `PickNikRobotics/cpp_polyfills`. GitHub allows
+  one fork of an upstream per organization, which one repository per upstream repository
+  already is.
 
 ## Migration
 
@@ -248,8 +278,9 @@ sub-issue of the tracking issue:
 
 1. **Wait for the organization move** (#7334 steps 1-3), so the repositories are created
    at their final home.
-2. **Create the three repositories**, by history extraction, with D2's layout and D6/D8's
-   CI. Each is green on its own before nano-ros reads it.
+2. **Create the three repositories** as forks (D10), with the `nros/<distro>` patch
+   branch, D2's layout and D6/D8's CI. Each is green on its own before nano-ros reads
+   it.
 3. **Point nano-ros at them while the in-tree copies remain.**
    - Land the D4 rows and the `_nros_ported_library` change, which prefers the located
      store tree and falls back to the in-tree directory.
@@ -298,3 +329,9 @@ None.
   (0.2.0, the first carrying these sources).
   It also states what shadowing a ROS package costs: rosup rebuilds the dependents
   that were built against the stock package.
+- 2026-12 — D10: each port repository is a GitHub fork of its upstream repository (the
+  user's ruling: the ports become standalone repositories in the organization). The
+  patch line is `nros/<distro>`, upstream's branches mirror upstream, unported packages
+  carry `COLCON_IGNORE`, and a `ports` team has write access. D1 names the fork, D9's
+  history note and Migration step 2 follow: a repository is created by forking, not by
+  extracting nano-ros's history. Timing is unchanged (after nros13).
