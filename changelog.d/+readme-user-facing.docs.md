@@ -1,0 +1,1 @@
+The README now shows nano-ros in a real system, the RTSS@Work 2026 demo in which a microcontroller board stops an automated car when its main computer fails, sends readers to the book for details, and adds a Citation section with a CITATION.cff for GitHub's "Cite this repository".
