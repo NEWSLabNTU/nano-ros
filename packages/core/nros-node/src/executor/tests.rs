@@ -20570,6 +20570,141 @@ mod p9b_windows {
         drop(executor);
     }
 
+    // GitHub #6327 -- P-lock (RFC-0150 section 3.2), the premise the
+    // response-time analysis charges one callback of blocking on. Both pass
+    // functions a runner calls, and both places one runs a callback from.
+    /// Which pass function runs, the two every shipped runner ends in.
+    #[derive(Clone, Copy, Debug)]
+    enum Pass {
+        /// The boot level's (`nros_cpp_spin_once`, `LevelCore::spin_boot_once`).
+        Shared,
+        /// A spawned level's (`nros_cpp_level_spin_once`,
+        /// `LevelCore::spin_level_once`).
+        Band,
+    }
+
+    /// Where the pass runs the callbacks from.
+    #[derive(Clone, Copy, Debug)]
+    enum From {
+        /// The ready drain.
+        Drain,
+        /// The timers' own sweep, for a pass whose trigger does not hold.
+        Sweep,
+    }
+
+    /// Two timers due in one pass of `pass`, while another thread asks for the
+    /// lock from the moment the first callback starts. The first callback
+    /// waits up to `patience` for that thread to get in. The order they went
+    /// in: `lock` between the two callbacks when the lock is held for one
+    /// callback at a time, and last when it is held for the pass.
+    fn dispatch_order(
+        mut executor: Executor<'static>,
+        step: impl Fn(),
+        pass: Pass,
+        from: From,
+        patience: std::time::Duration,
+    ) -> Vec<&'static str> {
+        let log = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let has = |log: &Mutex<Vec<&'static str>>, what| log.lock().unwrap().contains(&what);
+        for (name, first) in [("a", true), ("b", false)] {
+            let log = log.clone();
+            ranked_timer(&mut executor, name, 0, move |_| {
+                log.lock().unwrap().push(name);
+                let t = std::time::Instant::now();
+                while first && !has(&log, "lock") && t.elapsed() < patience {
+                    std::thread::yield_now();
+                }
+            });
+        }
+        if let From::Sweep = from {
+            // A subscription that never has a message, and a trigger that
+            // waits for it: the timers run from the sweep.
+            let nid = executor.node_builder("idle").build().unwrap();
+            executor
+                .node_mut(nid)
+                .create_subscription::<TestMsg, _>("/idle", |_: &TestMsg| {})
+                .unwrap();
+            executor.set_trigger(crate::executor::Trigger::All);
+        }
+        let mut worker = BandWorker::new(0, Band::ALL);
+        executor.attach_band_worker(&worker);
+        let shared = Shared(&mut executor);
+        let mut run = || match pass {
+            Pass::Shared => shared.spin_shared(),
+            Pass::Band => shared.spin_band(&mut worker),
+        };
+        // The first pass only dates the timers.
+        run();
+        assert!(log.lock().unwrap().is_empty(), "no timer is due yet");
+        step();
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                wait_until("the first callback never ran", || has(&log, "a"));
+                // SAFETY: the executor outlives the scope.
+                let _g = unsafe { ExecGuard::acquire(shared.ptr()) };
+                log.lock().unwrap().push("lock");
+            });
+            run();
+        });
+        drop(executor);
+        log.lock().unwrap().clone()
+    }
+
+    private_test_clock!(per_callback_lock_clock);
+
+    /// The lock is held for one callback at a time, never across the pass: a
+    /// thread that asks for it while the first of two ready callbacks runs
+    /// gets it before the second.
+    #[test]
+    fn a_waiter_gets_the_lock_between_two_ready_callbacks_of_one_pass() {
+        per_callback_lock_clock::claim_at_us(0);
+        for pass in [Pass::Shared, Pass::Band] {
+            for from in [From::Drain, From::Sweep] {
+                let mut executor =
+                    executor_with_clock_fn(MockSession::new(), per_callback_lock_clock::now_us);
+                install_lock(&mut executor);
+                let order = dispatch_order(
+                    executor,
+                    || per_callback_lock_clock::advance_ms(1),
+                    pass,
+                    from,
+                    std::time::Duration::from_secs(10),
+                );
+                assert_eq!(order, ["a", "lock", "b"], "{pass:?} pass, {from:?}");
+            }
+        }
+    }
+
+    private_test_clock!(whole_pass_lock_clock);
+
+    /// The other side of the test above: a lock with no thread identity is
+    /// held for the whole pass, and the same waiter gets it only at the end.
+    /// A runner that opens a second level is refused such a lock.
+    #[test]
+    fn a_lock_with_no_thread_identity_is_held_for_the_whole_pass() {
+        whole_pass_lock_clock::claim_at_us(0);
+        for pass in [Pass::Shared, Pass::Band] {
+            for from in [From::Drain, From::Sweep] {
+                let mut executor =
+                    executor_with_clock_fn(MockSession::new(), whole_pass_lock_clock::now_us);
+                let lock = RecLock::leak();
+                // SAFETY: the lock is leaked, so it outlives the executor.
+                let l = unsafe {
+                    ExecLock::new(lock as *const RecLock as *mut _, rec_lock, rec_unlock)
+                };
+                executor.set_exec_lock(l);
+                let order = dispatch_order(
+                    executor,
+                    || whole_pass_lock_clock::advance_ms(1),
+                    pass,
+                    from,
+                    std::time::Duration::from_millis(50),
+                );
+                assert_eq!(order, ["a", "b", "lock"], "{pass:?} pass, {from:?}");
+            }
+        }
+    }
+
     /// The case the issue measured: an urgent level's 1 ms timer comes due
     /// while a less urgent level ticks two slow components. It waits for the
     /// first tick and not for both. Told by how many ticks had ended when it
