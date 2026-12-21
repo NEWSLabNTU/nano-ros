@@ -180,6 +180,52 @@ the header cannot be carried; the INPUT can.
   lists exactly the YAML's parameters; one refused YAML key per unimplemented
   feature, each with its message asserted.
 
+**D8a — What real packages ask of the generator.** *(Proposed; the two choices
+marked OPEN are under Open questions.)* Measured on 2026-12-22 over the 17
+packages in autoware_core and autoware_universe (default branches) whose
+`CMakeLists.txt` calls `generate_parameter_library`: one YAML each, 708
+parameters, and the call sites of six of the packages.
+
+| Asked for | In the 17 YAMLs |
+| --- | --- |
+| types | `double` 518, `bool` 127, `string_array` 26, `int` 21, `double_array` 9, `string` 7; no `_fixed_N` type |
+| validators | `bounds`, `gt`, `gt_eq`, `lt`, `lt_eq`, `one_of`, `fixed_size` |
+| the custom validation header (third argument) | none |
+| `__map_<key>` | one package, twice |
+| parameters with no `default_value` | 194, in 10 packages |
+| parameters in one YAML | 1 to 212 |
+
+- **First version.** The six types, the seven validators, `read_only`,
+  `description` and `__map_<key>`. Everything else in upstream's schema is
+  refused by name, the third argument included: a custom validator is C++
+  written against `rsl` and `tl::expected`. The other types and validators
+  follow when a package needs them.
+- **Which upstream version.** D4's rule: the version ROS Humble ships, 0.7.7.
+  Its `ParamListener` has more members than D8 lists, and the generated one
+  carries them all: `try_update_params`, `get_stack_params`, `setUserCallback`
+  and `clearUserCallback`, and the constructors from a node, from its
+  parameters interface, and from the interface with a logger. All six packages
+  read construct it from the interface.
+- **What the parameters interface lacks.** nano-ros's
+  `NodeParametersInterface` has no `add_on_set_parameters_callback` and no
+  declaration by type alone. The generated code needs both, so they are added
+  there, where hand-written ports use them too, and not worked around in the
+  generator.
+- **Field types (OPEN 1).** D8 says fixed-capacity strings and arrays. Upstream's
+  `Params` gives a `string` a `std::string`, a `string_array` a
+  `std::vector<std::string>` and a `__map_` a `std::map`, and call sites use them
+  as such (`param.obstacle_types_map.at(label)`). Fixed-capacity types there would
+  not compile unchanged, which #7076 requires. Nine of the 17 packages have such a
+  field; the other eight have only scalars, which need no heap either way.
+- **A parameter with no default (OPEN 2).** Upstream declares it by type, and
+  constructing the listener throws unless a launch or YAML value sets it. This is
+  common, so it cannot be refused outright.
+- **Store size.** An image whose parameter count nobody stated or declared gets 8
+  store slots, and the largest YAML has 212 parameters. No new channel is needed:
+  each generated declaration is counted by the census like a hand-written one. The
+  acceptance test for the census uses a YAML with more parameters than that
+  fallback, so that a missed count fails.
+
 **D9 — Eigen (#7074): which targets build it, and in what configuration.**
 Eigen 3.4.0 needs a C++ standard library (`<cmath>`, `<complex>`, `<limits>`,
 `<algorithm>`, ...), so it is not a candidate for the shim growth D5 allows:
@@ -265,8 +311,25 @@ carries it untouched.
 
 ## Open questions
 
-None open. (`tf2_eigen`, #7070, waited on how Eigen reaches the targets; D9
-settled it, and the port follows D1-D7 on the targets D9 allows.)
+Both are about the `generate_parameter_library` backend (D8a).
+
+1. **Field types of a generated `Params`.** Either upstream's `std::string`,
+   `std::vector` and `std::map`, so call sites compile unchanged, or
+   fixed-capacity types, so no parameter uses the heap. *Recommended: upstream's
+   types.* A port built with the ament verbs already gets the hosted surface, and
+   nano-ros's `ParameterValue` already stores strings and arrays on the heap
+   there. The cost is that `get_params()` returns a copy, so a node with such a
+   field allocates on every call; `try_update_params()` copies only after a
+   change. A `_fixed_N` type would stay fixed-capacity, as upstream's is. This
+   would amend #7076's "no heap on embedded" for those fields.
+2. **A parameter with no default and no value.** *Recommended: refuse it as early
+   as it can be known.* When the image's contract states the node's parameters,
+   the generator refuses at build time, naming the parameter. Otherwise the
+   listener's constructor reports it through the error channel a refused
+   `declare_parameter` already uses. It never continues with a zero value.
+
+(`tf2_eigen`, #7070, waited on how Eigen reaches the targets; D9 settled it, and
+the port follows D1-D7 on the targets D9 allows.)
 
 ## Changelog
 
@@ -285,3 +348,6 @@ settled it, and the port follows D1-D7 on the targets D9 allows.)
 - 2026-12 — `tf2_eigen` (#7070): an authored mirror like `tf2_geometry_msgs`,
   with the same cut (no `doTransform`, no `tf2::Stamped`); it builds where D9
   lets Eigen build.
+- 2026-12 — D8a (proposed): the `generate_parameter_library` backend's first
+  version, sized by what 17 Autoware packages use, and two open questions: the
+  field types of a generated `Params`, and a parameter with no default.
