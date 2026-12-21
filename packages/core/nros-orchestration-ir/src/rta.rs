@@ -2884,7 +2884,16 @@ fn longest_miss_run(miss: &[bool]) -> Option<usize> {
 const MEMBER_ROUNDS: usize = 3;
 
 /// The response bound of each callback that has one, by name.
-type Responses = std::collections::BTreeMap<String, u64>;
+type Responses = std::collections::BTreeMap<String, Response>;
+
+/// A callback's response bound, and what it rests on: a bound that uses it is
+/// no stronger.
+#[derive(Clone, Debug, PartialEq)]
+struct Response {
+    us: u64,
+    evidence: Evidence,
+    weakest: Option<Weakest>,
+}
 
 fn responses(verdicts: &[Verdict]) -> Responses {
     verdicts
@@ -2894,6 +2903,11 @@ fn responses(verdicts: &[Verdict]) -> Responses {
                 Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => r_us,
                 Outcome::Misses { r_us, .. } => r_us?,
                 _ => return None,
+            };
+            let r = Response {
+                us: r,
+                evidence: v.evidence,
+                weakest: v.weakest.clone(),
             };
             Some((v.callback.clone(), r))
         })
@@ -3145,7 +3159,7 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
                     .arrival
                     .filter(|_| o.service == Service::Direct)
                     .map(|a| a.period_us),
-                response_us: known.get(&o.name).copied(),
+                response_us: known.get(&o.name).map(|r| r.us),
             });
         }
         if blocks {
@@ -3396,6 +3410,19 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
         outside,
     };
     let waits = level.is_shared() && (me.extra_pass || level.reruns(me.arrival, c + os + own));
+    // Its count rests on its members' own bounds ([`Member::within`]), so on
+    // what those rest on, which may be in none of its own terms.
+    if waits {
+        for o in core.tasks.iter().filter(|o| o.level == me.level) {
+            if let Some(r) = known.get(&o.name).filter(|_| o.name != me.name) {
+                weaken(&mut evidence, r.evidence, &|| {
+                    r.weakest.clone().unwrap_or_else(|| Weakest::Term {
+                        what: shown_callback(&o.name),
+                    })
+                });
+            }
+        }
+    }
     // Behind the kernel's server the wait has no rule, so it is refused, and
     // for an arrival also when the callback is alone on its level: the end of
     // the pass it waits for spends the server's supply. A timer alone there
@@ -6191,6 +6218,50 @@ mod tests {
             );
         }
         assert!(matches!(outcome(true, false), Outcome::Meets { .. }));
+    }
+
+    // GitHub #7428 -- a callback that waits is counted with its members' own
+    // response bounds, so it is no stronger than what those rest on, though
+    // it meets none of it itself: here less urgent work that only the member
+    // cannot preempt, with a declared C. A member's lock reaches it anyway.
+    #[test]
+    fn a_waiting_callback_carries_its_members_evidence() {
+        let me_of = |lock_declared: bool, blocker_declared: bool| {
+            let mut me = task("me", 0, 0, 1, 40, 40);
+            me.extra_pass = true;
+            let mut mate = task("mate", 0, 1, 2, 40, 40);
+            mate.np_with = vec!["below".into()];
+            let mut below = task("below", 1, 0, 3, 100, 100);
+            if blocker_declared {
+                below.evidence = Evidence::Declared;
+            }
+            let mut c = core(vec![me, mate, below]);
+            let mut l = lock(
+                "session",
+                Some(LockProtocol::Inheritance),
+                &[("mate", 1), ("below", 1)],
+            );
+            if lock_declared {
+                l.evidence = Evidence::Declared;
+            }
+            c.rmw_locks = Some(vec![l]);
+            let v = analyse(&c)
+                .into_iter()
+                .find(|v| v.callback == "me")
+                .unwrap();
+            assert!(matches!(v.outcome, Outcome::Meets { .. }), "{v:?}");
+            (v.evidence, v.weakest)
+        };
+        assert_eq!(me_of(false, false), (Evidence::Measured, None));
+        for (lock_declared, blocker_declared) in [(true, false), (false, true)] {
+            let (evidence, weakest) = me_of(lock_declared, blocker_declared);
+            assert_eq!(
+                evidence,
+                Evidence::Declared,
+                "lock {lock_declared}, blocker {blocker_declared}"
+            );
+            assert!(weakest.is_some(), "it names what is weakest");
+        }
     }
 
     // Jitter: a 2 µs release jitter on A lets two of its releases land in
