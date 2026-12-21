@@ -55,7 +55,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use crate::{
-    callback_record::{CallbackRecord, ReleaseKind},
+    callback_record::{CallbackKind, CallbackRecord, ReleaseKind},
     priority_plan::PriorityPlan,
     rtos_realizer::Degradation,
 };
@@ -284,6 +284,11 @@ pub struct Job {
     /// band for. A served callback's is its C, not its budget Q, because a
     /// started callback runs to completion.
     pub run: u64,
+    // GitHub #7428.
+    /// None of its releases can join its level's running pass (a timer, a
+    /// guard condition, a slot the executor's budget gates), so in a band it
+    /// shares it waits for the rest of that pass, whatever its rank.
+    pub waits: bool,
 }
 
 /// The job's C, T and D, or `None` when the record cannot be analysed.
@@ -318,6 +323,9 @@ fn job_of(t: &CallbackRecord, rank: usize, budget_native: bool) -> Option<Job> {
         d: t.deadline_us?,
         carry_in,
         run,
+        waits: t.release == ReleaseKind::Periodic
+            || matches!(t.kind, CallbackKind::Timer | CallbackKind::External)
+            || (t.release == ReleaseKind::Served && !budget_native),
     })
 }
 
@@ -327,10 +335,19 @@ fn job_of(t: &CallbackRecord, rank: usize, budget_native: bool) -> Option<Job> {
 /// mutually exclusive group lies in one level on one core, so its members are
 /// in the band too, and this is the whole relation, for both causes.
 pub fn np_set(jobs: &[Job], i: usize, top: usize, bottom: usize) -> impl Iterator<Item = &Job> {
+    np_indices(jobs, i, top, bottom).map(|k| &jobs[k])
+}
+
+fn np_indices(
+    jobs: &[Job],
+    i: usize,
+    top: usize,
+    bottom: usize,
+) -> impl Iterator<Item = usize> + '_ {
     jobs.iter()
         .enumerate()
         .filter(move |(k, j)| *k != i && (top..=bottom).contains(&j.rank))
-        .map(|(_, j)| j)
+        .map(|(k, _)| k)
 }
 
 /// The blocking `jobs[i]` suffers in its band `top..=bottom`: the largest C
@@ -361,7 +378,60 @@ const MAX_JOBS: u64 = 100_000;
 /// - Before the job starts, every other job of equal or more urgent rank
 ///   interferes (equal ranks are FIFO, so one released first goes first).
 /// - Once it runs, only bands more urgent than its own preempt it.
+/// - A job that can wait for the rest of a pass of its band is counted by
+///   passes instead, as the response-time analysis counts it
+///   (`rta::band_response`): else a band is merged here that the analysis
+///   then refuses.
 pub fn response_time(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Option<u64> {
+    let mates: Vec<usize> = np_indices(jobs, i, top, bottom).collect();
+    if mates.is_empty() {
+        return ranked_response(jobs, i, top, bottom);
+    }
+    let band: Vec<usize> = mates.iter().copied().chain([i]).collect();
+    let round = |known: &BTreeMap<usize, u64>| -> BTreeMap<usize, u64> {
+        band.iter()
+            .filter_map(|&k| Some((k, response_given(jobs, k, top, bottom, known)?)))
+            .collect()
+    };
+    let known = round(&round(&BTreeMap::new()));
+    response_given(jobs, i, top, bottom, &known).filter(|r| *r <= jobs[i].d)
+}
+
+/// [`response_time`] with the bounds `known` of the band's other jobs, not
+/// held to the deadline when the job waits.
+fn response_given(
+    jobs: &[Job],
+    i: usize,
+    top: usize,
+    bottom: usize,
+    known: &BTreeMap<usize, u64>,
+) -> Option<u64> {
+    let me = &jobs[i];
+    let members = np_indices(jobs, i, top, bottom)
+        .map(|k| {
+            let j = &jobs[k];
+            crate::rta::Member {
+                c: j.run,
+                ahead: j.rank <= me.rank,
+                // A served one's jobs do not follow its period.
+                period_us: (j.carry_in == 0 && j.run == j.c).then_some(j.t),
+                response_us: known.get(&k).copied(),
+            }
+        })
+        .collect();
+    let above: Vec<(u64, u64, u64)> = jobs
+        .iter()
+        .filter(|j| j.rank < top)
+        .map(|j| (j.c, j.t, j.carry_in))
+        .collect();
+    match crate::rta::band_response((me.c, me.t), me.waits, members, &above) {
+        Some(r) => r,
+        None => ranked_response(jobs, i, top, bottom),
+    }
+}
+
+/// [`response_time`] of a job that never waits for the rest of a pass.
+fn ranked_response(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Option<u64> {
     let me = &jobs[i];
     let blocking = blocking(jobs, i, top, bottom);
     let hp: Vec<&Job> = jobs
@@ -1415,6 +1485,7 @@ mod tests {
             d: 100_000,
             carry_in: 0,
             run: c,
+            waits: false,
         }
     }
 
@@ -1442,6 +1513,27 @@ mod tests {
         assert_eq!(blocking(&jobs, 0, 0, 2), 7);
         assert_eq!(blocking(&jobs, 3, 2, 2), 0, "out of its own band: no one");
         assert_eq!(blocking(&jobs, 4, 3, 3), 0, "alone in its band");
+    }
+
+    // GitHub #7428 -- an urgent timer (C 1, T 10, D 8) over three jobs of C 4.
+    // Merged, it waits for all three: 13. A subscription in its place waits
+    // for one, 5, and one level holds them all. So the timer gets a level of
+    // its own, and the others share one.
+    #[test]
+    fn a_timer_is_not_merged_with_work_it_cannot_wait_for() {
+        let mut jobs: Vec<Job> = (0..4).map(|i| job("j", i, 4)).collect();
+        for j in &mut jobs {
+            (j.t, j.d) = (100, 100);
+        }
+        (jobs[0].c, jobs[0].run, jobs[0].t, jobs[0].d) = (1, 1, 20, 8);
+        assert_eq!(response_time(&jobs, 0, 0, 3), Some(5));
+        assert_eq!(fewest_feasible_bands(&jobs, 4), Some(vec![(0, 3)]));
+        jobs[0].waits = true;
+        assert_eq!(response_time(&jobs, 0, 0, 3), None);
+        jobs[0].d = 20;
+        assert_eq!(response_time(&jobs, 0, 0, 3), Some(13));
+        jobs[0].d = 8;
+        assert_eq!(fewest_feasible_bands(&jobs, 4), Some(vec![(0, 0), (1, 3)]));
     }
 
     fn timed(node: &str, c: u64, d: u64) -> CallbackRecord {
@@ -1506,6 +1598,7 @@ mod tests {
                     d,
                     carry_in: 0,
                     run: c,
+                    waits: false,
                 });
             }
         }

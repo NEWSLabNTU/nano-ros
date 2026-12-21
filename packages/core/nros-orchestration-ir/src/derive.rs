@@ -1848,7 +1848,7 @@ mod tests {
         edit: impl FnOnce(&mut crate::wcet::WcetProfile),
     ) -> DerivedSchedule {
         let rates = [("a", 100.0), ("b", 50.0), ("c", 20.0), ("d", 10.0)];
-        let utilisation = [("a", 0.4), ("b", 0.3), ("c", 0.2), ("d", 0.1)];
+        let utilisation = [("a", 0.35), ("b", 0.26), ("c", 0.1), ("d", 0.07)];
         let mut m = contract_model();
         m.structure.nodes.clear();
         m.structure.topics.clear();
@@ -1984,26 +1984,22 @@ mod tests {
                 .map(|g| g.reason.clone())
         };
         assert_eq!(tight(&four_nodes_on_two_cores(|_| {})), None);
-        // `/b` (C 6 ms, D 20 ms) shares a level with `/c` and `/d`, so a
-        // started `/d` blocks it: R(/b) = 13 + 6 = 19 ms. Either C can grow
-        // by 1 ms before `/b` misses, a twelfth of `/d`'s and a sixth of
-        // `/b`'s, both under a fifth.
+        // `/b` (C 5.2 ms, D 20 ms) shares a level with `/c` (C 5 ms) and
+        // `/d`. It is a timer, so it can wait for both (GitHub #7428):
+        // R(/b) = 5 + 9 + 5.2 = 19.2 ms. Any of the three can grow by 0.8 ms
+        // before `/b` misses, under a fifth of each.
         let d = four_nodes_on_two_cores(|p| {
             let d = p.boundaries.get_mut("/d/loop").unwrap();
-            d.max_observed_cycles = 13_000;
-            d.min_observed_cycles = 13_000;
+            d.max_observed_cycles = 9_000;
+            d.min_observed_cycles = 9_000;
         });
         let reason = tight(&d).expect("a tight Meets");
-        assert!(
-            reason
-                .contains("`/d/loop`'s C of 13000 µs can grow by 1000 µs before `/b/loop` misses"),
-            "{reason}"
-        );
-        assert!(
-            reason.contains("`/b/loop`'s C of 6000 µs can grow by 1000 µs before `/b/loop` misses"),
-            "{reason}"
-        );
-        assert!(!reason.contains("`/c/loop`"), "{reason}");
+        for (node, c) in [("d", 9_000), ("b", 5_200), ("c", 5_000)] {
+            let want =
+                format!("`/{node}/loop`'s C of {c} µs can grow by 800 µs before `/b/loop` misses");
+            assert!(reason.contains(&want), "{reason}");
+        }
+        assert!(!reason.contains("`/a/loop`"), "{reason}");
     }
 
     /// Issue 0259 - partition first, then band each core. Four measured
@@ -2014,9 +2010,9 @@ mod tests {
     /// member onto its lead's core; per core, each level holds one core's
     /// members and its sched task is pinned there.
     ///
-    /// Utilisation alone puts `/d` (U 0.1) beside `/a` (U 0.4), the least
+    /// Utilisation alone puts `/d` (U 0.07) beside `/a` (U 0.35), the least
     /// loaded core when `/d` comes. With one level there, `/a` waits for a
-    /// started `/d`: C 4 ms + B 10 ms > D 10 ms. The analysis refuses that
+    /// started `/d`: 7 ms + C 3.5 ms > D 10 ms. The analysis refuses that
     /// core and finds core 1, where everything meets.
     #[test]
     fn a_level_never_spans_two_cores() {
@@ -2265,16 +2261,16 @@ mod tests {
 
     /// RFC-0150 S2.R13 acceptance: the core utilisation alone would choose is
     /// unschedulable, and the analysis finds one that is. `/d` comes last,
-    /// when core 0 (`/a`, U 0.4) is less loaded than core 1 (`/b` + `/c`,
-    /// U 0.5). With one level per core, `/a` would wait for a started `/d`:
-    /// C 4 ms + B 10 ms > D 10 ms. Core 0 refuses `/d`; core 1 accepts it.
+    /// when core 0 (`/a`, U 0.35) is less loaded than core 1 (`/b` + `/c`,
+    /// U 0.36). With one level per core, `/a` would wait for a started `/d`:
+    /// 7 ms + C 3.5 ms > D 10 ms. Core 0 refuses `/d`; core 1 accepts it.
     #[test]
     fn the_analysis_refuses_the_core_utilisation_alone_would_choose() {
         let four = [
-            ("a", 100.0, 0.4),
-            ("b", 50.0, 0.3),
-            ("c", 20.0, 0.2),
-            ("d", 10.0, 0.1),
+            ("a", 100.0, 0.35),
+            ("b", 50.0, 0.26),
+            ("c", 20.0, 0.1),
+            ("d", 10.0, 0.07),
         ];
         let d = derive_on(&four, Some(2), Some(1), true);
         let core = |n: &str| d.realized.iter().find(|r| r.name == n).and_then(|r| r.core);

@@ -26647,3 +26647,243 @@ fn a_safety_subscription_sees_refused_frames_in_arrival_order() {
     spin_all(&mut exec);
     assert_eq!(*plain.borrow(), alloc::vec![1, 2, 3]);
 }
+
+private_test_clock!(rta_bound_clock);
+
+// GitHub #7428 -- the executor against the analysis's bound for it.
+mod rta_bound {
+    use nros_orchestration_ir::rta::{
+        Outcome, analyse,
+        test_support::{core, task},
+    };
+
+    use super::{rta_bound_clock as clk, *};
+
+    #[derive(Clone, Copy, Debug)]
+    struct Spec {
+        timer: bool,
+        rank: u8,
+        /// ms.
+        c: u64,
+        t: u64,
+        /// A subscription's first message, ms after the start.
+        phase: u64,
+    }
+
+    /// One subscription's messages: what has not arrived, what waits.
+    struct Inbox {
+        mock: usize,
+        next: u64,
+        period: u64,
+        waiting: std::collections::VecDeque<u64>,
+    }
+
+    type Inboxes = alloc::sync::Arc<std::sync::Mutex<alloc::vec::Vec<Option<Inbox>>>>;
+
+    fn now_ms() -> u64 {
+        clk::now_us() / 1_000
+    }
+
+    /// Hand over every message that has arrived by now.
+    fn deliver(inboxes: &Inboxes) {
+        let now = now_ms();
+        for b in inboxes.lock().unwrap().iter_mut().flatten() {
+            while b.next <= now {
+                let (d, n) = encode_test_msg(0);
+                // SAFETY: the address of a live entry's subscriber, whose
+                // queue is a `RefCell` nothing holds across a callback.
+                unsafe { &*(b.mock as *const MockSubscriber) }.load(d, n);
+                b.waiting.push_back(b.next);
+                b.next += b.period;
+            }
+        }
+    }
+
+    /// The worst response of each callback, µs, over `span` ms. A callback
+    /// takes its C on the test's clock, and messages arrive on it while one
+    /// runs. Every arrival can be attributed (the re-probe stands for that
+    /// here, as this mock cannot).
+    fn worst_responses(specs: &[Spec], span: u64) -> alloc::vec::Vec<u64> {
+        let start = now_ms();
+        let mut executor: Executor = executor_with_clock_fn(MockSession::new(), clk::now_us);
+        executor.set_reprobe_each_callback(true);
+        let inboxes: Inboxes = Default::default();
+        let worst = alloc::sync::Arc::new(std::sync::Mutex::new(alloc::vec![0u64; specs.len()]));
+        let mut handles = alloc::vec::Vec::new();
+        for (i, s) in specs.iter().enumerate() {
+            let name = alloc::format!("n{i}");
+            executor.bind_node_rank(&name, "/", s.rank).unwrap();
+            let nid = executor.node_builder(&name).build().unwrap();
+            let (c, ib, w) = (s.c, inboxes.clone(), worst.clone());
+            let h = if s.timer {
+                executor
+                    .node_mut(nid)
+                    .create_timer_with_info(
+                        TimerDuration::from_millis(s.t),
+                        crate::executor::TimerClockSource::Steady,
+                        true,
+                        move |_| {
+                            clk::advance_ms(c);
+                            deliver(&ib);
+                        },
+                    )
+                    .unwrap()
+            } else {
+                executor
+                    .node_mut(nid)
+                    .create_subscription::<TestMsg, _>(
+                        &alloc::format!("/t{i}"),
+                        move |_: &TestMsg| {
+                            clk::advance_ms(c);
+                            let sent = ib.lock().unwrap()[i]
+                                .as_mut()
+                                .unwrap()
+                                .waiting
+                                .pop_front()
+                                .unwrap();
+                            let mut w = w.lock().unwrap();
+                            w[i] = w[i].max((now_ms() - sent) * 1_000);
+                            drop(w);
+                            deliver(&ib);
+                        },
+                    )
+                    .unwrap()
+            };
+            handles.push(h);
+        }
+        let arena = executor.arena.as_ptr() as *const u8;
+        for (h, s) in handles.iter().zip(specs) {
+            let off = executor.entries[h.slot()].as_ref().unwrap().offset;
+            inboxes.lock().unwrap().push((!s.timer).then(|| Inbox {
+                mock: arena.wrapping_add(off) as usize,
+                next: start + s.phase,
+                period: s.t,
+                waiting: Default::default(),
+            }));
+        }
+        while now_ms() < start + span {
+            deliver(&inboxes);
+            let before = now_ms();
+            let _ = executor.spin_once(core::time::Duration::from_millis(0));
+            if now_ms() == before {
+                clk::advance_ms(1);
+            }
+        }
+        let mut out = worst.lock().unwrap().clone();
+        for ((h, s), w) in handles.iter().zip(specs).zip(&mut out) {
+            if s.timer {
+                // From its due instant.
+                let c = executor.callback_counters()[h.slot()];
+                assert_eq!(c.response_from, crate::executor::ResponseFrom::Release);
+                *w = u64::from(c.resp_max_us);
+            }
+        }
+        out
+    }
+
+    /// The bound of each callback, µs, when it has one.
+    fn bounds(specs: &[Spec]) -> alloc::vec::Vec<Option<u64>> {
+        let tasks = specs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut t = task(
+                    &alloc::format!("n{i}"),
+                    0,
+                    usize::from(s.rank),
+                    s.c * 1_000,
+                    s.t * 1_000,
+                    s.t * 1_000,
+                );
+                t.extra_pass = s.timer;
+                t
+            })
+            .collect();
+        analyse(&core(tasks))
+            .into_iter()
+            .map(|v| match v.outcome {
+                Outcome::Meets { r_us } => Some(r_us),
+                Outcome::Misses { r_us, .. } => r_us,
+                o => panic!("{o:?}"),
+            })
+            .collect()
+    }
+
+    fn timer(rank: u8, c: u64, t: u64) -> Spec {
+        Spec {
+            timer: true,
+            rank,
+            c,
+            t,
+            phase: 0,
+        }
+    }
+
+    fn sub(rank: u8, c: u64, t: u64, phase: u64) -> Spec {
+        Spec {
+            timer: false,
+            rank,
+            c,
+            t,
+            phase,
+        }
+    }
+
+    /// No callback of a random one-level set takes longer than its bound on
+    /// the executor itself.
+    ///
+    /// The set the issue measured comes first: an urgent timer due 1 ms after
+    /// three less urgent messages of 4 ms each. It took 12 ms against a bound
+    /// of 5 ms.
+    #[test]
+    fn no_response_exceeds_the_analysis_bound() {
+        clk::claim_at_us(1_000_000);
+        let issue = [
+            timer(0, 1, 10),
+            sub(1, 4, 100, 9),
+            sub(2, 4, 100, 9),
+            sub(3, 4, 100, 9),
+        ];
+        let got = worst_responses(&issue, 100);
+        assert_eq!(got[0], 12_000, "the timer waits for the rest of the pass");
+        assert!(got[0] <= bounds(&issue)[0].unwrap());
+
+        // xorshift: the same sets on every run.
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut pick = |lo: u64, hi: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            lo + x % (hi - lo + 1)
+        };
+        let (mut held, mut reached) = (0, 0);
+        for _ in 0..400 {
+            let n = pick(2, 4);
+            let specs: alloc::vec::Vec<Spec> = (0..n)
+                .map(|_| Spec {
+                    timer: pick(0, 1) == 1,
+                    rank: pick(0, 2) as u8,
+                    c: pick(1, 5),
+                    t: pick(6, 40),
+                    phase: pick(0, 20),
+                })
+                .collect();
+            let bounds = bounds(&specs);
+            // An overloaded set has no bound to hold.
+            if bounds.iter().any(Option::is_none) {
+                continue;
+            }
+            for (i, (got, bound)) in worst_responses(&specs, 400).iter().zip(&bounds).enumerate() {
+                let bound = bound.unwrap();
+                assert!(
+                    *got <= bound,
+                    "callback {i} of {specs:?}: {got} us, above its bound of {bound} us"
+                );
+                held += 1;
+                reached += usize::from(*got == bound);
+            }
+        }
+        assert!(held > 500, "too few sets had a bound: {held}");
+        assert!(reached > 50, "the bound is far from what runs: {reached}");
+    }
+}
