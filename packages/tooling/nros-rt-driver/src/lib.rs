@@ -334,6 +334,17 @@ fn diagnostics_of(
         message,
         help,
     };
+    // A refusal of an unbounded release and the `rt-unbounded-release` lint
+    // on the same callback state one fact. The refusal stops the build
+    // whatever the lint's level, so the lint is not printed beside it: its
+    // advice to accept it for the image could not build the image.
+    let refused_unbounded = |diag: Diag, subject: &str| {
+        diag == Diag::RtUnboundedRelease
+            && schedule.refusals.iter().any(|r| {
+                r.kind == nros_orchestration_ir::derive::RefusalKind::Unanalysable
+                    && r.subject == subject
+            })
+    };
     let mut out = Vec::new();
     for r in &schedule.refusals {
         out.push(leveled(
@@ -347,6 +358,9 @@ fn diagnostics_of(
         // A dimension with no code still reaches the user, as a realization
         // finding; the test `every_dimension_has_a_code` keeps that empty.
         let diag = diag_for(d.dim).unwrap_or(Diag::RtNotRealized);
+        if refused_unbounded(diag, &d.node) {
+            continue;
+        }
         out.push(leveled(
             diag,
             d.node.clone(),
@@ -355,6 +369,9 @@ fn diagnostics_of(
         ));
     }
     for f in findings {
+        if refused_unbounded(f.diag, &f.subject) {
+            continue;
+        }
         out.push(leveled(
             f.diag,
             f.subject.clone(),

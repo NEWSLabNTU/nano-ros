@@ -1056,13 +1056,23 @@ fn a_safety_images_unbounded_derived_release_is_refused_whatever_its_lints_say()
             .report("road")
             .error
             .unwrap_or_else(|| panic!("{lints:?}: the safety image stops"));
-        let block = msg
-            .split("\nerror[")
-            .find(|b| b.starts_with("NROS-0047]: "))
-            .unwrap_or_else(|| panic!("{lints:?}: no coded refusal: {msg}"));
         assert!(
-            !block.contains("[lints]"),
-            "{lints:?}: a refusal offers no lint to lower it: {block}"
+            msg.contains("error[NROS-0047]: "),
+            "{lints:?}: no coded refusal: {msg}"
+        );
+        // The refusal and the `rt-unbounded-release` lint state one fact:
+        // the lint is not printed beside it, so nothing in the error offers
+        // a `[lints]` row that could not build the image.
+        assert!(
+            !msg.contains("rt-unbounded-release"),
+            "{lints:?}: the lint the refusal covers is printed: {msg}"
+        );
+        assert!(
+            !c.diagnostics
+                .iter()
+                .any(|d| d.diag == Diag::RtUnboundedRelease && d.subject == r.subject),
+            "{lints:?}: {:?}",
+            c.diagnostics
         );
         assert!(!msg.contains(DERIVED_LATER), "{msg}");
     }
