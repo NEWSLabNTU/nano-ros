@@ -58,6 +58,12 @@ host = true
 [board.console]
 kind = "stdio"
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The kernel: ThreadX's single-core sources (`common`, not `common_smp`), whose
+# Linux port runs one thread at a time whatever the host has.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true

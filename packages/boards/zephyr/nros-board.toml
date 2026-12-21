@@ -105,6 +105,12 @@ host = true
 [board.console]
 kind = "stdio"
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The kernel: `native_sim` has one CPU whatever the host has (its devicetree
+# lists `cpu0` alone), CONFIG_MP_MAX_NUM_CPUS=1.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true

@@ -3084,6 +3084,23 @@ mod tests {
         }
     }
 
+    // GitHub #6307: an image whose core count nobody states cannot say whether
+    // other cores slow it down.
+    /// Every in-tree board states its scheduling cores, but for the three no
+    /// one number is right for; each says why in its descriptor.
+    #[test]
+    fn every_in_tree_board_states_its_cores_or_says_why_not() {
+        let cat = BoardCatalog::load(&repo_root_for_tests()).expect("load catalog");
+        let mut unstated: Vec<&str> = cat
+            .descriptors()
+            .iter()
+            .filter(|d| d.sched.and_then(|s| s.cores).is_none())
+            .filter_map(|d| d.names.first().map(String::as_str))
+            .collect();
+        unstated.sort_unstable();
+        assert_eq!(unstated, ["linux", "linux-aarch64-musl", "nuttx"]);
+    }
+
     /// An emulator's core count is never a source of the scheduling count,
     /// only a check on it: an in-tree board whose emulator offers fewer cores
     /// than `[board.sched] cores` would run images on fewer cores than they

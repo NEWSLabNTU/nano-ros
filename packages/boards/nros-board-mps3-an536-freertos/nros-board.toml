@@ -102,6 +102,13 @@ type = "::nros_board_mps3_an536_freertos::Mps3An536"
 flash = 16777216
 ram = 50331648
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The chip: two Cortex-R52; QEMU's `mps3-an536` starts one unless told
+# otherwise. The kernel: `configNUMBER_OF_CORES` is not set, and FreeRTOS
+# defaults it to 1.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true

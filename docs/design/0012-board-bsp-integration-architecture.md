@@ -410,8 +410,20 @@ cores = 2
   board whose emulator offers fewer cores than `cores`, because a run on it
   would not exercise the placement.
 
-Stated today by `qemu-cortex-a53` (2), `fvp-aemv8r-smp` (4) and
-`s32z270-rtu0` (1), each equal to its Zephyr board's defconfig.
+Every in-tree board states it, with its sources beside it, except three that no
+one number is right for (#6307):
+
+- `linux` and `linux-aarch64-musl`: the machine the image runs on decides it;
+- `nuttx` (Arm): the board is built with one core or with two
+  (`nuttx-config/arm`, `arm-smp`), and the kernel's `CONFIG_SMP_NCPUS` is not
+  read yet.
+
+`qemu-cortex-a53` states 2 and `fvp-aemv8r-smp` 4, each equal to its Zephyr
+board's defconfig. The others state 1.
+
+The count does not reach the schedule derivation yet, only `nros build`'s
+check of a built Zephyr image. The derivation knows a count only from a Zephyr
+image's `.config`.
 
 ## Open questions
 

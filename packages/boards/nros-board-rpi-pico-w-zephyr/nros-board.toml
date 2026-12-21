@@ -111,6 +111,12 @@ method = "west"
 [board.console]
 kind = "serial"
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The chip: two Cortex-M0+ (Zephyr's `rp2040.dtsi`). The kernel: Zephyr's
+# default, CONFIG_MP_MAX_NUM_CPUS=1, so the second core stays unused.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 # Load/store only: ARMv6-M has no CAS, which `portable-atomic` and

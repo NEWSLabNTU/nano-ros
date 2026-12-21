@@ -116,6 +116,10 @@ links = ["tcp", "udp"]
 [board.run]
 emulator = "qemu:virt-armv7a"
 
+# `[board.sched] cores` is not stated: this board is built with one core
+# (`nuttx-config/arm`) or two (`nuttx-config/arm-smp`), and nothing reads which
+# from the kernel's configuration yet. One number here would be wrong for one.
+
 [board.capabilities]
 heap = true
 atomics = true
@@ -273,6 +277,12 @@ links = ["tcp", "udp"]
 # pair) until the qemu runner package takes it (phase-528 W3).
 [board.run]
 emulator = "qemu:rv-virt"
+
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The machine: QEMU's `virt`, started with no `-smp`, so one hart. The kernel:
+# `nuttx-config/riscv` sets no CONFIG_SMP.
+[board.sched]
+cores = 1
 
 [board.capabilities]
 heap = true

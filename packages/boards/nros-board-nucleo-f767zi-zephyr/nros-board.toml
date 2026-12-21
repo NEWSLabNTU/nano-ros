@@ -116,6 +116,12 @@ method = "west"
 [board.console]
 kind = "serial"
 
+# The cores one image's kernel schedules (RFC-0012), not the chip's total.
+# The chip: one Cortex-M7 (Zephyr's `stm32f7.dtsi`). The kernel: Zephyr's
+# default, CONFIG_MP_MAX_NUM_CPUS=1.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true
