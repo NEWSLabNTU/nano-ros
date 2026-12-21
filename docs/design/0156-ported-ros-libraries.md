@@ -180,6 +180,63 @@ the header cannot be carried; the INPUT can.
   lists exactly the YAML's parameters; one refused YAML key per unimplemented
   feature, each with its message asserted.
 
+**D8a — What real packages ask of the generator.** *(Its two open choices were
+ruled by the user on 2026-12-22, recorded on #7068.)* Measured on 2026-12-22 over the 17
+packages in autoware_core and autoware_universe (default branches) whose
+`CMakeLists.txt` calls `generate_parameter_library`: one YAML each, 708
+parameters, and the call sites of six of the packages.
+
+| Asked for | In the 17 YAMLs |
+| --- | --- |
+| types | `double` 518, `bool` 127, `string_array` 26, `int` 21, `double_array` 9, `string` 7; no `_fixed_N` type |
+| validators | `bounds`, `gt`, `gt_eq`, `lt`, `lt_eq`, `one_of`, `fixed_size` |
+| the custom validation header (third argument) | none |
+| `__map_<key>` | one package, twice |
+| parameters with no `default_value` | 194, in 10 packages |
+| parameters in one YAML | 1 to 212 |
+
+- **First version.** The six types, the seven validators, `read_only`,
+  `description` and `__map_<key>`. Everything else in upstream's schema is
+  refused by name, the third argument included: a custom validator is C++
+  written against `rsl` and `tl::expected`. The other types and validators
+  follow when a package needs them.
+- **Which upstream version.** D4's rule: the version ROS Humble ships, 0.7.7.
+  Its `ParamListener` has more members than D8 lists, and the generated one
+  carries them all: `try_update_params`, `get_stack_params`, `setUserCallback`
+  and `clearUserCallback`, and the constructors from a node, from its
+  parameters interface, and from the interface with a logger. All six packages
+  read construct it from the interface.
+- **What the parameters interface lacks.** nano-ros's
+  `NodeParametersInterface` has no `add_on_set_parameters_callback` and no
+  declaration by type alone. The generated code needs both, so they are added
+  there, where hand-written ports use them too, and not worked around in the
+  generator.
+- **Field types: upstream's, heap-backed, and refused in control-loop code under
+  the analysable and safety profiles (ruled).** Upstream's `Params` gives a
+  `string` a `std::string`, a `string_array` a `std::vector<std::string>` and a
+  `__map_` a `std::map`, and call sites use them as such
+  (`param.obstacle_types_map.at(label)`), so the generated `Params` uses those
+  types by default and call sites compile unchanged, as #7076 requires. Nine of
+  the 17 packages have such a field; the other eight have only scalars, which
+  need no heap either way. Under the analysable and safety profiles a string,
+  array or map parameter is refused in control-loop code, where its heap use and
+  its per-call copy (`get_params()` returns one) would sit on the timed path;
+  elsewhere it stays allowed. This amends #7076's "no heap on embedded" for those
+  fields, and D8's fixed-capacity sentence with it.
+- **A parameter with no value: an error at startup, and at build time when it is
+  known then (ruled).** Upstream declares a parameter with no default by type,
+  and constructing the listener throws unless a launch or YAML value sets it.
+  This is common (194 such parameters, in 10 packages), so it cannot be refused
+  outright. Instead it is never continued with a zero value: when the image's
+  contract states the node's parameters, a missing value stops the build, naming
+  the parameter; otherwise the listener's constructor reports it at startup,
+  through the error channel a refused `declare_parameter` already uses.
+- **Store size.** An image whose parameter count nobody stated or declared gets 8
+  store slots, and the largest YAML has 212 parameters. No new channel is needed:
+  each generated declaration is counted by the census like a hand-written one. The
+  acceptance test for the census uses a YAML with more parameters than that
+  fallback, so that a missed count fails.
+
 **D9 — Eigen (#7074): which targets build it, and in what configuration.**
 Eigen 3.4.0 needs a C++ standard library (`<cmath>`, `<complex>`, `<limits>`,
 `<algorithm>`, ...), so it is not a candidate for the shim growth D5 allows:
@@ -276,8 +333,9 @@ refuses Eigen, and also under `-ffreestanding`, by the same `try_compile`.
 
 ## Open questions
 
-None open. (`tf2_eigen`, #7070, waited on how Eigen reaches the targets; D9
-settled it, and the port follows D1-D7 on the targets D9 allows.)
+None open. D8a's two were ruled on 2026-12-22. (`tf2_eigen`, #7070, waited on how
+Eigen reaches the targets; D9 settled it, and the port follows D1-D7 on the targets
+D9 allows.)
 
 ## Changelog
 
@@ -298,3 +356,8 @@ settled it, and the port follows D1-D7 on the targets D9 allows.)
   lets Eigen build.
 - 2026-12 — D10: an unchanged library comes from the store, not the tree
   (`magic_enum` 0.9.5, #7467).
+- 2026-12 — D8a: the `generate_parameter_library` backend's first version, sized
+  by what 17 Autoware packages use. Its two choices, ruled by the user: upstream's
+  heap-backed field types, refused in control-loop code under the analysable and
+  safety profiles; and a missing parameter value is an error at startup, and
+  stops the build when it is known then.
