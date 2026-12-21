@@ -87,6 +87,16 @@ path for path. Each package directory holds:
 The `package.xml` and `CMakeLists.txt` are what let colcon and rosup build the
 repository as ordinary ROS packages.
 
+Only the ported SUBSET is on the patch line, as RFC-0156 D2 carries a subset. A ported
+package's `include/` holds exactly the headers its `UPSTREAM.toml` lists, carried or
+authored, and the install list is that same set. The directory is held to it, not only
+the install list, because nano-ros reads a port from its store copy and puts that
+`include/` on a consumer's include path: an unported upstream header left there would
+resolve, and the include would fail later on a target instead of failing to resolve.
+Upstream headers the port does not carry are removed on the patch line and stay on
+upstream's tags for diffing. The port's manifest check refuses a file under a ported
+package's `include/` that the manifest does not list.
+
 The tests move with the package: the runtime test, the freestanding probe, the
 upstream call-site headers and the message stand-ins (under `test/` in the package).
 
@@ -335,3 +345,7 @@ None.
   carry `COLCON_IGNORE`, and a `ports` team has write access. D1 names the fork, D9's
   history note and Migration step 2 follow: a repository is created by forking, not by
   extracting nano-ros's history. Timing is unchanged (after nros13).
+- 2026-12 — D2: the patch line carries only the ported subset. A ported package's
+  `include/` holds exactly its manifest's headers (the directory, not only the install
+  list, since nano-ros reads the store copy's `include/` directly), and the port's
+  manifest check refuses an unlisted file. geometry2 dropped 14 unported tf2 headers.
