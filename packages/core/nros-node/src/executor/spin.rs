@@ -2895,6 +2895,9 @@ pub struct Executor<'s> {
     /// application's own `install_ros_time_source`.
     #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
     pub(crate) sim_time_installing: bool,
+    /// What became of the last attempt to create that subscription.
+    #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
+    pub(crate) sim_time_failure: ClockSourceFailure,
     /// phase-430 W1 — the one-shot that says "`use_sim_time` is on and `/clock`
     /// has never spoken", so a MISCONFIGURED image is distinguishable from a
     /// merely PAUSED one. Armed when the source attaches, disarmed by the first
@@ -3298,6 +3301,8 @@ impl<'s> Executor<'s> {
             sim_time_stated: false,
             #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
             sim_time_installing: false,
+            #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
+            sim_time_failure: ClockSourceFailure::None,
             inventory_seal: None,
             #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
             sim_time_silence: crate::time_source::SilenceWatch::new(),
@@ -17132,9 +17137,9 @@ impl<'s> Executor<'s> {
     /// Issue 1271 -- say, once, that the parameter services could not be
     /// created, instead of discarding the result on every spin.
     ///
-    /// The spin keeps retrying (a node registered later, or a transport that
-    /// comes up late, may still succeed); this only decides whether anyone is
-    /// told. Cold and out of line: it formats, and `spin_once`'s frame must
+    /// The spin keeps retrying what may still succeed (a transport that comes
+    /// up late) and stops at what cannot ([`NodeError::is_permanent_refusal`]).
+    /// Cold and out of line: it formats, and `spin_once`'s frame must
     /// not carry that.
     #[cold]
     #[inline(never)]
@@ -17146,13 +17151,25 @@ impl<'s> Executor<'s> {
             return;
         }
         params.reconcile_failure_reported = true;
+        // A refusal met before any service was created (the table of served
+        // nodes is full) recorded nothing. Record it, so the spin stops too.
+        if params.reconcile_failure.is_none() && e.is_permanent_refusal() {
+            params.reconcile_failure =
+                Some(crate::parameter_services::ParamServiceReconcileFailure {
+                    node_fqn: heapless::String::new(),
+                    service: "<none created>",
+                    permanent: true,
+                });
+        }
         // Issue 1268 — name the node and the service. "could not be created
         // ({:?})" named neither, so a reader could not tell a name too long for
         // one node from a backend that will serve none of the six.
-        let (node_fqn, service, permanent) = match params.reconcile_failure.as_ref() {
-            Some(f) => (f.node_fqn.as_str(), f.service, f.permanent),
-            None => ("<unknown node>", "<unknown service>", false),
+        let (node_fqn, service) = match params.reconcile_failure.as_ref() {
+            Some(f) if !f.node_fqn.is_empty() => (f.node_fqn.as_str(), f.service),
+            Some(f) => ("<unknown node>", f.service),
+            None => ("<unknown node>", "<unknown service>"),
         };
+        let hint = e.refusal_hint();
         // issues 1271, 1268
         nros_log::log_error!(
             nros_log::get_logger("nros"),
@@ -17163,11 +17180,7 @@ impl<'s> Executor<'s> {
             e,
             self.nodes.len().max(1) - params.services.len(),
             self.nodes.len().max(1),
-            if permanent {
-                "Not retrying: this failure cannot change without a rebuild."
-            } else {
-                "Retrying on every spin; logged once."
-            }
+            hint
         );
     }
 
@@ -17304,11 +17317,10 @@ impl<'s> Executor<'s> {
                 Err((e, service)) => {
                     // Issue 1268 — keep WHAT failed and WHERE, for the one log
                     // line, and decide once whether retrying could ever help.
-                    // `Unsupported` from the transport is a property of the
-                    // build (the backend has no descriptor for the
-                    // `rcl_interfaces` types), so a later spin asks the same
-                    // question and gets the same answer.
-                    let permanent = matches!(e, NodeError::Transport(TransportError::Unsupported));
+                    // #7436 -- a full table is as fixed as a missing type:
+                    // retrying one created and destroyed the services that did
+                    // fit on every spin, and starved the image's timers.
+                    let permanent = e.is_permanent_refusal();
                     let mut node_fqn = heapless::String::<256>::new();
                     if let Ok(fqn) = crate::names::fully_qualified_name(&name, &namespace) {
                         let _ = node_fqn.push_str(fqn.as_str());
@@ -21790,6 +21802,19 @@ pub(crate) fn default_clock_us_fn() -> Option<fn() -> u64> {
 // silently disappeared in every combo without parameter services, including the
 // one `spin_once` calls it from.
 // =============================================================================
+/// The `/clock` subscription `use_sim_time` asked for, when it could
+/// not be created.
+#[cfg(all(feature = "sim-time", any(has_rmw, test)))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClockSourceFailure {
+    /// None since `use_sim_time` was last turned on.
+    None,
+    /// Reported; the next spin tries again.
+    Retrying,
+    /// Reported; a later spin cannot change it, so none tries.
+    Refused,
+}
+
 #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
 impl<'s> Executor<'s> {
     /// phase-425 W3b — bring the `/clock` subscription in line with the last
@@ -21820,7 +21845,9 @@ impl<'s> Executor<'s> {
             return;
         }
         if self.sim_time_requested == crate::time_source::is_active()
-            && (!self.sim_time_requested || self.sim_time_source.is_some())
+            && (!self.sim_time_requested
+                || self.sim_time_source.is_some()
+                || self.sim_time_failure == ClockSourceFailure::Refused)
         {
             return;
         }
@@ -21831,6 +21858,11 @@ impl<'s> Executor<'s> {
             // on attach) is what makes a later re-attach start a FRESH
             // interval: the watch that was counting is put down, not paused.
             self.sim_time_silence.disarm();
+            // Turning it on again is somebody asking, so it is tried again.
+            self.sim_time_failure = ClockSourceFailure::None;
+            return;
+        }
+        if self.sim_time_failure == ClockSourceFailure::Refused {
             return;
         }
         if self.sim_time_source.is_none() {
@@ -21849,21 +21881,52 @@ impl<'s> Executor<'s> {
                 true,
             );
             self.sim_time_installing = false;
-            if let Ok(handle) = installed {
-                self.sim_time_source = Some(handle);
-                // phase-430 W1 — the interval starts HERE, at attach, and not
-                // at construction: before the subscription exists there is
-                // nothing to be silent about, so counting from boot would
-                // accuse an image that spent the interval bringing a transport
-                // up.
-                self.sim_time_silence.arm();
-            }
+            let handle = match installed {
+                Ok(handle) => handle,
+                Err(e) => return self.note_clock_source_failure(e),
+            };
+            self.sim_time_source = Some(handle);
+            self.sim_time_failure = ClockSourceFailure::None;
+            // phase-430 W1 — the interval starts HERE, at attach, and not
+            // at construction: before the subscription exists there is
+            // nothing to be silent about, so counting from boot would
+            // accuse an image that spent the interval bringing a transport
+            // up.
+            self.sim_time_silence.arm();
         } else {
             // Re-attached: `use_sim_time` went false and back to true while the
             // subscription (which the executor cannot remove) stayed. W1 asks
             // for the one-shot to reset in exactly this case.
             self.sim_time_silence.arm();
         }
+    }
+
+    /// Say once that `/clock` could not be subscribed, and stop asking
+    /// when a later spin could not change it. The error used to be dropped, so
+    /// an image whose subscriber table was full asked on every spin, never saw
+    /// simulated time, and said nothing. Cold and out of line, as the reporter
+    /// of the parameter services is: it formats.
+    #[cold]
+    #[inline(never)]
+    fn note_clock_source_failure(&mut self, e: NodeError) {
+        let reported = self.sim_time_failure != ClockSourceFailure::None;
+        self.sim_time_failure = if e.is_permanent_refusal() {
+            ClockSourceFailure::Refused
+        } else {
+            ClockSourceFailure::Retrying
+        };
+        // A retry that turns into a refusal is news; the same retry is not.
+        if reported && self.sim_time_failure == ClockSourceFailure::Retrying {
+            return;
+        }
+        nros_log::log_error!(
+            nros_log::get_logger("nros"),
+            "use_sim_time is on, but {} could not be subscribed: {:?}. ROS time does not \
+             follow the simulator. {}",
+            crate::time_source::CLOCK_TOPIC,
+            e,
+            e.refusal_hint()
+        );
     }
 
     /// phase-430 W1 — credit one spin's elapsed time to the silence watch and

@@ -754,6 +754,9 @@ pub struct MockSession {
     /// "asked once and gave up" from "asks again on every spin". A `&'static`
     /// the TEST owns, for the reason `close_observer` documents above.
     service_create_attempts: Option<&'static core::sync::atomic::AtomicUsize>,
+    /// Make every `create_subscription` fail with this error, counting
+    /// each attempt.
+    subscription_create_error: Option<(TransportError, &'static core::sync::atomic::AtomicUsize)>,
     /// Issue 2968 — fail one endpoint creation and track every endpoint
     /// handle created; see [`Self::with_endpoint_create_fault`].
     endpoint_fault: Option<EndpointCreateFault>,
@@ -868,6 +871,7 @@ impl MockSession {
             close_observer: None,
             service_create_error: None,
             service_create_attempts: None,
+            subscription_create_error: None,
             endpoint_fault: None,
             graph: false,
             subscribers_dispatch_in_place: false,
@@ -898,6 +902,18 @@ impl MockSession {
         }
     }
 
+    /// A session whose `create_subscription` always fails with `error`,
+    /// counting each attempt into `attempts`.
+    pub fn with_failing_subscription_create(
+        error: TransportError,
+        attempts: &'static core::sync::atomic::AtomicUsize,
+    ) -> Self {
+        Self {
+            subscription_create_error: Some((error, attempts)),
+            ..Self::new()
+        }
+    }
+
     /// A session whose `create_service` always fails with `error`,
     /// counting each attempt into `attempts`.
     pub fn with_failing_service_create(
@@ -908,6 +924,7 @@ impl MockSession {
             close_observer: None,
             service_create_error: Some(error),
             service_create_attempts: Some(attempts),
+            subscription_create_error: None,
             endpoint_fault: None,
             graph: false,
             subscribers_dispatch_in_place: false,
@@ -987,6 +1004,7 @@ impl MockSession {
             close_observer: Some(observer),
             service_create_error: None,
             service_create_attempts: None,
+            subscription_create_error: None,
             endpoint_fault: None,
             graph: false,
             subscribers_dispatch_in_place: false,
@@ -1012,6 +1030,7 @@ impl MockSession {
             close_observer: None,
             service_create_error: None,
             service_create_attempts: None,
+            subscription_create_error: None,
             endpoint_fault: None,
             graph: true,
             subscribers_dispatch_in_place: false,
@@ -1128,6 +1147,10 @@ impl Session for MockSession {
         topic: &TopicInfo,
         qos: QoSProfile,
     ) -> Result<MockSubscriber, TransportError> {
+        if let Some((error, attempts)) = &self.subscription_create_error {
+            attempts.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+            return Err(error.clone());
+        }
         if self.endpoint_create_fails(false) {
             return Err(TransportError::SubscriberCreationFailed);
         }
