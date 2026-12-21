@@ -37,6 +37,7 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
+import repo_identity  # noqa: E402
 import system_toml  # noqa: E402  issue 2587, the one system.toml reader
 EXAMPLES = REPO / "examples"
 SKIP_TOP = {"workspaces", "templates"}
@@ -117,7 +118,7 @@ def canonical_leaves() -> list[pathlib.Path]:
     return sorted(set(leaves))
 
 
-GH = "https://github.com/nano-ros-project/nano-ros/blob/main"
+GH = f"{repo_identity.home_url()}/blob/main"
 
 
 def deploy_target(leaf: pathlib.Path) -> str | None:

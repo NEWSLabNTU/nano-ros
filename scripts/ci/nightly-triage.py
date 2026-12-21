@@ -45,8 +45,9 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "lib"))
 import lane_step_markers  # noqa: E402  (issue 1754 — shared with lane-stage.py)
+import repo_identity  # noqa: E402
 
-REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
+REPO = repo_identity.api_slug("NROS_QUEUE_REPO")
 
 # A step whose failure means the lane never reached the thing it tests. Matched
 # case-insensitively as substrings against the step name, because the names are

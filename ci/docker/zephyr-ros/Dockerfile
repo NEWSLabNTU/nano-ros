@@ -9,7 +9,7 @@
 # book-internals/src/dev-env/ci-conventions.md + the zephyr image design (Phase 196.3).
 #
 # Build/publish via the `zephyr` job in .github/workflows/publish.yml →
-#   ghcr.io/nano-ros-project/nano-ros-zephyr-ci:humble-sdk<ver>-r<N>
+#   ghcr.io/<owner>/nano-ros-zephyr-ci:humble-sdk<ver>-r<N>
 # Tag encodes the inputs (ROS distro + SDK version) + a `-rN` content revision;
 # bump `-rN` when the Dockerfile content changes without an SDK/distro bump.
 #

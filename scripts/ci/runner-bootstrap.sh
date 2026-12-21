@@ -50,10 +50,13 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$REPO_ROOT/scripts/lib/runner-tmpfs.sh"
+# shellcheck source=scripts/lib/repo-identity.sh
+. "$REPO_ROOT/scripts/lib/repo-identity.sh"
+home_slug="$(nros_home_slug)" || exit 1
 # Resolved once, up front: a bad size must stop here, not reach `docker run`.
 TMPFS_ARG="$(nros_runner_tmpfs_arg)"
 IMAGE="${NROS_RUNNER_IMAGE:-nano-ros-runner:local}"
-REMOTE="${NROS_RUNNER_REMOTE:-https://github.com/nano-ros-project/nano-ros.git}"
+REMOTE="${NROS_RUNNER_REMOTE:-https://github.com/$home_slug.git}"
 REF="${NROS_RUNNER_REF:-main}"
 CHECK=0
 LABELS=""

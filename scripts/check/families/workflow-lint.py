@@ -44,6 +44,7 @@ RULES = [
     command_rule("release-nightly", "python3", "scripts/release/nightly-select.py", "--gate"),
     command_rule("prune-nightlies", "python3", "scripts/release/prune-nightlies.py", "--self-test"),
     command_rule("release-rehearsal", "python3", "scripts/check/check-release-rehearsal.py"),
+    command_rule("repo-identity", "python3", "scripts/check/check-repo-identity.py"),
     command_rule("rosdep-snapshot", "python3", "scripts/check-rosdep-snapshot.py"),
     command_rule("runner-bootstrap-src-sync", "bash", "tests/runner-bootstrap-src-sync-tests.sh"),
     command_rule("runner-context-golden", "bash", "scripts/check/check-runner-context-golden.sh"),

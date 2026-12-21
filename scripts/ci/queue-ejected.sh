@@ -34,7 +34,9 @@
 
 set -uo pipefail
 
-REPO="${NROS_QUEUE_REPO:-nano-ros-project/nano-ros}"
+# shellcheck source=scripts/lib/repo-identity.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/repo-identity.sh"
+REPO="$(nros_api_slug "${NROS_QUEUE_REPO:-}")" || exit 1
 BRANCH="${NROS_QUEUE_BRANCH:-main}"
 
 # The decision. Pure text in, verdict out, so it is testable without a network.

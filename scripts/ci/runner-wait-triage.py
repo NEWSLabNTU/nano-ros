@@ -46,7 +46,10 @@ import os
 import subprocess
 import sys
 
-REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+import repo_identity  # noqa: E402
+
+REPO = repo_identity.api_slug("NROS_QUEUE_REPO")
 
 NO_RUNNER = "NO RUNNER"
 OFFLINE = "OFFLINE"

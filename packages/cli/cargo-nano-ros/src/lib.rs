@@ -1388,7 +1388,7 @@ fn generate_cargo_config(
         patcher.add_patch("nros-serdes", &crates_path.join("nros-serdes"));
     } else if nano_ros_git {
         // Git-based patches (for external users)
-        let git_url = "https://github.com/jerry73204/nano-ros";
+        let git_url = env!("CARGO_PKG_REPOSITORY");
         patcher.add_git_patch("nros-core", git_url);
         patcher.add_git_patch("nros-serdes", git_url);
     }

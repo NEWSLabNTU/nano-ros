@@ -1575,7 +1575,7 @@ function(nros_resolve_knobs)
     # kernel heap onto this arena, so CONFIG_HEAP_MEM_POOL_SIZE no longer
     # governs application allocation. A consumer needing more than 64 KiB has
     # no working way to ask for it, and starvation presents as a silent hang
-    # rather than an error. See nano-ros-project/nano-ros#41.
+    # rather than an error. See GitHub #41.
     #
     # Issue 2780 -- and its parameter-service floor is DERIVED. Kconfig states
     # the `-1` sentinel for a C/C++ param_services image, and the floor scales

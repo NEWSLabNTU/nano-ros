@@ -51,7 +51,9 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-REPO="${NROS_QUEUE_REPO:-nano-ros-project/nano-ros}"
+# shellcheck source=scripts/lib/repo-identity.sh
+. scripts/lib/repo-identity.sh
+REPO="$(nros_api_slug "${NROS_QUEUE_REPO:-}")" || exit 1
 LOOKBACK="${NROS_TRIAGE_LOOKBACK:-15}"
 # How many merge-group runs to FETCH to find `LOOKBACK` runs that carry a
 # verdict. An ALLGREEN batch cancels every entry behind the one that failed, so

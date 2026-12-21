@@ -99,6 +99,10 @@ while [ $# -gt 0 ]; do
     shift
 done
 . "$REPO_ROOT/scripts/lib/runner-name.sh"
+# shellcheck source=scripts/lib/repo-identity.sh
+. "$REPO_ROOT/scripts/lib/repo-identity.sh"
+# The repository the runner serves: GH_REPO, else the home.
+GH_REPO="${GH_REPO:-$(nros_home_slug)}" || exit 1
 . "$REPO_ROOT/scripts/lib/runner-tmpfs.sh"
 . "$REPO_ROOT/scripts/lib/runner-host-label.sh"
 NAME="$(nros_require_runner_name runner-container)"
@@ -213,7 +217,7 @@ if [ "$DO_RUN" -eq 1 ]; then
     [ -n "${RUNNER_TOKEN:-}" ] || {
         echo "runner-container: RUNNER_TOKEN is unset." >&2
         echo "  Get a SHORT-LIVED registration token (valid ~1h):" >&2
-        echo "    gh api -X POST repos/${GH_REPO:-nano-ros-project/nano-ros}/actions/runners/registration-token --jq .token" >&2
+        echo "    gh api -X POST repos/$GH_REPO/actions/runners/registration-token --jq .token" >&2
         echo "  Never bake a token into the image or a file." >&2
         exit 2; }
     # The stores must exist and be writable by the container's UID BEFORE the
@@ -317,7 +321,7 @@ if [ "$DO_RUN" -eq 1 ]; then
         -e NROS_RUNNER_LABELS="$LABELS" \
         -e NROS_RUNNER_HOST="${NROS_RUNNER_HOST:-}" \
         -e NROS_RUNNER_MIN_FREE_GIB="${NROS_RUNNER_MIN_FREE_GIB:-}" \
-        -e GH_REPO="${GH_REPO:-nano-ros-project/nano-ros}" \
+        -e GH_REPO="$GH_REPO" \
         -e NROS_RUNNER_FRESH_WORK=1 \
         --env-file "$TOKEN_FILE" \
         -e RUNNER_NAME="${RUNNER_NAME:-$NAME}" \
@@ -433,7 +437,7 @@ df -h "$work" | tail -1
         "${CONFINE_ARGS[@]}" \
         "${SWEEP_VOLUME_ARGS[@]}" \
         "${SWEEP_ENV[@]}" \
-        -e GH_REPO="${GH_REPO:-nano-ros-project/nano-ros}" \
+        -e GH_REPO="$GH_REPO" \
         --entrypoint bash \
         "$IMAGE" -c "$SWEEP_SH"
 fi

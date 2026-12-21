@@ -17,7 +17,7 @@
 #                  still builds offline on top of it.
 #
 # <tag> defaults to a locally built starter (scripts/ci/starter-image.sh);
-# once a release has published ghcr.io/nano-ros-project/nano-ros-starter:<ver>
+# once a release has published ghcr.io/<owner>/nano-ros-starter:<ver>
 # (RFC-0127 D6), pass that. Nothing is pushed.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

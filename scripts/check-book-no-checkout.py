@@ -122,7 +122,7 @@ def selftest(verbose: bool = False) -> int:
     first = "book/src/tutorial/run-a-talker.md"
     cases = [
         ("planted clone in run-a-talker.md fails",
-         {first: "```sh\ngit clone https://github.com/nano-ros-project/nano-ros.git\n```\n"}, True),
+         {first: "```sh\ngit clone https://github.com/some-org/nano-ros.git\n```\n"}, True),
         ("bootstrap.sh fails", {first: "```sh\n./scripts/bootstrap.sh\n```\n"}, True),
         ("source activate.sh fails", {first: "```sh\nsource ./activate.sh\n```\n"}, True),
         ("NROS_REPO_DIR fails", {first: "```cmake\nadd_subdirectory(${NROS_REPO_DIR})\n```\n"}, True),
@@ -131,7 +131,7 @@ def selftest(verbose: bool = False) -> int:
         ("just in an `or:` comment fails",
          {first: "```sh\nros2 run rmw_zenoh_cpp rmw_zenohd   # or: just zenohd\n```\n"}, True),
         ("submodule add fails",
-         {first: "```sh\ngit submodule add https://github.com/nano-ros-project/nano-ros x\n```\n"}, True),
+         {first: "```sh\ngit submodule add https://github.com/some-org/nano-ros x\n```\n"}, True),
         ("installed path passes",
          {first: "```sh\ncurl -fsSL https://x/install.sh | sh\nnros new a --workspace\n```\n"}, False),
         ("bootstrap.sh in a blockquoted fence fails",

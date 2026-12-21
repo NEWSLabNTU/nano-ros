@@ -3,7 +3,7 @@
 # This manifest defines the nros Zephyr workspace.
 # Users initialize a workspace with:
 #
-#   west init -m https://github.com/user/nano-ros ~/nano-ros-workspace
+#   west init -m https://github.com/you/nano-ros ~/nano-ros-workspace
 #   cd ~/nano-ros-workspace
 #   west update
 #

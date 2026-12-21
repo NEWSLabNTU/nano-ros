@@ -26,9 +26,13 @@ import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import repo_identity  # noqa: E402
 
 LINE = re.compile(r"^(?P<name>\S+) v(?P<version>\S+)(?: \((?P<src>[^)]*)\))?\|(?P<license>.*)$")
-REPO = "https://github.com/nano-ros-project/nano-ros"
+REPO = repo_identity.home_url()
 
 
 def parse_tree(text: str) -> dict[tuple[str, str], dict]:
@@ -89,7 +93,7 @@ def document(version: str, commit: str, components: dict) -> dict:
                 "type": "application",
                 "name": "nros",
                 "version": version,
-                "purl": f"pkg:github/nano-ros-project/nano-ros@{commit}",
+                "purl": f"pkg:github/{repo_identity.home_slug()}@{commit}",
                 "externalReferences": [{"type": "vcs", "url": f"{REPO}/tree/{commit}"}],
             },
         },

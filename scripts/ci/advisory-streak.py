@@ -43,7 +43,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPO = os.environ.get("NROS_ADVISORY_REPO", "nano-ros-project/nano-ros")
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import repo_identity  # noqa: E402
+
+REPO = repo_identity.api_slug("NROS_ADVISORY_REPO")
 LABEL = "advisory-streak"
 TITLE = "Advisory CI jobs: red streaks (posted once per change)"
 STREAK = 2

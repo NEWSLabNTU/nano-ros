@@ -4,7 +4,7 @@
 which account owns that board (`board_owner`, `owner_project`).
 
     from board_gql import board_gql, permission_problem, PERMISSION_HINT
-    data = board_gql("board-status", QUERY, token, owner="nano-ros-project", number=3)
+    data = board_gql("board-status", QUERY, token, owner=OWNER, number=3)
 
 Why one spelling: an App whose permissions were raised keeps the OLD ones
 on each installation until an organization owner accepts the request. So
@@ -134,7 +134,7 @@ def self_test() -> int:
     checks.append(("no token is refused before any call", no_token))
     checks += [
         ("the board owner defaults to the repository's owner",
-         board_owner("nano-ros-project/nano-ros", {}) == "nano-ros-project"),
+         board_owner("some-org/x", {}) == "some-org"),
         ("NROS_BOARD_OWNER names another account",
          board_owner("autowarefoundation/x", {OWNER_ENV: "someone"}) == "someone"),
         ("the owner query serves a user and an organization alike",
