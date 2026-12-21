@@ -48,6 +48,8 @@ CODES = {
     "RtLateCreation": ("NROS-0043", "nothing checks that no timer or guard condition is created after the first spin", "create every timer and guard condition before the first spin; the report lists this as an unchecked assumption, for a reviewer to confirm in the code"),
     "InterfacePackageUnreadable": ("NROS-0044", "an interface package the image needs cannot be read", "the reason names what to change: for a package that is not found, source the underlay that provides it or add its directory to `[workspace] package_paths` in nros.toml; `nros ws interface-paths` prints the list that was searched"),
     "RtLinkAssumption": ("NROS-0046", "a bound rests on a stated assumption about how soon the link drains", "confirm the board's `deferral_us` against the network the image runs on; the report lists it as an assumption. A safety image accepts it explicitly with `[lints] rt-link-assumption = \"warn\"`"),
+    "RtSafetyUnbounded": ("NROS-0047", "an image that supervises a deadline has a callback whose arrivals nothing bounds", "state what bounds the callback's arrivals, as the reason names: `max_rate` or `arrival_curve: { min_interarrival }` in its contract, or a budget in the platform file"),
+    "RtSafetyUnrealized": ("NROS-0048", "a level a protected callback depends on is not realized as the analysis asked", "the reason names the level, the dimension and what the port did instead; choose a board or kernel configuration that realizes it, or move the protected callbacks to a core that does"),
 }
 
 

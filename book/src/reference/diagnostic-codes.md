@@ -55,6 +55,8 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0043](#NROS-0043) | nothing checks that no timer or guard condition is created after the first spin |
 | [NROS-0044](#NROS-0044) | an interface package the image needs cannot be read |
 | [NROS-0046](#NROS-0046) | a bound rests on a stated assumption about how soon the link drains |
+| [NROS-0047](#NROS-0047) | an image that supervises a deadline has a callback whose arrivals nothing bounds |
+| [NROS-0048](#NROS-0048) | a level a protected callback depends on is not realized as the analysis asked |
 
 <a id="NROS-0001"></a>
 
@@ -1333,5 +1335,70 @@ rt-link-assumption = "warn"   # or "allow"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > confirm the board's `deferral_us` against the network the image runs on; the report lists it as an assumption. A safety image accepts it explicitly with `[lints] rt-link-assumption = "warn"`
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0047"></a>
+
+## NROS-0047: an image that supervises a deadline has a callback whose arrivals nothing bounds
+
+An image supervises a deadline when its contract puts `supervise:` on a
+node path. Such an image promises a response time for the callbacks it
+protects, and the build checks that promise before it emits anything.
+
+This refusal means one of the image's callbacks has releases that nothing
+bounds: no rate, no arrival curve and no budget says how often it can run.
+Without that, no response time can be stated for it, or for any callback it
+can delay, so the promise cannot be backed and the build stops.
+
+It is not a lint. A `[lints]` row cannot lower it, because the guarantee it
+protects is the contract's, not the build's. On an image that supervises
+nothing, the same callback is reported by the `rt-unbounded-release` lint
+instead, as a warning by default.
+
+### What to do
+
+The message names the callback and the contract keys that would bound it.
+State one of them:
+
+- `max_rate` on the callback's input in its contract;
+- `arrival_curve: { min_interarrival: ... }` on that input;
+- a budget for the callback in the platform file.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state what bounds the callback's arrivals, as the reason names: `max_rate` or `arrival_curve: { min_interarrival }` in its contract, or a budget in the platform file
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0048"></a>
+
+## NROS-0048: a level a protected callback depends on is not realized as the analysis asked
+
+An image supervises a deadline when its contract puts `supervise:` on a
+node path. The analysis bounds each protected callback's response time
+assuming the levels it computed: an urgency, a deadline order or a budget per
+level, on a core.
+
+This refusal means the port cannot realize one of those levels as the
+analysis asked, on a core that runs a protected callback. The kernel has too
+few priorities, no budget server, or no deadline ordering, so the port ran
+the level in a weaker form. The bound the guarantee rests on then does not
+hold on the board, and the build stops.
+
+It is not a lint. A `[lints]` row cannot lower it. On an image that
+supervises nothing, the same weaker form is reported by the
+`rt-realization` lint instead, as a warning by default.
+
+### What to do
+
+The message names the level and its core, the dimension that is not
+realized, what the port did instead, and the protected callbacks that depend
+on it. Choose a board or kernel configuration that realizes the dimension, or
+place the protected callbacks on a core whose levels are realized.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the reason names the level, the dimension and what the port did instead; choose a board or kernel configuration that realizes it, or move the protected callbacks to a core that does
 
 [Back to the list of codes](#diagnostic-codes)

@@ -1024,10 +1024,7 @@ fn compile_sampled(safety: bool, lints: &[(&str, &str)]) -> Compilation {
 /// `[lints]` does not build the image. The internal reason never shows.
 #[test]
 fn a_safety_images_unbounded_derived_release_is_refused_whatever_its_lints_say() {
-    use nros_orchestration_ir::{
-        callback_record::DERIVED_LATER,
-        derive::{RefusalKind, refusal_message},
-    };
+    use nros_orchestration_ir::{callback_record::DERIVED_LATER, derive::RefusalKind};
     for lints in [
         &[][..],
         &[("rt-unbounded-release", "warn")][..],
@@ -1045,8 +1042,48 @@ fn a_safety_images_unbounded_derived_release_is_refused_whatever_its_lints_say()
                     .contains("nodes.r.sub.x.arrival_curve.min_interarrival"),
             "{lints:?}: {r:?}"
         );
-        let msg = refusal_message("road", refusals);
+        // GitHub #6326: the refusal leaves as a coded diagnostic at
+        // `forbid`, and the road stops on the report's error alone.
+        let coded: Vec<&Diagnostic> = c
+            .diagnostics
+            .iter()
+            .filter(|d| d.diag == Diag::RtSafetyUnbounded)
+            .collect();
+        assert_eq!(coded.len(), 1, "{lints:?}: {:?}", c.diagnostics);
+        assert_eq!(coded[0].level, Level::Forbid, "{lints:?}");
+        assert_eq!(coded[0].subject, r.subject, "{lints:?}");
+        let msg = c
+            .report("road")
+            .error
+            .unwrap_or_else(|| panic!("{lints:?}: the safety image stops"));
+        let block = msg
+            .split("\nerror[")
+            .find(|b| b.starts_with("NROS-0047]: "))
+            .unwrap_or_else(|| panic!("{lints:?}: no coded refusal: {msg}"));
+        assert!(
+            !block.contains("[lints]"),
+            "{lints:?}: a refusal offers no lint to lower it: {block}"
+        );
         assert!(!msg.contains(DERIVED_LATER), "{msg}");
+    }
+}
+
+// GitHub #6326.
+/// Every kind of refusal the derivation makes has a code that is not a
+/// lint, so it reaches a user coded and at `forbid`, whatever the image's
+/// `[lints]` table says.
+#[test]
+fn every_refusal_kind_is_a_coded_hard_error() {
+    use nros_orchestration_ir::derive::RefusalKind;
+    for kind in [RefusalKind::Unanalysable, RefusalKind::UnrealizedBound] {
+        let diag = super::refusal_diag(kind);
+        let e = diag.entry();
+        assert!(e.lint.is_none(), "{kind:?}: {} is a lint", e.code);
+        assert_eq!(
+            nros_diagnostic_codes::level(e, &[], SAFETY_DENY),
+            Level::Forbid,
+            "{kind:?}"
+        );
     }
 }
 
