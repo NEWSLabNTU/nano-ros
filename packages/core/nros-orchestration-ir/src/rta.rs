@@ -303,13 +303,13 @@ pub struct Task {
     pub np_with: Vec<String>,
     // GitHub #7428.
     /// A release of it can never join the pass that is running, so every job
-    /// can wait for the rest of that pass ([`OwnLevel::waiting_jobs`]): a timer or a guard
+    /// can wait for the rest of that pass (`OwnLevel::waiting_jobs`): a timer or a guard
     /// condition (the executor looks at them once, at the front of a pass),
     /// a slot of an RMW that cannot attribute an arrival (XRCE, uORB),
     /// logical-execution-time semantics, a slot gated by a budget, the
     /// session drain. A callback that can join waits only where its slot has
     /// already run in the pass, which the analysis decides from its own
-    /// numbers ([`OwnLevel::reruns`]), so `false` is not "never waits".
+    /// numbers (`OwnLevel::reruns`), so `false` is not "never waits".
     pub extra_pass: bool,
     /// Its release is a kernel timer, so the kernel rounds it to its tick:
     /// up to one tick of release jitter beyond `arrival.jitter_us`
