@@ -7944,7 +7944,7 @@ fn owned_entry_closure(
 
 /// Issue 2862 -- [`owned_entry_closure`]'s directories, for the message-bound
 /// seed of an owned entry with no model.
-fn owned_entry_closure_dirs(
+pub(crate) fn owned_entry_closure_dirs(
     root: &Path,
     base_paths: &[PathBuf],
     app: &Path,
