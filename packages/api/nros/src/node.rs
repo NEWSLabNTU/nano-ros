@@ -4363,6 +4363,7 @@ mod tests {
             crc_valid: Some(true),
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         let ctx = CallbackCtx::new_with_integrity(&[], &resolver, &status);

@@ -130,6 +130,12 @@ pub struct IntegrityStatus {
     /// The age is only as accurate as the sync between the publisher's and
     /// the receiver's clocks.
     pub age_ms: Option<u32>,
+    /// How far the source timestamp was AHEAD of the receiver's wall clock, in
+    /// ms (rounded up); 0 when it was not ahead or either side has no wall
+    /// clock ([`stamp_ahead_ms`]). A stamp ahead reads as age 0 until it is
+    /// judged ([`Self::judged_against`]): ahead by no more than the tolerance
+    /// it is clock skew and stays age 0, further ahead its age is unknown.
+    pub ahead_ms: u32,
     /// True if the subscription states a latency bound
     /// ([`SafetyValidator::set_max_latency`], the contract's `max_latency`:
     /// one hop, publish to take) and this message took longer than it, or its
@@ -161,13 +167,26 @@ impl IntegrityStatus {
     }
 
     /// This status judged against the latency bound `max_latency_ms`, if one is
-    /// stated: `late` becomes true when `age_ms` is over it or unknown. A
-    /// status that is already late stays late, and `None` changes nothing.
+    /// stated.
+    ///
+    /// First the age of a stamp from the future: ahead by no more than the
+    /// tolerance (the bound, or [`FUTURE_STAMP_TOLERANCE_MS`] when none is
+    /// stated) it is clock skew and the age is 0; further ahead the age is
+    /// unknown. Then `late` becomes true when `age_ms` is over the bound or
+    /// unknown. A status that is already late stays late, and with no bound
+    /// nothing becomes late.
     ///
     /// The one rule for the verdict, used by [`SafetyValidator`] and by
-    /// whoever holds the bound above the backend (the executor).
+    /// whoever holds the bound above the backend (the executor). Judging
+    /// again with another bound re-reads the age from `ahead_ms`, so the last
+    /// judge's bound decides it.
     #[must_use]
     pub fn judged_against(mut self, max_latency_ms: Option<u32>) -> Self {
+        // GitHub #7407 -- the SGSS L4 rule, the one play_launch applies too.
+        if self.ahead_ms > 0 {
+            let tolerance = max_latency_ms.unwrap_or(FUTURE_STAMP_TOLERANCE_MS);
+            self.age_ms = (self.ahead_ms <= tolerance).then_some(0);
+        }
         if let Some(max) = max_latency_ms {
             self.late |= self.age_ms.is_none_or(|age| age > max);
         }
@@ -211,14 +230,31 @@ pub const FRESHNESS_STAMP_FLOOR_NS: i64 = 1_577_836_800_000_000_000;
 /// `None` when either side has no wall clock: `now_ns` is 0 or below the
 /// floor (the receiver has none), or `stamp_ns` is below
 /// [`FRESHNESS_STAMP_FLOOR_NS`] (the publisher had none). A stamp from the
-/// future, which clock skew between the two hosts produces, is age 0. An
-/// age past `u32::MAX` ms saturates.
+/// future is age 0 here; how far ahead it was ([`stamp_ahead_ms`]) decides,
+/// when the status is judged, whether that is clock skew or an unknown age.
+/// An age past `u32::MAX` ms saturates.
 pub fn frame_age_ms(stamp_ns: i64, now_ns: i64) -> Option<u32> {
     if stamp_ns < FRESHNESS_STAMP_FLOOR_NS || now_ns < FRESHNESS_STAMP_FLOOR_NS {
         return None;
     }
     let age_ns = now_ns.saturating_sub(stamp_ns).max(0) as u64;
     Some((age_ns / 1_000_000).min(u32::MAX as u64) as u32)
+}
+
+/// How far a stamp from the future may lead the receiver's wall clock, in ms,
+/// and still be clock skew (age 0), when the subscription states no latency
+/// bound. With a bound, the bound is the tolerance.
+pub const FUTURE_STAMP_TOLERANCE_MS: u32 = 1_000;
+
+/// How far `stamp_ns` is ahead of `now_ns`, in ms, rounded up (1 ns ahead is
+/// 1 ms); 0 when it is not ahead, or when either side has no wall clock (see
+/// [`frame_age_ms`]). Saturates at `u32::MAX`.
+pub fn stamp_ahead_ms(stamp_ns: i64, now_ns: i64) -> u32 {
+    if stamp_ns < FRESHNESS_STAMP_FLOOR_NS || now_ns < FRESHNESS_STAMP_FLOOR_NS {
+        return 0;
+    }
+    let ahead_ns = stamp_ns.saturating_sub(now_ns).max(0) as u64;
+    ahead_ns.div_ceil(1_000_000).min(u32::MAX as u64) as u32
 }
 
 /// Subscription-side sequence tracker for E2E safety validation.
@@ -305,6 +341,19 @@ impl SafetyValidator {
         crc_valid: Option<bool>,
         age_ms: Option<u32>,
     ) -> IntegrityStatus {
+        self.validate_aged(publisher, message_seq, crc_valid, age_ms, 0)
+    }
+
+    /// [`Self::validate_frame`] and [`Self::validate_stamped`]: the age and
+    /// how far ahead the stamp was, judged against the stated maximum.
+    fn validate_aged(
+        &mut self,
+        publisher: Option<&[u8; PUBLISHER_GID_SIZE]>,
+        message_seq: i64,
+        crc_valid: Option<bool>,
+        age_ms: Option<u32>,
+        ahead_ms: u32,
+    ) -> IntegrityStatus {
         // A failing CRC covers the header too, so the frame's sequence number,
         // GID and timestamp cannot be trusted: it reports no gap and no
         // duplicate, its age is unknown (so it is late under a bound), and the
@@ -318,15 +367,38 @@ impl SafetyValidator {
                 crc_valid,
                 publisher_changed: false,
                 age_ms: None,
+                ahead_ms: 0,
                 late: false,
             }
             .judged_against(self.max_latency_ms);
         }
         IntegrityStatus {
             age_ms,
+            ahead_ms,
             ..self.track(publisher, message_seq, crc_valid)
         }
         .judged_against(self.max_latency_ms)
+    }
+
+    /// [`Self::validate_from`], for a message stamped at `stamp_ns` and
+    /// received at `now_ns` (ns since the Unix epoch, 0 when unknown): its age
+    /// and how far ahead the stamp was, judged against the stated maximum
+    /// ([`Self::set_max_latency`]), if any.
+    pub fn validate_stamped(
+        &mut self,
+        publisher: Option<&[u8; PUBLISHER_GID_SIZE]>,
+        message_seq: i64,
+        crc_valid: Option<bool>,
+        stamp_ns: i64,
+        now_ns: i64,
+    ) -> IntegrityStatus {
+        self.validate_aged(
+            publisher,
+            message_seq,
+            crc_valid,
+            frame_age_ms(stamp_ns, now_ns),
+            stamp_ahead_ms(stamp_ns, now_ns),
+        )
     }
 
     /// The sequence half of a validation: gap, duplicate and publisher change.
@@ -351,6 +423,7 @@ impl SafetyValidator {
                 crc_valid,
                 publisher_changed: changed,
                 age_ms: None,
+                ahead_ms: 0,
                 late: false,
             };
         }
@@ -364,6 +437,7 @@ impl SafetyValidator {
                 crc_valid,
                 publisher_changed: false,
                 age_ms: None,
+                ahead_ms: 0,
                 late: false,
             }
         } else if message_seq < self.expected_seq {
@@ -374,6 +448,7 @@ impl SafetyValidator {
                 crc_valid,
                 publisher_changed: false,
                 age_ms: None,
+                ahead_ms: 0,
                 late: false,
             }
         } else {
@@ -386,6 +461,7 @@ impl SafetyValidator {
                 crc_valid,
                 publisher_changed: false,
                 age_ms: None,
+                ahead_ms: 0,
                 late: false,
             }
         }
@@ -572,6 +648,7 @@ mod tests {
             crc_valid: Some(true),
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         assert!(status.is_valid());
@@ -587,6 +664,7 @@ mod tests {
             crc_valid: None,
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         assert!(!status.is_valid());
@@ -600,6 +678,7 @@ mod tests {
             crc_valid: Some(false),
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         assert!(!status.is_valid());
@@ -613,6 +692,7 @@ mod tests {
             crc_valid: Some(true),
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         assert!(!status.is_valid());
@@ -626,6 +706,7 @@ mod tests {
             crc_valid: Some(true),
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         assert!(!status.is_valid());
@@ -718,6 +799,7 @@ mod tests {
             crc_valid: Some(true),
             publisher_changed: false,
             age_ms: Some(10),
+            ahead_ms: 0,
             late: false,
         };
         assert!(!fresh.judged_against(None).late);
@@ -745,8 +827,104 @@ mod tests {
     }
 
     #[test]
-    fn a_stamp_from_the_future_is_age_zero() {
+    fn a_stamp_from_the_future_is_age_zero_until_judged() {
         assert_eq!(frame_age_ms(NOW + 5_000_000_000, NOW), Some(0));
+        assert_eq!(stamp_ahead_ms(NOW + 5_000_000_000, NOW), 5_000);
+    }
+
+    #[test]
+    fn how_far_ahead_a_stamp_is_rounds_up_and_needs_both_clocks() {
+        assert_eq!(stamp_ahead_ms(NOW, NOW), 0);
+        assert_eq!(stamp_ahead_ms(NOW - 1, NOW), 0, "behind is not ahead");
+        assert_eq!(stamp_ahead_ms(NOW + 1, NOW), 1, "1 ns ahead is 1 ms");
+        assert_eq!(stamp_ahead_ms(NOW + 5_000_000, NOW), 5);
+        assert_eq!(stamp_ahead_ms(NOW + 5_000_001, NOW), 6);
+        assert_eq!(stamp_ahead_ms(NOW, 0), 0, "the receiver has no clock");
+        assert_eq!(stamp_ahead_ms(FRESHNESS_STAMP_FLOOR_NS - 1, NOW), 0);
+        assert_eq!(stamp_ahead_ms(i64::MAX, NOW), u32::MAX);
+    }
+
+    /// GitHub #7407 -- the SGSS L4 rule: a stamp ahead by no more than the
+    /// tolerance (the bound, or 1 s with none) is skew, age 0; further ahead
+    /// the age is unknown, which is late under a bound and never with none.
+    #[test]
+    fn a_stamp_further_ahead_than_the_tolerance_has_an_unknown_age() {
+        let ahead = |ms: u32| IntegrityStatus {
+            gap: 0,
+            duplicate: false,
+            crc_valid: Some(true),
+            publisher_changed: false,
+            age_ms: Some(0),
+            ahead_ms: ms,
+            late: false,
+        };
+        // L4's future_timestamp vector: 5 ms ahead under a 300 ms bound.
+        let s = ahead(5).judged_against(Some(300));
+        assert_eq!((s.age_ms, s.late), (Some(0), false));
+        let s = ahead(300).judged_against(Some(300));
+        assert_eq!(
+            (s.age_ms, s.late),
+            (Some(0), false),
+            "at the tolerance is skew"
+        );
+        let s = ahead(301).judged_against(Some(300));
+        assert_eq!((s.age_ms, s.late), (None, true));
+        // No bound: the default tolerance, and nothing is late.
+        let s = ahead(FUTURE_STAMP_TOLERANCE_MS).judged_against(None);
+        assert_eq!((s.age_ms, s.late), (Some(0), false));
+        let s = ahead(FUTURE_STAMP_TOLERANCE_MS + 1).judged_against(None);
+        assert_eq!((s.age_ms, s.late), (None, false));
+        // A bound above the default tolerance widens it, even after a judge
+        // with none (the backend's) has read the age as unknown.
+        let s = ahead(1_500)
+            .judged_against(None)
+            .judged_against(Some(2_000));
+        assert_eq!((s.age_ms, s.late), (Some(0), false));
+        assert!(s.is_valid());
+    }
+
+    /// A failed CRC covers the header, so its stamp is not trusted either:
+    /// however far ahead it reads, the frame has no age and no lead, and the
+    /// tracker does not move (GitHub #6037's rule, under GitHub #7407's).
+    #[test]
+    fn a_failed_crc_frame_stamped_far_ahead_has_no_age_and_no_lead() {
+        let mut v = SafetyValidator::new();
+        v.set_max_latency(Some(60));
+        let first = v.validate_stamped(None, 1, Some(true), NOW, NOW);
+        assert!(first.is_valid(), "{first:?}");
+        let bad = v.validate_stamped(None, 2, Some(false), NOW + 5_000_000_000, NOW);
+        assert_eq!(bad.crc_valid, Some(false));
+        assert_eq!(
+            (bad.age_ms, bad.ahead_ms, bad.late),
+            (None, 0, true),
+            "{bad:?}"
+        );
+        assert_eq!((bad.gap, bad.duplicate), (0, false), "{bad:?}");
+        // The tracker still expects 2: the next good frame, sequence 2, is in
+        // order.
+        let next = v.validate_stamped(None, 2, Some(true), NOW, NOW);
+        assert!(
+            next.is_valid(),
+            "the failed frame moved the tracker: {next:?}"
+        );
+    }
+
+    #[test]
+    fn a_validator_stamps_the_age_and_the_lead() {
+        let mut v = SafetyValidator::new();
+        v.set_max_latency(Some(100));
+        let s = v.validate_stamped(None, 1, Some(true), NOW - 20_000_000, NOW);
+        assert_eq!((s.age_ms, s.ahead_ms, s.late), (Some(20), 0, false));
+        let s = v.validate_stamped(None, 2, Some(true), NOW + 50_000_000, NOW);
+        assert_eq!((s.age_ms, s.ahead_ms, s.late), (Some(0), 50, false));
+        let s = v.validate_stamped(None, 3, Some(true), NOW + 150_000_000, NOW);
+        assert_eq!((s.age_ms, s.ahead_ms, s.late), (None, 150, true));
+        let s = v.validate_stamped(None, 4, Some(true), 0, NOW);
+        assert_eq!(
+            (s.age_ms, s.ahead_ms, s.late),
+            (None, 0, true),
+            "no sender clock"
+        );
     }
 
     #[test]
@@ -919,6 +1097,7 @@ mod tests {
             crc_valid: Some(true),
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         let ghost = IntegrityStatusGhost {
@@ -940,6 +1119,7 @@ mod tests {
             crc_valid: Some(false),
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         let ghost = IntegrityStatusGhost {
@@ -959,6 +1139,7 @@ mod tests {
             crc_valid: None,
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         };
         let ghost = IntegrityStatusGhost {
@@ -989,6 +1170,7 @@ mod tests {
                 crc_valid,
                 publisher_changed: false,
                 age_ms: None,
+                ahead_ms: 0,
                 late,
             };
             let ghost = IntegrityStatusGhost {

@@ -2379,6 +2379,24 @@ mod ghost_checks {
         check(&unknown, None, true, "unknown version");
     }
 
+    /// GitHub #7407 -- nano-ros's own frames follow the L4 freshness rule: a
+    /// stamp ahead of the receiver by no more than the bound is skew (age 0),
+    /// further ahead its age is unknown, which a stated bound makes late.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn a_native_stamp_too_far_ahead_has_an_unknown_age() {
+        let payload = b"\x00\x01\x00\x00\x2a\x00\x00\x00";
+        let now: i64 = nros_rmw::FRESHNESS_STAMP_FLOOR_NS + 86_400_000_000_000;
+        let mut v = nros_rmw::SafetyValidator::new();
+        v.set_max_latency(Some(60));
+        let near = build_safety_attachment(0, now + 5_000_000, payload);
+        let s = super::subscriber::validate_attachment(payload, &near, &mut v, now);
+        assert_eq!((s.age_ms, s.ahead_ms, s.late), (Some(0), 5, false), "{s:?}");
+        let far = build_safety_attachment(1, now + 61_000_000, payload);
+        let s = super::subscriber::validate_attachment(payload, &far, &mut v, now);
+        assert_eq!((s.age_ms, s.ahead_ms, s.late), (None, 61, true), "{s:?}");
+    }
+
     #[cfg(feature = "safety-e2e")]
     #[test]
     fn test_safety_validate_happy_path() {

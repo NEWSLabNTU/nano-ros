@@ -4099,6 +4099,7 @@ pub trait Subscription {
                         crc_valid: None,
                         publisher_changed: false,
                         age_ms: None,
+                        ahead_ms: 0,
                         late: false,
                     },
                 )

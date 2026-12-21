@@ -24,7 +24,9 @@
 
 use crate::{
     PUBLISHER_GID_SIZE,
-    safety::{CRC32_INIT, IntegrityStatus, crc32_finish, crc32_update, frame_age_ms},
+    safety::{
+        CRC32_INIT, IntegrityStatus, crc32_finish, crc32_update, frame_age_ms, stamp_ahead_ms,
+    },
 };
 
 /// The prefix of a companion topic: the companion of `/a/b` is `/si/e2e/a/b`.
@@ -241,6 +243,7 @@ impl CompanionVerifier {
             crc_valid: Some(true),
             publisher_changed: changed,
             age_ms: frame_age_ms(stamp, now_ns),
+            ahead_ms: stamp_ahead_ms(stamp, now_ns),
             late: false,
         }
         .judged_against(max_latency_ms);
