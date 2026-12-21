@@ -2924,26 +2924,31 @@ fn dispatch_of(t: &Task) -> &str {
 ///
 /// Where it fails, no callback of the level has a bound: the burst runs ahead
 /// of more urgent ones, and the bounds of the others rest on the same count.
-/// Alone on its level a subscription only delays itself, message by message,
-/// as the analysis counts it. Behind the executor's server a burst also runs
+/// Alone on its level a subscription with one publisher only delays itself,
+/// message by message, as the analysis counts it. Behind the executor's server a burst also runs
 /// past the budget, so every less urgent level is held up too.
 fn bursts_leave_no_bound(core: &Core, verdicts: &mut [Verdict]) {
     let known = responses(verdicts);
-    // The level, whether the levels below it are held up too, and why.
-    let mut held: Vec<(usize, bool, String)> = Vec::new();
+    // The level, whether the levels below it are held up too, why, and whether
+    // that only follows from another missing fact: a verdict that has no bound
+    // already names the fact itself.
+    let mut held: Vec<(usize, bool, String, bool)> = Vec::new();
     let mut rests: Vec<(usize, Evidence, Option<Weakest>)> = Vec::new();
     for t in core.tasks.iter().filter(|t| t.bursts) {
         let shared = core
             .tasks
             .iter()
-            .any(|o| o.level == t.level && dispatch_of(o) != dispatch_of(t));
+            .any(|o| o.level == t.level && o.name != t.name);
         let over_budget = matches!(t.service, Service::ExecutorServer { .. });
         if !shared && !over_budget {
             continue;
         }
         let name = shown_callback(&t.name);
-        let why = match t.arrival {
-            None => format!("no least spacing of its messages is known for {name}"),
+        let (why, follows) = match t.arrival {
+            None => (
+                format!("no least spacing of its messages is known for {name}"),
+                true,
+            ),
             Some(a) => {
                 // Judged against its period, whatever deadline it states.
                 let v = verdict_of(
@@ -2960,15 +2965,18 @@ fn bursts_leave_no_bound(core: &Core, verdicts: &mut [Verdict]) {
                         rests.push((t.level, v.evidence, v.weakest));
                         continue;
                     }
-                    Outcome::Misses { r_us: Some(r), .. } => format!(
-                        "the response time of {name} can reach {r} µs, above its period of {} µs",
-                        a.period_us
+                    Outcome::Misses { r_us: Some(r), .. } => (
+                        format!(
+                            "the response time of {name} can reach {r} µs, above its period of {} µs",
+                            a.period_us
+                        ),
+                        false,
                     ),
-                    _ => format!("the response time of {name} has no bound"),
+                    _ => (format!("the response time of {name} has no bound"), true),
                 }
             }
         };
-        held.push((t.level, over_budget, why));
+        held.push((t.level, over_budget, why, follows));
     }
     for (t, v) in core.tasks.iter().zip(verdicts) {
         let mine = |level: &usize| *level == t.level;
@@ -2978,10 +2986,15 @@ fn bursts_leave_no_bound(core: &Core, verdicts: &mut [Verdict]) {
                 v.weakest = weakest.clone();
             }
         }
+        let has_none = matches!(
+            v.outcome,
+            Outcome::Unbounded { .. } | Outcome::Refused { .. }
+        );
         let whys: Vec<&str> = held
             .iter()
-            .filter(|(l, below, _)| mine(l) || (*below && t.level > *l))
-            .map(|(.., why)| why.as_str())
+            .filter(|(l, below, ..)| mine(l) || (*below && t.level > *l))
+            .filter(|(.., follows)| !(has_none && *follows))
+            .map(|(_, _, why, _)| why.as_str())
             .collect();
         if whys.is_empty() {
             continue;
@@ -3558,7 +3571,14 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
         blocking: blocking_outside,
         outside,
     };
-    let waits = level.is_shared() && (me.extra_pass || level.reruns(me.arrival, c + os + own));
+    // GitHub #7449 -- another stream of the same subscription can have used the
+    // slot in the running pass, whatever this one's own spacing.
+    let a_stream = core
+        .tasks
+        .iter()
+        .any(|o| o.name != me.name && dispatch_of(o) == dispatch_of(me));
+    let waits =
+        level.is_shared() && (me.extra_pass || a_stream || level.reruns(me.arrival, c + os + own));
     // Its count rests on its members' own bounds ([`Member::within`]), so on
     // what those rest on, which may be in none of its own terms.
     if waits {
