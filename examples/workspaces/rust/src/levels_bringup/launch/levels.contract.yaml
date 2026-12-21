@@ -12,3 +12,6 @@ nodes:
       on_burn:
         trigger: { timer: { rate: 5Hz } }
         output: []
+      on_beside:
+        trigger: { timer: { rate: 5Hz } }
+        output: []
