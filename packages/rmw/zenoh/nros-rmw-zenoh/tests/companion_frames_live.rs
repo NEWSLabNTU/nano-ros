@@ -365,3 +365,212 @@ fn refused_frames_come_up_through_the_c_vtable_in_arrival_order() {
     );
     set_fault_hook(None);
 }
+
+/// The original message `tag` as `std_msgs/msg/UInt8MultiArray` bytes nobody
+/// decodes: any CDR will do, the frame carries it as it is.
+fn original(tag: u8) -> Vec<u8> {
+    vec![0x00, 0x01, 0x00, 0x00, tag, 0x11, 0x22, 0x33, 0x44]
+}
+
+/// A nano-ros publisher created with a companion Data ID sends every sample
+/// twice: unchanged on its topic, which a plain subscriber receives, and as a
+/// frame on the companion topic, which a companion subscription verifies with
+/// no loss and a raw subscriber sees byte for byte as `CompanionSender` writes
+/// it (one counter from 0, the wall clock as the stamp).
+// GitHub #7382.
+#[test]
+fn a_companion_publisher_sends_the_topic_and_its_frames() {
+    use nros_rmw::companion::{CompanionSender, UINT8_MULTI_ARRAY_PREFIX, frame_in, parse};
+    let router = router();
+    let locator = router.locator();
+    let config = |node: &'static str| TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: node,
+        namespace: "",
+        domain_id: 0,
+    };
+    let _turn = support::session_turn();
+    const ID: u16 = 0x0301;
+    let topic = "/companion_emit/state";
+    let companion = format!("{TOPIC_PREFIX}{topic}");
+    let mut rx = ZenohTransport::open(&config("emit_rx")).expect("open the receiving session");
+    let mut tx = ZenohTransport::open(&config("emit_tx")).expect("open the sending session");
+
+    let mut verified = rx
+        .create_subscription(
+            &TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported")
+                .with_rx_buffer_hint(receive_bytes(64))
+                .with_companion_data_id(ID),
+            QoSProfile::default(),
+        )
+        .expect("the companion subscription");
+    let mut raw = rx
+        .create_subscription(
+            &TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported")
+                .with_rx_buffer_hint(receive_bytes(64)),
+            QoSProfile::default(),
+        )
+        .expect("a raw subscription on the companion topic");
+    let mut plain = rx
+        .create_subscription(
+            &TopicInfo::new(topic, "test::msg::dds_::Blob_", "TypeHashNotSupported")
+                .with_rx_buffer_hint(64),
+            QoSProfile::default(),
+        )
+        .expect("a plain subscription on the topic");
+    let publisher = tx
+        .create_publisher(
+            &TopicInfo::new(topic, "test::msg::dds_::Blob_", "TypeHashNotSupported")
+                .with_companion_data_id(ID),
+            QoSProfile::default(),
+        )
+        .expect("the publisher with its companion");
+
+    // Probe until all three subscriptions have heard from the publisher, so
+    // nothing below is lost to discovery. Every probe is a frame too.
+    let mut buf = [0u8; 256];
+    let mut seen = [false; 3];
+    let mut sent = 0u32;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !seen.iter().all(|s| *s) {
+        assert!(
+            Instant::now() < deadline,
+            "not every subscription heard the publisher in 10 s: {seen:?}"
+        );
+        publisher.publish_raw(&original(0xAA)).unwrap();
+        sent += 1;
+        let _ = tx.drive_io(10);
+        let _ = rx.drive_io(50);
+        while let Ok(Some(_)) = verified.take_validated(&mut buf) {
+            seen[0] = true;
+        }
+        while let Ok(Some(_)) = raw.take_serialized(&mut buf) {
+            seen[1] = true;
+        }
+        while let Ok(Some(_)) = plain.take_serialized(&mut buf) {
+            seen[2] = true;
+        }
+    }
+    let _ = rx.drive_io(50);
+    while matches!(verified.take_validated(&mut buf), Ok(Some(_))) {}
+    while matches!(raw.take_serialized(&mut buf), Ok(Some(_))) {}
+    while matches!(plain.take_serialized(&mut buf), Ok(Some(_))) {}
+
+    // Five samples, one at a time.
+    for tag in 1..=5u8 {
+        publisher.publish_raw(&original(tag)).unwrap();
+        let _ = tx.drive_io(10);
+        let mut got = [false; 3];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !got.iter().all(|g| *g) {
+            assert!(Instant::now() < deadline, "sample {tag}: {got:?} in 10 s");
+            let _ = rx.drive_io(50);
+            if let Ok(Some((n, status))) = verified.take_validated(&mut buf) {
+                assert_eq!(
+                    &buf[..n],
+                    original(tag).as_slice(),
+                    "the message out of the frame"
+                );
+                assert_eq!(status.crc_valid, Some(true));
+                assert_eq!(status.gap, 0, "sample {tag}: {status:?}");
+                assert!(!status.duplicate, "sample {tag}: {status:?}");
+                got[0] = true;
+            }
+            if let Ok(Some(n)) = raw.take_serialized(&mut buf) {
+                let msg = &buf[..n];
+                let range = frame_in(msg).expect("an empty-layout UInt8MultiArray");
+                assert_eq!(range.start, UINT8_MULTI_ARRAY_PREFIX);
+                let (h, payload) = parse(&msg[range]).expect("an intact frame");
+                assert_eq!(h.data_id, ID);
+                assert_eq!(payload, original(tag).as_slice());
+                // The counter is the publisher's frame count: the probes, then
+                // this sample. Rebuilt with the same inputs, byte for byte.
+                let counter = (sent + u32::from(tag) - 1) as u8;
+                assert_eq!(h.counter, counter, "sample {tag}");
+                let mut sender = CompanionSender::new(ID);
+                let mut scratch = [0u8; 64];
+                for _ in 0..counter {
+                    sender.write_message(0, &[], &mut scratch).unwrap();
+                }
+                let mut want = vec![0u8; msg.len()];
+                sender
+                    .write_message(h.timestamp_ns, payload, &mut want)
+                    .unwrap();
+                assert_eq!(msg, want.as_slice(), "sample {tag}: the bytes on the wire");
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos() as u64;
+                assert!(
+                    h.timestamp_ns <= now && now - h.timestamp_ns < 60_000_000_000,
+                    "the stamp is the wall clock: {} vs {now}",
+                    h.timestamp_ns
+                );
+                got[1] = true;
+            }
+            if let Ok(Some(n)) = plain.take_serialized(&mut buf) {
+                assert_eq!(&buf[..n], original(tag).as_slice(), "the topic, unchanged");
+                got[2] = true;
+            }
+        }
+    }
+}
+
+/// The same publisher created through the C vtable (`nros-rmw-cffi`), the way
+/// an executor reaches the backend: the companion Data ID must cross it, or
+/// the backend publishes the topic alone and no frame ever arrives.
+// GitHub #7382.
+#[test]
+fn a_companion_publisher_through_the_c_vtable_sends_its_frames() {
+    let router = router();
+    let locator = router.locator();
+    let _turn = support::session_turn();
+    nros_rmw_zenoh::register().expect("register the zenoh backend");
+    const ID: u16 = 0x0302;
+    let topic = "/companion_emit_cffi/state";
+    let companion = format!("{TOPIC_PREFIX}{topic}");
+    let mut tx = nros_rmw_cffi::CffiSession::open(&locator, /* client */ 0, 0, "emit_tx", "")
+        .expect("open the sending session through the C vtable");
+    let config = TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: "emit_rx",
+        namespace: "",
+        domain_id: 0,
+    };
+    let mut rx = ZenohTransport::open(&config).expect("open the receiving session");
+    let mut sub = rx
+        .create_subscription(
+            &TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported")
+                .with_rx_buffer_hint(receive_bytes(64))
+                .with_companion_data_id(ID),
+            QoSProfile::default(),
+        )
+        .expect("the companion subscription");
+    let publisher = tx
+        .create_publisher(
+            &TopicInfo::new(topic, "test::msg::dds_::Blob_", "TypeHashNotSupported")
+                .with_companion_data_id(ID),
+            QoSProfile::default(),
+        )
+        .expect("the publisher with its companion, through the C vtable");
+    let mut buf = [0u8; 256];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "no frame from a publisher created through the C vtable in 10 s"
+        );
+        publisher.publish_raw(&original(0x5A)).unwrap();
+        let _ = tx.drive_io(10);
+        let _ = rx.drive_io(50);
+        if let Ok(Some((n, status))) = sub.take_validated(&mut buf) {
+            assert_eq!(&buf[..n], original(0x5A).as_slice());
+            assert_eq!(status.crc_valid, Some(true));
+            break;
+        }
+    }
+}

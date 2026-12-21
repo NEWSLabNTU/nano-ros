@@ -40,7 +40,10 @@ static rmw_ret_t xrce_publisher_create_locked(const rmw_node_t* node,
     rmw_session_t* session = node->session;
     (void)type_hash;
     (void)domain_id;
-    (void)options;
+    /* GitHub #7382 -- this backend does not send E2E companion frames, so it
+     * refuses a companion publisher rather than publish the topic alone
+     * (`rmw_publisher_options_t.e2e_companion`). */
+    if (options != NULL && options->e2e_companion != 0u) return NROS_RMW_RET_UNSUPPORTED;
 
     if (session == NULL || out == NULL || topic_name == NULL || type_name == NULL) {
         return NROS_RMW_RET_INVALID_ARGUMENT;

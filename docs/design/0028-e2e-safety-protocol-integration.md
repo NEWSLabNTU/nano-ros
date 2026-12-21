@@ -542,10 +542,10 @@ contract serves a Linux host (companion only) and two nano-ros images
 (native). play_launch builds its library's table from the same contract.
 
 nano-ros lowers it in `nros_orchestration_ir::e2e_companion`, sliced to the
-nodes the image keeps: a protected topic one of them subscribes to is a row of
-a companion table when its carrier is `companion`, which `nros::main!` bakes
-and installs before any subscription exists, with a compile-time assertion
-that the build has `safety-e2e`. It refuses at build time: carrier `native`
+nodes the image keeps: a protected topic one of them subscribes to or
+publishes is a row of a companion table when its carrier is `companion`, which
+`nros::main!` bakes and installs before any subscription or publisher exists,
+with a compile-time assertion that the build has `safety-e2e`. It refuses at build time: carrier `native`
 (the contract's Data ID is not carried in nano-ros's own header yet), no
 carrier, an `e2e: required` subscriber on an unprotected topic, and a
 companion topic on a road with no companion table yet (`nros dev codegen entry`
@@ -554,11 +554,28 @@ is refused without `safety-e2e`, and on a polling handle, whose buffer has no
 room for the frame. `set_companion_table` stays the path for a hand-written
 Rust entry.
 
+**Sending companion frames** (2026-12-21). A nano-ros publisher on a topic the
+table names sends every sample twice: on the topic unchanged, so stock
+subscribers keep receiving it, and as a frame on the companion topic, a
+`std_msgs/msg/UInt8MultiArray` with the topic's QoS. The frame is the one the
+receiver checks, byte for byte: `nros_rmw::companion::CompanionSender` writes
+it (one counter per publisher, from 0, advanced only for a frame handed to the
+transport; `timestamp_ns` from the wall clock, `0` on a port without one).
+The executor marks the publisher (`TopicInfo::companion_data_id`, carried
+across the C ABI in `rmw_publisher_options_t.e2e_companion`) at the one
+prologue every executor publisher passes, so C and C++ publishers send frames
+too. Sending is the backend's job, as receiving is: zenoh creates the
+companion publisher beside the original, with its own graph identity, and
+sends the frame right after the sample; the frame is staged on the heap, so
+the backend needs `alloc` as well as `safety-e2e` (the FreeRTOS board enables
+it). A backend that does not send frames refuses the publisher rather than
+publish the topic alone, and so does a build without `safety-e2e` (or, on
+zenoh, without `alloc`) and an on-demand publisher.
+
 **Not done yet.** The companion type's hash under Jazzy (the key expression
 names it; Humble's is `TypeHashNotSupported`); Cyclone; carrier `native`
-with the contract's Data ID;
-publishing companion frames from nano-ros; receive sizing from T's stated
-bound in the sizing descriptor.
+with the contract's Data ID; sending companion frames from a backend other
+than zenoh; receive sizing from T's stated bound in the sizing descriptor.
 
 ### Feature wiring
 

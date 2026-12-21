@@ -938,7 +938,9 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         // The written spelling a binding staged, for a recording backend;
         // see `written_name`.
         source_name: crate::written_name::lookup(name, &mut written_buf),
-        companion_data_id: None,
+        // GitHub #7382 -- the present bit plus the Data ID, from the same struct.
+        companion_data_id: unsafe { options.as_ref() }
+            .and_then(|o| crate::e2e_companion_from_c(o.e2e_companion)),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_publisher(s, &topic, qos_settings) {

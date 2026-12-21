@@ -584,6 +584,62 @@ pub struct ZenohPublisher {
     /// Issue 1972 — `PublicationMatched` / `PublisherIncompatibleType`,
     /// derived from the session's graph cache. Inert until registered.
     matched: super::matched::MatchWatch,
+    /// The companion publisher this one also sends every sample through, as
+    /// an E2E frame, when its topic is protected with carrier `companion`.
+    /// Set by the session after creation (`Self::set_companion`).
+    // GitHub #7382.
+    #[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+    companion: Option<alloc::boxed::Box<CompanionTx>>,
+}
+
+/// The sending side of a companion publisher: a publisher on the companion
+/// topic, typed `std_msgs/msg/UInt8MultiArray`, the frame counter and a
+/// staging buffer the frame is built in (a frame is the message plus 35 bytes,
+/// so it cannot be sent from the caller's buffer).
+// GitHub #7382.
+#[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+pub(crate) struct CompanionTx {
+    publisher: ZenohPublisher,
+    sender: core::cell::Cell<nros_rmw::companion::CompanionSender>,
+    staging: core::cell::RefCell<alloc::vec::Vec<u8>>,
+}
+
+#[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+impl CompanionTx {
+    pub(crate) fn new(publisher: ZenohPublisher, data_id: u16) -> Self {
+        Self {
+            publisher,
+            sender: core::cell::Cell::new(nros_rmw::companion::CompanionSender::new(data_id)),
+            staging: core::cell::RefCell::new(alloc::vec::Vec::new()),
+        }
+    }
+
+    /// Send `payload` (the sample just published on the original topic) as
+    /// the next frame. The counter moves only for a frame handed to zenoh.
+    fn send(&self, payload: &[u8]) -> Result<(), TransportError> {
+        let mut staging = self
+            .staging
+            .try_borrow_mut()
+            .map_err(|_| TransportError::WouldBlock)?;
+        let len = nros_rmw::companion::message_bytes(payload.len());
+        let have = staging.len();
+        if have < len {
+            staging
+                .try_reserve(len - have)
+                .map_err(|_| TransportError::BadAlloc)?;
+            staging.resize(len, 0);
+        }
+        let mut sender = self.sender.get();
+        // CLOCK_REALTIME, as the frame format states; a port without a wall
+        // clock sends 0, which a receiver reads as an age it cannot judge.
+        let stamp = u64::try_from(super::wall_clock_ns()).unwrap_or(0);
+        let n = sender
+            .write_message(stamp, payload, &mut staging)
+            .ok_or(TransportError::MessageTooLarge)?;
+        nros_rmw::Publisher::publish_raw(&self.publisher, &staging[..n])?;
+        self.sender.set(sender);
+        Ok(())
+    }
 }
 
 /// One claimed retention slot plus the queryable that answers from it.
@@ -792,7 +848,26 @@ impl ZenohPublisher {
             name: heapless::String::try_from(topic.name).unwrap_or_default(),
             granted_qos: *qos,
             matched: super::matched::MatchWatch::new(context.handle(), topic, true),
+            #[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+            companion: None,
         })
+    }
+
+    /// Send every sample through `companion` too, as an E2E frame.
+    // GitHub #7382.
+    #[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+    pub(crate) fn set_companion(&mut self, companion: CompanionTx) {
+        self.companion = Some(alloc::boxed::Box::new(companion));
+    }
+
+    /// After a sample went out on the original topic: send it as a frame too,
+    /// when this publisher has a companion.
+    fn send_companion(&self, _data: &[u8]) -> Result<(), TransportError> {
+        #[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+        if let Some(c) = &self.companion {
+            return c.send(_data);
+        }
+        Ok(())
     }
 
     /// Claim a retention slot and declare the cache queryable a stock
@@ -1216,7 +1291,9 @@ impl ZenohPublisher {
         if result.is_ok() {
             self.last_publish_at_ms.set(now_ms());
         }
-        result
+        // GitHub #7382 -- the frame follows the sample it protects.
+        result?;
+        self.send_companion(data)
     }
 }
 
@@ -1308,7 +1385,9 @@ impl Publisher for ZenohPublisher {
         if result.is_ok() {
             self.last_publish_at_ms.set(now_ms());
         }
-        result
+        // GitHub #7382 -- the frame follows the sample it protects.
+        result?;
+        self.send_companion(data)
     }
 
     /// Phase 124.E.3 — native streamed publish.
@@ -1692,8 +1771,11 @@ mod lending {
             if res.is_ok() {
                 self.retain_sample(slot.bytes, &att_buf);
             }
+            // GitHub #7382 -- the frame follows the sample it protects.
+            res?;
+            let sent = self.send_companion(slot.bytes);
             // slot drops here, releasing the arena.
-            res
+            sent
         }
     }
 }

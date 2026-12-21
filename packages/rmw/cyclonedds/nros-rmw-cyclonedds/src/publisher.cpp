@@ -110,8 +110,12 @@ rmw_ret_t wait_for_writer_match(dds_entity_t writer, uint64_t deadline_ms) {
 rmw_ret_t publisher_create(const rmw_node_t* node, const rmw_message_type_support_t* type_support,
                                 const char* topic_name,
                                 uint32_t /*domain_id*/, const rmw_qos_profile_t* qos,
-                                const rmw_publisher_options_t* /*options*/,
+                                const rmw_publisher_options_t* options,
                                 rmw_publisher_t* out) {
+    /* GitHub #7382 -- this backend does not send E2E companion frames, so it
+     * refuses a companion publisher rather than publish the topic alone
+     * (`rmw_publisher_options_t.e2e_companion`). */
+    if (options != nullptr && options->e2e_companion != 0u) return NROS_RMW_RET_UNSUPPORTED;
     /* phase-406 W1 — one argument in, two locals out, so the body below is
        unchanged. A NULL type support is INVALID_ARGUMENT rather than an
        empty type: the identity is what the entity is keyed on, and one
