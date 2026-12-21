@@ -25,6 +25,10 @@
 //!   urgent level is REPORTED, never refused, so a contract written before
 //!   the key keeps building and says what it would take to check it.
 //!
+//! An `async` client that states no `timeout` is a separate finding
+//! ([`unbounded_calls`]): nothing waits for its reply, so a request nobody
+//! answers stays open and the code is never told.
+//!
 //! **What a level is here.** Until the level runners land a
 //! level is a sched task of the image's resolved sched task table: one thread at the
 //! sched task's priority. A single-executor image (no table, or the one synthesized
@@ -349,6 +353,132 @@ pub fn check_model(
     }
 }
 
+/// Why nothing bounds how long a call's result can be missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UnboundedReason {
+    /// The client states `call: async` and no `timeout`: a request nobody
+    /// answers stays open for as long as the RMW backend keeps it.
+    AsyncWithoutTimeout,
+}
+
+/// One service client whose call has no declared bound. It states a fact: the
+/// road that asked decides whether to warn or to refuse
+/// ([`refuse_if_supervised`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnboundedCall {
+    /// The client node's fully qualified name.
+    pub node: String,
+    /// The client endpoint ref, `"<node FQN>/<endpoint>"`.
+    pub client: String,
+    /// The service it calls.
+    pub service: String,
+    pub reason: UnboundedReason,
+    /// An image that supervises a deadline refuses this kind.
+    pub refused_when_supervised: bool,
+}
+
+impl UnboundedCall {
+    /// One line naming the client, what goes wrong, and the key that fixes it.
+    pub fn render(&self) -> String {
+        let endpoint = self
+            .client
+            .rsplit('/')
+            .next()
+            .unwrap_or(self.client.as_str());
+        match self.reason {
+            UnboundedReason::AsyncWithoutTimeout => format!(
+                "service client `{}` calls `{}` with `call: async` and states no `timeout`: a \
+                 request nobody answers stays open until the RMW backend gives it up, and \
+                 nothing bounds when the code learns it. State `cli.{endpoint}.timeout` on node \
+                 `{}` in the contract",
+                self.client, self.service, self.node
+            ),
+        }
+    }
+}
+
+/// Every service client of the image whose call has no declared bound.
+///
+/// Only a stated `call: async` is judged. A `blocking` client waits a default
+/// when it states no timeout, and an unstated one is [`check_model`]'s report.
+/// An action's contract has no client timeout to state.
+pub fn unbounded_calls(model: &SystemModel, levels: &ImageLevels) -> Vec<UnboundedCall> {
+    let mut found = BTreeSet::new();
+    for (service, wiring) in &model.structure.services {
+        for client in &wiring.client {
+            let node = bare_node(client);
+            let in_image = levels.by_node.contains_key(node) || levels.unplaced.contains(node);
+            let unbounded = model
+                .contracts
+                .cli_endpoints
+                .get(client)
+                .is_some_and(|c| c.call == Some(CallMode::Async) && c.timeout_ms.is_none());
+            if in_image && unbounded {
+                found.insert(UnboundedCall {
+                    node: client
+                        .rsplit_once('/')
+                        .map_or(client.as_str(), |(n, _)| n)
+                        .to_string(),
+                    client: client.clone(),
+                    service: service.clone(),
+                    reason: UnboundedReason::AsyncWithoutTimeout,
+                    refused_when_supervised: true,
+                });
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// The refusal [`refuse_if_supervised`] returns.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[error("{}", render_unbounded_refusal(supervised, refused))]
+pub struct UnboundedCallsRefused {
+    /// The node FQNs whose contract supervises a deadline.
+    pub supervised: BTreeSet<String>,
+    pub refused: Vec<UnboundedCall>,
+}
+
+fn render_unbounded_refusal(supervised: &BTreeSet<String>, refused: &[UnboundedCall]) -> String {
+    let mut s = format!(
+        "this image supervises a deadline (`supervise:` on {}), and nothing bounds how long the \
+         result of {} service call(s) can be missing:",
+        supervised
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        refused.len()
+    );
+    for f in refused {
+        s.push_str("\n  - ");
+        s.push_str(&f.render());
+    }
+    s
+}
+
+/// Refuse `found` on an image whose contract supervises a deadline (a path
+/// carrying `supervise:`), as an unanalysable callback is refused there. On
+/// any other image the road warns about each instead.
+pub fn refuse_if_supervised(
+    model: &SystemModel,
+    found: &[UnboundedCall],
+) -> Result<(), UnboundedCallsRefused> {
+    let refused: Vec<_> = found
+        .iter()
+        .filter(|f| f.refused_when_supervised)
+        .cloned()
+        .collect();
+    let supervised = crate::derive::supervised_nodes(model);
+    if refused.is_empty() || supervised.is_empty() {
+        return Ok(());
+    }
+    Err(UnboundedCallsRefused {
+        supervised,
+        refused,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +577,69 @@ mod tests {
             check_model(&model(Some(CallMode::Async)), &levels()),
             Ok(vec![])
         );
+    }
+
+    /// Give `client` a declared timeout.
+    fn with_timeout(m: &mut SystemModel, client: &str) {
+        m.contracts
+            .cli_endpoints
+            .get_mut(client)
+            .unwrap()
+            .timeout_ms = Some(100.0);
+    }
+
+    /// An async client with no `timeout` is reported by name, with the key to
+    /// write; one that states it, one of another image, and a client that is
+    /// not async are not.
+    #[test]
+    fn an_async_client_without_a_timeout_is_reported() {
+        let mut m = model(Some(CallMode::Async));
+        with_timeout(&mut m, "/s/handler/down");
+        let got = unbounded_calls(&m, &levels());
+        assert_eq!(refuse_if_supervised(&m, &got), Ok(()));
+        assert_eq!(got[0].node, "/s/handler");
+        assert_eq!(got[0].service, "/same");
+        assert_eq!(
+            got.iter().map(|f| f.client.as_str()).collect::<Vec<_>>(),
+            ["/s/handler/same", "/s/operator/up"]
+        );
+        let line = got[0].render();
+        assert!(
+            line.contains("State `cli.same.timeout` on node `/s/handler`"),
+            "{line}"
+        );
+        let other_image = ImageLevels::one_level(["peer"]);
+        assert_eq!(unbounded_calls(&m, &other_image), []);
+        for call in [None, Some(CallMode::Blocking)] {
+            assert_eq!(unbounded_calls(&model(call), &levels()), []);
+        }
+    }
+
+    /// On an image that supervises a deadline the same clients are refused,
+    /// naming the supervised node; with every timeout stated it builds.
+    #[test]
+    fn an_async_client_without_a_timeout_is_refused_on_a_supervised_image() {
+        let mut m = model(Some(CallMode::Async));
+        m.contracts.node_paths.insert(
+            "/s/peer/react".to_string(),
+            ros_launch_manifest_model::PathContract {
+                supervise: Some(ros_launch_manifest_model::SuperviseContract {
+                    route_deadline_ms: 30.0,
+                    reaction: "/s/peer/stop".to_string(),
+                    mechanism: ros_launch_manifest_model::SuperviseMechanism::Timer,
+                }),
+                ..Default::default()
+            },
+        );
+        with_timeout(&mut m, "/s/handler/down");
+        with_timeout(&mut m, "/s/handler/same");
+        let err = refuse_if_supervised(&m, &unbounded_calls(&m, &levels())).unwrap_err();
+        assert_eq!(err.refused.len(), 1, "{err}");
+        let msg = err.to_string();
+        assert!(msg.contains("`supervise:` on `/s/peer`"), "{msg}");
+        assert!(msg.contains("`/s/operator/up` calls `/up`"), "{msg}");
+        with_timeout(&mut m, "/s/operator/up");
+        assert_eq!(unbounded_calls(&m, &levels()), []);
     }
 
     /// With no `call:` stated the pairs are reported, never refused.
