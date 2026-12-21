@@ -153,5 +153,8 @@ zephyr/snippets/nros-xrce/snippet.yml
 zephyr/snippets/nros-zenoh/snippet.yml
 listing config/*/nros-platform.toml
 listing examples/workspaces/island-shaped/src/*/package.xml
+listing examples/workspaces/island-shaped/src/c_controller_pkg/*/package.xml
+listing examples/workspaces/island-shaped/src/island_bringup/*/package.xml
+listing examples/workspaces/island-shaped/src/rust_monitor_pkg/*/package.xml
 listing packages/boards/**/nros-board.toml
 listing packages/platform/*/nros-platform.toml
