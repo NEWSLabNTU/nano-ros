@@ -20,7 +20,8 @@
 //!   in it is left to run;
 //! - **bursts** (GitHub #7449): one dispatch of a subscription (`bursts`)
 //!   runs its callback for every message that waits, before anything else of
-//!   its level;
+//!   its level. The streams of one subscription (one per publisher) are one
+//!   callback: one dispatch a pass takes the waiting messages of all;
 //! - **`np_with`**: a callback does not preempt a less urgent callback it
 //!   names;
 //! - **backend tasks** run at their level, above that level's callbacks and
@@ -57,7 +58,9 @@
 
 use std::collections::BTreeMap;
 
-use nros_orchestration_ir::rta::{Core, LevelOrder, LockProtocol, Service, Suspension, Term};
+use nros_orchestration_ir::rta::{
+    Core, LevelOrder, LockProtocol, STREAM, Service, Suspension, Task, Term,
+};
 
 pub mod oracle;
 
@@ -181,6 +184,9 @@ struct Entity {
     front_only: bool,
     /// One dispatch of it runs every job of it that waits (callbacks only).
     bursts: bool,
+    /// The callback it is, for a task of the core: a subscription's streams
+    /// (one per publisher) are one callback, and share its slot.
+    slot: usize,
     choices: Choices,
     /// Whether it is a callback whose jobs the trace records.
     recorded: bool,
@@ -237,6 +243,16 @@ pub fn simulate(core: &Core, scenario: &Scenario) -> Result<Trace, Unsupported> 
     Ok(run(&entities, &locks, &releases, core))
 }
 
+/// The index of the first task of `t`'s callback: `t`'s own, or its first
+/// stream's.
+fn slot_of(tasks: &[Task], t: &Task) -> usize {
+    let callback = |t: &Task| t.name.split(STREAM).next().map(str::to_owned);
+    tasks
+        .iter()
+        .position(|o| callback(o) == callback(t))
+        .unwrap_or(usize::MAX)
+}
+
 fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>), Unsupported> {
     let o = &core.overheads;
     let per_job =
@@ -271,6 +287,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             np_with: t.np_with.clone(),
             front_only: t.extra_pass,
             bursts: t.bursts,
+            slot: slot_of(&core.tasks, t),
             choices: pick(&t.name),
             recorded: true,
             prefix_us: per_job,
@@ -288,6 +305,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             np_with: vec![],
             front_only: false,
             bursts: false,
+            slot: usize::MAX,
             choices: pick(&b.name),
             recorded: false,
             prefix_us: per_job,
@@ -309,6 +327,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             np_with: vec![],
             front_only: false,
             bursts: false,
+            slot: usize::MAX,
             choices: pick(&i.name),
             recorded: false,
             prefix_us: irq_entry,
@@ -328,6 +347,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             np_with: vec![],
             front_only: false,
             bursts: false,
+            slot: usize::MAX,
             choices: Choices::default(),
             recorded: false,
             prefix_us: 0,
@@ -470,7 +490,7 @@ struct Sim<'a> {
     holder: Vec<Option<usize>>,
     /// Per entity: whether it already ran in its level's running pass.
     ran: Vec<bool>,
-    /// Per level: the entity whose dispatch still has waiting jobs to run.
+    /// Per level: the slot whose dispatch still has waiting jobs to run.
     burst: BTreeMap<usize, usize>,
 }
 
@@ -575,7 +595,7 @@ impl Sim<'_> {
             return true;
         };
         if let Some(&e) = self.burst.get(&level) {
-            return l.entity == e;
+            return self.entities[l.entity].slot == e;
         }
         l.started
             || (self.in_pass(j)
@@ -589,7 +609,7 @@ impl Sim<'_> {
     fn key(&self, j: usize) -> (usize, bool, usize, usize, u64) {
         let l = &self.jobs[j];
         let (rank, slot) = match self.entities[l.entity].class {
-            Class::Callback { rank, .. } => (rank, l.entity),
+            Class::Callback { rank, .. } => (rank, self.entities[l.entity].slot),
             _ => (0, 0),
         };
         (self.effective(j), !l.started, rank, slot, l.seq)
@@ -671,7 +691,12 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
         sim.running = pick;
         if let Some(j) = pick {
             sim.jobs[j].started = true;
-            sim.ran[sim.jobs[j].entity] = true;
+            let e = &entities[sim.jobs[j].entity];
+            if matches!(e.class, Class::Callback { .. }) {
+                for (o, ran) in entities.iter().zip(&mut sim.ran) {
+                    *ran |= o.slot == e.slot;
+                }
+            }
         }
         let next_release = releases.get(next).map(|r| r.ready_us);
         let Some(j) = pick else {
@@ -764,8 +789,8 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
             let e = &entities[finished.entity];
             if let Class::Callback { level, .. } = e.class {
                 sim.burst.remove(&level);
-                if e.bursts && sim.jobs.iter().any(|l| l.entity == finished.entity) {
-                    sim.burst.insert(level, finished.entity);
+                if e.bursts && sim.jobs.iter().any(|l| entities[l.entity].slot == e.slot) {
+                    sim.burst.insert(level, e.slot);
                 }
             }
             if e.recorded {
