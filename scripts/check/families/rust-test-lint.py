@@ -17,6 +17,7 @@ RULES = [
     script_rule("wait-evidence-discarded", "scripts/check-wait-evidence-discarded.py"),
     script_rule("test-tree-walkers", "scripts/check-test-tree-walkers.py"),
     script_rule("test-generated-dir-guards", "scripts/check-test-generated-dir-guards.py"),
+    script_rule("raw-payload-publishers", "scripts/check/check-raw-payload-publishers.py"),
     # GitHub #7184: two more test-source scanners, run as child processes.
     command_rule("ros2-daemon-queries", "python3", "scripts/check-ros2-daemon-queries.py"),
     command_rule("zenohd-spawn-sites", "bash", "scripts/check-zenohd-spawn-sites.sh"),

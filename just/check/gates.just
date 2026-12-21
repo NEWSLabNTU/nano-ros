@@ -317,6 +317,12 @@ provisioned-root-guard-reach:
 #
 # Rule `zenohd-spawn-sites`:
 # Issue 0573 — ZenohRouter must stay the only zenohd spawner.
+#
+# Rule `raw-payload-publishers`:
+# GitHub #7460 -- a test program that sends hand-built bytes does it through a
+# RAW publisher. A typed one refuses a sample past its type's bound (#7303), so
+# four bench programs typed `Int32` published nothing, and only the nightly runs
+# them. Buildless: reads tracked source, self-testing.
 [group("ci")]
 [group('units')]
 [metadata("topic", "test-source")]

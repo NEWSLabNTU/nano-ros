@@ -106,7 +106,13 @@ fn run_talker() {
         .expect("Failed to create node");
     let topic = topic();
     let publisher = node
-        .create_publisher::<std_msgs::msg::Int32>(&topic)
+        // RAW: the payload is bytes of any size, typed `Int32` on the wire only,
+        // and a typed publisher refuses a sample past its type's bound (#7460).
+        .create_publisher_raw(
+            &topic,
+            <std_msgs::msg::Int32 as nros::RosMessage>::TYPE_NAME,
+            <std_msgs::msg::Int32 as nros::RosMessage>::TYPE_HASH,
+        )
         .expect("Failed to create publisher");
 
     // Stabilize connection
