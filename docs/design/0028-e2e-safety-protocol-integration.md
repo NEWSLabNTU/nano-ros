@@ -528,16 +528,32 @@ room for the frame, and its creation does not go through
 for samples the stock publisher sends only as frames. Without `safety-e2e`
 every subscription on a companion topic is refused, for the same reason.
 
-**Where the carrier and Data ID are declared.** Open, for the user to rule.
-Proposed: the contract's endpoint row (`e2e: {carrier: companion, data_id}`),
-so one row feeds both the sending library's table and the receiving
-subscription. The alternative is nano-ros's overlay (`nros.toml` /
-`system.toml`). Until it is ruled, an image states its companion topics in
-code (`nros_node::companion::set_companion_table`), which the declaration
-will feed.
+**Where the carrier and Data ID are declared** (user ruling, 2026-12-20,
+rlm v0.3.63). The contract states the topic's Data ID once
+(`topics.<t>.e2e: { data_id }`), and a subscriber may require protection
+(`e2e: required`). Each target's platform file states how it carries it
+(`realization.topics.<t>.e2e: { carrier: companion | native }`), so one
+contract serves a Linux host (companion only) and two nano-ros images
+(native). play_launch builds its library's table from the same contract.
+
+nano-ros lowers it in `nros_orchestration_ir::e2e_companion`, sliced to the
+nodes the image keeps: a protected topic one of them subscribes to is a row of
+a companion table when its carrier is `companion`, which `nros::main!` bakes
+and installs before any subscription exists, with a compile-time assertion
+that the build has `safety-e2e`. It refuses at build time: carrier `native`
+(the contract's Data ID is not carried in nano-ros's own header yet), no
+carrier, an `e2e: required` subscriber on an unprotected topic, and a
+companion topic on a road with no companion table yet (`nros dev codegen entry`
+for C/C++, `codegen-system`). At run time a subscription on a companion topic
+is refused without `safety-e2e`, and on a polling handle, whose buffer has no
+room for the frame. `set_companion_table` stays the path for a hand-written
+Rust entry.
 
 **Not done yet.** The companion type's hash under Jazzy (the key expression
-names it; Humble's is `TypeHashNotSupported`); Cyclone; receive sizing from T's stated bound in the sizing descriptor.
+names it; Humble's is `TypeHashNotSupported`); Cyclone; carrier `native`
+with the contract's Data ID;
+publishing companion frames from nano-ros; receive sizing from T's stated
+bound in the sizing descriptor.
 
 ### Feature wiring
 
