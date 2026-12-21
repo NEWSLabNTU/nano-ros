@@ -91,6 +91,8 @@ log = { workspace = true, optional = true }
 nros-ghost-types = { path = "../../verification/nros-ghost-types" }
 # GitHub #7325 -- the companion-frame vector file is JSON.
 serde_json = "1"
+# GitHub #7407 -- the vector file's sha256, the one play_launch pins.
+sha2 = "0.10"
 
 # GitHub #7325 -- every case of play_launch's companion-frame vector file.
 [[test]]

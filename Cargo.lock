@@ -1734,6 +1734,7 @@ dependencies = [
  "nros-ghost-types",
  "nros-serdes",
  "serde_json",
+ "sha2",
  "spin",
 ]
 
