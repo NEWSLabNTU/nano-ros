@@ -289,6 +289,10 @@ pub struct Job {
     /// guard condition, a slot the executor's budget gates), so in a band it
     /// shares it waits for the rest of that pass, whatever its rank.
     pub waits: bool,
+    // GitHub #7449.
+    /// One dispatch runs it for every message that waits, so in a band it
+    /// shares two of them may never wait together.
+    pub bursts: bool,
 }
 
 /// The job's C, T and D, or `None` when the record cannot be analysed.
@@ -326,6 +330,7 @@ fn job_of(t: &CallbackRecord, rank: usize, budget_native: bool) -> Option<Job> {
         waits: t.release == ReleaseKind::Periodic
             || matches!(t.kind, CallbackKind::Timer | CallbackKind::External)
             || (t.release == ReleaseKind::Served && !budget_native),
+        bursts: t.kind == CallbackKind::Subscription,
     })
 }
 
@@ -382,6 +387,8 @@ const MAX_JOBS: u64 = 100_000;
 ///   passes instead, as the response-time analysis counts it
 ///   (`rta::band_response`): else a band is merged here that the analysis
 ///   then refuses.
+/// - No bound in a shared band where two messages of one subscription can
+///   wait together: one dispatch would run both.
 pub fn response_time(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Option<u64> {
     let mates: Vec<usize> = np_indices(jobs, i, top, bottom).collect();
     if mates.is_empty() {
@@ -394,6 +401,13 @@ pub fn response_time(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Optio
             .collect()
     };
     let known = round(&round(&BTreeMap::new()));
+    // GitHub #7449 -- as `rta::bursts_leave_no_bound`.
+    if band
+        .iter()
+        .any(|k| jobs[*k].bursts && known.get(k).is_none_or(|r| *r > jobs[*k].t))
+    {
+        return None;
+    }
     response_given(jobs, i, top, bottom, &known).filter(|r| *r <= jobs[i].d)
 }
 
@@ -849,8 +863,8 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
                                 reason: format!(
                                     "no order or banding of this core's ranks keeps every \
                                  deadline: with a level per rank this \
-                                 callback (C={}us, T={}us) still misses D={}us, so the \
-                                 levels stay one per rank",
+                                 callback (C={}us, T={}us) is still not shown to meet \
+                                 D={}us, so the levels stay one per rank",
                                     j.c, j.t, j.d
                                 ),
                             });
@@ -1486,6 +1500,7 @@ mod tests {
             carry_in: 0,
             run: c,
             waits: false,
+            bursts: false,
         }
     }
 
@@ -1513,6 +1528,35 @@ mod tests {
         assert_eq!(blocking(&jobs, 0, 0, 2), 7);
         assert_eq!(blocking(&jobs, 3, 2, 2), 0, "out of its own band: no one");
         assert_eq!(blocking(&jobs, 4, 3, 3), 0, "alone in its band");
+    }
+
+    // GitHub #7449 -- a subscription that can respond later than its period in
+    // a shared band is not merged with anything: one dispatch would run two of
+    // its messages. Two of C 6 every 10: each waits for the other, 12.
+    #[test]
+    fn a_subscription_that_can_fall_a_message_behind_shares_no_band() {
+        let mut jobs: Vec<Job> = (0..2).map(|i| job("j", i, 4)).collect();
+        for j in &mut jobs {
+            (j.t, j.d) = (10, 40);
+        }
+        assert_eq!(fewest_feasible_bands(&jobs, 2), Some(vec![(0, 1)]));
+        jobs[1].bursts = true;
+        assert_eq!(
+            fewest_feasible_bands(&jobs, 2),
+            Some(vec![(0, 1)]),
+            "8 ≤ 10"
+        );
+        for j in &mut jobs {
+            (j.c, j.run, j.t) = (6, 6, 20);
+        }
+        jobs[1].t = 11;
+        jobs[0].bursts = true;
+        assert_eq!(response_time(&jobs, 0, 0, 1), None, "12 > 11");
+        assert_eq!(
+            response_time(&jobs, 0, 0, 0),
+            Some(6),
+            "alone it is bounded"
+        );
     }
 
     // GitHub #7428 -- an urgent timer (C 1, T 10, D 8) over three jobs of C 4.
@@ -1599,6 +1643,7 @@ mod tests {
                     carry_in: 0,
                     run: c,
                     waits: false,
+                    bursts: false,
                 });
             }
         }
