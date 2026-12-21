@@ -50,7 +50,9 @@
 //! The CRPD is a stated bound on any one preemption's reload: which cache
 //! lines a preemption evicts is not analysed. The inter-processor interrupt
 //! is recorded and not charged: it needs the releases that cross cores, so on
-//! a core of a multi-core image it is a gap. Each term the timing profile
+//! a core of a multi-core image it is a gap. So is what the other cores cost
+//! this one through the hardware they share (`core-interference`): it is not
+//! bounded, and every verdict of a multi-core image says so. Each term the timing profile
 //! does not state is left out and named in the `kernel-overhead` gap, and a
 //! verdict that charges a measured term names its run ([`Verdict::runs`]).
 //!
@@ -562,7 +564,8 @@ pub struct Core {
     pub overheads: Overheads,
     /// The core is one of several in the image, so a release can come from
     /// another core through an inter-processor interrupt, which is not
-    /// charged: a gap.
+    /// charged: a gap. So is the delay the other cores add through shared
+    /// hardware.
     pub spans_cores: bool,
     /// Whether an arrival can wait one more pass of its level, per level:
     /// the levels whose executor's settings (logical execution time, a
@@ -1756,7 +1759,8 @@ impl RmwFacts<'_> {
 ///   arrival cannot join mid-pass; `None` when nobody states it (a gap).
 /// - `overheads`: the board's kernel facts; each unstated term is a gap.
 /// - `n_cores`: on more than one core a release can come from another core,
-///   so its inter-processor interrupt is a gap on every verdict.
+///   so its inter-processor interrupt is a gap on every verdict, and so is
+///   the interference through shared hardware.
 /// - `rmw`: what the image's RMW states about its locks and tasks; each
 ///   unstated part is a gap. Each stated task gets a verdict of its own.
 /// - `executors`: what each node's code set on its executor
@@ -2939,6 +2943,7 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
             "a release from another core costs an inter-processor interrupt, which the bound \
              does not charge",
         ));
+        gaps.push(gap("core-interference", CORE_INTERFERENCE));
     }
     // Every job counted: release, decision, switch in. A job of a more
     // urgent level adds the preemption it causes.
@@ -3527,6 +3532,13 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
         weakest,
     }
 }
+
+// GitHub #6307. Nothing lists a target's shared resources yet, so the reason
+// names the channels every multi-core target may have.
+/// What one core's analysis leaves out on an image with several.
+const CORE_INTERFERENCE: &str = "the other cores slow this one down through the hardware they \
+     share (caches, buses, the memory controller, DMA), which is not bounded: the bound charges \
+     nothing for it, and an execution time measured with the other cores idle is optimistic";
 
 fn gap(dim: &'static str, reason: &str) -> Gap {
     Gap {
@@ -6610,6 +6622,28 @@ mod tests {
         assert!(!ipi(&c));
         c.spans_cores = true;
         assert!(ipi(&c), "stated or not, the IPI is not charged");
+    }
+
+    // GitHub #6307: the bound of a core among several is the bound it has
+    // alone, and it says what that leaves out. A refused verdict says it too.
+    #[test]
+    fn a_core_among_several_says_its_interference_is_not_bounded() {
+        let mut c = core(vec![task("A", 0, 0, 1, 4, 4), task("B", 1, 1, 2, 8, 8)]);
+        let stated = |v: &Verdict| {
+            v.gaps
+                .iter()
+                .filter(|g| g.dim == "core-interference" && g.reason.contains("not bounded"))
+                .count()
+        };
+        let alone = analyse(&c);
+        assert!(alone.iter().all(|v| stated(v) == 0), "{alone:?}");
+        c.spans_cores = true;
+        let among = analyse(&c);
+        assert!(among.iter().all(|v| stated(v) == 1), "{among:?}");
+        let outcomes = |v: &[Verdict]| v.iter().map(|v| v.outcome.clone()).collect::<Vec<_>>();
+        assert_eq!(outcomes(&among), outcomes(&alone), "no bound moves");
+        c.level_order = vec![LevelOrder::Edf];
+        assert!(analyse(&c).iter().all(|v| stated(v) == 1));
     }
 
     #[test]

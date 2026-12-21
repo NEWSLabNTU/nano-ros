@@ -905,6 +905,11 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              under `[timing.profiles.<name>]` in `system.toml`); a release from another core is \
              not charged yet, so accept that one for the image"
         }
+        "core-interference" => {
+            "no fact clears this yet: nothing bounds what the other cores cost this one. Run the \
+             image on one core, or accept the gap for this image and show by other means that \
+             the interference is mitigated"
+        }
         "pass-tail-lock" => {
             "the executor that runs the image states how it holds its lock across the work at \
              the end of a pass (released per piece or held whole, and whether a release hands \
@@ -1049,13 +1054,12 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "level" | "level-cap" => Diag::RtLevelMerged,
         "priority" | "deadline" | "budget" | "placement" | "cores" | "sched_task"
         | "no_task_binding" => Diag::RtNotRealized,
-        "kernel-overhead" | "rmw-backend" | "pass-facts" | "slot-rmw" | "floating-work"
-        | "served-release" | "merge-release" | "topic-rate" | "rmw-locks" | "rmw-lock-io"
-        | "self-suspension" | "interrupts" | "queue-depth" | "level-order" | "tick"
-        | "transport-delay" | "wake-granularity" | "monitor-check-cost" | "clock-offset"
-        | "startup" | "mode-change" | "pass-tail-lock" | "wake-rate" | "session-reconnect" => {
-            Diag::RtPremiseUnstated
-        }
+        "kernel-overhead" | "core-interference" | "rmw-backend" | "pass-facts" | "slot-rmw"
+        | "floating-work" | "served-release" | "merge-release" | "topic-rate" | "rmw-locks"
+        | "rmw-lock-io" | "self-suspension" | "interrupts" | "queue-depth" | "level-order"
+        | "tick" | "transport-delay" | "wake-granularity" | "monitor-check-cost"
+        | "clock-offset" | "startup" | "mode-change" | "pass-tail-lock" | "wake-rate"
+        | "session-reconnect" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,
