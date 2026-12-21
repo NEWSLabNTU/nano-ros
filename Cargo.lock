@@ -1567,6 +1567,7 @@ dependencies = [
  "nros-ghost-types",
  "nros-lifecycle-msgs",
  "nros-log",
+ "nros-orchestration-ir",
  "nros-params",
  "nros-platform-api",
  "nros-platform-cffi",

@@ -347,12 +347,14 @@ fn a_timer_reactions_jitter_is_charged_once() {
     assert_eq!(r.levels[0].response.us(), Some(3_000));
 }
 
-/// R_mon waits for a callback of its own level already running: the check
-/// runs first in its pass, but cannot preempt the pass in progress. With
-/// `/busy/tick` (C = 1 ms) on the level, R_mon is at least that plus the
-/// check's own 50 us.
+/// R_mon waits for the pass of its own level already running, all of it: the
+/// check runs at the front of a pass and nowhere else (GitHub #7428). With
+/// `/mon/g` and `/busy/tick` (C = 1 ms each) on the level, a window that
+/// closes just after that front waits for both, then for the check's own
+/// 50 us. It was charged one of them, so a fault could be reported a
+/// callback later than the budget allowed for.
 #[test]
-fn the_check_waits_for_a_running_level_mate() {
+fn the_check_waits_for_the_rest_of_the_running_pass() {
     let v = crate::rta::check_response(
         &[plan()],
         &records(),
@@ -373,7 +375,12 @@ fn the_check_waits_for_a_running_level_mate() {
         Outcome::Meets { r_us } => r_us,
         o => panic!("{o:?}"),
     };
-    assert!(r >= 1_000 + 50, "R_mon = {r}");
+    // Its release's 1 ms tick; both callbacks; the running pass's own work
+    // (the check at its front, 50) and this check (50); `/react/stop` (1 ms)
+    // preempting; and the check at the front of the pass that each of the 33
+    // built-in service streams and `/react/stop` may wake: 34 × 50.
+    // 1 000 + 2 000 + 100 + 1 000 + 1 700 = 5 800.
+    assert_eq!(r, 5_800, "R_mon = {r}");
 }
 
 /// The check itself never waits mid-run (nano-ros's own code, kept so by a
