@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/ci/starter-latest.sh [--dry-run]
 #
-# RFC-0127 D7 (phase-551 W5): move `ghcr.io/nano-ros-project/nano-ros-starter:latest`
+# RFC-0127 D7 (phase-551 W5): move `ghcr.io/<owner>/nano-ros-starter:latest`
 # to the newest released starter, and ONLY after the `image` probe track
 # passes on it. Run by host-tests.yml (image-track); never by hand from a session.
 #
@@ -25,7 +25,10 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # GitHub #7344: the current owner's registry in a workflow (lowercased; the
 # account name need not be), today's owner anywhere else.
-owner="${GITHUB_REPOSITORY_OWNER:-nano-ros-project}"
+# shellcheck source=scripts/lib/repo-identity.sh
+. "$REPO_ROOT/scripts/lib/repo-identity.sh"
+home_slug="$(nros_home_slug)"
+owner="${GITHUB_REPOSITORY_OWNER:-${home_slug%%/*}}"
 IMAGE="${NROS_STARTER_IMAGE_REPO:-ghcr.io/${owner,,}/nano-ros-starter}"
 DRY=0
 [ "${1:-}" = --dry-run ] && DRY=1
@@ -70,7 +73,7 @@ status="$(anon_status "$IMAGE" "$version")"
 if [ "$status" != 200 ]; then
     echo "starter-latest: $ref exists but an anonymous pull is refused ($status):" >&2
     echo "  the package is private. An org admin sets it public once, at" >&2
-    echo "  https://github.com/orgs/nano-ros-project/packages/container/nano-ros-starter/settings" >&2
+    echo "  https://github.com/orgs/$owner/packages/container/nano-ros-starter/settings" >&2
     echo "  (Danger Zone > Change visibility > Public); then re-run host-tests.yml (image-track)." >&2
     exit 1
 fi

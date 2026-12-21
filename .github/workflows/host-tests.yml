@@ -1215,7 +1215,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # `just` is not on a bare `ubuntu-latest` runner, and this is the one
-      # workflow that does not run inside `ghcr.io/nano-ros-project/nano-ros-ci`,
+      # workflow that does not run inside `nano-ros-ci`,
       # which is where every other lane gets it from. It cannot run there: the
       # probe drives `docker run` itself (`scripts/probe/run-bootstrap-probe.sh`
       # asserts a host `docker`), so it needs the runner rather than a

@@ -102,7 +102,10 @@ REGISTRY = ROOT / "packages/boards/board-support.toml"
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
 WORKFLOWS = ROOT / ".github/workflows"
 
-DEFAULT_REPO = "nano-ros-project/nano-ros"
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import repo_identity  # noqa: E402
+
+DEFAULT_REPO = repo_identity.api_slug()
 DEFAULT_BRANCH = "main"
 
 # How many CONCLUSIVE outcomes make a record. Five is what

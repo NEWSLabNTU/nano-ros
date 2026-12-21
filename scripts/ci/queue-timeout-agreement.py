@@ -55,9 +55,10 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import check_skip  # noqa: E402
+import repo_identity  # noqa: E402
 
 GATE = "queue-timeout-agreement"
-REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
+REPO = repo_identity.api_slug("NROS_QUEUE_REPO")
 RULESET = os.environ.get("NROS_QUEUE_RULESET", "main-rules")
 DECLARING_SCRIPT = ROOT / "scripts" / "ci" / "enable-merge-queue.sh"
 KEY = "check_response_timeout_minutes"

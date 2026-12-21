@@ -23,7 +23,7 @@
 //! edition = "2024"
 //!
 //! [dependencies]
-//! nros = { git = "https://github.com/jerry73204/nano-ros", default-features = false, features = ["std"] }
+//! nros = { git = "https://github.com/nano-ros-project/nano-ros", default-features = false, features = ["std"] }
 //! std_msgs = { version = "*", default-features = false }
 //! ```
 //!

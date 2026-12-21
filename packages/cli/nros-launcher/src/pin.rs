@@ -206,7 +206,7 @@ fn check_rev(rev: &str, path: &Path) -> Result<String> {
 }
 
 /// The repository a git pin names when nothing says otherwise.
-pub const DEFAULT_GIT_URL: &str = "https://github.com/nano-ros-project/nano-ros";
+pub const DEFAULT_GIT_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// One form of `[toolchain]`, as a pin file is written. A file holds exactly
 /// one: writing a form replaces the other two (issue 2770).

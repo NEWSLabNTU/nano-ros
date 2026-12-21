@@ -67,6 +67,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WF = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import repo_identity  # noqa: E402
 from issue_roles import ROLES, defaults_in  # noqa: E402
 
 
@@ -714,7 +715,7 @@ def main(argv):
     p.add_argument("--run-id")
     p.add_argument("--audit", type=int, metavar="HOURS",
                    help="list red scheduled runs of the last HOURS with no issue (W8 G3)")
-    p.add_argument("--repo", default="nano-ros-project/nano-ros")
+    p.add_argument("--repo", default=repo_identity.api_slug())
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
     if a.audit is not None:

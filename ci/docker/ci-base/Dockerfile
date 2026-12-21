@@ -21,7 +21,7 @@
 # installs, and the AMENT/ROS gap that fails `nros generate-rust` is closed.
 #
 # Build/publish via the `ci-base` job in .github/workflows/publish.yml →
-#   ghcr.io/nano-ros-project/nano-ros-ci:humble  (tag = ROS distro; bump = new tag)
+#   ghcr.io/<owner>/nano-ros-ci:humble  (tag = ROS distro; bump = new tag)
 FROM ros:humble-ros-base
 
 ENV DEBIAN_FRONTEND=noninteractive

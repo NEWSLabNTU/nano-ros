@@ -53,7 +53,9 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-REPO="${NROS_QUEUE_REPO:-nano-ros-project/nano-ros}"
+# shellcheck source=scripts/lib/repo-identity.sh
+. scripts/lib/repo-identity.sh
+REPO="$(nros_api_slug "${NROS_QUEUE_REPO:-}")" || exit 1
 BRANCH="${NROS_QUEUE_BRANCH:-main}"
 APPLY=0
 SELF_HOSTED=0

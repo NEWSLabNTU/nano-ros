@@ -42,7 +42,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-REPO_URL = "https://github.com/nano-ros-project/nano-ros"
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import repo_identity  # noqa: E402
+
+REPO_URL = repo_identity.home_url()
 STATUS_LINE = re.compile(r"^- \*\*Status:\*\* .*\n", re.M)
 # any lettered item the plan reads (`W3`, phase-512's `H2`), not W alone
 ITEM = re.compile(r"^### [A-Z]\d+[a-z]?\b.*$", re.M)

@@ -3581,7 +3581,7 @@ jobs:
   # This lane used to be bare `ubuntu-22.04` and spend its first minutes adding
   # the ROS apt repository and installing a ROS desktop stack — ten packages —
   # plus `just`, on EVERY run. `publish.yml` has been building
-  # `ghcr.io/nano-ros-project/nano-ros-ci:humble` and describing it as "ROS 2 Humble +
+  # `nano-ros-ci:humble` and describing it as "ROS 2 Humble +
   # host tools, the base `container:` for the check / … lanes" the whole time;
   # only `nightly.yml` and the `check` job above used it.
   #

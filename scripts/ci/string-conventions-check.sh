@@ -4,7 +4,7 @@
 # Catches strings that should not appear anywhere in user-facing surfaces
 # (book/, integrations/, packages/, examples/, scripts/, just/, integrations/):
 #
-#   1. `aeon/nano-ros` — the wrong GitHub org (real is nano-ros-project/nano-ros).
+#   1. `aeon/nano-ros` — the wrong GitHub org.
 #      Surfaced via the Phase 208 book audit (P11). 208.D.4.
 #
 # Phase 212.H.6 reintroduces a PlatformIO adapter (ahead-of-vendor codegen
@@ -48,7 +48,10 @@ scan() {
     rm -f "$hits"
 }
 
-scan "aeon/nano-ros (real org = nano-ros-project/nano-ros)" \
+# shellcheck source=scripts/lib/repo-identity.sh
+source scripts/lib/repo-identity.sh
+home_slug="$(nros_home_slug)" || exit 1
+scan "aeon/nano-ros (real org = $home_slug)" \
      'aeon/nano-ros' \
      'book/' 'integrations/' 'packages/' 'examples/' 'scripts/' \
      'just/' 'justfile' 'docs/'

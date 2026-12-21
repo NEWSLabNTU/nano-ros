@@ -84,12 +84,14 @@ import re
 import subprocess
 import sys
 
-REPO = os.environ.get("NROS_QUEUE_REPO", "nano-ros-project/nano-ros")
 
 # Issue 2997 -- the one reader of the boards' recent results (also the
 # release recorder's), from scripts/lib.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 import board_history  # noqa: E402
+import repo_identity  # noqa: E402
+
+REPO = repo_identity.api_slug("NROS_QUEUE_REPO")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"

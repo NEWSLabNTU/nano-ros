@@ -47,6 +47,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import repo_identity  # noqa: E402
 
 # An OLD-id deferral in prose: `issue NNNN` / `issue-NNNN`, case-insensitive.
 # Deliberately the same narrow shape `check-prose-issue-refs` uses: a bare
@@ -124,16 +125,15 @@ def canonical(ref) -> str | None:
 
 
 # A repository that MOVED keeps its issue numbers, and GitHub redirects the old
-# URL, so a link written before the move still names one of OUR issues. Keys are
-# the old `owner/name`, lowercased; the value is where it lives now.
-MOVED_REPOS = {
-    "newslabntu/nano-ros": "nano-ros-project/nano-ros",
-}
+# URL, so a link written before the move still names one of OUR issues. Each entry
+# is an old `owner/name`, lowercased; `repo_identity` says where it lives now.
+# A move adds the name it leaves behind.
+MOVED_FROM = {"newslabntu/nano-ros"}
 
 
 def _current(slug: str) -> str:
     s = slug.lower()
-    return MOVED_REPOS.get(s, s)
+    return repo_identity.home_slug().lower() if s in MOVED_FROM else s
 
 
 def same_repo(a: str, b: str) -> bool:
@@ -515,16 +515,17 @@ def self_test() -> list[str]:
                 canonical("https://github.com/o/n/issues/902") == "#902")
             chk("another repository's URL is not ours",
                 canonical("https://github.com/x/y/issues/902") is None)
+            home = repo_identity.home_slug()
             chk("a moved repository is one repository, old name or new",
-                same_repo("NEWSLabNTU/nano-ros", "nano-ros-project/nano-ros")
-                and same_repo("nano-ros-project/nano-ros", "newslabntu/NANO-ROS")
-                and not same_repo("NEWSLabNTU/nano-ros-sdk", "nano-ros-project/nano-ros"))
-            for slug in ("nano-ros-project/nano-ros", "NEWSLabNTU/nano-ros"):
+                same_repo("NEWSLabNTU/nano-ros", home)
+                and same_repo(home, "newslabntu/NANO-ROS")
+                and not same_repo("NEWSLabNTU/nano-ros-sdk", home))
+            for slug in (home, "NEWSLabNTU/nano-ros"):
                 os.environ["NROS_ISSUES_REPO"] = slug
                 chk(f"from {slug}, the old issues URL is ours",
                     canonical("https://github.com/NEWSLabNTU/nano-ros/issues/902") == "#902")
                 chk(f"from {slug}, the new issues URL is ours",
-                    canonical("https://github.com/nano-ros-project/nano-ros/issues/902")
+                    canonical(f"https://github.com/{home}/issues/902")
                     == "#902")
                 chk(f"from {slug}, another repository's URL is still not ours",
                     canonical("https://github.com/x/nano-ros/issues/902") is None)

@@ -446,7 +446,7 @@ _stub_sweep "$tree4/scripts/ci/runner-sweep.sh" 1
 _stub_sweep "$w4/src/scripts/ci/runner-sweep.sh" 0
 _sweep_w4() {
     W4="$w4" NROS_CONTAINER_ENGINE="$w4/engine" NROS_RUNNER_NAME=t-runner \
-        GH_REPO=nano-ros-project/nano-ros NROS_RUNNER_WORK_DIR="$w4/work" NROS_SRC="$w4/src" \
+        GH_REPO=some-org/nano-ros NROS_RUNNER_WORK_DIR="$w4/work" NROS_SRC="$w4/src" \
         bash "$repo_root/scripts/ci/runner-container.sh" nros-big "$@" 2>&1 || true
 }
 rm -f "$w4/swept" "$w4/engine.log"
@@ -512,7 +512,7 @@ tree6="$w6/work/nano-ros/nros-fixture-tree"
 # `_work/<repo>/nros-fixture-tree` — the same tree the in-job case below reads.
 _sweep_w6() {
     W4="$w6" W6="$w6" NROS_CONTAINER_ENGINE="$w4/engine" NROS_RUNNER_NAME=t-runner \
-        GH_REPO=nano-ros-project/nano-ros NROS_RUNNER_WORK_DIR="$w6/work/nano-ros" NROS_SRC="$w6/src" \
+        GH_REPO=some-org/nano-ros NROS_RUNNER_WORK_DIR="$w6/work/nano-ros" NROS_SRC="$w6/src" \
         bash "$repo_root/scripts/ci/runner-container.sh" nros-big --sweep 2>&1 || true
 }
 rm -f "$w6/swept"

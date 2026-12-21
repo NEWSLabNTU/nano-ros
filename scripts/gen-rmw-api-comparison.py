@@ -49,6 +49,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Where the page lives is the page map's answer (RFC-0123 D7), not this script's.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import book_pages  # noqa: E402
+import repo_identity  # noqa: E402
 
 DOC = str(book_pages.page_file("reference/rmw-api-comparison.md"))
 ABI_DIR = os.path.join(ROOT, "packages", "core", "nros-rmw-abi", "include", "nros")
@@ -794,7 +795,7 @@ def self_test():
 
 
 # Where a `.md` cross-reference points once the page is read outside the book.
-REPO_BLOB = "https://github.com/nano-ros-project/nano-ros/blob/main"
+REPO_BLOB = f"{repo_identity.home_url()}/blob/main"
 
 # The standalone page's shell. Deliberately NOT a palette: the comparison table
 # carries its own inside the markdown, keyed on `color-scheme` so it follows the

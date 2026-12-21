@@ -10,7 +10,7 @@ second:
     ##[error]Process completed with exit code 127.
 
 The step was `source ./activate.sh` then `just probe checkout`. `probe` is the
-one lane that CANNOT run inside `ghcr.io/nano-ros-project/nano-ros-ci` — it drives
+one lane that CANNOT run inside the `nano-ros-ci` image — it drives
 `docker run` itself — so it is on a bare `ubuntu-latest`, where `just` is not
 installed. Every other lane gets `just` from that image and nobody had to think
 about it, which is exactly why the one lane that had to think about it did not.
@@ -377,7 +377,7 @@ def report(failures, self_hosted, checked, quiet=False):
         print("  A bare GitHub-hosted runner has no `just`, and nothing in this repo")
         print("  can tell you so at run time: every precondition we own is a `just`")
         print("  recipe, and `just doctor` needs `just`. Give the job one of:")
-        print("    * container: ghcr.io/nano-ros-project/nano-ros-ci:humble  (bakes it), or")
+        print("    * container: the nano-ros-ci:humble image, as the other jobs name it (bakes it), or")
         print("    * a step BEFORE the first invocation, copying the one in")
         print("      .github/workflows/host-tests.yml (\"Install just\"): `command -v just` guard,")
         print("      `bash scripts/ci/install-just.sh --to \"$HOME/.local/bin\"`,")
@@ -426,7 +426,7 @@ def self_test():
             {"name": "go", "run": "just probe checkout\n"},
             {"name": "install", "run": "bash scripts/ci/install-just.sh --to \"$HOME/.local/bin\"\n"}]}, True),
         ("container that bakes just", {"runs-on": "ubuntu-22.04",
-            "container": {"image": "ghcr.io/nano-ros-project/nano-ros-ci:humble"},
+            "container": {"image": "ghcr.io/some-org/nano-ros-ci:humble"},
             "steps": [{"name": "go", "run": "just check fast\n"}]}, False),
         ("unknown container image", {"runs-on": "ubuntu-22.04",
             "container": {"image": "ubuntu:24.04"},
@@ -435,11 +435,11 @@ def self_test():
             "steps": [{"name": "go", "run": "just ci matrix\n"}]}, False),
         ("event-routed, image on the hosted arm", {
             "runs-on": "${{ github.event_name == 'merge_group' && fromJSON('[\"self-hosted\"]') || 'ubuntu-22.04' }}",
-            "container": {"image": "${{ !(github.event_name == 'merge_group') && 'ghcr.io/nano-ros-project/nano-ros-ci:humble' || '' }}"},
+            "container": {"image": "${{ !(github.event_name == 'merge_group') && 'ghcr.io/some-org/nano-ros-ci:humble' || '' }}"},
             "steps": [{"name": "go", "run": "just check fast\n"}]}, False),
         ("event-routed, image cond differs from runs-on", {
             "runs-on": "${{ github.event_name == 'merge_group' && fromJSON('[\"self-hosted\"]') || 'ubuntu-22.04' }}",
-            "container": {"image": "${{ !(github.event_name == 'schedule') && 'ghcr.io/nano-ros-project/nano-ros-ci:humble' || '' }}"},
+            "container": {"image": "${{ !(github.event_name == 'schedule') && 'ghcr.io/some-org/nano-ros-ci:humble' || '' }}"},
             "steps": [{"name": "go", "run": "just check fast\n"}]}, True),
         ("event-routed, unknown hosted image", {
             "runs-on": "${{ github.event_name == 'merge_group' && fromJSON('[\"self-hosted\"]') || 'ubuntu-22.04' }}",
@@ -448,12 +448,12 @@ def self_test():
         ("per-shard image, every entry bakes just", {"runs-on": "ubuntu-22.04",
             "container": {"image": "${{ matrix.image }}"},
             "strategy": {"matrix": {"include": [
-                {"board": "a", "image": "ghcr.io/nano-ros-project/nano-ros-ci:humble"}]}},
+                {"board": "a", "image": "ghcr.io/some-org/nano-ros-ci:humble"}]}},
             "steps": [{"name": "go", "run": "just ci merge\n"}]}, False),
         ("per-shard image, one entry unknown", {"runs-on": "ubuntu-22.04",
             "container": {"image": "${{ matrix.image }}"},
             "strategy": {"matrix": {"include": [
-                {"board": "a", "image": "ghcr.io/nano-ros-project/nano-ros-ci:humble"},
+                {"board": "a", "image": "ghcr.io/some-org/nano-ros-ci:humble"},
                 {"board": "b", "image": "ubuntu:24.04"}]}},
             "steps": [{"name": "go", "run": "just ci merge\n"}]}, True),
         ("no just at all", {"runs-on": "ubuntu-latest", "steps": [

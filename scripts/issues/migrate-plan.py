@@ -62,9 +62,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import repo_identity  # noqa: E402
 import phase_doc  # noqa: E402  the one test of "this doc has moved to GitHub"
 
-REPO_URL = "https://github.com/nano-ros-project/nano-ros"
+REPO_URL = repo_identity.home_url()
 
 # frontmatter `area` value -> A- label. Keep in step with the repo's labels.
 AREA = {

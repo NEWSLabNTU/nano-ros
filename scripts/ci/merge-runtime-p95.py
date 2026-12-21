@@ -38,6 +38,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import repo_identity  # noqa: E402
 from selftest_capture import planted  # noqa: E402
 
 WORKFLOW = "merge-runtime.yml"
@@ -201,7 +202,7 @@ def main():
     ap = argparse.ArgumentParser(
         description="Per-shard runtime of the merge-runtime measurement workflow.")
     ap.add_argument("--days", type=int, default=7)
-    ap.add_argument("--repo", default="nano-ros-project/nano-ros")
+    ap.add_argument("--repo", default=repo_identity.api_slug())
     ap.add_argument("--budget-min", type=float, default=20.0)
     ap.add_argument("--event", default="workflow_dispatch",
                     help="the run event to read (the workflow is dispatch-only)")

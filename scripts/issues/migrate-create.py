@@ -85,8 +85,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import repo_identity  # noqa: E402
+
 OUT = ROOT / "docs" / "issues" / "MIGRATED.jsonl"
-REPO = "nano-ros-project/nano-ros"
+REPO = repo_identity.home_slug()
 PAUSE_S = 3.0
 BLOB = re.compile(r"/blob/([0-9a-f]{40})/")
 # An item id is any letter and number the plan emits (`W11c`, a checklist's
