@@ -1349,6 +1349,24 @@ pub enum SchedTaskResolveError {
          on. Sched tasks need a board whose platform is an RTOS or the host."
     )]
     NoRtosFamily { sched_task: String },
+    // GitHub #7058 -- FreeRTOS clamped it to its top priority, and said so only
+    // in the boot log.
+    /// An authored priority the target kernel does not have.
+    #[error(
+        "sched task `{sched_task}` states priority {priority} for {rtos}, which the kernel does \
+         not have: {why}. This image runs {tasks} sched tasks; tasks that need not preempt one \
+         another may share a priority."
+    )]
+    PriorityOutOfRange {
+        sched_task: String,
+        rtos: String,
+        priority: i64,
+        /// The kernel's count and range, from
+        /// [`priority_plan::PriorityPlan::out_of_range`].
+        why: String,
+        /// How many sched tasks this image runs.
+        tasks: usize,
+    },
     #[error("`[[node_overrides]]` targets node `{node}` which is not a component in the system")]
     UnknownOverrideNode { node: String },
 }
@@ -1426,7 +1444,8 @@ pub fn resolve_sched_tasks(
         });
     }
 
-    let mut out = Vec::with_capacity(members_by_sched_task.len());
+    let tasks = members_by_sched_task.len();
+    let mut out = Vec::with_capacity(tasks);
     for (name, mut members) in members_by_sched_task {
         members.sort();
         if name == DEFAULT_SCHED_TASK && !sched_tasks.contains_key(DEFAULT_SCHED_TASK) {
@@ -1456,6 +1475,15 @@ pub fn resolve_sched_tasks(
                 }
             }
         })?;
+        if let Some(why) = priority_plan::PriorityPlan::out_of_range(target_rtos, spec.priority) {
+            return Err(SchedTaskResolveError::PriorityOutOfRange {
+                sched_task: name,
+                rtos: target_rtos.to_string(),
+                priority: spec.priority,
+                why,
+                tasks,
+            });
+        }
         out.push(ResolvedSchedTask {
             name,
             priority: spec.priority,
@@ -2237,9 +2265,9 @@ mod tests {
     #[test]
     fn resolve_sched_tasks_returns_highest_priority_first() {
         let mut sched_tasks = BTreeMap::new();
-        sched_tasks.insert("low".to_string(), posix_sched_task(100, None, None));
-        sched_tasks.insert("high".to_string(), posix_sched_task(110, None, None));
-        sched_tasks.insert("mid".to_string(), posix_sched_task(105, None, None));
+        sched_tasks.insert("low".to_string(), posix_sched_task(70, None, None));
+        sched_tasks.insert("high".to_string(), posix_sched_task(80, None, None));
+        sched_tasks.insert("mid".to_string(), posix_sched_task(75, None, None));
         let mut cbgs = BTreeMap::new();
         cbgs.insert(
             "n".to_string(),
@@ -2250,7 +2278,7 @@ mod tests {
         let order: Vec<i64> = table.sched_tasks.iter().map(|t| t.priority).collect();
         assert_eq!(
             order,
-            vec![110, 105, 100],
+            vec![80, 75, 70],
             "resolve_sched_tasks must return highest RAW priority first — ThreadX and \
              Zephyr take sched_tasks[0] as the boot sched task and depend on it being the \
              LEAST urgent, which on those smaller-number-wins kernels is only \
@@ -2498,6 +2526,63 @@ mod tests {
         assert_eq!(table.sched_tasks[0].priority, 80);
         assert_eq!(table.sched_tasks[0].spin_period_us, Some(1000));
         assert_eq!(table.sched_tasks[1].name, "low");
+    }
+
+    // GitHub #7058.
+    /// Six partitions with a priority each do not fit a FreeRTOS kernel of 8:
+    /// the first one past its top is refused, naming the count.
+    #[test]
+    fn a_priority_the_kernel_does_not_have_is_refused() {
+        let resolve = |rtos: &str, priorities: &[i64]| {
+            let mut sched_tasks = BTreeMap::new();
+            let mut groups = BTreeMap::new();
+            let nodes: Vec<String> = (0..priorities.len()).map(|i| format!("n{i}")).collect();
+            for (node, &p) in nodes.iter().zip(priorities) {
+                let task = format!("t{p}");
+                let table: SchedTaskDef =
+                    toml::from_str(&format!("[{rtos}]\npriority = {p}")).unwrap();
+                sched_tasks.insert(task.clone(), table);
+                groups.insert(node.clone(), vec![cbg("g", &task)]);
+            }
+            let names = nodes.iter().map(String::as_str).collect();
+            resolve_sched_tasks(&sched_tasks, &[], &names, &groups, rtos)
+        };
+        let err = resolve("freertos", &[3, 4, 5, 6, 7, 8]).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                SchedTaskResolveError::PriorityOutOfRange {
+                    priority: 8,
+                    tasks: 6,
+                    ..
+                }
+            ),
+            "{err}"
+        );
+        let said = err.to_string();
+        for part in [
+            "`t8`",
+            "priority 8",
+            "8 priorities",
+            "1 to 3",
+            "6 sched tasks",
+        ] {
+            assert!(said.contains(part), "no {part:?} in: {said}");
+        }
+        // Everything the kernel does have resolves, at both ends.
+        for (rtos, top) in [
+            ("freertos", 7),
+            ("threadx", 31),
+            ("nuttx", 255),
+            ("posix", 99),
+        ] {
+            resolve(rtos, &[0, 1, top]).unwrap();
+            for p in [top + 1, -1] {
+                assert!(resolve(rtos, &[p]).is_err(), "{rtos} has no priority {p}");
+            }
+        }
+        // Zephyr's range is the image's own, and negative ones are cooperative.
+        resolve("zephyr", &[-1, 40]).unwrap();
     }
 
     /// Phase 273 W4 (RFC-0047): a single node is now ALLOWED to have callback
