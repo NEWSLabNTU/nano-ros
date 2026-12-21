@@ -70,8 +70,9 @@ pub enum DeclaredSubscriptionShape {
     /// `Executor::register_subscription_buffered_raw_on`.
     BufferedRaw,
     /// A `.safety()` declaration:
-    /// `Node::create_generic_subscription_with_integrity_and_rx_hint` →
-    /// `Executor::register_subscription_buffered_raw_safety_on`.
+    /// `Node::create_generic_subscription_with_integrity_events_and_rx_hint` →
+    /// `Executor::register_subscription_buffered_raw_safety_events_on`, which
+    /// also hands the callback each refused frame in arrival order.
     BufferedRawSafety,
     /// A declaration that asked for the message's metadata:
     /// `Node::create_generic_subscription_with_info_and_rx_hint` →
