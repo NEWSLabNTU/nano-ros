@@ -28,6 +28,7 @@
 # (`_nros_device_libs_report`).
 
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosLinkAppDependency.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosSysroot.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue #6364
 
@@ -44,7 +45,8 @@ function(nano_ros_device_link_libraries target)
             "nano_ros_device_link_libraries(${target}): names no library")
     endif()
     if(NOT NROS_METADATA_PROBE)
-        target_link_libraries(${target} PUBLIC ${_libs})
+        # Both link properties, no signature claimed: <target> is the user's.
+        nros_link_public_dependency(${target} ${_libs})
         foreach(_d IN LISTS _A_INCLUDE_DIRS)
             if(NOT IS_ABSOLUTE "${_d}" AND NROS_SYSROOT)
                 set(_d "${NROS_SYSROOT}/${_d}")
@@ -141,7 +143,7 @@ function(_nros_device_stub target lib so)
         set_property(TARGET ${target} APPEND PROPERTY NROS_DEVICE_UNPROBEABLE
             "its device library lib${lib}.so exports ${_list}, which no host stub stands in for")
     endif()
-    target_link_libraries(${target} PUBLIC ${_stub})
+    nros_link_public_dependency(${target} ${_stub})
 endfunction()
 
 # Called by the probe project for each probe executable, after every package

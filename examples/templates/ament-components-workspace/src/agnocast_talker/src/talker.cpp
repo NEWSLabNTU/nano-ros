@@ -1,5 +1,7 @@
 #include "talker.hpp"
 
+#include "greeting.hpp"
+
 #include <chrono>
 
 namespace agnocast_talker {
@@ -8,7 +10,7 @@ Talker::Talker(const rclcpp::NodeOptions & options) : rclcpp::Node("agnocast_tal
   pub_ = create_publisher<std_msgs::msg::String>("/chatter", 1);
   timer_ = create_wall_timer(std::chrono::milliseconds(500), [this]() {
     std_msgs::msg::String msg;
-    msg.data = "hello from agnocast_talker";
+    msg.data = greeting();
     pub_->publish(msg);
   });
 }

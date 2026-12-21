@@ -54,6 +54,7 @@
 # write, so rule 1 cannot gain a tenth spelling and rule 2 cannot be forgotten
 # at the next site.
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosLinkAppDependency.cmake")
 
 define_property(TARGET PROPERTY NROS_CARRIES_RUST_RUNTIME
     BRIEF_DOCS
@@ -171,7 +172,15 @@ function(nros_link_runtime_umbrella target scope)
         set(_guarded GUARDED)
     endif()
     nros_runtime_umbrella_expr(_expr ${_guarded} ${ARGN})
-    if(_expr)
+    if(NOT _expr)
+        return()
+    endif()
+    # PUBLIC is the scope used on a component library the user's CMakeLists
+    # also links, so it claims no `target_link_libraries` signature (GitHub
+    # #7084). The others are on targets nano-ros made.
+    if(scope STREQUAL "PUBLIC")
+        nros_link_public_dependency(${target} "${_expr}")
+    else()
         target_link_libraries(${target} ${scope} "${_expr}")
     endif()
 endfunction()
