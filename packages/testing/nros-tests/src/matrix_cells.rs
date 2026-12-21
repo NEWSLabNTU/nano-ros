@@ -478,6 +478,12 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(Linux, Rust, Xrce, EntryPubsub, Workspace, BuildOnly(NO_DELIVERY_TEST)),
     cell(Linux, C, Xrce, EntryPubsub, Workspace, BuildOnly(NO_DELIVERY_TEST)),
     cell(Linux, Cpp, Xrce, EntryPubsub, Workspace, BuildOnly(NO_DELIVERY_TEST)),
+    // GitHub #7388 -- the C++ publisher's upstream-shaped accessors against a
+    // real backend (`bins/publisher-graph-gid-probe-cpp`): the zero-argument
+    // `get_subscription_count()` of two publishers read from the zenoh graph while
+    // the int32 sink subscribes to one, and both forms of `get_gid()`.
+    // `tests/cpp_publisher_graph_gid_e2e.rs` runs it.
+    cell(Linux, Cpp, Zenoh, AdvertisedState, Workspace, Runtime),
     cell(ZephyrNativeSim, Rust, Zenoh, EntryPubsub, Workspace, Runtime),
     cell(ZephyrNativeSim, C, Zenoh, EntryPubsub, Workspace, Runtime),
     cell(ZephyrNativeSim, Cpp, Zenoh, EntryPubsub, Workspace, Runtime),

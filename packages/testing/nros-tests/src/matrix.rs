@@ -514,6 +514,11 @@ pub enum Workload {
     /// is a statement about a peer, a GID's whole purpose is that another
     /// participant recognises it, and a granted QoS is only interesting where
     /// it differs from the requested one.
+    ///
+    /// The matrix cell `(Linux, Cpp, Zenoh, AdvertisedState, Workspace)` asks
+    /// the C++ publisher's upstream-shaped forms of two of these, with a
+    /// nano-ros peer: the zero-argument subscription count, read from the
+    /// graph while one of two topics has a subscriber, and the gid.
     AdvertisedState,
     /// phase-433 W6 — a QoS STATUS EVENT fires and we report it. The node
     /// registers `on_liveliness_changed` and a stock ROS 2 peer's `@ros2_lv`
@@ -1136,6 +1141,10 @@ pub enum Consumer {
     /// whose wall clock is the board's PL031 RTC, held against host UTC.
     /// GitHub #7096.
     FreertosAn536BoardClock,
+    /// `tests/cpp_publisher_graph_gid_e2e.rs` -- the C++ publisher's
+    /// zero-argument subscription count and both gid forms, read from a live
+    /// zenoh graph and backend.
+    CppPublisherGraphGid,
 }
 
 impl Consumer {
@@ -1189,6 +1198,7 @@ impl Consumer {
         Consumer::ZephyrClockResolve,
         Consumer::LinuxBoardClock,
         Consumer::FreertosAn536BoardClock,
+        Consumer::CppPublisherGraphGid,
     ];
 
     /// The test binary (`tests/<binary>.rs`).
@@ -1242,6 +1252,7 @@ impl Consumer {
             Consumer::ZephyrClockResolve => "zephyr_clock_resolve",
             Consumer::LinuxBoardClock => "linux_board_clock",
             Consumer::FreertosAn536BoardClock => "freertos_an536_board_clock",
+            Consumer::CppPublisherGraphGid => "cpp_publisher_graph_gid_e2e",
         }
     }
 }
@@ -1940,6 +1951,10 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         (P::FreertosPosix, _, _, W::EntryPubsub, K::Workspace) => Some(FreertosPosix),
         (P::Linux, L::C | L::Cpp, _, W::Params, K::Workspace) => Some(CppCParamLiveRead),
         (P::Linux, L::Rust, _, W::Params, K::Workspace) => Some(ParamLiveRead),
+        // GitHub #7388.
+        (P::Linux, L::Cpp, R::Zenoh, W::AdvertisedState, K::Workspace) => {
+            Some(CppPublisherGraphGid)
+        }
         _ => None,
     }
 }
