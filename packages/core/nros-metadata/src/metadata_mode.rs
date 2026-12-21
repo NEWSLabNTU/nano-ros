@@ -76,6 +76,19 @@ struct State {
     /// while `EntityMetadata::type_name` is `&'static str`, so the probe leaks
     /// them deliberately — a process that writes one file and exits.
     leaked: Vec<&'static str>,
+    /// The subscription row the registration in progress joined, keyed by the
+    /// topic as the executor RESOLVED it and its type (GitHub #7404). The
+    /// registration's group placement arrives later in the same registration
+    /// naming only the resolved topic, while the row holds the topic as the
+    /// code WROTE it, so the placement is attributed through this, not by name.
+    joined_subscription: Option<JoinedSubscription>,
+}
+
+/// See [`State::joined_subscription`].
+struct JoinedSubscription {
+    resolved_topic: String,
+    type_name: String,
+    row: crate::node_metadata::EntitySlot,
 }
 
 fn state() -> &'static Mutex<State> {
@@ -84,6 +97,7 @@ fn state() -> &'static Mutex<State> {
         current_node: None,
         seq: 0,
         leaked: Vec::new(),
+        joined_subscription: None,
     });
     &STATE
 }
@@ -98,6 +112,7 @@ pub fn reset() {
         st.recorder = MetadataRecorder::new();
         st.current_node = None;
         st.seq = 0;
+        st.joined_subscription = None;
     });
 }
 
@@ -484,15 +499,16 @@ pub fn listen_for_registrations() {
     });
     // GitHub #6693 -- the group the executor placed each subscription and
     // timer in, reported by the registration once the group is recorded.
+    //
+    // GitHub #7404 -- a placement no row takes is a callback whose group the
+    // build cannot state. Nothing downstream could refuse it, because the
+    // sidecar would hold no trace of it, so a census run stops HERE, naming
+    // the callback (the 2026-12-15 ruling: refuse an unattributable callback).
+    // Outside a census run (every host image links `metadata-mode`) no
+    // sidecar is written, so a miss changes nothing and is dropped.
     nros_node::executor::registration_observer::set_group_observer(|reg| {
         if !record_group(reg) && crate::census_hooks::recording_run() {
-            nros_log::log_warn!(
-                nros_log::get_logger("nros::metadata_mode"),
-                "a callback group placement on node `{}` (namespace `{}`) matched no recorded \
-                 row, so the build cannot attribute it and will refuse it",
-                reg.name,
-                reg.namespace
-            );
+            panic!("nros metadata-mode: {}", unattributed_placement(&reg));
         }
     });
     nros_node::executor::registration_observer::set_observer(|reg| {
@@ -526,8 +542,13 @@ pub fn listen_for_registrations() {
             nros_rmw_cffi::written_name::lookup(reg.topic, &mut written_buf).unwrap_or(reg.topic);
         #[cfg(not(feature = "rmw-cffi"))]
         let topic = reg.topic;
-        if !record_subscription_registration(topic, reg.type_name, reg.in_place_capable, buffered)
-            && crate::census_hooks::recording_run()
+        if !record_subscription_registration_joined(
+            topic,
+            reg.topic,
+            reg.type_name,
+            reg.in_place_capable,
+            buffered,
+        ) && crate::census_hooks::recording_run()
         {
             nros_log::log_warn!(
                 nros_log::get_logger("nros::metadata_mode"),
@@ -687,6 +708,61 @@ pub fn record_subscription_registration(
     })
 }
 
+// GitHub #7404.
+/// [`record_subscription_registration`] for the registration in progress:
+/// `source_name` is the topic as written (the row's key), `resolved_topic` as
+/// the executor resolved it (the key its group placement will carry). The row
+/// joined is remembered for that placement, and a miss forgets any earlier one,
+/// so a placement never lands on the row of a registration before it.
+fn record_subscription_registration_joined(
+    source_name: &str,
+    resolved_topic: &str,
+    type_name: &str,
+    in_place_capable: bool,
+    buffered_row: crate::node_metadata::BufferedRow,
+) -> bool {
+    state().with(|st| {
+        let row = st.recorder.observe_subscription_registration_row(
+            source_name,
+            type_name,
+            in_place_capable,
+            buffered_row,
+        );
+        st.joined_subscription = row.map(|row| JoinedSubscription {
+            resolved_topic: String::from(resolved_topic),
+            type_name: String::from(type_name),
+            row,
+        });
+        row.is_some()
+    })
+}
+
+// GitHub #7404.
+/// What a census run says when a group placement matched no row: the node
+/// and the callback, which is what the author needs to find the registration.
+fn unattributed_placement(
+    reg: &nros_node::executor::registration_observer::ObservedGroupMembership<'_>,
+) -> String {
+    use nros_node::executor::registration_observer::GroupedCallback;
+    let callback = match reg.callback {
+        GroupedCallback::Subscription { topic, type_name } => {
+            alloc::format!("the subscription on `{topic}` ({type_name})")
+        }
+        GroupedCallback::Timer { seq } => alloc::format!("timer {seq}"),
+    };
+    alloc::format!(
+        "{callback} on node `{}` (namespace `{}`) was placed in group {}, and no recorded \
+         row matches it, so the census cannot say which callback group it is in. A build \
+         that cannot attribute a callback to its group refuses it",
+        reg.name,
+        reg.namespace,
+        match reg.group {
+            Some(g) => alloc::format!("`{g}`"),
+            None => String::from("the node's default"),
+        },
+    )
+}
+
 // GitHub #6693.
 /// Record one group placement onto its subscription or timer
 /// row. `false` when no row matches, or a name does not fit the recorder.
@@ -715,9 +791,18 @@ fn record_group(
     };
     let observed = ObservedGroup { node, group };
     state().with(|st| match reg.callback {
-        GroupedCallback::Subscription { topic, type_name } => st
-            .recorder
-            .observe_subscription_group(topic, type_name, observed),
+        // GitHub #7404 -- the row this registration joined, when it is the
+        // one the placement is about. Joining by name is the fallback for a
+        // route whose join happened elsewhere, and it compares like with like
+        // only where the written and resolved names agree.
+        GroupedCallback::Subscription { topic, type_name } => match st.joined_subscription.take() {
+            Some(j) if j.resolved_topic == topic && j.type_name == type_name => {
+                st.recorder.observe_subscription_group_at(j.row, observed)
+            }
+            _ => st
+                .recorder
+                .observe_subscription_group(topic, type_name, observed),
+        },
         GroupedCallback::Timer { seq } => st
             .recorder
             .observe_timer_group(&alloc::format!("timer{seq}"), observed),
@@ -1332,6 +1417,105 @@ mod tests {
             "got: {json}"
         );
         reset();
+    }
+
+    // GitHub #7404.
+    /// A placement names the topic as the executor RESOLVED it; the row holds
+    /// it as the code WROTE it (`input/cmd`, `~/state`). The placement lands
+    /// on the row its own registration joined, and a placement with no row
+    /// behind it is still refused.
+    #[test]
+    fn a_placement_lands_on_the_row_its_registration_joined() {
+        use nros_node::executor::registration_observer::{
+            GroupedCallback, ObservedGroupMembership,
+        };
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        assert!(begin_node("gate", "/control", 0));
+        let ty = "std_msgs/msg/String";
+        for written in ["input/cmd", "~/state"] {
+            assert!(record(EntityRecord {
+                callback_id: Some("cb"),
+                ..EntityRecord::new(EntityKind::Subscription, written, ty)
+            }));
+        }
+        let place = |topic, group| ObservedGroupMembership {
+            name: "gate",
+            namespace: "/control",
+            callback: GroupedCallback::Subscription {
+                topic,
+                type_name: ty,
+            },
+            group,
+        };
+        for (written, resolved, group) in [
+            ("input/cmd", "/control/input/cmd", Some("cmd")),
+            ("~/state", "/control/gate/state", None),
+        ] {
+            assert!(record_subscription_registration_joined(
+                written,
+                resolved,
+                ty,
+                true,
+                crate::node_metadata::BufferedRow::TypedBound
+            ));
+            assert!(
+                record_group(place(resolved, group)),
+                "the placement on `{resolved}` finds the `{written}` row"
+            );
+        }
+        let json =
+            to_json(&SourceMetadataExport::new("pkg", "gate").language("cpp")).expect("serialize");
+        let cmd = json.find("\"input/cmd\"").expect("row");
+        let state = json.find("\"~/state\"").expect("row");
+        assert!(
+            json[cmd..state]
+                .contains(r#""registered_group":{"node":"/control/gate","group":"cmd"}"#),
+            "got: {json}"
+        );
+        assert!(
+            json[state..].contains(r#""registered_group":{"node":"/control/gate","group":null}"#),
+            "got: {json}"
+        );
+
+        // A placement whose registration joined no row: nothing takes it.
+        assert!(!record_group(place("/control/input/unrecorded", None)));
+        reset();
+    }
+
+    // GitHub #7404.
+    /// What a census run stops with names the node and the callback, and does
+    /// not promise a refusal somewhere later.
+    #[test]
+    fn an_unattributed_placement_names_its_callback() {
+        use nros_node::executor::registration_observer::{
+            GroupedCallback, ObservedGroupMembership,
+        };
+        let sub = unattributed_placement(&ObservedGroupMembership {
+            name: "gate",
+            namespace: "/control",
+            callback: GroupedCallback::Subscription {
+                topic: "/control/input/cmd",
+                type_name: "std_msgs/msg/String",
+            },
+            group: Some("cmd"),
+        });
+        for needle in [
+            "the subscription on `/control/input/cmd` (std_msgs/msg/String)",
+            "node `gate` (namespace `/control`)",
+            "group `cmd`",
+        ] {
+            assert!(sub.contains(needle), "{needle} missing: {sub}");
+        }
+        assert!(!sub.contains("will refuse"), "{sub}");
+        let timer = unattributed_placement(&ObservedGroupMembership {
+            name: "gate",
+            namespace: "/control",
+            callback: GroupedCallback::Timer { seq: 4 },
+            group: None,
+        });
+        assert!(timer.contains("timer 4"), "{timer}");
+        assert!(timer.contains("the node's default"), "{timer}");
     }
 
     /// A second observation does NOT restate the first: it lands on the next

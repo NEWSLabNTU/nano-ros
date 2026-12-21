@@ -1208,7 +1208,28 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
         in_place_capable: bool,
         buffered_row: BufferedRow,
     ) -> bool {
-        for entity in self.entities.iter_mut() {
+        self.observe_subscription_registration_row(
+            source_name,
+            type_name,
+            in_place_capable,
+            buffered_row,
+        )
+        .is_some()
+    }
+
+    // GitHub #7404.
+    /// [`Self::observe_subscription_registration`], answering WHICH row the
+    /// registration joined, so a later fact about the same registration (its
+    /// group placement) lands on that row and is not joined again by name.
+    #[must_use]
+    pub fn observe_subscription_registration_row(
+        &mut self,
+        source_name: &str,
+        type_name: &str,
+        in_place_capable: bool,
+        buffered_row: BufferedRow,
+    ) -> Option<EntitySlot> {
+        for (index, entity) in self.entities.iter_mut().enumerate() {
             if entity.kind == EntityKind::Subscription
                 && entity.in_place_capable.is_none()
                 && entity.source_name.as_str() == source_name
@@ -1216,10 +1237,32 @@ impl<const MAX_NODES: usize, const MAX_ENTITIES: usize, const MAX_CALLBACKS: usi
             {
                 entity.in_place_capable = Some(in_place_capable);
                 entity.buffered_row = Some(buffered_row);
-                return true;
+                return Some(EntitySlot::new(index));
             }
         }
-        false
+        None
+    }
+
+    // GitHub #7404.
+    /// Record the group the executor placed the subscription at `slot` in:
+    /// the row its own registration joined
+    /// ([`Self::observe_subscription_registration_row`]). `false` when that
+    /// row is not a subscription or already has a placement.
+    #[must_use]
+    pub fn observe_subscription_group_at(
+        &mut self,
+        slot: EntitySlot,
+        group: ObservedGroup,
+    ) -> bool {
+        match self.entities.get_mut(slot.index()) {
+            Some(entity)
+                if entity.kind == EntityKind::Subscription && entity.registered_group.is_none() =>
+            {
+                entity.registered_group = Some(group);
+                true
+            }
+            _ => false,
+        }
     }
 
     // GitHub #6693.
