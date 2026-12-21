@@ -11,7 +11,13 @@
 //!   watchdog, a *polled* reaction): a violation detected at t releases it by
 //!   t + one period + the timer's release jitter, and that wait is charged to
 //!   the hop once, on top of `max_latency` (`consequence::sampling_cost_ms`,
-//!   the formula play_launch's `reaction_hop_ms` charges too).
+//!   the formula play_launch's `reaction_hop_ms` charges too); or
+//! - it is an input path that `reads:` the subscription (rlm v0.3.61, register
+//!   K42): the violation waits for the path's next release by its own trigger.
+//!
+//! A timer path evaluates a `sampled: true` subscription only when it reads
+//! it: its `reads:` names it, or no path's does and it states none. For any
+//! other subscription `reads:` cannot say, and the path is taken at its word.
 //!
 //! Any other path is never started by the violation (`reaction-unreachable`),
 //! and `fault_reaction.within` (the model's `on_violation.within_ms`) bounds
@@ -26,12 +32,9 @@
 //! naming every term. A timer whose release jitter this target does not
 //! state is an unknown term, never 0 ms (the rule [`crate::ftti_budget`]'s
 // The release-wait rule above is nano-ros #6636.
-//! release wait follows), so its hop is reported unknown and not
-//! judged; so is a path that states no `max_latency_ms`.
-//!
-//! A path that `reads:` the subscription without being triggered by it
-//! (rlm v0.3.61, register K42) is a later tag's reaction; at the tag this
-//! crate pins it is unreachable, as rlm v0.3.52 defines it.
+//! release wait follows), and so is a `max_latency_ms` a path does not state.
+//! The terms that are stated are still a floor under the hop: a floor over
+//! `within` refuses, and a floor within it is reported unknown.
 
 use std::fmt;
 
@@ -51,15 +54,19 @@ pub enum ReactionStart {
         period_ms: f64,
         jitter_ms: Option<f64>,
     },
-    /// Neither: the violation would never start it.
+    /// An input path that `reads:` the subscription: detection waits for the
+    /// path's next release. `wait_ms` is the `max_outage` of its one trigger,
+    /// `None` when that is not stated or the path has several triggers.
+    Read { wait_ms: Option<f64> },
+    /// None of these: the violation would never start it.
     Unreachable,
 }
 
 impl ReactionStart {
     /// The wait between the detection and the path's release, ms: 0 for a
     /// triggered path, one period plus the jitter for a polled one (rlm's
-    /// `sampling_cost_ms`). `None` when the jitter is unknown, or the path
-    /// is unreachable.
+    /// `sampling_cost_ms`), the trigger's worst gap for a reading one. `None`
+    /// when a term is unknown, or the path is unreachable.
     pub fn sampling_ms(&self) -> Option<f64> {
         match self {
             ReactionStart::Triggered => Some(0.0),
@@ -71,6 +78,19 @@ impl ReactionStart {
                 jitter_ms: None, ..
             }
             | ReactionStart::Unreachable => None,
+            ReactionStart::Read { wait_ms } => *wait_ms,
+        }
+    }
+
+    /// The part of the wait that is known, ms: a timer's period when its
+    /// jitter is not stated. Never more than the wait itself.
+    fn sampling_floor_ms(&self) -> f64 {
+        match self {
+            ReactionStart::Polled {
+                period_ms,
+                jitter_ms: None,
+            } => *period_ms,
+            _ => self.sampling_ms().unwrap_or(0.0),
         }
     }
 }
@@ -82,6 +102,38 @@ fn same_ref(a: &str, b: &str) -> bool {
     a.trim_start_matches('/') == b.trim_start_matches('/')
 }
 
+/// The node an endpoint or path ref belongs to (`<node FQN>/<name>`).
+fn node_of(r: &str) -> &str {
+    r.trim_start_matches('/')
+        .rsplit_once('/')
+        .map_or("", |(n, _)| n)
+}
+
+/// Whether the timer path `path` can evaluate `subscriber` on its tick, as
+/// far as the contract says: rlm's `consequence::timer_polls` over the model.
+///
+/// - A sampled subscription (`sampled: true`, the model's `state`): only the
+///   paths that read it do, the ones whose `reads` name it, else the timer
+///   paths that state no `reads`.
+/// - Any other: `reads` cannot name it, so the path is taken at its word. It
+///   is a watchdog whose input's own callback stores the arrival time.
+fn timer_polls(model: &SystemModel, path: &PathContract, subscriber: &str) -> bool {
+    let c = &model.contracts;
+    let sampled = c
+        .sub_endpoints
+        .iter()
+        .any(|(r, s)| same_ref(r, subscriber) && s.state);
+    let names = |p: &PathContract| p.reads.iter().any(|r| same_ref(r, subscriber));
+    let node = node_of(subscriber);
+    !sampled
+        || names(path)
+        || (!path.reads_stated
+            && !c
+                .node_paths
+                .iter()
+                .any(|(r, p)| node_of(r) == node && names(p)))
+}
+
 /// How `path`, named by `subscriber`'s fault reaction, starts: the model's
 /// counterpart of rlm's `consequence::reaction_start`, which reads a
 /// contract's `PathDecl` where this reads the resolved `PathContract`.
@@ -89,7 +141,7 @@ fn same_ref(a: &str, b: &str) -> bool {
 /// A model written before the path's `trigger` was carried has none; then
 /// a non-empty `input` is the trigger, the rule the checker resolves a
 /// contract's legacy `input:` by (`PathDecl::effective_trigger`).
-pub fn reaction_start(path: &PathContract, subscriber: &str) -> ReactionStart {
+pub fn reaction_start(model: &SystemModel, path: &PathContract, subscriber: &str) -> ReactionStart {
     // The `trigger` field came with rlm design issue 0052.
     let trigger = match &path.trigger {
         None if !path.input.is_empty() => EffectiveTrigger::Input(path.input.clone()),
@@ -99,10 +151,26 @@ pub fn reaction_start(path: &PathContract, subscriber: &str) -> ReactionStart {
         EffectiveTrigger::Input(eps) if eps.iter().any(|e| same_ref(e, subscriber)) => {
             ReactionStart::Triggered
         }
-        EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 => ReactionStart::Polled {
-            period_ms: 1000.0 / rate_hz,
-            jitter_ms: path.timer_jitter_ms,
-        },
+        EffectiveTrigger::Input(eps) if path.reads.iter().any(|r| same_ref(r, subscriber)) => {
+            let wait_ms = match eps.as_slice() {
+                [one] => model
+                    .contracts
+                    .sub_endpoints
+                    .iter()
+                    .find(|(r, _)| same_ref(r, one))
+                    .and_then(|(_, s)| s.max_outage_ms),
+                _ => None,
+            };
+            ReactionStart::Read { wait_ms }
+        }
+        EffectiveTrigger::Timer { rate_hz }
+            if rate_hz > 0.0 && timer_polls(model, path, subscriber) =>
+        {
+            ReactionStart::Polled {
+                period_ms: 1000.0 / rate_hz,
+                jitter_ms: path.timer_jitter_ms,
+            }
+        }
         _ => ReactionStart::Unreachable,
     }
 }
@@ -128,6 +196,11 @@ impl ReactionHop {
         Some(self.max_latency_ms? + self.start.sampling_ms()?)
     }
 
+    /// The least the hop can be, ms: every stated term, an unstated one as 0.
+    pub fn hop_floor_ms(&self) -> f64 {
+        self.max_latency_ms.unwrap_or(0.0) + self.start.sampling_floor_ms()
+    }
+
     /// Why the hop is unknown, when it is.
     pub fn unknown(&self) -> Option<String> {
         match (&self.start, self.max_latency_ms) {
@@ -145,13 +218,20 @@ impl ReactionHop {
                  file (`measured: {{ timers: ... }}`)",
                 self.reaction
             )),
+            (ReactionStart::Read { wait_ms: None }, _) => Some(format!(
+                "`{}` reads the subscription when its own trigger releases it, and that \
+                 trigger is not one subscription with a `max_outage`",
+                self.reaction
+            )),
             _ => None,
         }
     }
 
-    /// The hop is provably over its `within`.
+    /// The hop is provably over its `within`: its floor is, which is the hop
+    /// itself when every term is stated.
     pub fn exceeds_within(&self) -> bool {
-        matches!((self.hop_ms(), self.within_ms), (Some(h), Some(w)) if h > w)
+        self.start != ReactionStart::Unreachable
+            && self.within_ms.is_some_and(|w| self.hop_floor_ms() > w)
     }
 }
 
@@ -162,8 +242,8 @@ impl fmt::Display for ReactionHop {
             ReactionStart::Unreachable => {
                 return write!(
                     f,
-                    "the path's trigger does not include the subscription and it is not a \
-                     timer path that polls it, so the violation would never start it"
+                    "the path's trigger does not include the subscription and the path does \
+                     not read it, so the violation would never start it"
                 );
             }
             ReactionStart::Triggered => write!(f, "triggered by the subscription")?,
@@ -176,8 +256,19 @@ impl fmt::Display for ReactionHop {
                     "polled on the path's timer, waiting {period_ms:.2} ms (one period) + \
                      {j:.2} ms (its release jitter)"
                 )?,
-                None => write!(f, "polled on the path's timer, period {period_ms:.2} ms")?,
+                None => write!(
+                    f,
+                    "polled on the path's timer, waiting {period_ms:.2} ms (one period) + its \
+                     release jitter (not stated)"
+                )?,
             },
+            ReactionStart::Read { wait_ms: Some(w) } => write!(
+                f,
+                "read at the path's next release, waiting {w:.2} ms (its trigger's max_outage)"
+            )?,
+            ReactionStart::Read { wait_ms: None } => {
+                write!(f, "read at the path's next release, wait not known")?
+            }
         }
         match self.max_latency_ms {
             Some(l) => write!(f, ", then max_latency {l:.2} ms")?,
@@ -186,7 +277,12 @@ impl fmt::Display for ReactionHop {
         match (self.hop_ms(), self.within_ms) {
             (Some(h), Some(w)) => write!(f, " = {h:.2} ms against within {w:.2} ms"),
             (Some(h), None) => write!(f, " = {h:.2} ms (no within stated)"),
-            (None, _) => write!(f, ": hop unknown"),
+            (None, Some(w)) => write!(
+                f,
+                ": at least {:.2} ms against within {w:.2} ms",
+                self.hop_floor_ms()
+            ),
+            (None, None) => write!(f, ": hop unknown"),
         }
     }
 }
@@ -207,8 +303,8 @@ impl fmt::Display for FaultReactionError {
                 hs,
                 "fault reaction(s) the violation would never start (`reaction-unreachable`, \
                  rlm 4.3 `fault_reaction.reaction`, K34): a reaction is a path the \
-                 subscription triggers, or a timer path that polls it. Name such a path, or \
-                 give the path the subscription as its trigger.",
+                 subscription triggers, or a path that reads it. Name such a path, or give \
+                 the path the subscription as its trigger or in its `reads:`.",
             ),
             FaultReactionError::Exceeded(hs) => (
                 hs,
@@ -253,7 +349,7 @@ pub fn reaction_hops(model: &SystemModel) -> Vec<ReactionHop> {
         out.push(ReactionHop {
             endpoint: ep_ref.clone(),
             reaction: path_ref.clone(),
-            start: reaction_start(path, ep_ref),
+            start: reaction_start(model, path, ep_ref),
             max_latency_ms: path.max_latency_ms,
             within_ms: ov.within_ms,
         });
@@ -358,11 +454,104 @@ mod tests {
         }
     }
 
-    /// A timer that states no jitter is an unknown term, never 0 ms: the hop
-    /// is reported unknown and not judged, even against a tight `within`.
+    /// A timer that states no jitter still waits its period: 100 + 40 ms is
+    /// a floor, and one over `within` refuses.
+    #[test]
+    fn an_unstated_jitter_still_refuses_a_floor_over_within() {
+        let err = check_model(&model(DECIDE, "        within_ms: 1.0\n", &timer(None)))
+            .expect_err("at least 140 ms against 1 ms");
+        let text = err.to_string();
+        assert!(matches!(err, FaultReactionError::Exceeded(_)), "{text}");
+        assert!(text.contains("at least 140.00 ms"), "{text}");
+        assert!(text.contains("not stated"), "{text}");
+    }
+
+    /// An unstated `max_latency` leaves the period as the floor.
+    #[test]
+    fn an_unstated_latency_still_refuses_a_period_over_within() {
+        let mut m = model(DECIDE, "        within_ms: 99.0\n", &timer(Some(0.0)));
+        m.contracts
+            .node_paths
+            .get_mut(DECIDE)
+            .expect("the path")
+            .max_latency_ms = None;
+        assert!(matches!(
+            check_model(&m),
+            Err(FaultReactionError::Exceeded(_))
+        ));
+    }
+
+    /// A timer path is a reaction only when it polls the input: every shape a
+    /// node can give the watched subscription, as rlm tests them.
+    #[test]
+    fn a_timer_path_that_does_not_read_a_sampled_input_is_unreachable() {
+        const AVAILABILITY: &str = "/system/mrm_handler/availability";
+        let odom: &[&str] = &["/system/mrm_handler/odom"];
+        // The reads of the reaction path (`None`: not stated), and of another.
+        let polls = |sampled: bool, own: Option<&[&str]>, other: &[&str]| {
+            let list = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            let mut m = model(DECIDE, "", &timer(Some(0.0)));
+            let c = &mut m.contracts;
+            c.sub_endpoints.get_mut(AVAILABILITY).expect("sub").state = sampled;
+            let p = c.node_paths.get_mut(DECIDE).expect("path");
+            p.reads = list(own.unwrap_or_default());
+            p.reads_stated = own.is_some();
+            c.node_paths
+                .get_mut("/system/mrm_handler/on_gear")
+                .expect("path")
+                .reads = list(other);
+            match check_model(&m) {
+                Ok(h) => {
+                    assert!(matches!(h[0].start, ReactionStart::Polled { .. }));
+                    true
+                }
+                Err(e) => {
+                    assert!(matches!(e, FaultReactionError::Unreachable(_)), "{e}");
+                    false
+                }
+            }
+        };
+        // Sampled: read by name, or by default.
+        assert!(polls(true, Some(&[AVAILABILITY]), &[]));
+        assert!(polls(true, None, &[]));
+        // The path says what it reads, and the input is not in it.
+        assert!(!polls(true, Some(odom), &[]));
+        assert!(!polls(true, Some(&[]), &[]));
+        // The path says nothing, and another path is the reader.
+        assert!(!polls(true, None, &[AVAILABILITY]));
+        // Not sampled: what the path does read says nothing about the input.
+        assert!(polls(false, Some(odom), &[]));
+        assert!(polls(false, None, &[]));
+    }
+
+    /// An input path that reads the faulty input reacts at its next release:
+    /// its trigger's `max_outage` is the wait, and an unstated one is unknown.
+    #[test]
+    fn an_input_path_that_reads_the_input_waits_for_its_trigger() {
+        const GEAR: &str = "/system/mrm_handler/on_gear";
+        let mut m = model(GEAR, "        within_ms: 50.0\n", &timer(Some(0.0)));
+        m.contracts.node_paths.get_mut(GEAR).expect("path").reads =
+            vec!["/system/mrm_handler/availability".into()];
+        let hops = check_model(&m).expect("a 5 ms floor fits 50 ms");
+        assert_eq!(hops[0].start, ReactionStart::Read { wait_ms: None });
+        assert_eq!(hops[0].hop_ms(), None);
+        assert!(hops[0].unknown().is_some());
+
+        let mut gear = m.contracts.sub_endpoints["/system/mrm_handler/availability"].clone();
+        gear.on_violation = None;
+        gear.max_outage_ms = Some(60.0);
+        m.contracts
+            .sub_endpoints
+            .insert("/system/mrm_handler/gear".into(), gear);
+        let err = check_model(&m).expect_err("60 + 5 ms misses 50 ms");
+        assert!(err.to_string().contains("65.00 ms"), "{err}");
+    }
+
+    /// A timer that states no jitter is an unknown term, never 0 ms: a hop
+    /// whose floor fits its `within` is reported unknown, not passed.
     #[test]
     fn an_unstated_timer_jitter_leaves_the_hop_unknown() {
-        let m = model(DECIDE, "        within_ms: 1.0\n", &timer(None));
+        let m = model(DECIDE, WITHIN_140, &timer(None));
         let hops = check_model(&m).expect("unknown, so not refused");
         assert_eq!(hops[0].hop_ms(), None);
         let why = hops[0].unknown().expect("says why");
