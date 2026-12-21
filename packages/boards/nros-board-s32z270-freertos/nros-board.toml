@@ -158,12 +158,9 @@ command = "{tool:s32z-jtag-load} {elf} {probe}"
 kind = "serial"
 baud = 115200
 
-# The cores one image's kernel schedules (RFC-0012), not the chip's total.
-# As `s32z270-freertos` above: one core of RTU0. `config-rtd/FreeRTOSConfig.h`
-# sets no `configNUMBER_OF_CORES` either. NXP's kernel is licensed and not in
-# the tree, so that its default is 1, as upstream's is, was not read.
-[board.sched]
-cores = 1
+# `[board.sched] cores` is not stated: `config-rtd/FreeRTOSConfig.h` sets no
+# `configNUMBER_OF_CORES`, and the kernel is NXP's, licensed and not in the
+# tree, so its default has not been read.
 
 [board.capabilities]
 heap = true
