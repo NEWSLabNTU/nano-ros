@@ -1709,7 +1709,7 @@ fn emit_declared_inventory(out_dir: &str, desc: Option<&nros_sizing_descriptor::
              created: crate::declared_inventory::Created::{created}, count: {}, waived: {}, \
              source: crate::declared_inventory::EntrySource::{source}, one_of: {one_of}, \
              history: {}, depth: {}, reliability: {}, durability: {}, deadline_us: {}, \
-             liveliness: {}, liveliness_lease_us: {}, lifespan_us: {} }}",
+             liveliness: {}, liveliness_lease_us: {}, lifespan_us: {}, call_timeout_us: {} }}",
             r.node,
             r.type_name,
             dds_type_name(&r.type_name),
@@ -1724,6 +1724,7 @@ fn emit_declared_inventory(out_dir: &str, desc: Option<&nros_sizing_descriptor::
             opt(liveliness),
             opt(r.liveliness_lease_us().get().map(|v| v.to_string())),
             opt(r.lifespan_us().get().map(|v| v.to_string())),
+            opt(r.call_timeout_us().get().map(|v| v.to_string())),
         ));
     }
     let contents = format!(

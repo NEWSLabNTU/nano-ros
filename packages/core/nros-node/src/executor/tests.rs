@@ -25957,6 +25957,7 @@ mod declared_inventory_enforcement {
             liveliness: None,
             liveliness_lease_us: None,
             lifespan_us: None,
+            call_timeout_us: None,
         }
     }
 
