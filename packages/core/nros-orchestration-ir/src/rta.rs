@@ -313,6 +313,12 @@ pub struct Task {
     /// already run in the pass, which the analysis decides from its own
     /// numbers (`OwnLevel::reruns`), so `false` is not "never waits".
     pub extra_pass: bool,
+    // GitHub #7449.
+    /// One dispatch runs it once for every message that waits (a
+    /// subscription), so a burst of its messages is one uninterrupted run
+    /// inside its level.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bursts: bool,
     /// Its release is a kernel timer, so the kernel rounds it to its tick:
     /// up to one tick of release jitter beyond `arrival.jitter_us`
     /// ([`Overheads::tick`]).
@@ -1194,6 +1200,7 @@ pub mod test_support {
             unbounded: None,
             np_with: vec![],
             extra_pass: false,
+            bursts: false,
             tick_released: false,
             c_unstated: None,
         }
@@ -1670,6 +1677,7 @@ pub(crate) fn core_from_levels(
                                 | crate::callback_record::CallbackKind::External
                         )
                         || matches!(service, Service::ExecutorServer { .. }),
+                    bursts: r.kind == crate::callback_record::CallbackKind::Subscription,
                     // A timer path is released by the kernel's timer.
                     tick_released: r.tick_released(),
                     c_unstated: None,
@@ -1969,6 +1977,7 @@ pub fn check_response(
         }),
         np_with: Vec::new(),
         extra_pass: true,
+        bursts: false,
         tick_released: true,
         c_unstated: None,
     });
@@ -2278,6 +2287,7 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
         unbounded,
         np_with: Vec::new(),
         extra_pass: true,
+        bursts: false,
         tick_released: false,
         c_unstated: None,
     });
@@ -2416,6 +2426,7 @@ pub fn analyse(core: &Core) -> Vec<Verdict> {
             break;
         }
     }
+    bursts_leave_no_bound(core, &mut verdicts);
     for (t, v) in core.tasks.iter().zip(&mut verdicts) {
         queue_holds_its_backlog(t, v);
     }
@@ -2891,6 +2902,118 @@ fn longest_miss_run(miss: &[bool]) -> Option<usize> {
     Some(longest)
 }
 
+// GitHub #7449.
+/// What one dispatch runs `t` with: the callback itself for a stream of a
+/// subscription, else the task alone.
+fn dispatch_of(t: &Task) -> &str {
+    match t.name.split_once(STREAM) {
+        Some((callback, _)) if t.bursts => callback,
+        _ => &t.name,
+    }
+}
+
+// GitHub #7449.
+/// Take the bound from every callback a burst can hold up.
+///
+/// One dispatch of a subscription runs its callback for every message that
+/// waits, and the analysis counts one per stream. That holds while each
+/// stream's response, from its nominal release, is at most its period: take
+/// the first instant at which two messages of one stream wait together. Until
+/// then every bound here holds, so the earlier message was done a period
+/// after its nominal release, and the later one is not released before then.
+///
+/// Where it fails, no callback of the level has a bound: the burst runs ahead
+/// of more urgent ones, and the bounds of the others rest on the same count.
+/// Alone on its level a subscription only delays itself, message by message,
+/// as the analysis counts it. Behind the executor's server a burst also runs
+/// past the budget, so every less urgent level is held up too.
+fn bursts_leave_no_bound(core: &Core, verdicts: &mut [Verdict]) {
+    let known = responses(verdicts);
+    // The level, whether the levels below it are held up too, and why.
+    let mut held: Vec<(usize, bool, String)> = Vec::new();
+    let mut rests: Vec<(usize, Evidence, Option<Weakest>)> = Vec::new();
+    for t in core.tasks.iter().filter(|t| t.bursts) {
+        let shared = core
+            .tasks
+            .iter()
+            .any(|o| o.level == t.level && dispatch_of(o) != dispatch_of(t));
+        let over_budget = matches!(t.service, Service::ExecutorServer { .. });
+        if !shared && !over_budget {
+            continue;
+        }
+        let name = shown_callback(&t.name);
+        let why = match t.arrival {
+            None => format!("no least spacing of its messages is known for {name}"),
+            Some(a) => {
+                // Judged against its period, whatever deadline it states.
+                let v = verdict_of(
+                    core,
+                    &Task {
+                        d_us: Some(a.period_us),
+                        miss: None,
+                        ..t.clone()
+                    },
+                    &known,
+                );
+                match v.outcome {
+                    Outcome::Meets { .. } => {
+                        rests.push((t.level, v.evidence, v.weakest));
+                        continue;
+                    }
+                    Outcome::Misses { r_us: Some(r), .. } => format!(
+                        "the response time of {name} can reach {r} µs, above its period of {} µs",
+                        a.period_us
+                    ),
+                    _ => format!("the response time of {name} has no bound"),
+                }
+            }
+        };
+        held.push((t.level, over_budget, why));
+    }
+    for (t, v) in core.tasks.iter().zip(verdicts) {
+        let mine = |level: &usize| *level == t.level;
+        for (_, evidence, weakest) in rests.iter().filter(|(l, ..)| mine(l)) {
+            if *evidence < v.evidence {
+                v.evidence = *evidence;
+                v.weakest = weakest.clone();
+            }
+        }
+        let whys: Vec<&str> = held
+            .iter()
+            .filter(|(l, below, _)| mine(l) || (*below && t.level > *l))
+            .map(|(.., why)| why.as_str())
+            .collect();
+        if whys.is_empty() {
+            continue;
+        }
+        let g = gap(
+            "message-burst",
+            &format!(
+                "several messages of one subscription can wait together, and one dispatch \
+                 runs its callback for all of them before anything else of its level: {}",
+                whys.join("; ")
+            ),
+        );
+        match &mut v.outcome {
+            Outcome::Unbounded { missing } => missing.push(g.clone()),
+            Outcome::Refused { also_missing, .. } => also_missing.push(g.clone()),
+            // Late without the burst, so late with it: still a miss, by no
+            // known length.
+            Outcome::Misses { r_us, why } => {
+                *r_us = None;
+                why.push_str("; ");
+                why.push_str(&g.reason);
+            }
+            Outcome::Meets { .. } | Outcome::MeetsWeaklyHard { .. } => {
+                v.outcome = Outcome::Unbounded {
+                    missing: vec![g.clone()],
+                };
+            }
+        }
+        v.gaps.push(g);
+    }
+}
+
 // GitHub #7428.
 /// The most rounds [`analyse`] refines the members' bounds in.
 const MEMBER_ROUNDS: usize = 3;
@@ -3133,6 +3256,10 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
     let mut outside = Vec::new();
     let mut blocking_outside = 0u64;
     let mut members = Vec::new();
+    // GitHub #7449 -- a started dispatch of a subscription that several
+    // publishers feed can take a message of each, so its streams block
+    // together.
+    let mut own_blocking: std::collections::BTreeMap<&str, u64> = Default::default();
     for o in core.tasks.iter().filter(|o| o.name != me.name) {
         let more_urgent_level = o.level < me.level;
         let same_level = o.level == me.level;
@@ -3182,8 +3309,11 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
         }
         if blocks {
             // One started job, of at most its full C (a served one too).
-            blocking = blocking.max(oc + charge);
-            if !same_level {
+            if same_level {
+                let run = own_blocking.entry(dispatch_of(o)).or_default();
+                *run += oc + charge;
+            } else {
+                blocking = blocking.max(oc + charge);
                 blocking_outside = blocking_outside.max(oc + charge);
             }
         } else {
@@ -3194,6 +3324,7 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
             }
         }
     }
+    blocking = own_blocking.into_values().fold(blocking, u64::max);
     let mut backend_runs: Vec<String> = Vec::new();
     for b in backend.iter().filter(|b| b.level <= me.level) {
         if b.arrival.period_us == 0 {
@@ -6198,6 +6329,7 @@ mod tests {
                 carry_in: 0,
                 run: *c,
                 waits: i == 1,
+                bursts: false,
             })
             .collect();
         let level = [0, 1, 1, 2];
@@ -6293,6 +6425,115 @@ mod tests {
             );
             assert!(weakest.is_some(), "it names what is weakest");
         }
+    }
+
+    /// The less urgent subscription `l` of 4 every 20, late by up to `jitter`,
+    /// beside `h`, 1 every 100.
+    fn beside_a_subscription(jitter_us: u64) -> Vec<Task> {
+        let mut l = task("l", 0, 1, 4, 20, 100);
+        l.arrival = Some(Arrival {
+            period_us: 20,
+            jitter_us,
+        });
+        l.bursts = true;
+        vec![task("h", 0, 0, 1, 100, 100), l]
+    }
+
+    fn burst_gap(v: &[Verdict], name: &str) -> Option<String> {
+        let v = v.iter().find(|v| v.callback == name).unwrap();
+        let g = v.gaps.iter().find(|g| g.dim == "message-burst")?;
+        assert!(
+            matches!(
+                &v.outcome,
+                Outcome::Unbounded { .. }
+                    | Outcome::Refused { .. }
+                    | Outcome::Misses { r_us: None, .. }
+            ),
+            "{v:?}"
+        );
+        Some(g.reason.clone())
+    }
+
+    // GitHub #7449 -- one dispatch takes every message that waits, so three
+    // of `l` hold up `h` for 12, not 4. No bound where two can wait together.
+    // `l` responds within 1 + 4 = 5 of its release: with J ≤ 15 that is within
+    // its period of 20 from the nominal one, and one message at a time holds.
+    #[test]
+    fn a_subscription_whose_messages_can_wait_together_leaves_no_bound() {
+        for (jitter, bounded) in [(0, true), (15, true), (16, false), (40, false)] {
+            let v = analyse(&core(beside_a_subscription(jitter)));
+            if bounded {
+                assert_eq!(r_of(&v, "h"), Outcome::Meets { r_us: 5 }, "J = {jitter}");
+                assert_eq!(burst_gap(&v, "l"), None);
+            } else {
+                for n in ["h", "l"] {
+                    let why = burst_gap(&v, n).unwrap_or_else(|| panic!("J = {jitter}: {v:?}"));
+                    assert!(why.contains("`l`") && why.contains("period of 20"), "{why}");
+                }
+            }
+        }
+        // It is judged against its period, whatever deadline it states.
+        let mut late = beside_a_subscription(0);
+        late[1].d_us = None;
+        assert_eq!(r_of(&analyse(&core(late)), "h"), Outcome::Meets { r_us: 5 });
+        // One message a dispatch, as a service: the count holds.
+        let mut one = beside_a_subscription(40);
+        one[1].bursts = false;
+        assert_eq!(r_of(&analyse(&core(one)), "h"), Outcome::Meets { r_us: 5 });
+    }
+
+    // Only its level: another level preempts between two messages, and alone
+    // on a level it delays nobody but itself.
+    #[test]
+    fn a_burst_costs_only_its_own_level_its_bounds() {
+        let mut tasks = beside_a_subscription(40);
+        tasks[1].level = 1;
+        tasks.push(task("below", 2, 0, 2, 200, 200));
+        let v = analyse(&core(tasks));
+        for n in ["h", "l", "below"] {
+            assert_eq!(burst_gap(&v, n), None, "{n}");
+            assert!(matches!(r_of(&v, n), Outcome::Meets { .. }), "{n}: {v:?}");
+        }
+    }
+
+    // Behind the executor's server a burst runs past the budget, so what is
+    // less urgent is held up too, and `l` states no spacing of its own.
+    #[test]
+    fn a_burst_behind_the_executors_budget_reaches_less_urgent_levels() {
+        let mut l = task("l", 1, 0, 4, 20, 100);
+        l.bursts = true;
+        l.arrival = None;
+        l.service = Service::ExecutorServer { q: 5, p: 20 };
+        let v = analyse(&core(vec![
+            task("above", 0, 0, 1, 100, 100),
+            l,
+            task("below", 2, 0, 2, 200, 200),
+        ]));
+        assert_eq!(burst_gap(&v, "above"), None);
+        let why = burst_gap(&v, "below").expect("held up past the budget");
+        assert!(why.contains("least spacing"), "{why}");
+    }
+
+    // A topic with two publishers is two streams of one callback, and one
+    // dispatch can take a message of each: 3 + 4 ahead of `h`, not 4.
+    #[test]
+    fn the_streams_of_one_subscription_block_together() {
+        let mut tasks = vec![task("h", 0, 0, 1, 100, 100)];
+        for (name, c) in [("s".to_string(), 3), (format!("s{STREAM}1"), 4)] {
+            let mut t = task(&name, 0, 1, c, 50, 50);
+            t.bursts = true;
+            tasks.push(t);
+        }
+        let v = analyse(&core(tasks.clone()));
+        assert_eq!(r_of(&v, "h"), Outcome::Meets { r_us: 8 });
+        // Two callbacks: one of them blocks.
+        for t in &mut tasks {
+            t.bursts = false;
+        }
+        assert_eq!(
+            r_of(&analyse(&core(tasks)), "h"),
+            Outcome::Meets { r_us: 5 }
+        );
     }
 
     // Jitter: a 2 µs release jitter on A lets two of its releases land in

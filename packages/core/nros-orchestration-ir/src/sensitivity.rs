@@ -176,6 +176,7 @@ mod tests {
             unbounded: None,
             np_with: vec![],
             extra_pass: false,
+            bursts: false,
             tick_released: false,
             miss: None,
             c_unstated: None,

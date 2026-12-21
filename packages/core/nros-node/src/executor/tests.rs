@@ -27031,13 +27031,20 @@ mod rta_bound {
         t: u64,
         /// A subscription's first message, ms after the start.
         phase: u64,
+        /// How late a message can be, ms.
+        jitter: u64,
     }
 
     /// One subscription's messages: what has not arrived, what waits.
     struct Inbox {
         mock: usize,
-        next: u64,
+        /// The next message's nominal arrival, and how late it is.
+        nominal: u64,
+        late: u64,
         period: u64,
+        jitter: u64,
+        /// xorshift, for `late`.
+        dice: u64,
         waiting: std::collections::VecDeque<u64>,
     }
 
@@ -27051,13 +27058,17 @@ mod rta_bound {
     fn deliver(inboxes: &Inboxes) {
         let now = now_ms();
         for b in inboxes.lock().unwrap().iter_mut().flatten() {
-            while b.next <= now {
+            while b.nominal + b.late <= now {
                 let (d, n) = encode_test_msg(0);
                 // SAFETY: the address of a live entry's subscriber, whose
                 // queue is a `RefCell` nothing holds across a callback.
                 unsafe { &*(b.mock as *const MockSubscriber) }.load(d, n);
-                b.waiting.push_back(b.next);
-                b.next += b.period;
+                b.waiting.push_back(b.nominal);
+                b.nominal += b.period;
+                b.dice ^= b.dice << 13;
+                b.dice ^= b.dice >> 7;
+                b.dice ^= b.dice << 17;
+                b.late = b.dice % (b.jitter + 1);
             }
         }
     }
@@ -27119,8 +27130,11 @@ mod rta_bound {
             let off = executor.entries[h.slot()].as_ref().unwrap().offset;
             inboxes.lock().unwrap().push((!s.timer).then(|| Inbox {
                 mock: arena.wrapping_add(off) as usize,
-                next: start + s.phase,
+                nominal: start + s.phase,
+                late: 0,
                 period: s.t,
+                jitter: s.jitter,
+                dice: 0x2545_f491_4f6c_dd1d,
                 waiting: Default::default(),
             }));
         }
@@ -27159,6 +27173,8 @@ mod rta_bound {
                     s.t * 1_000,
                 );
                 t.extra_pass = s.timer;
+                t.bursts = !s.timer;
+                t.arrival.as_mut().unwrap().jitter_us = s.jitter * 1_000;
                 t
             })
             .collect();
@@ -27167,6 +27183,7 @@ mod rta_bound {
             .map(|v| match v.outcome {
                 Outcome::Meets { r_us } => Some(r_us),
                 Outcome::Misses { r_us, .. } => r_us,
+                Outcome::Unbounded { .. } => None,
                 o => panic!("{o:?}"),
             })
             .collect()
@@ -27179,6 +27196,7 @@ mod rta_bound {
             c,
             t,
             phase: 0,
+            jitter: 0,
         }
     }
 
@@ -27189,6 +27207,7 @@ mod rta_bound {
             c,
             t,
             phase,
+            jitter: 0,
         }
     }
 
@@ -27246,6 +27265,14 @@ mod rta_bound {
         assert_eq!(got[0], 12_000, "the timer waits for the rest of the pass");
         assert!(got[0] <= bounds(&issue)[0].unwrap());
 
+        // GitHub #7449 -- three messages of a less urgent subscription wait
+        // together, and one dispatch runs them all ahead of the urgent one.
+        let mut burst = [sub(0, 1, 97, 41), sub(1, 4, 20, 0)];
+        burst[1].jitter = 40;
+        let got = worst_responses(&burst, 4_000);
+        assert!(got[0] > 5_000, "more than one message ahead: {got:?}");
+        assert_eq!(bounds(&burst), [None, None]);
+
         // xorshift: the same sets on every run.
         let mut x = 0x9e37_79b9_7f4a_7c15u64;
         let mut pick = |lo: u64, hi: u64| {
@@ -27255,7 +27282,7 @@ mod rta_bound {
             lo + x % (hi - lo + 1)
         };
         let (mut held, mut reached) = (0, 0);
-        for _ in 0..400 {
+        for _ in 0..1_500 {
             let n = pick(2, 4);
             let specs: alloc::vec::Vec<Spec> = (0..n)
                 .map(|_| Spec {
@@ -27264,6 +27291,7 @@ mod rta_bound {
                     c: pick(1, 5),
                     t: pick(6, 40),
                     phase: pick(0, 20),
+                    jitter: if pick(0, 1) == 1 { pick(0, 50) } else { 0 },
                 })
                 .collect();
             let bounds = bounds(&specs);

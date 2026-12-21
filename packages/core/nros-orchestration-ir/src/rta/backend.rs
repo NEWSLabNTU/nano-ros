@@ -692,6 +692,7 @@ pub fn backend_verdicts(
                     unbounded: None,
                     np_with: Vec::new(),
                     extra_pass: false,
+                    bursts: false,
                     tick_released: matches!(s.work.release, WorkRelease::Periodic { .. }),
                     c_unstated: None,
                 });
@@ -931,6 +932,7 @@ mod tests {
             unbounded: None,
             np_with: Vec::new(),
             extra_pass: false,
+            bursts: false,
             tick_released: false,
             c_unstated: None,
         }
