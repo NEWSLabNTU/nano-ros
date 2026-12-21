@@ -103,7 +103,7 @@ fn is_adapter_generated_idl(path: &Path) -> bool {
 pub fn interface_dirs(pkg_dir: &Path) -> io::Result<Vec<(InterfaceKind, PathBuf)>> {
     // RFC-0152 D1: a package that declares its list is read from the
     // declaration; the folders are the ones its declared files sit in.
-    if let Some(files) = declared_files(pkg_dir)? {
+    if let Some((_, files)) = declared_files(pkg_dir)? {
         let mut dirs: Vec<(InterfaceKind, PathBuf)> = files
             .into_iter()
             .filter_map(|f| f.path.parent().map(|d| (f.kind, d.to_path_buf())))
@@ -223,8 +223,11 @@ fn format_of(path: &Path, kind: InterfaceKind) -> Option<InterfaceFormat> {
 
 /// The package's DECLARED interface files (RFC-0152 D1), classified the same
 /// way the walk classifies them, or `None` when it declares none.
-fn declared_files(pkg_dir: &Path) -> io::Result<Option<Vec<InterfaceFile>>> {
-    let Some(paths) = crate::declared_interfaces::declared_interface_paths(pkg_dir)? else {
+fn declared_files(
+    pkg_dir: &Path,
+) -> io::Result<Option<(crate::declared_interfaces::Declaration, Vec<InterfaceFile>)>> {
+    let Some((declaration, paths)) = crate::declared_interfaces::declared_interface_list(pkg_dir)?
+    else {
         return Ok(None);
     };
     let mut found: BTreeMap<(InterfaceKind, InterfaceFormat, String), PathBuf> = BTreeMap::new();
@@ -261,25 +264,33 @@ fn declared_files(pkg_dir: &Path) -> io::Result<Option<Vec<InterfaceFile>>> {
         }
         found.insert(key, path);
     }
-    Ok(Some(
-        found
-            .into_iter()
-            .map(|((kind, format, name), path)| InterfaceFile {
-                kind,
-                format,
-                name,
-                path,
-            })
-            .collect(),
-    ))
+    let files = found
+        .into_iter()
+        .map(|((kind, format, name), path)| InterfaceFile {
+            kind,
+            format,
+            name,
+            path,
+        })
+        .collect();
+    Ok(Some((declaration, refuse_native_and_idl(pkg_dir, files)?)))
 }
 
 /// Every interface definition in the package at `pkg_dir`, sorted by
 /// (kind, format, name). Errors when one name is defined twice for one kind
 /// and format, naming both files.
 pub fn interface_files(pkg_dir: &Path) -> io::Result<Vec<InterfaceFile>> {
-    if let Some(files) = declared_files(pkg_dir)? {
-        return Ok(files);
+    Ok(listed_files(pkg_dir)?.1)
+}
+
+/// [`interface_files`], with where the list came from.
+fn listed_files(pkg_dir: &Path) -> io::Result<(ListSource, Vec<InterfaceFile>)> {
+    if let Some((declaration, files)) = declared_files(pkg_dir)? {
+        let source = match declaration {
+            crate::declared_interfaces::Declaration::Installed => ListSource::Installed,
+            crate::declared_interfaces::Declaration::Recorded => ListSource::Declared,
+        };
+        return Ok((source, files));
     }
     let mut found: BTreeMap<(InterfaceKind, InterfaceFormat, String), PathBuf> = BTreeMap::new();
     for (kind, dir) in walk_interface_dirs(pkg_dir)? {
@@ -317,7 +328,7 @@ pub fn interface_files(pkg_dir: &Path) -> io::Result<Vec<InterfaceFile>> {
             found.insert(key, path);
         }
     }
-    Ok(found
+    let files = found
         .into_iter()
         .map(|((kind, format, name), path)| InterfaceFile {
             kind,
@@ -325,7 +336,92 @@ pub fn interface_files(pkg_dir: &Path) -> io::Result<Vec<InterfaceFile>> {
             name,
             path,
         })
-        .collect())
+        .collect();
+    Ok((ListSource::Inferred, refuse_native_and_idl(pkg_dir, files)?))
+}
+
+/// One type defined both by a native file and by a hand-written `.idl` is an
+/// error naming both, as it is for rosidl, which converts the native file to
+/// an `.idl` of the same name. (An `.idl` `rosidl_adapter` generated from the
+/// native file is no definition of its own and never reaches this.)
+// RFC-0152 D4, GitHub #6335: this replaced a filter that kept the native file.
+fn refuse_native_and_idl(
+    pkg_dir: &Path,
+    files: Vec<InterfaceFile>,
+) -> io::Result<Vec<InterfaceFile>> {
+    let native: BTreeMap<(InterfaceKind, &str), &Path> = files
+        .iter()
+        .filter(|f| f.format == InterfaceFormat::Native)
+        .map(|f| ((f.kind, f.name.as_str()), f.path.as_path()))
+        .collect();
+    if let Some((idl, first)) = files.iter().find_map(|f| {
+        (f.format == InterfaceFormat::Idl)
+            .then(|| native.get(&(f.kind, f.name.as_str())).map(|n| (f, *n)))
+            .flatten()
+    }) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "interface `{}/{}` is defined twice in {}: {} and {} (a type is \
+                 defined by its native file or by a hand-written .idl, not both)",
+                idl.kind.dir_name(),
+                idl.name,
+                pkg_dir.display(),
+                first.display(),
+                idl.path.display()
+            ),
+        ));
+    }
+    Ok(files)
+}
+
+/// Where a package's interface list came from (RFC-0152 D1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListSource {
+    /// An installed package's `rosidl_interfaces` resource.
+    Installed,
+    /// A source package's own `rosidl_generate_interfaces(...)` call.
+    Declared,
+    /// Neither: the any-depth walk found the files.
+    Inferred,
+}
+
+impl ListSource {
+    /// The word the CMake roads print and branch on.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ListSource::Installed => "installed",
+            ListSource::Declared => "declared",
+            ListSource::Inferred => "inferred",
+        }
+    }
+}
+
+/// The files code generation reads for the package at `pkg_dir`, and where
+/// the list came from: [`interface_files`], less the
+/// `srv/<Srv>_{Request,Response,Event}.msg` an ament install carries beside
+/// each service. Those are rosidl's OUTPUT, not definitions: rosidl rejects
+/// `_` in an interface name, so `Foo_Request.msg` beside `Foo.srv` is only
+/// ever the derived file. The one list every road generates from.
+// RFC-0152 D1/D4, GitHub #6332 / #6335; the derived-sibling rule is issue
+// 0258's, moved here from cargo-nano-ros's collector.
+pub fn generation_files(pkg_dir: &Path) -> io::Result<(ListSource, Vec<InterfaceFile>)> {
+    const DERIVED_SUFFIXES: [&str; 3] = ["_Request", "_Response", "_Event"];
+    let (source, mut files) = listed_files(pkg_dir)?;
+    let services: BTreeSet<String> = files
+        .iter()
+        .filter(|f| f.kind == InterfaceKind::Srv)
+        .map(|f| f.name.clone())
+        .collect();
+    files.retain(|f| {
+        f.kind != InterfaceKind::Msg
+            || !DERIVED_SUFFIXES.iter().any(|suffix| {
+                f.name
+                    .strip_suffix(suffix)
+                    .is_some_and(|base| services.contains(base))
+            })
+    });
+    Ok((source, files))
 }
 
 /// True iff the package at `pkg_dir` holds at least one interface definition
@@ -407,6 +503,38 @@ mod tests {
             .map(|f| f.name)
             .collect();
         assert_eq!(names, vec!["Flat".to_string()]);
+    }
+
+    /// RFC-0152 D4 -- a type defined by its native file AND a hand-written
+    /// `.idl` is refused naming both, as rosidl refuses it.
+    #[test]
+    fn a_type_defined_natively_and_by_a_hand_written_idl_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("package.xml"), "<package/>");
+        write(&d.path().join("msg/Foo.msg"), "uint8 a\n");
+        write(&d.path().join("msg/Foo.idl"), "module p { };\n");
+        let err = interface_files(d.path()).unwrap_err().to_string();
+        assert!(err.contains("msg/Foo.msg"), "{err}");
+        assert!(err.contains("msg/Foo.idl"), "{err}");
+    }
+
+    /// The generation list drops what rosidl derives beside a service, keeps
+    /// a hand-written `.idl`, and says the walk inferred it.
+    #[test]
+    fn the_generation_list_drops_derived_service_messages_and_says_it_was_inferred() {
+        let d = tempfile::tempdir().unwrap();
+        write(&d.path().join("srv/Get.srv"), "---\n");
+        write(&d.path().join("srv/Get_Request.msg"), "\n");
+        write(&d.path().join("srv/Get_Event.msg"), "\n");
+        write(&d.path().join("msg/Lone_Request.msg"), "uint8 a\n");
+        write(&d.path().join("msg/OnlyIdl.idl"), "module p { };\n");
+        let (source, files) = generation_files(d.path()).unwrap();
+        assert_eq!(source, ListSource::Inferred);
+        let names: Vec<String> = files
+            .iter()
+            .map(|f| format!("{}/{}", f.kind.dir_name(), f.name))
+            .collect();
+        assert_eq!(names, ["msg/Lone_Request", "msg/OnlyIdl", "srv/Get"]);
     }
 
     #[test]

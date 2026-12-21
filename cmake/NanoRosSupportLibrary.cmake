@@ -124,9 +124,8 @@ endfunction()
 #
 # D12's own example writes `SRCS generated/*.c` — a vendor tool emits a
 # directory of C and the user does not want to enumerate it. `add_library()`
-# does not glob, so we do, and CONFIGURE_DEPENDS is MANDATORY here for the same
-# reason `check-interface-glob-configure-depends` makes it mandatory over
-# `msg/*.msg`: `file(GLOB)` captures the set at CONFIGURE time, so a file added
+# does not glob, so we do, and CONFIGURE_DEPENDS is MANDATORY here:
+# `file(GLOB)` captures the set at CONFIGURE time, so a file added
 # afterwards is silently absent until something unrelated forces a reconfigure.
 # For a support library that means a vendor init object quietly missing from
 # the image — the failure mode this whole file exists to prevent.

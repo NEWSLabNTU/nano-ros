@@ -45,6 +45,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosResolved.cmake")
 # the whole codegen core.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosInterfacePackages.cmake")  # #6333
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosInterfaceFiles.cmake")  # #6332
 
 # Issue 0991, phase-530 W4 -- both fragments above are written LATER in a
 # configure than they are read. Their readers read `nros configure`'s seed and
@@ -826,17 +827,13 @@ function(_nros_predict_generated_outputs _hdr_var _src_var _rs_var)
     string(REPLACE "-" "_" _c_pkg "${_P_PACKAGE}")
     foreach(_file ${_P_INTERFACE_FILES})
         get_filename_component(_name "${_file}" NAME_WE)
-        get_filename_component(_ext "${_file}" EXT)
         string(REGEX REPLACE "([a-z])([A-Z])" "\\1_\\2" _name_snake "${_name}")
         string(TOLOWER "${_name_snake}" _name_lower)
-        if(_ext STREQUAL ".msg")
-            set(_kind "msg")
-        elseif(_ext STREQUAL ".srv")
-            set(_kind "srv")
-        elseif(_ext STREQUAL ".action")
-            set(_kind "action")
-        else()
-            message(FATAL_ERROR "_nros_predict_generated_outputs: unknown interface extension '${_ext}' (${_file})")
+        # A native file's kind is its extension, a hand-written `.idl`'s the
+        # folder it is in (#6335).
+        _nros_interface_kind("${_file}" _kind)
+        if(NOT _kind)
+            message(FATAL_ERROR "_nros_predict_generated_outputs: not an interface file: ${_file}")
         endif()
         set(_base "${_P_OUTPUT_DIR}/${_kind}/${_c_pkg}_${_kind}_${_name_lower}")
         # phase-492 W7 — C takes rosidl's file names: `<kind>/<rosidl_snake>.{h,c}`,

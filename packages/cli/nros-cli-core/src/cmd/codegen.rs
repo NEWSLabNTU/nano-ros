@@ -86,6 +86,21 @@ pub enum Sub {
         output_cmake: PathBuf,
     },
 
+    /// Write the interface files one package generates from, as a CMake
+    /// script: what the package declares (its `rosidl_generate_interfaces`
+    /// call, or an installed package's `rosidl_interfaces` resource), else
+    /// what a walk of its folders finds. The CMake and Zephyr generators read
+    /// a package's files from it and look in no folder themselves.
+    // RFC-0152 D1, GitHub #6332.
+    InterfaceFiles {
+        /// The package directory.
+        #[arg(long)]
+        package_dir: PathBuf,
+        /// Path to the output .cmake file, rewritten only when it changes.
+        #[arg(long)]
+        output_cmake: PathBuf,
+    },
+
     /// Print the diagnostic for an interface package that cannot be read
     /// (`NROS-0044`), over the search list this process runs with, as
     /// `interface-packages` lists it. The CMake and Zephyr generators print
@@ -430,6 +445,10 @@ pub fn run(args: Args) -> Result<()> {
         Some(Sub::InterfacePackages { output_cmake }) => {
             cargo_nano_ros::write_interface_packages(&output_cmake)
         }
+        Some(Sub::InterfaceFiles {
+            package_dir,
+            output_cmake,
+        }) => cargo_nano_ros::write_interface_files(&package_dir, &output_cmake),
         Some(Sub::InterfaceUnreadable {
             package,
             wanted_by,

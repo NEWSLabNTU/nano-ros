@@ -746,14 +746,20 @@ generated-leaf-regenerable:
 generated-schema-coverage:
     @python3 scripts/check-generated-schema-coverage.py
 
-# phase-363 (W2's class) — `file(GLOB)` over `.msg`/`.srv`/`.action` captures the
-# interface set at CONFIGURE time, so a newly added message is invisible until
-# an unrelated reconfigure and the build ships the OLD generated sources. W2
-# fixed the file it was looking at; the Zephyr COPY kept the bug until the
-# phase's standing re-sweep found it. Gated so there is no third occurrence.
+# RFC-0152 D1 (GitHub #6332) -- a package's interface files have one reader:
+# what the package declares, read by `rosidl_codegen::interface_files` and
+# asked of the CLI by the CMake and Zephyr generators. A CMake glob, or a Rust
+# listing of a `msg`/`srv`/`action` folder outside that reader, reads a file the
+# package does not list (every CMake glob did, before #6332), and a Rust file
+# that reads `rosidl_generate_interfaces` out of a CMakeLists.txt as text
+# parses what ruling Q1 says only CMake may read. Replaced
+# `interface-glob-configure-depends` (phase-363), whose rule was that such a
+# glob carry CONFIGURE_DEPENDS: D1 leaves no glob to carry it.
 [metadata("topic", "codegen")]
-interface-glob-configure-depends:
-    @python3 scripts/check-interface-glob-configure-depends.py
+[metadata("issue", "#6332")]
+[metadata("guideline", "GL-0055")]
+interface-file-lists:
+    @python3 scripts/check/check-interface-file-lists.py
 
 # phase-403 W8 (issue 0940) -- the READER for the exported message-bound
 # inventory must derive the four size knobs a bound inventory can answer, and

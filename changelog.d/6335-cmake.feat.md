@@ -1,0 +1,1 @@
+C and C++ builds (CMake and Zephyr) generate a type a package ships only as a hand-written `.idl`, as Rust builds already did. A type defined both by a `.msg`/`.srv`/`.action` file and by a hand-written `.idl` now stops the build naming both files, as rosidl does, instead of silently using the native file.

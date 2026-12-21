@@ -2268,63 +2268,12 @@ pub struct ResolvedPackage {
     pub deps: Vec<String>,
 }
 
-/// Collect a package's SOURCE interface files from its share dir
-/// (`msg/`, `srv/`, `action/` — `.msg`/`.srv`/`.action` extensions).
-///
-/// phase-306 W2 (issue 0258): installed AMENT packages ship rosidl-DERIVED
-/// `srv/<Srv>_{Request,Response,Event}.msg` siblings next to each `.srv`
-/// (Humble emits Request/Response; later editions add Event). They are
-/// generator OUTPUT, not source interfaces — collecting them double-lowers
-/// each service and hands the cyclone typesupport stage msg-shaped IDLs
-/// (`GetMap_Response.idl` et al) whose cross-package includes idlc then
-/// trips over. Filter out any `.msg` whose stem is `<stem>_<suffix>` for a
-/// same-package `.srv` stem. Hand-written msgs cannot collide: rosidl
-/// rejects `_` in interface names, so `Foo_Request.msg` is only ever the
-/// derived artifact.
+/// The interface files code generation reads for the package at `share_dir`:
+/// [`rosidl_codegen::interface_files::generation_files`], the one list every
+/// road generates from (RFC-0152 D1), as paths.
 pub fn collect_interface_files(share_dir: &Path) -> Result<Vec<PathBuf>> {
-    const DERIVED_SUFFIXES: [&str; 3] = ["_Request", "_Response", "_Event"];
-
-    // #6218 — every native definition wherever the package keeps it
-    // (`msg/Foo.msg` or `system/msg/Foo.msg`), kind by folder, sorted.
-    // RFC-0152 -- and a hand-written `.idl` for a type with no native file.
-    // (The lister already drops the `.idl` rosidl generates beside a `.msg`.)
-    use rosidl_codegen::interface_files::InterfaceFormat;
-    let found = rosidl_codegen::interface_files::interface_files(share_dir)?;
-    let native: HashSet<(rosidl_codegen::interface_files::InterfaceKind, String)> = found
-        .iter()
-        .filter(|f| f.format == InterfaceFormat::Native)
-        .map(|f| (f.kind, f.name.clone()))
-        .collect();
-    let mut files: Vec<PathBuf> = found
-        .into_iter()
-        .filter(|f| {
-            f.format == InterfaceFormat::Native || !native.contains(&(f.kind, f.name.clone()))
-        })
-        .map(|f| f.path)
-        .collect();
-
-    let srv_stems: HashSet<String> = files
-        .iter()
-        .filter(|p| rosidl_parser::interface_kind(p) == Some("srv"))
-        .filter_map(|p| p.file_stem().and_then(|s| s.to_str()))
-        .map(str::to_string)
-        .collect();
-
-    files.retain(|p| {
-        if rosidl_parser::interface_kind(p) != Some("msg") {
-            return true;
-        }
-        let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
-            return true;
-        };
-        let derived = DERIVED_SUFFIXES.iter().any(|suffix| {
-            stem.strip_suffix(suffix)
-                .is_some_and(|base| srv_stems.contains(base))
-        });
-        !derived
-    });
-
-    Ok(files)
+    let (_, files) = rosidl_codegen::interface_files::generation_files(share_dir)?;
+    Ok(files.into_iter().map(|f| f.path).collect())
 }
 
 /// The interface packages `resolve-deps` resolves for one `package.xml`, by
@@ -2415,6 +2364,87 @@ pub fn write_interface_packages(output: &Path) -> Result<()> {
         "set(_NROS_INTERFACE_WATCH \"{}\")\n",
         watch.join(";")
     ));
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_if_changed(output, body)?;
+    Ok(())
+}
+
+/// Write the interface files the package at `pkg_dir` generates from, and
+/// where the list came from, as a CMake script (RFC-0152 D1): the one list,
+/// [`rosidl_codegen::interface_files::generation_files`], so the CMake and
+/// Zephyr generators read no folder themselves. It sets:
+///
+/// - `_NROS_INTERFACE_FILES`: the files, `.idl` included, sorted by kind;
+/// - `_NROS_INTERFACE_FILES_SOURCE`: `declared`, `installed` or `inferred`;
+/// - `_NROS_INTERFACE_FILES_WATCH`: what, changed, can change the list.
+///
+/// A list that cannot be read is the one `NROS-0044` text, and an error.
+// GitHub #6332 (W1 part 2) / #6335.
+pub fn write_interface_files(pkg_dir: &Path, output: &Path) -> Result<()> {
+    use rosidl_codegen::interface_files::{ListSource, generation_files};
+    let (source, files) = generation_files(pkg_dir).map_err(|e| {
+        let name = package_xml::PackageXml::parse(&pkg_dir.join("package.xml"))
+            .map(|x| x.name)
+            .unwrap_or_else(|_| {
+                pkg_dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+        eyre!(
+            "{}",
+            unreadable::unreadable_here(
+                &name,
+                None,
+                unreadable::Reason::ListUnreadable(pkg_dir.to_path_buf(), e.to_string()),
+            )
+        )
+    })?;
+    // What can change the answer, never a file a build writes: the package's
+    // manifest and CMake for a declared list, the resource for an installed
+    // one, and for a walk the package and every folder a file was found in
+    // (a folder gaining a file changes its mtime).
+    let mut watch: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+    match source {
+        ListSource::Installed => {
+            if let (Some(name), Some(share)) = (pkg_dir.file_name(), pkg_dir.parent()) {
+                watch.insert(
+                    share
+                        .join("ament_index/resource_index/rosidl_interfaces")
+                        .join(name),
+                );
+            }
+        }
+        ListSource::Declared => {
+            watch.insert(pkg_dir.join("package.xml"));
+            watch.insert(pkg_dir.join("CMakeLists.txt"));
+        }
+        ListSource::Inferred => {
+            watch.insert(pkg_dir.to_path_buf());
+            watch.extend(
+                files
+                    .iter()
+                    .filter_map(|f| f.path.parent().map(Path::to_path_buf)),
+            );
+        }
+    }
+    let join = |paths: &mut dyn Iterator<Item = &Path>| {
+        paths
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(";")
+    };
+    let body = format!(
+        "# Written by nros; do not edit.\n\
+         set(_NROS_INTERFACE_FILES [==[{}]==])\n\
+         set(_NROS_INTERFACE_FILES_SOURCE \"{}\")\n\
+         set(_NROS_INTERFACE_FILES_WATCH [==[{}]==])\n",
+        join(&mut files.iter().map(|f| f.path.as_path())),
+        source.as_str(),
+        join(&mut watch.iter().map(PathBuf::as_path)),
+    );
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -3483,8 +3513,12 @@ mod tests {
         fs::write(share.join("srv/GetMap_Event.msg"), "\n").unwrap();
         // Suffix-shaped stem WITHOUT a matching .srv — must be kept.
         fs::write(share.join("msg/Lone_Request.msg"), "int32 z\n").unwrap();
-        // Non-interface noise the extension filter already drops.
-        fs::write(share.join("srv/GetMap.idl"), "\n").unwrap();
+        // The `.idl` rosidl_adapter generates beside the `.srv`: no definition.
+        fs::write(
+            share.join("srv/GetMap.idl"),
+            "// generated from rosidl_adapter/resource/srv.idl.em\n",
+        )
+        .unwrap();
 
         let files = collect_interface_files(share).expect("collect");
         let names: Vec<&str> = files
@@ -3505,7 +3539,11 @@ mod tests {
         fs::create_dir_all(share.join("msg")).unwrap();
         fs::create_dir_all(share.join("srv")).unwrap();
         fs::write(share.join("msg/Native.msg"), "int32 x\n").unwrap();
-        fs::write(share.join("msg/Native.idl"), "module p { };\n").unwrap();
+        fs::write(
+            share.join("msg/Native.idl"),
+            "// generated from rosidl_adapter/resource/msg.idl.em\nmodule p { };\n",
+        )
+        .unwrap();
         fs::write(
             share.join("msg/Generated.idl"),
             "// generated from rosidl_adapter/resource/msg.idl.em\nmodule p { };\n",

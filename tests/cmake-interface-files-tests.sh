@@ -37,15 +37,23 @@
 #      reason, never "not found", on the three roads alike.
 #  14. an interface file that does not parse is NROS-0044 naming the file and
 #      line, the same text on the three roads;
-#  15. so is one using a construct nano-ros generates no code for. Only the
-#      cargo road reads an .idl file yet (the CMake and west generators list
-#      .msg/.srv/.action only), so only it can reach this reason.
+#  15. so is one using a construct nano-ros generates no code for, in an
+#      .idl the CMake and west roads now list as the cargo road does (#6335).
 #  16. two packages whose types nest each other's are one NROS-0044 naming
 #      each field on the cycle, the same text on the three roads.
 #  17. an interface file belongs to the folder holding its package.xml, never
 #      to its kind folder's parent (a grouped `<pkg>/common/msg/` file is
 #      `<pkg>`'s); among several files the root is the package declaring the
 #      target's name (GitHub #7115).
+#  18. a source package's list is what its rosidl_generate_interfaces call
+#      declares: a grouped file it lists is read, one in its folders it does
+#      not list is not (RFC-0152 D1, GitHub #6332);
+#  19. an installed package's list is its rosidl_interfaces resource: an
+#      unlisted file is not read, nor the .idl rosidl_adapter wrote;
+#  20. a package declaring nothing is walked, a hand-written .idl is listed,
+#      and the configure says the list was inferred;
+#  21. an .idl-only package generates C on the CMake road, and C and C++
+#      through the generate front doors (GitHub #6335).
 # A throwaway `project(NONE)` configure per case (CONFIGURE_DEPENDS is refused
 # in script mode); no compiler, seconds.
 set -euo pipefail
@@ -462,7 +470,7 @@ bad_file_case 14 "a file that does not parse" bad_msgs msg/Bad.msg \
     $'int32 x\nint32[q] y' "bad_msgs/msg/Bad.msg:2 does not parse"
 bad_file_case 15 "a construct with no .msg spelling" grid_msgs msg/Grid.idl \
     'module grid_msgs { module msg { struct Grid { long double x; }; }; };' \
-    "uses a construct nano-ros does not generate code for" cargo-only
+    "uses a construct nano-ros does not generate code for"
 
 c="$tmp/cycle"
 for p in cyc_a_msgs:cyc_b_msgs cyc_b_msgs:cyc_a_msgs; do
@@ -556,6 +564,80 @@ put "$n" 'uint8 a'
 run_pkgdir loose_msgs "$n"
 check "17. ...and a file with no package above it has none" \
     "$([ "$rc" -eq 0 ] && grep -q -- '-- ROOT=$' <<<"$out"; echo $?)"
+
+# The recording configure caches its answer: keep it in this run's scratch.
+export NROS_CACHE_DIR="$tmp/nros-cache"
+
+p="$tmp/declared_msgs"
+put "$p/package.xml" '<package format="3"><name>declared_msgs</name><version>0.1.0</version><buildtool_depend>ament_cmake</buildtool_depend><member_of_group>rosidl_interface_packages</member_of_group></package>'
+put "$p/system/msg/Foo.msg" 'uint8 state'
+put "$p/operation/srv/Bar.srv" '---'
+put "$p/unused/msg/Nope.msg" 'uint8 b'
+put "$p/CMakeLists.txt" 'cmake_minimum_required(VERSION 3.8)
+project(declared_msgs NONE)
+find_package(ament_cmake REQUIRED)
+find_package(rosidl_default_generators REQUIRED)
+rosidl_generate_interfaces(${PROJECT_NAME} "system/msg/Foo.msg" "operation/srv/Bar.srv")
+ament_package()'
+run "$p"
+check "18. a source package's list is what it declares; an unlisted file is not read" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- FILES=system/msg/Foo.msg;operation/srv/Bar.srv$' <<<"$out" \
+        && ! grep -q 'were found by a walk' <<<"$out"; echo $?)"
+
+s="$tmp/installed/share/res_msgs"
+put "$s/package.xml" '<package format="3"><name>res_msgs</name></package>'
+put "$s/msg/Listed.msg" 'uint8 a'
+put "$s/msg/Listed.idl" '// generated from rosidl_adapter/resource/msg.idl.em'
+put "$s/msg/Unlisted.msg" 'uint8 b'
+put "$tmp/installed/share/ament_index/resource_index/rosidl_interfaces/res_msgs" $'msg/Listed.idl\nmsg/Listed.msg'
+run "$s"
+check "19. an installed package's list is its resource, less the adapter's .idl" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- FILES=msg/Listed.msg$' <<<"$out"; echo $?)"
+
+p="$tmp/walked_msgs"
+put "$p/package.xml" '<package format="3"><name>walked_msgs</name></package>'
+put "$p/msg/Native.msg" 'uint8 a'
+put "$p/msg/OnlyIdl.idl" 'module walked_msgs { module msg { struct OnlyIdl { uint8 a; }; }; };'
+run "$p"
+check "20. an undeclared package is walked, its .idl listed, and the configure says so" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- FILES=msg/Native.msg;msg/OnlyIdl.idl$' <<<"$out" \
+        && grep -q 'were found by a walk' <<<"$out"; echo $?)"
+
+# 21. An .idl-only package generates. The CMake road's C configure runs the
+# codegen and predicts its outputs from the list; C++ and C through the
+# `interface generate` front doors, which run the generator bodies the CMake
+# args-file path runs. (Case 15 already shows the west road hands an .idl to
+# the same codegen.)
+w="$tmp/idl_only"
+put "$w/src/idl_msgs/package.xml" '<package format="3"><name>idl_msgs</name><version>0.1.0</version><member_of_group>rosidl_interface_packages</member_of_group></package>'
+put "$w/src/idl_msgs/msg/Reading.idl" 'module idl_msgs { module msg { struct Reading { int32 value; string label; }; }; };'
+put "$w/src/idl_msgs/srv/Calibrate.idl" 'module idl_msgs { module srv { struct Calibrate_Request { double offset; }; struct Calibrate_Response { boolean ok; }; }; };'
+put "$w/node/package.xml" '<package format="3"><name>my_node</name><version>0.1.0</version><depend>idl_msgs</depend></package>'
+printf '%s\n' \
+    'cmake_minimum_required(VERSION 3.22)' \
+    'project(my_node C)' \
+    "set(NROS_INTERFACE_SEARCH_PATH \"$w/src\")" \
+    "include(\"$root/cmake/NanoRosGenerateInterfaces.cmake\")" \
+    'nros_generate_interfaces(idl_msgs LANGUAGE C)' \
+    >"$w/node/CMakeLists.txt"
+rc=0
+out="$(env -u AMENT_PREFIX_PATH -u NROS_INTERFACE_SEARCH_PATH cmake -S "$w/node" \
+    -B "$w/b" -D_NANO_ROS_CODEGEN_TOOL="$NROS_BIN" 2>&1)" || rc=$?
+check "21. an .idl-only package configures and generates C on the CMake road" \
+    "$([ "$rc" -eq 0 ] \
+        && [ -n "$(find "$w/b" -path '*/msg/reading.h' -print -quit)" ] \
+        && [ -n "$(find "$w/b" -path '*/srv/calibrate.h' -print -quit)" ]; echo $?)"
+for lang in c cpp; do
+    rc=0
+    out="$(env -u AMENT_PREFIX_PATH NROS_INTERFACE_SEARCH_PATH="$w/src" \
+        "$NROS_BIN" interface generate "$lang" --manifest "$w/node/package.xml" \
+        --output "$w/out-$lang" 2>&1)" || rc=$?
+    if [ "$lang" = c ]; then ext=h; else ext=hpp; fi
+    check "21. ...and $lang through the generate front door" \
+        "$([ "$rc" -eq 0 ] \
+            && [ -n "$(find "$w/out-$lang" -path '*/msg/*reading*.'"$ext" -print -quit)" ] \
+            && [ -n "$(find "$w/out-$lang" -path '*/srv/*calibrate*.'"$ext" -print -quit)" ]; echo $?)"
+done
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-interface-files: OK"

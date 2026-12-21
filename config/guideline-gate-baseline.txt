@@ -229,7 +229,6 @@ hosted-cxx-opt-in
 image-knob-readers
 image-locator-bake
 infra-queryable-counts
-interface-glob-configure-depends
 interop-cell-runners
 interop-verdict-ledger
 island-shaped-workspace
