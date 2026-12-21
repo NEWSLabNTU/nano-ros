@@ -2396,7 +2396,9 @@ fn charge_reconnect(core: &mut Core, boot: usize, reconnect: Option<&SessionReco
         c_unstated: c.is_none().then(|| unbounded.clone()).flatten(),
         unbounded,
         np_with: Vec::new(),
-        extra_pass: false,
+        // It runs inside the drain, so only at the front of a pass.
+        extra_pass: true,
+        bursts: false,
         tick_released: false,
     });
     for t in core.tasks.iter_mut().filter(|t| t.level < boot) {
@@ -4678,6 +4680,47 @@ mod tests {
         // Past u128, a bound that is never above the exact one.
         let big = [Some(u64::MAX), Some(u64::MAX - 1), Some(u64::MAX - 2)];
         assert!(on(&big).unwrap() <= u64::MAX / 3 + 1);
+    }
+
+    // GitHub #7428 -- a reopen attempt runs inside the drain, so one that
+    // falls due during a pass waits for the rest of it: three boot callbacks
+    // of 200 ms, then the attempt. The boot callbacks count attempts by that
+    // bound: one left over from before the window, and the next, due within
+    // it, are two.
+    #[test]
+    fn a_reopen_attempt_waits_for_the_rest_of_the_pass() {
+        let mut c = core(
+            ["a", "b", "c"]
+                .iter()
+                .enumerate()
+                .map(|(rank, n)| task(n, 0, rank, 200_000, 10_000_000, 10_000_000))
+                .collect(),
+        );
+        for t in &mut c.tasks {
+            t.extra_pass = true;
+        }
+        charge_reconnect(
+            &mut c,
+            0,
+            Some(&SessionReconnect::Attempt {
+                base_us: 50_000,
+                overhead: stated(0),
+                fact: "zenoh.reconnect_overhead".into(),
+                rearm_us: 1_000_000,
+            }),
+        );
+        let v = analyse(&c);
+        let r = |n: &str| match r_of(&v, n) {
+            Outcome::Meets { r_us }
+            | Outcome::Misses {
+                r_us: Some(r_us), ..
+            } => r_us,
+            o => panic!("{n}: {o:?}"),
+        };
+        assert_eq!(r(RECONNECT), 3 * 200_000 + 50_000);
+        for n in ["a", "b", "c"] {
+            assert_eq!(r(n), 3 * 200_000 + 2 * 50_000, "{n}: two attempts");
+        }
     }
 
     // GitHub #7203 (241's ruling): a session's reopen attempt is a sporadic
