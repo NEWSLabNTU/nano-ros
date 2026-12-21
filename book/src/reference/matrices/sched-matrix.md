@@ -19,7 +19,7 @@ the OS could do*.
 |---|---|---|---|---|---|---|
 | Linux host | — | — | — | ✓ | 99 | — |
 | Zephyr | ✓ | — | — | ✓ | 32 | ✓ |
-| FreeRTOS | — | — | — | ✓ | 16 | — |
+| FreeRTOS | — | — | — | ✓ | 8 | — |
 | ThreadX | — | — | ✓ | ✓ | 32 | ✓ |
 | NuttX | — | ✓ | — | ✓ | 255 | — |
 | Bare-metal (NVIC) | — | — | — | — | 8 | — |

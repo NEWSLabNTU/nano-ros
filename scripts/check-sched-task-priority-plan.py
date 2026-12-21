@@ -91,10 +91,12 @@ def cross_reference(plans, errors):
             f"{[(d.line, d.value) for d in defs] or 'none'}")
     elif plan.get("range"):
         top = int(defs[0].value) - 1
-        if plan["range"][1] > top:
+        # Equal, not merely within: the build refuses an authored priority above
+        # the plan's top, so a plan short of the kernel refuses one it has.
+        if plan["range"][1] != top:
             errors.append(
                 f"priority_plan range tops out at {plan['range'][1]} but "
-                f"configMAX_PRIORITIES = {defs[0].value} allows at most {top}")
+                f"configMAX_PRIORITIES = {defs[0].value} makes the top {top}")
 
     # The foreign band is a MEASURED statement (the boot task census), and the
     # two tasks it holds take their priority from these macros. A macro that

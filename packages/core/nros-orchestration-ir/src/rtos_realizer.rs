@@ -200,7 +200,9 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             reservation: false,
             preempt_threshold: false,
             affinity: true,
-            n_priorities: 16,
+            // GitHub #7058 -- the family's `configMAX_PRIORITIES`, idle's 0
+            // included.
+            n_priorities: 8,
             n_cores: None,
             same_core_lock_handoff: true,
             low_number_is_high: false,
@@ -862,7 +864,7 @@ mod tests {
         assert!(!sched_caps_for("zephyr").reservation);
         assert!(sched_caps_for("zephyr").low_number_is_high);
         assert!(!sched_caps_for("freertos").edf);
-        assert_eq!(sched_caps_for("freertos").n_priorities, 16);
+        assert_eq!(sched_caps_for("freertos").n_priorities, 8);
         assert!(sched_caps_for("threadx").preempt_threshold);
         assert!(sched_caps_for("threadx").low_number_is_high);
         assert!(sched_caps_for("nuttx").reservation);
@@ -878,6 +880,19 @@ mod tests {
         // No RTOS family (`""`) → bare-metal defaults (single-core, no EDF).
         assert!(!sched_caps_for("").affinity);
         assert_eq!(sched_caps_for("").n_priorities, 8);
+    }
+
+    // GitHub #7058 -- the table said 16 for FreeRTOS while its boards have 8.
+    // `check-sched-task-priority-plan` holds the plan to the kernel header.
+    /// The kernel's priority count and the priority plan's range are one fact:
+    /// the plan's top priority is the kernel's.
+    #[test]
+    fn a_kernels_priority_count_is_its_priority_plans() {
+        for (key, lowest) in [("freertos", 0), ("threadx", 0), ("nuttx", 1), ("posix", 1)] {
+            let count = i64::from(sched_caps_for(key).n_priorities);
+            let top = PriorityPlan::for_target(key).range.hi;
+            assert_eq!(count, top - lowest + 1, "{key}");
+        }
     }
 
     /// Issue 1285 follow-up — `target` is a sched task KEY, matched exactly. A board

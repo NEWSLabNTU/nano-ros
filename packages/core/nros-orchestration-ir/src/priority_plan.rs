@@ -368,6 +368,46 @@ impl PriorityPlan {
         }
     }
 
+    // GitHub #7058.
+    /// Why a kernel of this sched task key cannot run a task at `priority`,
+    /// or `None` when it can.
+    ///
+    /// Judged only where every image of the key runs the same range. Zephyr's
+    /// is each image's Kconfig, and its cooperative priorities are negative;
+    /// a key with no plan has no range to judge against. A priority below
+    /// `range` and not negative is the idle band, which is legal.
+    pub fn out_of_range(target: &str, priority: i64) -> Option<String> {
+        if !matches!(
+            target,
+            "freertos" | "threadx" | "nuttx" | "posix" | "native"
+        ) {
+            return None;
+        }
+        let plan = Self::for_target(target);
+        if (0..=plan.range.hi).contains(&priority) {
+            return None;
+        }
+        let count = crate::rtos_realizer::sched_caps_for(target).n_priorities;
+        let mut why = format!(
+            "the {target} kernel has {count} priorities, and the highest number is {}",
+            plan.range.hi
+        );
+        if let Some(t) = plan.reserved.get("transport") {
+            why.push_str(&format!(
+                ". The transport runs at {}, and an application task that must not \
+                 preempt it goes in {} to {}",
+                if t.lo == t.hi {
+                    t.lo.to_string()
+                } else {
+                    format!("{} to {}", t.lo, t.hi)
+                },
+                plan.app.lo,
+                plan.app.hi
+            ));
+        }
+        Some(why)
+    }
+
     /// The older plan: the whole of a board's priority range, nothing
     /// reserved. Used where only [`crate::rtos_realizer::SchedCaps`] is known
     /// (a synthetic board in a test), never on a bake road.

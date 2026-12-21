@@ -1,0 +1,1 @@
+A `[tasks.<name>.<rtos>]` priority that the target kernel does not have is refused at build time, naming how many priorities it has, on FreeRTOS, ThreadX, NuttX and Linux. It used to build, and on FreeRTOS the task then ran at the kernel's top priority, with a line in the boot log. The scheduling matrix now gives FreeRTOS 8 priorities, as its boards configure, not 16.
