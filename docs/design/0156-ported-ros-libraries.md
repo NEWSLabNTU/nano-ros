@@ -263,6 +263,17 @@ carries it untouched.
   as upstream" a hash check.
 - **A geometry2 submodule.** See D2.
 
+
+**D10 — An unchanged library from the store (`magic_enum`, #7467).** A library
+nano-ros carries with no change at all is not copied into the tree and is not a
+submodule: it is a `[source.<name>]` row with `location = "store"`, pinned to the
+commit of the upstream tag at the version the distro ships, which
+`nros setup --source <name>` provisions. Its `Find<pkg>.cmake` stays in nano-ros
+and reaches the tree through `nros_locate_source`, as RFC-0157 D4 has the ports
+do; with no tree it fails naming the `nros setup` command. `magic_enum` 0.9.5 is
+the first. Its headers need a full C++ standard library, so it refuses where D9
+refuses Eigen, and also under `-ffreestanding`, by the same `try_compile`.
+
 ## Open questions
 
 None open. (`tf2_eigen`, #7070, waited on how Eigen reaches the targets; D9
@@ -285,3 +296,5 @@ settled it, and the port follows D1-D7 on the targets D9 allows.)
 - 2026-12 — `tf2_eigen` (#7070): an authored mirror like `tf2_geometry_msgs`,
   with the same cut (no `doTransform`, no `tf2::Stamped`); it builds where D9
   lets Eigen build.
+- 2026-12 — D10: an unchanged library comes from the store, not the tree
+  (`magic_enum` 0.9.5, #7467).

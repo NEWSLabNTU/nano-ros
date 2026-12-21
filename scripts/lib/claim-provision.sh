@@ -192,12 +192,13 @@ claim_crates() {
 }
 
 # --- sources ------------------------------------------------------------------
-# The pinned rosidl source clone (`python-entry-provenance`). Needs a CLI, so it
-# runs after `cli` ([provision] order).
+# The pinned source clones the gates read: rosidl (`python-entry-provenance`)
+# and magic_enum (`magic-enum`, GitHub #7467). Needs a CLI, so it runs after
+# `cli` ([provision] order).
 claim_sources() {
     # shellcheck disable=SC1091
     source ./activate.sh
-    nros setup --source rosidl
+    nros setup --source rosidl --source magic-enum
 }
 
 # --- arm-gcc ------------------------------------------------------------------

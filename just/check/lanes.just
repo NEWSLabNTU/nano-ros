@@ -1918,6 +1918,67 @@ cpp-heap-free-image-link:
     fi
     echo "OK: the heap-free C++ image links on a target with no C library"
 
+# GitHub #7467 (RFC-0156 D10) -- magic_enum 0.9.5 from the store, reached the
+# way a ported package reaches it: `find_package(magic_enum 0.9)` and
+# `magic_enum::magic_enum` through nano-ros's find module, from a CMake project
+# (packages/api/nros-cpp/tests/compile/magic-enum-find/). It must
+#   - build and RUN the runtime test (Autoware's call sites, known answers),
+#     with the host C++ compiler;
+#   - REFUSE at configure time, naming the cause, for a minimal C++ library
+#     (Zephyr's shim, `-nostdinc++`), where the headers cannot compile;
+#   - leave no magic_enum source tracked in nano-ros.
+[private]
+[metadata("tier", "compile")]
+[group('needs:cli')]
+[group('needs:cmake')]
+[group('needs:cc')]
+[group('needs:sources')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#7467")]
+[metadata("guideline", "none", "a find-and-build check of one ported library")]
+magic-enum:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/cargo.sh
+    if tracked="$(git ls-files 'magic_enum*.hpp' '*/magic_enum*.hpp')" && [ -n "$tracked" ]; then
+        echo "ERROR: magic_enum sources are tracked in nano-ros; it comes from the store:" >&2
+        echo "$tracked" >&2
+        exit 1
+    fi
+    src="packages/api/nros-cpp/tests/compile/magic-enum-find"
+    test -f "$src/CMakeLists.txt" || { echo "ERROR: $src/CMakeLists.txt is MISSING -- this check would pass on absence." >&2; exit 1; }
+    out="$(nros_scoped_target_dir check-magic-enum)"
+    rm -rf "$out/hosted" "$out/minimal"
+    log="$out/configure.log"
+    mkdir -p "$out"
+    if ! cmake -S "$src" -B "$out/hosted" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" > "$log" 2>&1; then
+        cat "$log" >&2
+        echo "ERROR: find_package(magic_enum) failed with the host C++ compiler (above)." >&2
+        exit 1
+    fi
+    cmake --build "$out/hosted" --target magic_enum_port_runtime
+    "$out/hosted/magic_enum_port_runtime"
+    rc=0
+    cmake -S "$src" -B "$out/minimal" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        "-DCMAKE_CXX_FLAGS=-nostdinc++ -isystem $PWD/zephyr/cxx-compat -fno-exceptions -fno-rtti" \
+        > "$log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "ERROR: find_package(magic_enum) was found for a minimal C++ library, where its headers cannot compile." >&2
+        exit 1
+    fi
+    source scripts/lib/grep-q.sh
+    rc=0
+    nros_grep_q 'magic_enum is not available for' "$log" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        cat "$log" >&2
+        [ "$rc" -eq 1 ] || { echo "ERROR: could not read $log (grep exit $rc)." >&2; exit 1; }
+        echo "ERROR: the minimal-library configure failed, but not with the find module's refusal (above)." >&2
+        exit 1
+    fi
+    echo "OK: magic_enum 0.9.5 from the store builds and computes upstream's values, and a minimal C++ library is refused"
+
 # GitHub #7074 (RFC-0156 D9) -- Eigen 3.4.0 (the submodule) through
 # `find_package(Eigen3)` on the pinned arm-none-eabi-gcc the FreeRTOS and
 # NuttX roads compile with, from a CMake project as a ported package reaches it

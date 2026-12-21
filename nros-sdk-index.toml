@@ -2077,6 +2077,22 @@ version_why = "OURS, not upstream's: a rosdep key carries no version, and empy 4
 from = "rosidl_parser/package.xml"
 pip = "lark"
 
+# GitHub #7467 -- magic_enum for ported C++ packages (Autoware names it in 10).
+# An UNCHANGED upstream library, so it comes from the store and is never copied
+# into the tree (RFC-0157 D4's row shape). `cmake/find/Findmagic_enum.cmake`
+# reaches it through `nros_locate_source(<out> magic-enum)`.
+#
+# Version: ROS Humble ships ros-humble-magic-enum 0.9.5. Measured: the nine
+# headers at this tag are byte-identical to that package's
+# /opt/ros/humble/include/magic_enum*.hpp. Upstream keeps them under
+# `include/magic_enum/` and ROS installs them flat, so the find module offers
+# both include spellings.
+[source.magic-enum]
+version = "0.9.5"
+git = "https://github.com/Neargye/magic_enum"
+ref = "e55b9b54d5cf61f8e117cafb17846d7d742dd3b4"
+location = "store"
+
 # --- OS packages (phase-327 W1, RFC-0062) -----------------------------------
 #
 # Abstract keys mapped per package manager. `nros setup --system` composes the
