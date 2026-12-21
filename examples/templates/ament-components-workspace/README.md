@@ -21,8 +21,9 @@ A ROS 2 component package registers its node with
 - `nros-codegen.toml` — bounds `std_msgs/String.data`, which its `.msg` leaves
   unbounded. Message field capacities go in this file, not in `nros.toml`.
 
-- Two images of the same three nodes: `linux` (a host process) and
-  `freertos` (FreeRTOS on the host, board `freertos-posix`). On a board, a
+- Three images of the same three nodes: `linux` (a host process), `freertos`
+  (FreeRTOS on the host, board `freertos-posix`) and `zephyr` (Zephyr on an ARM
+  board under QEMU, board `mps2-an385-zephyr`). On a board, a
   package's own program (the `EXECUTABLE` each register call names) is not
   built in a workspace build: the images are the bringup's.
 
@@ -35,7 +36,7 @@ the component's own source.
 ```sh
 source /path/to/nano-ros/activate.sh   # puts that checkout's nros on PATH
 nros configure
-nros build linux        # or: nros build freertos
+nros build linux        # or: nros build freertos, nros build zephyr
 ```
 
 ## Run
