@@ -268,11 +268,14 @@ endfunction()
 # Issue 2904 -- the HOST image of an owned C/C++ entry. The host build is the
 # census's own producer, so no census sizes it, and before this nothing did:
 # an XRCE build kept its header's four service-server slots while the program
-# made two nodes managed (ten lifecycle servers). Its bringup can DECLARE what
-# its `main` does, `[lifecycle] managed_nodes = N`, and this writes the sizing
-# descriptor from that declaration alone (the bringup's features, N state
-# machines, at least N nodes), before every reader. The generated cmake root
-# calls it only for a bringup that states the count.
+# made two nodes managed (ten lifecycle servers). This writes the sizing
+# descriptor from what its bringup declares, before every reader: the service
+# families its features turn on, and N state machines on at least N nodes where
+# it states `[lifecycle] managed_nodes = N`. Without that count the descriptor
+# refuses the node count, which only the program knows, and each reader prices
+# it in the large direction. The generated cmake root calls it for a bringup
+# that states the count or serves the parameter or lifecycle services, which is
+# every one that does not turn them off (#7439).
 function(nros_record_owned_declared_facts)
     cmake_parse_arguments(_o "" "BRINGUP;IMAGE;PACKAGE" "" ${ARGN})
     nros_resolve_cli(_nros CONTEXT "nros_record_owned_declared_facts (${_o_IMAGE})")
@@ -287,7 +290,7 @@ function(nros_record_owned_declared_facts)
     if(NOT "${_desc}" STREQUAL "")
         message(STATUS
             "nano-ros: `${_o_IMAGE}` sizes its owned entry `${_pkg_name}` from its bringup's "
-            "declaration (`[lifecycle] managed_nodes`) -- ${_desc}")
+            "declaration -- ${_desc}")
     endif()
 endfunction()
 

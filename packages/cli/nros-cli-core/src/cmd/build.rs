@@ -2637,14 +2637,26 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     let b = img.board.clone().unwrap_or_default();
                     // Issue 2433 -- on a cross board, the census of the owned
                     // entry sizes the image (the host image is the producer).
-                    // Issue 2904 -- on the host, the bringup's declared
-                    // managed-node count (no census: the host image is the
-                    // census's producer).
-                    let declares_managed = nros_orchestration_ir::leaf_system::read_image(&bd, &id)
-                        .ok()
-                        .flatten()
-                        .and_then(|s| s.lifecycle_managed_nodes)
-                        .is_some();
+                    // On the host, what the bringup declares (no census: the
+                    // host image is the census's producer): a managed-node
+                    // count (issue 2904), or a service family the runtime
+                    // serves on every node. #7439 -- the parameter services
+                    // are on unless the image turns them off, so with no
+                    // launch file and nothing written here, XRCE kept its
+                    // header's 4 slots for a node that opens 6.
+                    let declares_services =
+                        nros_orchestration_ir::leaf_system::read_image(&bd, &id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|s| {
+                                let infra = crate::entity_inventory::InfraServices::from_features(
+                                    &s.features,
+                                    0,
+                                );
+                                s.lifecycle_managed_nodes.is_some()
+                                    || infra.param_services
+                                    || infra.lifecycle
+                            });
                     // User ruling 2026-12-02 -- the census arm comes first:
                     // on a cross board it is issue 2433's, and on the host it
                     // applies only when the bringup opts in with `[system]
@@ -2677,7 +2689,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                                 declared_only: false,
                             })
                         }
-                        Ok(Some(pkg)) if platform == "posix" && declares_managed => {
+                        Ok(Some(pkg)) if platform == "posix" && declares_services => {
                             Some(crate::builder::cmake_root::OwnedCensus {
                                 bringup: bd
                                     .strip_prefix(&root)
