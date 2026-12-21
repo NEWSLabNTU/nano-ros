@@ -119,6 +119,17 @@ function(nros_platform_link_app target)
         target_link_options(${target} PRIVATE -fuse-ld=lld)
     endif()
 
+    # #7441 -- drop what the image never calls, as every embedded board's link
+    # does. Without it a C or C++ host image kept the whole Rust runtime, the
+    # default executor backing (`nros_node::executor::backing::EXECUTOR_BACKING`,
+    # ~90 KB of `.bss`) included, although it opens its executor over its own
+    # storage and can never take that block.
+    if(APPLE)
+        target_link_options(${target} PRIVATE "LINKER:-dead_strip")
+    else()
+        target_link_options(${target} PRIVATE "LINKER:--gc-sections")
+    endif()
+
     if(COMMAND nano_ros_link_platform)
         nano_ros_link_platform(${target})
     endif()

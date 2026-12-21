@@ -307,9 +307,9 @@ elf_machine() {
 # what it checked; returns 1 if any C/C++ image leaks the static.
 #
 # Cross only: the rule is about a target's RAM. A unit's host-built helpers
-# (the entity census's `build/census-host/` binary) are not deployed, and the
-# census host build does link the static, so a rule over them would fail
-# every C++ unit for nothing. "Cross" is an `e_machine` that differs from the
+# (the entity census's `build/census-host/` binary) are not deployed, so this
+# check does not read them; `executor_backing_link` in nros-tests holds the
+# same rule for a host image. "Cross" is an `e_machine` that differs from the
 # host's own (read off this shell's binary), so no architecture is named here.
 #
 # A host `nm` reads the cross ELFs too (GNU binutils' generic ELF reader).
