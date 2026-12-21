@@ -2301,7 +2301,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         id: id_str(metadata.id.as_str())?,
                         handle: hid,
                         timeout,
-                        default_wait_said: core::cell::Cell::new(false),
+                        no_timeout_said: core::cell::Cell::new(false),
                         reply,
                     })
                     .map_err(|_| cell_full("service clients"))?;
@@ -2741,8 +2741,8 @@ struct ServiceClientSlot {
     handle: crate::HandleId,
     /// The contract's `cli.<e>.timeout`, when it states one.
     timeout: Option<Duration>,
-    /// The blocking call has logged that it waits for the default.
-    default_wait_said: core::cell::Cell<bool>,
+    /// A call has logged that the contract declares no timeout.
+    no_timeout_said: core::cell::Cell<bool>,
     /// The reply callback's context, in the owning cell's slab. `None` for a
     /// client declared without one.
     reply: Option<*mut ServiceClientCtx>,
@@ -3243,7 +3243,7 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
         // tick never waits without end.
         const DEFAULT_WAIT: Duration = Duration::from_secs(2);
         let wait = client.timeout.unwrap_or(DEFAULT_WAIT);
-        if client.timeout.is_none() && !client.default_wait_said.replace(true) {
+        if client.timeout.is_none() && !client.no_timeout_said.replace(true) {
             nros_log::log_info!(
                 nros_log::get_logger("nros"),
                 "nros: the call through service client `{}` waits up to {} ms for its reply: its \
@@ -3280,6 +3280,16 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
         let cctx = client.reply_ctx().ok_or(NodeDeclError::NoReplyCallback)?;
         if cctx.in_flight.get().is_some() {
             return Err(NodeDeclError::Busy);
+        }
+        // The build warns about a client that states `call: async`; this is for
+        // one whose contract does not say how it calls, or states nothing.
+        if client.timeout.is_none() && !client.no_timeout_said.replace(true) {
+            nros_log::log_warn!(
+                nros_log::get_logger("nros"),
+                "nros: service client `{}` sends with no declared `timeout`: a request nobody \
+                 answers stays open until the RMW backend gives it up",
+                service_entity
+            );
         }
         let executor = unsafe { &mut *self.executor };
         let slot = executor
