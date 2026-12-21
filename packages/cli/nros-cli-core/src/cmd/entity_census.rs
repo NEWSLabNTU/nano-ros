@@ -1750,11 +1750,12 @@ pub(crate) const LEAF_CENSUS_HOST_ENV: &str = "NROS_LEAF_CENSUS_HOST";
 ///
 /// Constants, for the same reason those are: the census host runtime is
 /// shared between takes, keyed on its cargo inputs, so a per-image number
-/// would give every image its own runtime. 64 is the executor's callback
-/// ceiling (`PROBE_EXECUTOR_MAX_CBS`): an age row watches one subscription,
-/// which holds a callback slot, so the age table cannot usefully exceed it;
-/// the rate rows, sched contexts and nodes have no tighter bound to hand and
-/// take the same headroom.
+/// would give every image its own runtime. All take
+/// [`CENSUS_HOST_EXECUTOR_CEILING`], callback slots included: an age row
+/// watches one subscription, which holds a callback slot, so no table can
+/// usefully exceed the callback count; the node table is the exception
+/// ([`CENSUS_HOST_NODE_FLOOR`]). An image the inventory derives past a floor
+/// still takes its own count ([`CENSUS_HOST_DERIVED_FLOORS`]).
 /// None of them changes what the census records: a larger table holds the
 /// same entities.
 ///
@@ -1763,24 +1764,49 @@ pub(crate) const LEAF_CENSUS_HOST_ENV: &str = "NROS_LEAF_CENSUS_HOST";
 /// descriptor is floored here or named in
 /// `CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS` with the reason it cannot stop a
 /// census.
-pub(crate) const CENSUS_HOST_BOOT_TABLE_FLOORS: [(&str, usize); 4] = [
-    (
-        "NROS_EXECUTOR_MAX_MONITORS",
-        crate::orchestration::metadata_probe_cmake::PROBE_EXECUTOR_MAX_CBS,
-    ),
+pub(crate) const CENSUS_HOST_BOOT_TABLE_FLOORS: [(&str, usize); 5] = [
+    ("NROS_EXECUTOR_MAX_CBS", CENSUS_HOST_EXECUTOR_CEILING),
+    ("NROS_EXECUTOR_MAX_MONITORS", CENSUS_HOST_EXECUTOR_CEILING),
     (
         "NROS_EXECUTOR_MAX_AGE_MONITORS",
-        crate::orchestration::metadata_probe_cmake::PROBE_EXECUTOR_MAX_CBS,
+        CENSUS_HOST_EXECUTOR_CEILING,
     ),
-    (
-        "NROS_EXECUTOR_MAX_SC",
-        crate::orchestration::metadata_probe_cmake::PROBE_EXECUTOR_MAX_CBS,
-    ),
-    (
-        "NROS_EXECUTOR_MAX_NODES",
-        crate::orchestration::metadata_probe_cmake::PROBE_EXECUTOR_MAX_CBS,
-    ),
+    ("NROS_EXECUTOR_MAX_SC", CENSUS_HOST_EXECUTOR_CEILING),
+    // Not the ceiling: the census executor's node table is sized to at least
+    // the recorder's 64 (`nros_rmw::census::MAX_NODES`), and nros-rmw-cffi's
+    // node table must hold every executor node (a compile-time assert in
+    // nros-metadata), so a larger executor table alone does not build. A
+    // derived count past 64 raises both (`census_host_raised_floors`).
+    ("NROS_EXECUTOR_MAX_NODES", CENSUS_HOST_NODE_FLOOR),
 ];
+
+/// The census host's node table: the recorder's own node count
+/// (`nros_rmw::census::MAX_NODES`), which nros-rmw-cffi's node table already
+/// holds in every census build.
+pub(crate) const CENSUS_HOST_NODE_FLOOR: usize = 64;
+
+/// Knobs that must move with a raised table, because another crate sizes a
+/// table of its own that must hold it: nros-rmw-cffi's node table holds every
+/// executor node (`NROS_RMW_MAX_NODES`).
+const CENSUS_HOST_PAIRED_KNOBS: [(&str, &str); 1] =
+    [("NROS_EXECUTOR_MAX_NODES", "NROS_RMW_MAX_NODES")];
+
+/// GitHub #7402 -- the census host's executor tables, callback slots
+/// included.
+///
+/// The census host build runs the WHOLE image, every node its launch tree
+/// starts, in one executor. The metadata probe's 64 callback slots
+/// (`PROBE_EXECUTOR_MAX_CBS`) are sized for ONE component, so an image whose
+/// components together hold more than 64 (the L4 safety island's host image
+/// holds 92) stopped at the 65th with `ExecutorFull` and no census was
+/// taken. The inventory's derived count raises a table past this ceiling
+/// ([`census_host_raised_floors`]), but only when the census configure
+/// derived one, which a fresh workspace's first census does not: the
+/// ceiling is what holds then. The executor's ready set is a multi-word
+/// bitmap, so the count is not bounded at 64. 256 slots is ~4.5 MiB of host
+/// arena at the action-client entry size, a host build that never reaches a
+/// firmware image.
+pub(crate) const CENSUS_HOST_EXECUTOR_CEILING: usize = 256;
 
 /// GitHub #7296 -- the `nros-node` knobs sized from the descriptor that the
 /// census host leaves at their build default, each with why that cannot stop
@@ -1799,6 +1825,82 @@ pub(crate) const CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS: [(&str, &str); 2] = [
     ),
 ];
 
+/// GitHub #7402 -- each table the census host floors, with the inventory
+/// variable that carries the image's own derived count for it.
+///
+/// The floors above are constants so that every census host build shares one
+/// runtime, and a constant is wrong for an image that derives MORE: the L4
+/// safety island's host image derives 92 callback slots (one node holds about
+/// 40 subscriptions), its census host build ran at a 64 floor, and the
+/// census aborted with `ExecutorFull` before it recorded anything. So the
+/// census host build takes the LARGER of the floor and the derived count, per
+/// table ([`census_host_raised_floors`], delivered by
+/// `nros dev image entity-facts --census-host` from the configure's own
+/// inventory). An image at or under every floor gets no raised row and keeps
+/// the shared runtime's key; only a larger image pays for its own.
+///
+/// `census_host_floors_take_the_derived_count_or_say_why_not` holds every
+/// floored knob to this list or to [`CENSUS_HOST_UNDERIVED_FLOORS`].
+pub(crate) const CENSUS_HOST_DERIVED_FLOORS: [(&str, &str); 8] = [
+    ("NROS_EXECUTOR_MAX_CBS", "NROS_DERIVED_EXECUTOR_MAX_CBS"),
+    ("NROS_EXECUTOR_MAX_NODES", "NROS_DERIVED_EXECUTOR_MAX_NODES"),
+    ("NROS_EXECUTOR_MAX_SC", "NROS_DERIVED_EXECUTOR_MAX_SC"),
+    (
+        "NROS_EXECUTOR_MAX_MONITORS",
+        "NROS_DERIVED_EXECUTOR_MAX_MONITORS",
+    ),
+    (
+        "NROS_EXECUTOR_MAX_AGE_MONITORS",
+        "NROS_DERIVED_EXECUTOR_MAX_AGE_MONITORS",
+    ),
+    (
+        "NROS_RUNTIME_MAX_CELL_ENTITIES",
+        "NROS_DERIVED_RUNTIME_MAX_CELL_ENTITIES",
+    ),
+    ("NROS_PARAMS_MAX_PARAMETERS", "NROS_DERIVED_MAX_PARAMETERS"),
+    (
+        "NROS_PARAMS_MAX_NAME_BYTES",
+        "NROS_DERIVED_MAX_PARAM_NAME_LEN",
+    ),
+];
+
+/// GitHub #7402 -- floored knobs the inventory carries no derived count for,
+/// each with why the floor alone stands. Read only by that test.
+#[cfg(test)]
+pub(crate) const CENSUS_HOST_UNDERIVED_FLOORS: [(&str, &str); 1] = [(
+    "NROS_RUNTIME_MAX_CLASS_INSTANCES",
+    "the inventory fragment carries no class-instance count (the descriptor's \
+         `[image] class_instances` is the only producer); 16 nodes of one package in one \
+         launch tree is the floor until the fragment states it",
+)];
+
+/// GitHub #7402 -- the census host build's raised rows: for each
+/// [`CENSUS_HOST_DERIVED_FLOORS`] table whose derived count in `vars` (an
+/// inventory fragment's `set()` values) is above its census floor,
+/// `KNOB=<derived>`. In table order; a count at or under the floor, or absent,
+/// gives no row.
+pub(crate) fn census_host_raised_floors(
+    vars: &std::collections::BTreeMap<String, String>,
+) -> Vec<String> {
+    let floors = census_host_env();
+    CENSUS_HOST_DERIVED_FLOORS
+        .iter()
+        .filter_map(|(knob, derived)| {
+            let floor: usize = floors.iter().find(|(k, _)| k == knob)?.1.parse().ok()?;
+            let n: usize = vars.get(*derived)?.trim().parse().ok()?;
+            (n > floor).then_some((*knob, n))
+        })
+        .flat_map(|(knob, n)| {
+            std::iter::once(format!("{knob}={n}")).chain(
+                CENSUS_HOST_PAIRED_KNOBS
+                    .iter()
+                    .filter(move |(k, _)| *k == knob)
+                    .map(move |(_, paired)| format!("{paired}={n}")),
+            )
+        })
+        .collect()
+}
+
 /// The environment every census host build runs under: the producer marker,
 /// and the construction-capacity floor the metadata probe uses too
 /// (`metadata_probe_cmake::construction_capacity_env`).
@@ -1811,8 +1913,16 @@ pub(crate) const CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS: [(&str, &str); 2] = [
 /// (32 slots, all nodes)". The floor is a constant, so the shared runtime
 /// keeps one key whatever the component declares.
 pub(crate) fn census_host_env() -> Vec<(&'static str, String)> {
+    let restated = |k: &str| CENSUS_HOST_BOOT_TABLE_FLOORS.iter().any(|(n, _)| *n == k);
     std::iter::once((LEAF_CENSUS_HOST_ENV, "1".to_string()))
-        .chain(crate::orchestration::metadata_probe_cmake::construction_capacity_env())
+        // The probe's construction floors, except a table the census host
+        // states at its own ceiling (the callback slots), so each knob is
+        // stated once.
+        .chain(
+            crate::orchestration::metadata_probe_cmake::construction_capacity_env()
+                .into_iter()
+                .filter(move |(k, _)| !restated(k)),
+        )
         .chain(
             CENSUS_HOST_BOOT_TABLE_FLOORS
                 .iter()
@@ -4483,6 +4593,102 @@ mod tests {
             assert!(described.contains(k), "stale exemption {k}");
             assert!(!floored(k), "{k} is both floored and exempted");
         }
+    }
+
+    /// GitHub #7402 -- every table the census host floors takes the image's
+    /// derived count when that is larger, or says why the inventory has none.
+    /// Read from `census_host_env` itself, so a floor added later fails here
+    /// until its derived source is named.
+    #[test]
+    fn census_host_floors_take_the_derived_count_or_say_why_not() {
+        let not_a_table = [super::LEAF_CENSUS_HOST_ENV, "NROS_LOG_FORMAT"];
+        let derived = |k: &str| {
+            super::CENSUS_HOST_DERIVED_FLOORS
+                .iter()
+                .any(|(n, _)| *n == k)
+        };
+        let excused = |k: &str| {
+            super::CENSUS_HOST_UNDERIVED_FLOORS
+                .iter()
+                .any(|(n, _)| *n == k)
+        };
+        let env = super::census_host_env();
+        let floored: Vec<&str> = env
+            .iter()
+            .map(|(k, _)| *k)
+            .filter(|k| !not_a_table.contains(k))
+            .collect();
+        let missing: Vec<_> = floored
+            .iter()
+            .filter(|k| !derived(k) && !excused(k))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "the census host floors {missing:?} at a constant: name the inventory variable \
+             that derives each in CENSUS_HOST_DERIVED_FLOORS, or say in \
+             CENSUS_HOST_UNDERIVED_FLOORS why there is none"
+        );
+        for (k, _) in super::CENSUS_HOST_DERIVED_FLOORS
+            .iter()
+            .chain(super::CENSUS_HOST_UNDERIVED_FLOORS.iter())
+        {
+            assert!(floored.contains(k), "{k} is listed but not floored");
+            assert!(
+                !(derived(k) && excused(k)),
+                "{k} is both derived and excused"
+            );
+        }
+        // Every derived source is one the inventory fragment writes.
+        let inv = include_str!("../entity_inventory.rs");
+        for (_, var) in super::CENSUS_HOST_DERIVED_FLOORS {
+            assert!(
+                inv.contains(&format!("set({var} ")),
+                "{var} is never written"
+            );
+        }
+    }
+
+    /// GitHub #7402 -- the case reported: a host image holding 92 callback
+    /// slots boots on the census host, whose callback table is above it with
+    /// or without a derived count; and an image the inventory derives past
+    /// the ceiling takes its own count, while one within it gets no raised
+    /// row and shares the runtime.
+    #[test]
+    fn a_census_host_past_64_callbacks_takes_the_derived_count() {
+        let cbs = super::census_host_env()
+            .into_iter()
+            .filter(|(k, _)| *k == "NROS_EXECUTOR_MAX_CBS")
+            .map(|(_, v)| v.parse::<usize>().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(cbs.len(), 1, "the callback table is stated once: {cbs:?}");
+        assert!(cbs[0] >= 92, "{cbs:?}");
+        let mut vars = std::collections::BTreeMap::new();
+        vars.insert(
+            "NROS_DERIVED_EXECUTOR_MAX_CBS".to_string(),
+            "300".to_string(),
+        );
+        vars.insert(
+            "NROS_DERIVED_EXECUTOR_MAX_NODES".to_string(),
+            "4".to_string(),
+        );
+        assert_eq!(
+            super::census_host_raised_floors(&vars),
+            ["NROS_EXECUTOR_MAX_CBS=300"]
+        );
+        vars.insert(
+            "NROS_DERIVED_EXECUTOR_MAX_CBS".to_string(),
+            "92".to_string(),
+        );
+        assert!(super::census_host_raised_floors(&vars).is_empty());
+        // A node count past the census node table raises nros-rmw-cffi's too.
+        vars.insert(
+            "NROS_DERIVED_EXECUTOR_MAX_NODES".to_string(),
+            "70".to_string(),
+        );
+        assert_eq!(
+            super::census_host_raised_floors(&vars),
+            ["NROS_EXECUTOR_MAX_NODES=70", "NROS_RMW_MAX_NODES=70"]
+        );
     }
 
     /// GitHub #7296 -- the case reported: a contract with 15 age rows and 7

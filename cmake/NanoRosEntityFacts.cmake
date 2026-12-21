@@ -512,6 +512,12 @@ function(nros_entity_facts_env _target)
     if(NOT _args)
         return()
     endif()
+    # GitHub #7402 -- the census's own host build floors its executor tables
+    # at constants (`census_host_env`), and the verb raises each to this
+    # image's derived count where that is larger, from the same inventory.
+    if(NOT "$ENV{NROS_LEAF_CENSUS_HOST}" STREQUAL "")
+        list(APPEND _args --census-host)
+    endif()
     # A configure with no CLI wrote neither input: its fragment is the seed
     # placeholder (`nros_derive_entity_inventory_knobs` with no CLI), which
     # states no fact, and only the CLI writes a descriptor. So there is

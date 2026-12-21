@@ -20,3 +20,10 @@ which has a declaration default. The probe seeds the period and leaves
 `gain_03` on its default, so its sidecar still records the timer, and its
 `probe.partial_seeds` object names `gain_03` as defaulted. `tests/probe_seeds_workspace.rs` reads them; the
 `workspace-probe-seeds` row in `examples/fixtures.toml` builds them.
+
+A third component, `seeds_many_pkg::Ticker` (C), holds 40 timers and is
+launched twice (`seeds_many_a`, `seeds_many_b`), so the image needs more than
+64 executor callback slots. Building the `freertos_posix` image
+(`workspace-probe-seeds-census` row) takes the census of `linux` in a census
+host build, which must take the image's derived callback count rather than
+stop at its 64-slot floor.
