@@ -125,7 +125,10 @@ pub fn refuse_unwired(model: &SystemModel, road: &str) -> Result<(), ContractRow
     match rows.first() {
         None => Ok(()),
         Some(r) => Err(ContractRowError(format!(
-            "SystemModel: this image receives {} topic(s) as E2E companion frames              (first: '{}', Data ID {:#06x}), and the {road} road does not install a              companion table yet; build the image with `nros::main!`, or call              `nros_node::companion::set_companion_table` from a Rust entry",
+            "SystemModel: this image receives {} topic(s) as E2E companion frames \
+             (first: '{}', Data ID {:#06x}), and the {road} road does not install a \
+             companion table yet; build the image with `nros::main!`, or call \
+             `nros_node::companion::set_companion_table` from a Rust entry",
             rows.len(),
             r.topic,
             r.data_id
@@ -242,6 +245,11 @@ mod tests {
             .clear();
         let e = refuse_unwired(&m, "C entry").unwrap_err();
         assert!(e.0.contains("C entry road"), "{}", e.0);
+        assert!(
+            !e.0.contains("  "),
+            "a run of spaces in the message: {}",
+            e.0
+        );
         m.structure
             .topics
             .get_mut("/planning/trajectory")
