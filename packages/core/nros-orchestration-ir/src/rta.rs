@@ -2310,7 +2310,7 @@ fn charge_reconnect(core: &mut Core, boot: usize, reconnect: Option<&SessionReco
             Some(t) => (
                 Some(Term {
                     us: base_us + t.us,
-                    evidence: t.evidence.clone(),
+                    evidence: TermEvidence::Stated,
                 }),
                 Some(*rearm_us),
                 None,
@@ -2336,10 +2336,9 @@ fn charge_reconnect(core: &mut Core, boot: usize, reconnect: Option<&SessionReco
         c_us: c.as_ref().map(|t| t.us),
         suspension: Some(Suspension::None),
         queue: Queue::NotAQueue,
-        evidence: match c.as_ref().map(|t| &t.evidence) {
-            Some(TermEvidence::Measured { .. }) => Evidence::Measured,
-            _ => Evidence::Declared,
-        },
+        // C is the derived bound plus the board's overhead, and a sum is as
+        // strong as its weakest term: the bound is declared, so C is too.
+        evidence: Evidence::Declared,
         arrival: rearm_us.map(|p| Arrival {
             period_us: p.max(1),
             jitter_us: 0,
@@ -4206,6 +4205,25 @@ mod tests {
         // The urgent callback waits for the longer of the drain (3) and the
         // attempt (250), not both.
         assert_eq!(r(&on, "urgent"), r(&off, "urgent") + 250 - 3);
+        // A measured overhead does not make the sum measured: the bound is
+        // derived from the build's knobs.
+        let measured = analysed(Some(SessionReconnect::Attempt {
+            base_us: 200,
+            overhead: Some(Term {
+                us: 50,
+                evidence: TermEvidence::Measured { run: "r1".into() },
+            }),
+            fact: "zenoh.reconnect_overhead".into(),
+            rearm_us: 1_000_000,
+        }));
+        assert_eq!(
+            measured
+                .iter()
+                .find(|v| v.callback == RECONNECT)
+                .unwrap()
+                .evidence,
+            Evidence::Declared
+        );
         // Unstated: every callback it is charged to names the gap.
         for reconnect in [None, Some(attempt(None))] {
             let v = analysed(reconnect);
