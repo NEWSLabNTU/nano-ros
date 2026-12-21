@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 use nros_orchestration_ir::rta::{
     self, Arrival, Core, LockProtocol, LockUse, RmwLock, Term, TermEvidence,
@@ -166,9 +168,38 @@ fn kernel_overheads_are_paid_per_job_and_per_preemption() {
 #[test]
 fn what_the_simulator_does_not_model_is_refused_by_name() {
     let mut a = task("a", 0, 0, 1, 10, 10);
-    a.extra_pass = true;
+    a.suspension = None;
     let e = simulate(&core(vec![a]), &Scenario::default()).unwrap_err();
-    assert!(e.0.contains("extra pass"), "{e}");
+    assert!(e.0.contains("suspension"), "{e}");
+}
+
+// GitHub #7428 -- an urgent timer due just after the front of a pass waits
+// for the rest of it, however urgent: three less urgent callbacks of 4 run
+// first, then it.
+#[test]
+fn a_timer_due_mid_pass_waits_for_the_rest_of_the_pass_and_its_bound_holds() {
+    let mut h = task("h", 0, 0, 1, 100, 100);
+    h.extra_pass = true;
+    let mut tasks = vec![h];
+    for (i, n) in ["a", "b", "c"].into_iter().enumerate() {
+        tasks.push(task(n, 0, 1 + i, 4, 100, 100));
+    }
+    let c = core(tasks);
+    let s = Scenario {
+        horizon_us: 100,
+        choices: BTreeMap::from([(
+            "h".to_string(),
+            Choices {
+                phase_us: 1,
+                ..Choices::default()
+            },
+        )]),
+    };
+    let t = simulate(&c, &s).unwrap();
+    assert_eq!(t.max_response_us("h"), Some(12));
+    let v = rta::analyse(&c);
+    assert!(oracle::soundness(&v, &t).is_empty());
+    assert_eq!(bound(&c, "h"), 13);
 }
 
 #[test]
@@ -514,18 +545,20 @@ fn arb_core() -> impl Strategy<Value = Core> {
         4u64..30,
         0u64..4,
         any::<bool>(),
+        any::<bool>(),
     );
     (proptest::collection::vec(one, 1..5), 0u64..3, 0u64..3).prop_map(|(ts, ovh, tick)| {
         let tasks = ts
             .into_iter()
             .enumerate()
-            .map(|(i, (level, rank, c, t, j, tick_rel))| {
+            .map(|(i, (level, rank, c, t, j, tick_rel, front_only))| {
                 let mut x = task(&format!("t{i}"), level, rank, c, t, t * 4);
                 x.arrival = Some(Arrival {
                     period_us: t,
                     jitter_us: j,
                 });
                 x.tick_released = tick_rel && tick > 0;
+                x.extra_pass = front_only;
                 x
             })
             .collect();

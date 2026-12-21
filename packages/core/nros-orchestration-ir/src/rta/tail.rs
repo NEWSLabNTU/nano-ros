@@ -351,6 +351,12 @@ pub(super) struct PieceLoad {
     /// Of those, the ones that preempt `me` once it runs: a more urgent
     /// level's.
     pub preempt: Vec<Load>,
+    // GitHub #7428.
+    /// Work that runs before `me` starts and that a callback of `me`'s own
+    /// level releases: its component's tick, its pass's own work. Apart from
+    /// `before`, because a callback that waits for the rest of a pass is
+    /// charged it once per pass instead ([`one_tail`]).
+    pub rides: Vec<Load>,
     pub evidence: Option<Evidence>,
     /// The measuring runs of the overheads it charged.
     pub runs: Vec<String>,
@@ -371,6 +377,15 @@ impl PieceLoad {
             self.preempt.push(load.clone());
         }
         self.before.push(load);
+    }
+
+    /// Work a callback's release causes, in the callback's own pass.
+    fn push_ride(&mut self, load: Load, more_urgent: bool) {
+        if more_urgent {
+            self.push(load, true);
+        } else {
+            self.rides.push(load);
+        }
     }
 }
 
@@ -444,7 +459,7 @@ pub(super) fn piece_loads(
                                 arrival: a,
                                 carry_in: 0,
                             };
-                            out.push(load, more_urgent);
+                            out.push_ride(load, more_urgent);
                         }
                     }
                     (super::Service::Direct, Some(_)) => {
@@ -571,7 +586,7 @@ pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, R
                     if t.name == me.name {
                         out.own = out.own.saturating_add(pass);
                     } else {
-                        out.push(
+                        out.push_ride(
                             Load {
                                 c: pass,
                                 arrival: a,
@@ -627,6 +642,41 @@ pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, R
     out.evidence = Evidence::weakest(evidence);
     out.runs = measured_runs(charged);
     Ok(out)
+}
+
+// GitHub #7428.
+/// What the end of one pass of level `l` costs: each component's tick once
+/// and the hold's own work once. A parameter or lifecycle piece is not in it:
+/// it is a job of its own, charged at its requests' rate ([`piece_loads`]).
+/// An unstated or unbounded term counts as 0 here, because `piece_loads` and
+/// [`pass_overhead_loads`] name it for every callback of the level.
+pub(super) fn one_tail(core: &Core, l: usize) -> u64 {
+    if core.tail_pieces.is_empty() {
+        return 0;
+    }
+    let pieces: Vec<&TailPiece> = core
+        .tail_pieces
+        .iter()
+        .filter(|lp| piece_level(core, lp) == l)
+        .map(|lp| &lp.piece)
+        .collect();
+    let (mut missing, mut gaps) = (Vec::new(), Vec::new());
+    let ticks: u64 = pieces
+        .iter()
+        .filter(|p| p.kind == PieceKind::Tick)
+        .filter_map(|p| piece_c(p, &mut missing, &mut gaps).ok().flatten())
+        .sum();
+    let hold = hold_work(
+        core,
+        l,
+        &pieces,
+        &mut missing,
+        &mut gaps,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_or(0);
+    ticks.saturating_add(hold)
 }
 
 /// The work one hold of level `l`'s lock does besides its pieces: its

@@ -9,9 +9,15 @@
 //!
 //! - **levels** are fixed priority, 0 the most urgent, with preemption
 //!   between them; inside a level one worker runs its callbacks to
-//!   completion, by rank, first in first out at equal rank. While a level's
-//!   job is started and unfinished (running, preempted or blocked on a lock)
-//!   no other job of that level starts: the worker is one thread;
+//!   completion, by rank, then in registration order. While a level's job is
+//!   started and unfinished (running, preempted or blocked on a lock) no
+//!   other job of that level starts: the worker is one thread;
+//! - **passes** (GitHub #7428): a level's worker works in passes, as
+//!   `Executor::spin_once` does. Each callback starts at most once per pass.
+//!   A release joins the running pass, except a callback's whose releases
+//!   cannot (`extra_pass`: a timer, a slot no arrival is attributed to),
+//!   which are seen only at the front of a pass. A pass is over when nothing
+//!   in it is left to run;
 //! - **`np_with`**: a callback does not preempt a less urgent callback it
 //!   names;
 //! - **backend tasks** run at their level, above that level's callbacks and
@@ -38,8 +44,8 @@
 //!   priority) while it holds it; a lock with no protocol is a plain mutex.
 //!
 //! What it does not model yet is refused by [`simulate`] with the construct
-//! named ([`Unsupported`]), never run as if absent: servers, `extra_pass`,
-//! suspension and EDF levels.
+//! named ([`Unsupported`]), never run as if absent: servers, suspension and
+//! EDF levels.
 //!
 //! The adversary's choices are a [`Scenario`]: per entity, a phase, a delay
 //! per job within its jitter, an execution time per job within `[0, C]` and
@@ -168,6 +174,8 @@ struct Entity {
     tick_released: bool,
     /// The callbacks it does not preempt (callbacks only).
     np_with: Vec<String>,
+    /// Its releases are seen only at the front of a pass (callbacks only).
+    front_only: bool,
     choices: Choices,
     /// Whether it is a callback whose jobs the trace records.
     recorded: bool,
@@ -205,6 +213,8 @@ struct Live {
     /// Release order, for FIFO at equal rank.
     seq: u64,
     started: bool,
+    /// It was there at the front of its level's running pass.
+    scanned: bool,
 }
 
 fn us(t: Option<&Term>) -> u64 {
@@ -235,9 +245,6 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
         if t.service != Service::Direct {
             return Err(Unsupported(format!("`{}`'s server", t.name)));
         }
-        if t.extra_pass {
-            return Err(Unsupported(format!("`{}`'s extra pass", t.name)));
-        }
         if !matches!(t.suspension, Some(Suspension::None)) {
             return Err(Unsupported(format!("`{}`'s suspension", t.name)));
         }
@@ -257,6 +264,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             jitter_us: a.jitter_us,
             tick_released: t.tick_released,
             np_with: t.np_with.clone(),
+            front_only: t.extra_pass,
             choices: pick(&t.name),
             recorded: true,
             prefix_us: per_job,
@@ -272,6 +280,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             jitter_us: b.arrival.jitter_us,
             tick_released: false,
             np_with: vec![],
+            front_only: false,
             choices: pick(&b.name),
             recorded: false,
             prefix_us: per_job,
@@ -291,6 +300,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             jitter_us: a.jitter_us,
             tick_released: false,
             np_with: vec![],
+            front_only: false,
             choices: pick(&i.name),
             recorded: false,
             prefix_us: irq_entry,
@@ -308,6 +318,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             jitter_us: 0,
             tick_released: false,
             np_with: vec![],
+            front_only: false,
             choices: Choices::default(),
             recorded: false,
             prefix_us: 0,
@@ -448,6 +459,8 @@ struct Sim<'a> {
     /// Index into `jobs` of the running one.
     running: Option<usize>,
     holder: Vec<Option<usize>>,
+    /// Per entity: whether it already ran in its level's running pass.
+    ran: Vec<bool>,
 }
 
 impl Sim<'_> {
@@ -490,8 +503,55 @@ impl Sim<'_> {
         eff[j]
     }
 
+    fn level_of(&self, j: usize) -> Option<usize> {
+        match self.entities[self.jobs[j].entity].class {
+            Class::Callback { level, .. } => Some(level),
+            _ => None,
+        }
+    }
+
+    /// Whether `j`, not started, can start in its level's running pass.
+    fn in_pass(&self, j: usize) -> bool {
+        let l = &self.jobs[j];
+        !self.ran[l.entity] && (l.scanned || !self.entities[l.entity].front_only)
+    }
+
+    /// End the pass of every level that has nothing left to run in it, and
+    /// see what waits as the next one's front does.
+    fn turn_passes(&mut self) {
+        let mut levels: Vec<usize> = self
+            .entities
+            .iter()
+            .filter_map(|e| match e.class {
+                Class::Callback { level, .. } => Some(level),
+                _ => None,
+            })
+            .collect();
+        levels.sort_unstable();
+        levels.dedup();
+        for level in levels {
+            let mine: Vec<usize> = (0..self.jobs.len())
+                .filter(|&j| self.level_of(j) == Some(level))
+                .collect();
+            if mine
+                .iter()
+                .any(|&j| self.jobs[j].started || self.in_pass(j))
+            {
+                continue;
+            }
+            for (e, ran) in self.entities.iter().zip(&mut self.ran) {
+                if matches!(e.class, Class::Callback { level: l, .. } if l == level) {
+                    *ran = false;
+                }
+            }
+            for j in mine {
+                self.jobs[j].scanned = true;
+            }
+        }
+    }
+
     /// Whether `j` may run now: not blocked, and not a callback whose level's
-    /// worker is busy with another started job.
+    /// worker is busy with another started job or whose turn is another pass.
     fn eligible(&self, j: usize) -> bool {
         let l = &self.jobs[j];
         if l.blocked_on.is_some() {
@@ -501,20 +561,21 @@ impl Sim<'_> {
             return true;
         };
         l.started
-            || !self.jobs.iter().any(|o| {
-                o.started
-                    && matches!(self.entities[o.entity].class,
+            || (self.in_pass(j)
+                && !self.jobs.iter().any(|o| {
+                    o.started
+                        && matches!(self.entities[o.entity].class,
                         Class::Callback { level: ol, .. } if ol == level)
-            })
+                }))
     }
 
-    fn key(&self, j: usize) -> (usize, bool, usize, u64) {
+    fn key(&self, j: usize) -> (usize, bool, usize, usize, u64) {
         let l = &self.jobs[j];
-        let rank = match self.entities[l.entity].class {
-            Class::Callback { rank, .. } => rank,
-            _ => 0,
+        let (rank, slot) = match self.entities[l.entity].class {
+            Class::Callback { rank, .. } => (rank, l.entity),
+            _ => (0, 0),
         };
-        (self.effective(j), !l.started, rank, l.seq)
+        (self.effective(j), !l.started, rank, slot, l.seq)
     }
 
     fn preempts(&self, new: usize, running: usize) -> bool {
@@ -547,6 +608,7 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
         jobs: Vec::new(),
         running: None,
         holder: vec![None; locks.len()],
+        ran: vec![false; entities.len()],
     };
     let mut trace = Trace::default();
     let mut now = 0u64;
@@ -567,10 +629,12 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
                 blocked_on: None,
                 seq,
                 started: false,
+                scanned: false,
             });
             seq += 1;
             next += 1;
         }
+        sim.turn_passes();
         // Dispatch: keep the running job unless a ready one preempts it, or
         // it blocked.
         let cur = sim.running.filter(|&c| sim.jobs[c].blocked_on.is_none());
@@ -589,6 +653,7 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
         sim.running = pick;
         if let Some(j) = pick {
             sim.jobs[j].started = true;
+            sim.ran[sim.jobs[j].entity] = true;
         }
         let next_release = releases.get(next).map(|r| r.ready_us);
         let Some(j) = pick else {

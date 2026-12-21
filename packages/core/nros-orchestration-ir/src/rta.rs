@@ -301,9 +301,15 @@ pub struct Task {
     /// relation, from exclusive groups). Members of its own level are always
     /// non-preemptive with it.
     pub np_with: Vec<String>,
-    /// An arrival cannot join the pass it arrives in (an XRCE or uORB slot, a
-    /// logical-execution-time step, a narrow trigger, a slot already run, a
-    /// gated slot), so it waits one more pass of its level.
+    // GitHub #7428.
+    /// A release of it can never join the pass that is running, so every job
+    /// can wait for the rest of that pass ([`OwnLevel::waiting_jobs`]): a timer or a guard
+    /// condition (the executor looks at them once, at the front of a pass),
+    /// a slot of an RMW that cannot attribute an arrival (XRCE, uORB),
+    /// logical-execution-time semantics, a slot gated by a budget, the
+    /// session drain. A callback that can join waits only where its slot has
+    /// already run in the pass, which the analysis decides from its own
+    /// numbers ([`OwnLevel::reruns`]), so `false` is not "never waits".
     pub extra_pass: bool,
     /// Its release is a kernel timer, so the kernel rounds it to its tick:
     /// up to one tick of release jitter beyond `arrival.jitter_us`
@@ -1643,7 +1649,17 @@ pub(crate) fn core_from_levels(
                                 .then_some(TaskRefusal::ClientResponseNotDerived)
                         }),
                     np_with: Vec::new(),
-                    extra_pass: slot_rmw == Some(true),
+                    // GitHub #7428 -- the executor looks at a timer and at a
+                    // guard condition once, at the front of a pass, and holds
+                    // a slot gated by its budget for the next one.
+                    extra_pass: slot_rmw == Some(true)
+                        || r.release == ReleaseKind::Periodic
+                        || matches!(
+                            r.kind,
+                            crate::callback_record::CallbackKind::Timer
+                                | crate::callback_record::CallbackKind::External
+                        )
+                        || matches!(service, Service::ExecutorServer { .. }),
                     // A timer path is released by the kernel's timer.
                     tick_released: r.tick_released(),
                     c_unstated: None,
@@ -1869,9 +1885,9 @@ pub fn level_callbacks(
 /// least spacing: a window closes at most once a window) and is made ready at
 /// the next tick, so it is tick-released: the tick's jitter is inside the
 /// response, and an unstated tick is the analysis's own `tick` gap. It runs
-/// first in its pass, so it takes the level's most urgent rank, and it waits
-/// for a callback of its level already running, which the level's own
-/// blocking charges. Its cost is the profile's `monitor_check`; unstated, the
+/// first in its pass, so it takes the level's most urgent rank, and only
+/// there, so a window that closes during a pass waits for the rest of it.
+/// Its cost is the profile's `monitor_check`; unstated, the
 /// verdict is unbounded. `None` when no level plan places `node`.
 #[allow(clippy::too_many_arguments)]
 pub fn check_response(
@@ -1940,7 +1956,7 @@ pub fn check_response(
             )
         }),
         np_with: Vec::new(),
-        extra_pass: false,
+        extra_pass: true,
         tick_released: true,
         c_unstated: None,
     });
@@ -2087,8 +2103,8 @@ pub fn drain_period_us(sessions: &[SessionLink]) -> Option<u64> {
 /// urgent sched task (`nros_platform::boot_sched_task_index`, and
 /// `sched_tasks[0]` on ThreadX and Zephyr, whose order makes it the least
 /// urgent). The drain runs first in its pass, so it takes the level's most
-/// urgent rank and waits only for a callback of its level already running,
-/// which the level's own blocking charges. It is released by an arrival, at
+/// urgent rank, and only there, so a frame that arrives during a pass waits
+/// for the rest of it. It is released by an arrival, at
 /// most once every `drain.period_us`, and must be done before the next. Its
 /// cost is `drain.c`; unstated, the verdict is unbounded and names
 /// `drain.fact`, the board fact that would state it. The level's pass is
@@ -2209,12 +2225,20 @@ pub fn charge_drain(core: &mut Core, boot: usize, drain: &Drain) {
         service: Service::Direct,
         unbounded,
         np_with: Vec::new(),
-        extra_pass: false,
+        extra_pass: true,
         tick_released: false,
         c_unstated: None,
     });
-    for t in core.tasks.iter_mut().filter(|t| t.level < boot) {
-        t.np_with.push(DRAIN.to_string());
+    for t in core.tasks.iter_mut() {
+        if t.level < boot {
+            t.np_with.push(DRAIN.to_string());
+        } else {
+            // GitHub #7428 -- its message is read by the drain, at the front
+            // of a pass, so one that reaches the link during a pass waits for
+            // the rest of it. What the callback takes says nothing here about
+            // where its release comes from, so all of the level is charged.
+            t.extra_pass = true;
+        }
     }
     core.drain_link = Some(DrainLink {
         link_callback: drain.link_callback,
@@ -2231,15 +2255,29 @@ pub const DRAIN: &str = "session drain";
 
 pub fn analyse(core: &Core) -> Vec<Verdict> {
     let core = &with_tick_jitter(core);
-    let mut verdicts: Vec<Verdict> = core
-        .tasks
-        .iter()
-        .map(|t| {
-            let mut v = verdict_of(core, t);
-            queue_holds_its_backlog(t, &mut v);
-            v
-        })
-        .collect();
+    let judge = |known: &Responses| -> Vec<Verdict> {
+        core.tasks
+            .iter()
+            .map(|t| verdict_of(core, t, known))
+            .collect()
+    };
+    let mut verdicts = judge(&Responses::new());
+    // GitHub #7428 -- a member's own bound says how late one of its jobs can
+    // still be running, so how much of it a waiting callback can meet
+    // ([`Member::within`]). Every round's bounds hold, whatever round they
+    // come from, so stopping early is safe; most cores settle in the second.
+    for _ in 0..MEMBER_ROUNDS {
+        let known = responses(&verdicts);
+        let next = judge(&known);
+        let settled = responses(&next) == known;
+        verdicts = next;
+        if settled {
+            break;
+        }
+    }
+    for (t, v) in core.tasks.iter().zip(&mut verdicts) {
+        queue_holds_its_backlog(t, v);
+    }
     // A shared queue needs every copy's response, so it is judged once all
     // of them are known, and before a loss it finds voids a tolerance.
     shared_queues_hold_their_backlog(&core.tasks, &mut verdicts);
@@ -2590,9 +2628,10 @@ const MAX_MISS_WINDOW: u32 = 4_096;
 /// Every miss lies in some level-i busy period. A busy period starts from
 /// an idle level, where κ has no pending job and its queue is empty, so the
 /// bound on its q-th job is R_q whatever came before: busy periods are
-/// independent. (Two things could link them and are excluded: a callback
-/// that waits one more pass of its level, whose pass can straddle the idle
-/// instant, and a queue that can overflow, see `losses_void_tolerance`.) A
+/// independent. A callback that waits for the rest of a pass keeps that:
+/// the wait is in R_q of every job, the first included, whether or not the
+/// pass began before the busy period (GitHub #7428). (A queue that can
+/// overflow could link them and is excluded, see `losses_void_tolerance`.) A
 /// missed job runs to completion, so later jobs see its whole C, as R_q
 /// assumes. The critical instant alone is not the worst case for a count
 /// over K jobs (Sun and Di Natale 2017), so nothing assumes that a job
@@ -2610,13 +2649,6 @@ fn misses_tolerated(per_job: &[u64], d: u64, me: &Task) -> Outcome {
         r_us: Some(worst),
         why: format!("R = {worst} µs exceeds D = {d} µs; {more}"),
     };
-    if me.extra_pass {
-        return refused(
-            "its tolerated misses are not counted for a callback that waits one more pass of \
-             its level"
-                .into(),
-        );
-    }
     let miss: Vec<bool> = per_job.iter().map(|&r| r > d).collect();
     let mut misses_in_k = None;
     if let Some((m, k)) = tol.in_window {
@@ -2718,7 +2750,29 @@ fn longest_miss_run(miss: &[bool]) -> Option<usize> {
     Some(longest)
 }
 
-fn verdict_of(core: &Core, me: &Task) -> Verdict {
+// GitHub #7428.
+/// The most rounds [`analyse`] refines the members' bounds in.
+const MEMBER_ROUNDS: usize = 3;
+
+/// The response bound of each callback that has one, by name.
+type Responses = std::collections::BTreeMap<String, u64>;
+
+fn responses(verdicts: &[Verdict]) -> Responses {
+    verdicts
+        .iter()
+        .filter_map(|v| {
+            let r = match v.outcome {
+                Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => r_us,
+                Outcome::Misses { r_us, .. } => r_us?,
+                _ => return None,
+            };
+            Some((v.callback.clone(), r))
+        })
+        .collect()
+}
+
+/// `known`: the bounds an earlier round gave, empty in the first.
+fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
     let mut gaps = Vec::new();
     let ov = &core.overheads;
     let unstated = ov.unstated_costs();
@@ -2912,6 +2966,12 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     let mut before = Vec::new(); // interferes before `me` starts
     let mut preempt = Vec::new(); // and after it starts
     let mut blocking = 0u64;
+    // GitHub #7428 -- the same for a callback that waits for the rest of a
+    // pass, whose own level is charged per pass: `before` and `blocking`
+    // without its level's callbacks, and those.
+    let mut outside = Vec::new();
+    let mut blocking_outside = 0u64;
+    let mut members = Vec::new();
     for o in core.tasks.iter().filter(|o| o.name != me.name) {
         let more_urgent_level = o.level < me.level;
         let same_level = o.level == me.level;
@@ -2948,12 +3008,27 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         weaken(&mut evidence, o.evidence, &|| Weakest::Term {
             what: shown_callback(&o.name),
         });
+        if same_level {
+            members.push(Member {
+                c: oc + charge,
+                ahead,
+                period_us: o
+                    .arrival
+                    .filter(|_| o.service == Service::Direct)
+                    .map(|a| a.period_us),
+                response_us: known.get(&o.name).copied(),
+            });
+        }
         if blocks {
             // One started job, of at most its full C (a served one too).
             blocking = blocking.max(oc + charge);
+            if !same_level {
+                blocking_outside = blocking_outside.max(oc + charge);
+            }
         } else {
             before.push(load.clone());
             if more_urgent_level {
+                outside.push(load.clone());
                 preempt.push(load);
             }
         }
@@ -2980,6 +3055,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             carry_in: 0,
         };
         before.push(load.clone());
+        outside.push(load.clone());
         preempt.push(load);
     }
     // Interrupt handlers: above every level, before κ starts and while it
@@ -3019,6 +3095,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             carry_in: 0,
         };
         before.push(load.clone());
+        outside.push(load.clone());
         preempt.push(load);
     }
     // The tick handler: an interrupt at the tick period.
@@ -3029,6 +3106,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
             carry_in: 0,
         };
         before.push(load.clone());
+        outside.push(load.clone());
         preempt.push(load);
     }
     // GitHub #6832 -- the passes the executor's wake sources run with
@@ -3052,6 +3130,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                     carry_in: 0,
                 };
                 before.push(load.clone());
+                outside.push(load.clone());
                 if l.preempts {
                     preempt.push(load);
                 }
@@ -3087,7 +3166,9 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 if let Some(e) = l.evidence {
                     evidence = evidence.min(e);
                 }
+                outside.extend(l.before.iter().cloned());
                 before.extend(l.before);
+                before.extend(l.rides);
                 preempt.extend(l.preempt);
                 for g in l.gaps {
                     if !gaps.contains(&g) {
@@ -3120,10 +3201,12 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                     what: "a less urgent level's pass tail".to_string(),
                 });
             }
-            if charge.added {
-                blocking += charge.us;
-            } else {
-                blocking = blocking.max(charge.us);
+            for b in [&mut blocking, &mut blocking_outside] {
+                if charge.added {
+                    *b += charge.us;
+                } else {
+                    *b = (*b).max(charge.us);
+                }
             }
             for g in charge.gaps {
                 if !gaps.contains(&g) {
@@ -3162,6 +3245,7 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 });
             }
             blocking += b;
+            blocking_outside += b;
         }
         // The dim travels with the gap, so a reader keys on it and never on
         // the reason's text.
@@ -3175,32 +3259,20 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
         }
     }
 
-    // One more pass of its level: every other member once, as work that
-    // runs before its job starts, so that more urgent levels preempt it
-    // inside the same fixed point (adding it after the fixed point missed
-    // that preemption: 133's review of #6211).
-    let mut pass = 0u64;
-    if me.extra_pass {
-        if matches!(me.service, Service::KernelServer { .. }) {
-            let r = Refusal {
-                construct: "a callback behind the kernel's server that waits one more pass".into(),
-                rule: "the kernel server's bound assumes a job starts within its supply",
-            };
-            deferred.push((r, "S7.R5"));
-        }
-        for o in core
-            .tasks
-            .iter()
-            .filter(|o| o.level == me.level && o.name != me.name)
-        {
-            // Every member of the level was checked in the loop above
-            // (each is ahead of or blocks `me`), so a suspension without a
-            // bound has already refused.
-            match effective_c(o) {
-                Ok(Some(oc)) => pass += oc + os,
-                _ => missing.push(unstated_c(o)),
-            }
-        }
+    // GitHub #7428 -- a release can wait for the rest of the pass it comes in.
+    let level = OwnLevel {
+        members,
+        tail: tail::one_tail(core, me.level),
+        blocking: blocking_outside,
+        outside,
+    };
+    let waits = level.is_shared() && (me.extra_pass || level.reruns(me.arrival, c + os + own));
+    if waits && matches!(me.service, Service::KernelServer { .. }) {
+        let r = Refusal {
+            construct: "a callback behind the kernel's server that waits one more pass".into(),
+            rule: "the kernel server's bound assumes a job starts within its supply",
+        };
+        deferred.push((r, "S7.R5"));
     }
     missing.sort();
     missing.dedup();
@@ -3240,14 +3312,18 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
     let (rule, outcome) = match me.service {
         Service::Direct => (
             "S7.R1",
-            match busy_period_jobs(
-                me.arrival.unwrap(),
-                c + os,
-                own,
-                blocking + pass,
-                &before,
-                &preempt,
-            ) {
+            match if waits {
+                level.waiting_jobs(me.arrival.unwrap(), c + os, own, &preempt)
+            } else {
+                busy_period_jobs(
+                    me.arrival.unwrap(),
+                    c + os,
+                    own,
+                    blocking,
+                    &before,
+                    &preempt,
+                )
+            } {
                 Ok(per_job) => misses_tolerated(&per_job, d, me),
                 Err(o) => o,
             },
@@ -3266,7 +3342,8 @@ fn verdict_of(core: &Core, me: &Task) -> Verdict {
                 os,
                 jitter,
                 me.arrival.map(|a| a.period_us),
-                blocking + pass,
+                waits.then_some(&level),
+                blocking,
                 &before,
                 &preempt,
             ),
@@ -3654,6 +3731,272 @@ fn never_lets_up() -> Outcome {
     }
 }
 
+// GitHub #7428.
+/// Another callback of the level, as one that waits for the rest of a pass
+/// meets it.
+#[derive(Clone, Debug)]
+pub(crate) struct Member {
+    /// Its C and what its job costs the kernel.
+    pub(crate) c: u64,
+    /// Of equal or more urgent rank, so the pass that runs `me` can run it
+    /// first.
+    pub(crate) ahead: bool,
+    /// Its period; `None` when it states no release of its own.
+    pub(crate) period_us: Option<u64>,
+    /// Its own response bound, from its nominal release, when one is known.
+    pub(crate) response_us: Option<u64>,
+}
+
+impl Member {
+    /// The most of it that runs in any window of `t`: whole jobs, and one
+    /// more that the window cuts. Its job runs between its nominal release
+    /// and `response_us` later, and those releases are a period apart, so the
+    /// most fits when the first job runs as late as it can and the next as
+    /// early (Bertogna and Cirinei 2007). `None` without its period or bound.
+    fn within(&self, t: u64) -> Option<u64> {
+        let (period, r) = (self.period_us.filter(|p| *p > 0)?, self.response_us?);
+        let span = t.saturating_add(r.saturating_sub(self.c));
+        let whole = span / period;
+        Some(whole.saturating_mul(self.c) + self.c.min(span % period))
+    }
+
+    /// The most of it that runs before a job of `me` starts, `t` after the
+    /// busy period does, when `me` waits for `passes` passes to end: once in
+    /// each, and once more in the pass that runs `me`.
+    fn ahead_of(&self, passes: u64, t: u64) -> u64 {
+        let runs = passes + u64::from(self.ahead);
+        let per_pass = runs.saturating_mul(self.c);
+        self.within(t).map_or(per_pass, |w| w.min(per_pass))
+    }
+}
+
+/// `me`'s own level, as a callback that can wait for the rest of a pass is
+/// charged it: the executor runs each entry at most once per pass, so its
+/// level is counted by passes, not by rank.
+struct OwnLevel {
+    members: Vec<Member>,
+    /// What the end of one pass costs ([`tail::one_tail`]).
+    tail: u64,
+    /// Blocking from outside the level.
+    blocking: u64,
+    /// The load of more urgent levels, the kernel and the RMW, and the
+    /// level's own work that no callback of it releases.
+    outside: Vec<Load>,
+}
+
+impl OwnLevel {
+    /// Whether any other callback shares its passes. Alone, a callback waits
+    /// for nothing but its own pass's work, which is its own demand.
+    fn is_shared(&self) -> bool {
+        !self.members.is_empty()
+    }
+
+    /// Whether a release of `me` can come in the pass that already ran its
+    /// job before it, so that it waits for the next one.
+    ///
+    /// It cannot when that pass is over before the next release. A job that
+    /// did not wait runs in the pass it is released in, or in the next when
+    /// that one was already in its tail. So the pass that runs it ends within
+    /// `E = B + tail + C + own + tail + every member once + Σ released_by(E)`
+    /// of its release. The next release comes at least `T − J` after. With
+    /// `E ≤ T − J` no job waits, by induction from the first, whose slot has
+    /// not run. `c` is C with the kernel's cost and its own pass's work.
+    fn reruns(&self, me: Option<Arrival>, c: u64) -> bool {
+        let Some(a) = me else {
+            // No release of its own: a served callback.
+            return true;
+        };
+        let gap = a.period_us.saturating_sub(a.jitter_us);
+        let base = self
+            .members
+            .iter()
+            .map(|m| m.c)
+            .fold(self.blocking, u64::saturating_add)
+            .saturating_add(self.tail.saturating_mul(2))
+            .saturating_add(c);
+        let mut e = base;
+        while e <= gap {
+            fixed_point_step();
+            let next = base.saturating_add(
+                self.outside
+                    .iter()
+                    .map(|l| l.released_by(e))
+                    .fold(0, u64::saturating_add),
+            );
+            if next == e {
+                return false;
+            }
+            e = next;
+        }
+        true
+    }
+
+    /// S7.R1 per job for a callback each of whose releases can wait for the
+    /// rest of a pass: R_q for every job q = 1..N of the longest run of its
+    /// jobs in which each is released before the one ahead of it is done.
+    ///
+    /// The first is released in a pass, runs in the next, and each later one
+    /// a pass after that. So before job q starts, q passes end that do not
+    /// serve it (each member and the tail once each), its own earlier jobs
+    /// run, and then the members ahead of it in its pass. A member also runs
+    /// no more than its own releases allow ([`Member::within`]). More urgent
+    /// levels are counted from the start of their busy period, in which this
+    /// level does not run, as [`busy_period_jobs`] counts them.
+    fn waiting_jobs(
+        &self,
+        me: Arrival,
+        c: u64,
+        own: u64,
+        preempt: &[Load],
+    ) -> Result<Vec<u64>, Outcome> {
+        if me.period_us == 0 {
+            return Err(Outcome::Refused {
+                construct: "an invalid fact: its period".into(),
+                rule: PERIOD_BACKSTOP_RULE,
+                also_missing: Vec::new(),
+            });
+        }
+        let each = c.saturating_add(own).saturating_add(self.tail);
+        // GitHub #6923: an overload is answered here, not by iterating to
+        // the horizon. A member runs at least at the lower of the two rates
+        // that bound it, and one ahead of `me` more than that by a constant
+        // (its run in the last pass, or the job its response lets run late),
+        // which `carry_in` says is there: at full load that is what keeps
+        // the count from closing.
+        let mut all = self.outside.clone();
+        all.push(Load {
+            c: each,
+            arrival: me,
+            carry_in: 0,
+        });
+        all.extend(self.members.iter().map(|m| Load {
+            c: m.c,
+            arrival: Arrival {
+                period_us: match (m.period_us, m.response_us) {
+                    (Some(t), Some(_)) => t.max(me.period_us),
+                    _ => me.period_us,
+                },
+                jitter_us: 0,
+            },
+            carry_in: u64::from(m.ahead && m.response_us.is_none_or(|r| r > m.c)),
+        }));
+        if never_closes(self.blocking, &all) {
+            return Err(never_lets_up());
+        }
+        // How long the run can be.
+        let mut len = self.blocking + each;
+        loop {
+            fixed_point_step();
+            let jobs = me.eta(len);
+            let next = self.blocking
+                + jobs.saturating_mul(each)
+                + self
+                    .members
+                    .iter()
+                    .map(|m| m.ahead_of(jobs, len))
+                    .sum::<u64>()
+                + self.outside.iter().map(|l| l.in_window(len)).sum::<u64>();
+            if next <= len {
+                break;
+            }
+            if next > HORIZON_US {
+                return Err(never_lets_up());
+            }
+            len = next;
+        }
+        let jobs = me.eta(len).max(1);
+        if jobs > MAX_JOBS {
+            return Err(never_lets_up());
+        }
+        let mut per_job = Vec::with_capacity(jobs as usize);
+        for q in 0..jobs {
+            let ahead = self.blocking + q * (c + own) + (q + 1) * self.tail;
+            // Its start: the least time all of that and the rest is done by.
+            let mut s = ahead;
+            loop {
+                fixed_point_step();
+                let next = ahead
+                    + self
+                        .members
+                        .iter()
+                        .map(|m| m.ahead_of(q + 1, s + 1))
+                        .sum::<u64>()
+                    + self.outside.iter().map(|l| l.released_by(s)).sum::<u64>();
+                if next <= s {
+                    break;
+                }
+                if next > HORIZON_US {
+                    return Err(never_lets_up());
+                }
+                s = next;
+            }
+            let f = finish_after(s, c, preempt)?;
+            per_job.push((f + me.jitter_us).saturating_sub(q * me.period_us));
+        }
+        Ok(per_job)
+    }
+}
+
+/// The response of a callback of `c` every `t` that can wait for the rest of a
+/// pass of its band, with the band's other `members` and, above the band,
+/// `above` as `(c, t, carry_in)`: what [`crate::levels::response_time`] asks
+/// while it chooses the bands, with no jitter, tail or overhead. `waits`: none
+/// of its releases can join a running pass. `None` in the outer option: it
+/// never waits, so its rank decides; in the inner one: no bound.
+pub(crate) fn band_response(
+    (c, t): (u64, u64),
+    waits: bool,
+    members: Vec<Member>,
+    above: &[(u64, u64, u64)],
+) -> Option<Option<u64>> {
+    let load = |&(c, t, carry_in): &(u64, u64, u64)| Load {
+        c,
+        arrival: Arrival {
+            period_us: t,
+            jitter_us: 0,
+        },
+        carry_in,
+    };
+    let outside: Vec<Load> = above.iter().map(load).collect();
+    let level = OwnLevel {
+        members,
+        tail: 0,
+        blocking: 0,
+        outside: outside.clone(),
+    };
+    let me = Arrival {
+        period_us: t,
+        jitter_us: 0,
+    };
+    if !level.is_shared() || !(waits || level.reruns(Some(me), c)) {
+        return None;
+    }
+    let jobs = level.waiting_jobs(me, c, 0, &outside).ok();
+    Some(jobs.and_then(|r| r.into_iter().max()))
+}
+
+/// When a job of `c` that starts at `s` is done: only more urgent levels
+/// preempt it once it runs.
+fn finish_after(s: u64, c: u64, preempt: &[Load]) -> Result<u64, Outcome> {
+    let mut f = s + c;
+    loop {
+        fixed_point_step();
+        let next = s
+            + c
+            + preempt
+                .iter()
+                .map(|l| preempted_after_start(l, s, f))
+                .sum::<u64>();
+        if next == f {
+            return Ok(f);
+        }
+        if next > HORIZON_US {
+            return Err(never_lets_up());
+        }
+        f = next;
+    }
+}
+
 // GitHub #7192: the one count that mixes the two windows, on purpose.
 /// What `l` preempts a job that starts at `s` and finishes at `f` with: its
 /// releases in (s, f). One at or before `s` ran ahead of the job (counted
@@ -3661,22 +4004,6 @@ fn never_lets_up() -> Outcome {
 /// (the half-open `eta`).
 fn preempted_after_start(l: &Load, s: u64, f: u64) -> u64 {
     l.arrival.eta(f).saturating_sub(l.arrival.released_by(s)) * l.c
-}
-
-/// S7.R1: the worst response over every job of the level-i busy period.
-/// `c` includes the kernel overhead.
-fn busy_period_response(
-    me: Arrival,
-    c: u64,
-    d: u64,
-    blocking: u64,
-    before: &[Load],
-    preempt: &[Load],
-) -> Outcome {
-    match busy_period_jobs(me, c, 0, blocking, before, preempt) {
-        Ok(r) => settle(r.iter().copied().max().unwrap_or(0), d),
-        Err(o) => o,
-    }
 }
 
 /// S7.R1 per job: R_q for every job q = 1..N of the longest level-i busy
@@ -3752,24 +4079,7 @@ fn busy_period_jobs(
             }
             s = next;
         }
-        // Its finish: only more urgent levels preempt it once it runs.
-        let mut f = s + c;
-        loop {
-            fixed_point_step();
-            let next = s
-                + c
-                + preempt
-                    .iter()
-                    .map(|l| preempted_after_start(l, s, f))
-                    .sum::<u64>();
-            if next == f {
-                break;
-            }
-            if next > HORIZON_US {
-                return Err(never_lets_up());
-            }
-            f = next;
-        }
+        let f = finish_after(s, c, preempt)?;
         // Job q is released at q·T at the latest, J before at the earliest.
         per_job.push((f + me.jitter_us).saturating_sub(q * me.period_us));
     }
@@ -3791,7 +4101,7 @@ fn kernel_server(
     before: &[Load],
     preempt: &[Load],
 ) -> Outcome {
-    match server_schedulable(q, p, os, blocking, before, preempt) {
+    match server_schedulable(q, p, os, None, blocking, before, preempt) {
         Ok(()) => settle(2 * (p - q) + c.div_ceil(q) * p + jitter, d),
         Err(o) => o,
     }
@@ -3799,11 +4109,13 @@ fn kernel_server(
 
 /// The server itself, as the periodic task (Q + overhead, P) with D = P,
 /// against everything ahead of the callback (same-level work included):
-/// only then does every period really supply Q.
+/// only then does every period really supply Q. `level` is its own level when
+/// each of its releases can wait for the rest of a pass.
 fn server_schedulable(
     q: u64,
     p: u64,
     os: u64,
+    level: Option<&OwnLevel>,
     blocking: u64,
     before: &[Load],
     preempt: &[Load],
@@ -3819,7 +4131,15 @@ fn server_schedulable(
         period_us: p,
         jitter_us: 0,
     };
-    match busy_period_response(server, q + os, p, blocking, before, preempt) {
+    let jobs = match level {
+        Some(l) => l.waiting_jobs(server, q + os, 0, preempt),
+        None => busy_period_jobs(server, q + os, 0, blocking, before, preempt),
+    };
+    let answer = match jobs {
+        Ok(r) => settle(r.iter().copied().max().unwrap_or(0), p),
+        Err(o) => o,
+    };
+    match answer {
         Outcome::Meets { .. } => Ok(()),
         Outcome::Misses { why, .. } => Err(Outcome::Misses {
             r_us: None,
@@ -3859,11 +4179,12 @@ fn executor_server(
     os: u64,
     jitter: u64,
     period: Option<u64>,
+    level: Option<&OwnLevel>,
     blocking: u64,
     before: &[Load],
     preempt: &[Load],
 ) -> Outcome {
-    if let Err(o) = server_schedulable(q, p, os, blocking, before, preempt) {
+    if let Err(o) = server_schedulable(q, p, os, level, blocking, before, preempt) {
         return o;
     }
     let Some(tail) = preempted_run(c.saturating_sub(q), preempt) else {
@@ -5440,14 +5761,14 @@ mod tests {
 
     #[test]
     fn a_tolerance_is_not_counted_where_busy_periods_are_linked() {
-        // A pass that waits one more pass of its level can straddle the
-        // idle instant.
+        // GitHub #7428: a callback that waits for the rest of a pass has the
+        // wait in the bound of each of its jobs, so its misses count. Alone
+        // in its level it waits for nobody, so the count is the same.
         let mut c = weakly_hard_set(tolerate(2, 3));
+        let joins = r_of(&analyse(&c), "k");
         c.tasks[1].extra_pass = true;
-        match r_of(&analyse(&c), "k") {
-            Outcome::Misses { why, .. } => assert!(why.contains("one more pass"), "{why}"),
-            o => panic!("{o:?}"),
-        }
+        assert_eq!(r_of(&analyse(&c), "k"), joins);
+        assert!(matches!(joins, Outcome::MeetsWeaklyHard { .. }));
         // A queue that can overwrite loses samples the count does not see:
         // R 12 against T 10 is two arrivals, over a depth of 1.
         let mut c = weakly_hard_set(tolerate(2, 3));
@@ -5482,23 +5803,90 @@ mod tests {
         assert_eq!(most_misses_in(&[f, f], 7), 0);
     }
 
-    // Golden: the same three in ONE level, rank order A < B < C. A is
-    // blocked by one started job of the longest less urgent member, C (3):
-    // start s = 3, R = 3 + 1 = 4 ≤ 4. B: blocked by C (3), A ahead:
-    // s = 3 + 1 = 4, then A's second release at 4 joins: s = 3 + 2 = 5,
-    // R = 7 > 6: misses.
+    // Golden: three in ONE level, rank order A < B < C, each arrival able to
+    // join the running pass, and each period above one whole pass (6), so no
+    // job is released in the pass its last one ran in. A is blocked by one
+    // started job of the longest less urgent member, C (3): start s = 3,
+    // R = 3 + 1 = 4 ≤ 4. B: blocked by C (3), A ahead: s = 3 + 1 = 4,
+    // R = 4 + 2 = 6 > 5: misses.
     #[test]
     fn golden_one_level_runs_to_completion() {
         let v = analyse(&core(vec![
-            task("A", 0, 0, 1, 4, 4),
-            task("B", 0, 1, 2, 6, 6),
-            task("C", 0, 2, 3, 12, 12),
+            task("A", 0, 0, 1, 10, 4),
+            task("B", 0, 1, 2, 15, 5),
+            task("C", 0, 2, 3, 30, 30),
         ]));
         assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 4 });
         assert!(matches!(
             r_of(&v, "B"),
-            Outcome::Misses { r_us: Some(7), .. }
+            Outcome::Misses { r_us: Some(6), .. }
         ));
+    }
+
+    // GitHub #7428, the case it reports: an urgent timer h (C 1, T 10, D 8)
+    // and three less urgent subscriptions of C 4. h due just after the front
+    // of a pass waits for all three: R = 3·4 + 1 = 13. It read 5, one blocking
+    // job. nros-node's `no_response_exceeds_the_analysis_bound` runs this set
+    // on the executor and measures 12 (its due instant is 1 ms later).
+    #[test]
+    fn a_timer_waits_for_the_rest_of_the_pass_it_comes_due_in() {
+        let mut h = task("h", 0, 0, 1_000, 10_000, 8_000);
+        h.extra_pass = true;
+        let v = analyse(&core(vec![
+            h,
+            task("a", 0, 1, 4_000, 100_000, 100_000),
+            task("b", 0, 2, 4_000, 100_000, 100_000),
+            task("c", 0, 3, 4_000, 100_000, 100_000),
+        ]));
+        assert!(
+            matches!(
+                r_of(&v, "h"),
+                Outcome::Misses {
+                    r_us: Some(13_000),
+                    ..
+                }
+            ),
+            "{:?}",
+            r_of(&v, "h")
+        );
+    }
+
+    // GitHub #7428, the second case: a callback that can join a running pass
+    // waits when its slot has already run in it. x (C 1, T 6) with y and z of
+    // C 4 below it: x runs, then y and z take 8, and x's next release at 6
+    // waits for them. At T 9 the pass (9) is over first, and x is blocked by
+    // one job at most.
+    #[test]
+    fn a_callback_released_again_in_its_pass_waits_for_the_next() {
+        let x_with = |t: u64| {
+            r_of(
+                &analyse(&core(vec![
+                    task("x", 0, 0, 1, t, 100),
+                    task("y", 0, 1, 4, 100, 100),
+                    task("z", 0, 2, 4, 100, 100),
+                ])),
+                "x",
+            )
+        };
+        assert_eq!(x_with(9), Outcome::Meets { r_us: 5 });
+        assert_eq!(x_with(8), Outcome::Meets { r_us: 9 });
+    }
+
+    // GitHub #7428: each backlogged job waits a pass of its own. h (C 1, T 4)
+    // and l (C 5, T 7) below it. The wait was charged once however many of
+    // h's jobs queued behind it.
+    #[test]
+    fn every_backlogged_job_waits_a_pass_of_its_own() {
+        let mut h = task("h", 0, 0, 1, 4, 100);
+        h.extra_pass = true;
+        let v = analyse(&core(vec![h, task("l", 0, 1, 5, 7, 100)]));
+        // U = 1/4 + 5/7 < 1, and yet h can fall behind: one of its jobs per
+        // pass of up to 6.
+        match r_of(&v, "h") {
+            Outcome::Meets { r_us } => assert!(r_us > 6, "R = {r_us}"),
+            Outcome::Misses { .. } => {}
+            o => panic!("{o:?}"),
+        }
     }
 
     // The new analysis agrees with `levels::response_time` wherever both
@@ -5520,13 +5908,18 @@ mod tests {
                 d: *d,
                 carry_in: 0,
                 run: *c,
+                waits: i == 1,
             })
             .collect();
         let level = [0, 1, 1, 2];
         let tasks: Vec<Task> = specs
             .iter()
             .enumerate()
-            .map(|(i, (c, t, d))| task(&format!("j{i}"), level[i], i, *c, *t, *d))
+            .map(|(i, (c, t, d))| {
+                let mut x = task(&format!("j{i}"), level[i], i, *c, *t, *d);
+                x.extra_pass = i == 1;
+                x
+            })
             .collect();
         let v = analyse(&core(tasks));
         let mut bounded = 0;
@@ -5898,12 +6291,19 @@ mod tests {
     fn a_step_that_cannot_join_the_pass_waits_one_more_pass() {
         let mut b = task("B", 0, 1, 2, 12, 12);
         b.extra_pass = true;
-        // Without: blocked by nothing, A ahead: R = 1 + 2 = 3. With one more
-        // pass of the level, every OTHER member once (A, 1) before it starts:
-        // s = 1 + 1 = 2, R = 2 + 2 = 4. (It read 6 when the pass was added
-        // after the fixed point and counted B's own C a second time.)
-        let v = analyse(&core(vec![task("A", 0, 0, 1, 12, 12), b]));
-        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 4 });
+        // Without: blocked by nothing, A ahead: R = 1 + 2 = 3. With the rest
+        // of a pass to wait for, A can run in it or in B's own pass, and with
+        // a period of 12 not in both: R = 3 still (GitHub #7428; it counted A
+        // twice, for 4, before a member's own rate bounded it).
+        let v = analyse(&core(vec![task("A", 0, 0, 1, 12, 12), b.clone()]));
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
+        // A less urgent member it would have run before now runs first.
+        let v = analyse(&core(vec![
+            b,
+            task("C", 0, 2, 3, 12, 12),
+            task("E", 0, 3, 4, 12, 12),
+        ]));
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 9 });
     }
 
     // 133's review of #6211, item 1: the extra pass is preempted by more
@@ -5967,7 +6367,19 @@ mod tests {
             (30, 4, 20, 3, 2, vec![hp(2, 7), hp(1, 11)]),
         ];
         for (c, q, p, j, b, pre) in cases {
-            let new = match executor_server(c, u64::MAX, q, p, 0, j, Some(u64::MAX), b, &[], &pre) {
+            let new = match executor_server(
+                c,
+                u64::MAX,
+                q,
+                p,
+                0,
+                j,
+                Some(u64::MAX),
+                None,
+                b,
+                &[],
+                &pre,
+            ) {
                 Outcome::Meets { r_us } => r_us,
                 o => panic!("C {c}: {o:?}"),
             };
@@ -5990,7 +6402,7 @@ mod tests {
             carry_in: 2,
         };
         assert_eq!(
-            executor_server(2, 1_000, 2, 10, 0, 5, Some(1_000), 0, &[], &[hp]),
+            executor_server(2, 1_000, 2, 10, 0, 5, Some(1_000), None, 0, &[], &[hp]),
             Outcome::Meets { r_us: 25 }
         );
     }
@@ -6186,11 +6598,13 @@ mod tests {
 
         fn m1() -> Vec<CallbackRecord> {
             let mut served = record("/b/srv", "/b", ReleaseKind::Served);
+            served.kind = CallbackKind::Subscription;
             served.period_us = None;
             served.jitter_us = None;
             served.budget_us = Some(500);
             served.budget_period_us = Some(5_000);
             let mut lost = record("/c/in", "/c", ReleaseKind::Unanalysable);
+            lost.kind = CallbackKind::Subscription;
             lost.reason = Some("no rate".into());
             vec![
                 record("/a/tick", "/a", ReleaseKind::Periodic),
@@ -6199,6 +6613,16 @@ mod tests {
                 lost,
                 record("/z/tick", "/z", ReleaseKind::Periodic),
             ]
+        }
+
+        // GitHub #7428 -- a timer waits whatever the RMW and the executor
+        // state; `/b/srv` is served by the executor, so its slot is gated.
+        fn only_timers_wait(c: &Core) -> bool {
+            c.tasks.iter().all(|t| {
+                t.extra_pass
+                    == (t.name.ends_with("/tick")
+                        || matches!(t.service, Service::ExecutorServer { .. }))
+            })
         }
 
         fn task<'a>(c: &'a Core, name: &str) -> &'a Task {
@@ -6863,7 +7287,7 @@ mod tests {
                 ("/c".into(), plain),
             ]);
             let c = core(&all);
-            assert!(c.tasks.iter().all(|t| !t.extra_pass));
+            assert!(only_timers_wait(&c));
             assert_eq!(gap_of(&c, "/a/tick"), None);
             // The levels share the core's one executor, so logical execution
             // time set by level 1's node delays level 0 too: every arrival on
@@ -6879,7 +7303,7 @@ mod tests {
             let mut narrowed = all.clone();
             narrowed.insert("/b".into(), narrow);
             let c = core(&narrowed);
-            assert!(c.tasks.iter().all(|t| !t.extra_pass));
+            assert!(only_timers_wait(&c));
             for task in ["/b/srv", "/a/tick"] {
                 let why = gap_of(&c, task).expect("every level keeps its gap");
                 assert!(why.contains("`/b`") && why.contains("trigger"), "{why}");
@@ -6981,7 +7405,7 @@ mod tests {
         #[test]
         fn unstated_facts_are_gaps_and_a_slot_rmw_waits_a_pass() {
             let c = core_from_levels(&plan(), &m1(), &|_| false, None, Overheads::default());
-            assert!(c.tasks.iter().all(|t| !t.extra_pass));
+            assert!(only_timers_wait(&c));
             let gaps = &analyse(&c)[0].gaps;
             for want in [
                 "backend",

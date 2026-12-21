@@ -667,21 +667,24 @@ fn the_fully_stated_image_bounds_its_chain() {
     // R(on_sample), by hand. 1 780 µs is the response before #6820 charged
     // the pass's own work (its C and job overhead, the level's pass ahead of
     // it, the kernel tick and its jitter). Since then, everything released
-    // before it starts, once each (it starts at s = 3 188 − 1 000 of its own
-    // tick jitter − 509 of its C and overhead − 3 of a tick = 1 676 µs, and
+    // before it starts, once each (it starts at s = 3 147 − 1 000 of its own
+    // tick jitter − 509 of its C and overhead − 3 of a tick = 1 635 µs, and
     // every stream below has T > s):
-    //  - the pass's own work of 13 wakes (`on_tick`, `tick_in`, 11 service
-    //    streams), never its own: 13 × (6 chores + 11 × 2 idle polls + 3
-    //    monitor check) = 13 × 31 = 403
-    //  - the component tick after `on_tick` and after `tick_in`: 2 × 10 = 20
+    //  - `on_sample` is a timer, so it can come due just after the front of a
+    //    pass and wait for the rest of it (GitHub #7428): `on_tick` and
+    //    `tick_in`, which the 1 780 has, and that pass's own work once,
+    //    however many of its callbacks ran: 6 chores + 11 × 2 idle polls + 3
+    //    monitor check = 31, and the component's tick, 10: 41. (It was
+    //    charged once per callback, 82, for a bound of 3 188.)
+    //  - the pass's own work of the 11 service streams' wakes: 11 × 31 = 341
     //  - one request to each of the 11 built-in services, each a job with its
     //    overhead: 11 × (80 + 4 + 2 + 3) = 979
     //  - two more kernel ticks the longer window crosses: 2 × 3 = 6
-    // 1 780 + 403 + 20 + 979 + 6 = 3 188. The request spacing is 100 ms; any
-    // T above s gives the same bound (2 ms: 3 188), and T below it a second
-    // request per stream (1 650 µs: 4 511).
+    // 1 780 + 41 + 341 + 979 + 6 = 3 147. The request spacing is 100 ms; any
+    // T above s gives the same bound (1 700 µs: 3 147), and T below it a
+    // second request per stream (1 600 µs: 4 470).
     let response = response.expect("the response is known");
-    assert_eq!(response, 1_780 + 403 + 20 + 979 + 6, "{r:#}");
+    assert_eq!(response, 1_780 + 41 + 341 + 979 + 6, "{r:#}");
     assert_eq!(
         r["verdict"]["bound"]["us"].as_u64(),
         Some(21_000 + 51_000 + response),
@@ -769,7 +772,7 @@ fn bounded_response(model: &SystemModel) -> Option<u64> {
 }
 
 // GitHub #6820: on one non-preemptive level a request counts ahead of
-// `on_sample` when it is released by its start s = 1 676 µs, not over its
+// `on_sample` when it is released by its start s = 1 635 µs, not over its
 // response. A release AT s counts (`released_by` is ⌊(s + J)/T⌋ + 1, the
 // closed interval [0, s]). So every request spacing above s gives one
 // request per service, and one below it a second.
@@ -781,25 +784,25 @@ fn a_request_counts_ahead_of_the_job_when_it_is_released_by_its_start() {
         });
         bounded_response(&model)
     };
-    assert_eq!(at("1700us"), Some(3_188), "one request per service");
+    assert_eq!(at("1700us"), Some(3_147), "one request per service");
     // A second request to each of 11: 11 × (80 + 9 of overhead + 31 of its
     // wake's pass work), and one more tick of 3 µs.
-    assert_eq!(at("1650us"), Some(3_188 + 11 * (80 + 9 + 31) + 3));
+    assert_eq!(at("1600us"), Some(3_147 + 11 * (80 + 9 + 31) + 3));
 }
 
 // GitHub #7161 -- the wake-source effect, by hand. The executor's caller
 // budget (`nros-node` `wake_sources::CALLER_BUDGET`: every level, a turn,
 // every 10 ms) runs a pass that releases nothing, so on the image's one
 // non-preemptive level it is one more job ahead of `on_sample` for each of its
-// releases by the job's start. Without it, `on_sample` starts at s = 1 676 µs
+// releases by the job's start. Without it, `on_sample` starts at s = 1 635 µs
 // (see `the_fully_stated_image_bounds_its_chain`). One release (at 0) is by
-// then, as ⌊1 676 / 10 000⌋ + 1 = 1. Its cost is the level's pass with
+// then, as ⌊1 635 / 10 000⌋ + 1 = 1. Its cost is the level's pass with
 // nothing released: 6 chores + 11 × 2 idle polls of the service servers + 3
 // for the monitor check (level 0 is the boot level) = 31, plus the job's
-// overhead 4 + 2 + 3 = 9: 40 µs. The start moves to s = 1 716, still below
+// overhead 4 + 2 + 3 = 9: 40 µs. The start moves to s = 1 675, still below
 // the next 1 ms tick at 2 000 and the next release at 10 000, so no further
-// term moves: the response is 3 188 + 40 = 3 228 and the route
-// 75 188 + 40 = 75 228. The executor's other sources charge nothing here, or
+// term moves: the response is 3 147 + 40 = 3 187 and the route
+// 75 147 + 40 = 75 187. The executor's other sources charge nothing here, or
 // name a gap (GitHub #7161), so this states the caller budget alone.
 #[test]
 fn the_callers_budget_adds_one_pass_of_its_level_ahead_of_the_job() {
@@ -833,10 +836,10 @@ fn the_callers_budget_adds_one_pass_of_its_level_ahead_of_the_job() {
     };
     assert_eq!(
         route(Some(caller_budget)),
-        (Some(75_188 + 40), Some(3_188 + 40))
+        (Some(75_147 + 40), Some(3_147 + 40))
     );
     // The control: the same image with no wake source stated.
-    assert_eq!(route(None), (Some(75_188), Some(3_188)));
+    assert_eq!(route(None), (Some(75_147), Some(3_147)));
 }
 
 // GitHub #6820: a pass runs a built-in service's callback once per
