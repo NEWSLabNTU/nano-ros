@@ -191,6 +191,7 @@ mod tests {
             overheads: crate::rta::Overheads::zero(),
             spans_cores: false,
             pass_facts: Some(std::collections::BTreeMap::new()),
+            pass_unbounded: Vec::new(),
             slot_rmw_unstated: false,
             rmw_locks: Some(vec![]),
             interrupts: Some(vec![]),
