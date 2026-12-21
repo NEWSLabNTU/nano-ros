@@ -58,6 +58,10 @@ host = true
 [board.console]
 kind = "stdio"
 
+# The kernel's `TX_MAX_PRIORITIES`: a sched task priority past it stops the build.
+[board.sched]
+priorities = 32
+
 [board.capabilities]
 heap = true
 atomics = true

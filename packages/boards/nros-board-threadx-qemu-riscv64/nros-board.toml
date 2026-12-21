@@ -97,6 +97,10 @@ type = "::nros_board_threadx_qemu_riscv64::ThreadxQemuRiscv64"
 [board.run]
 emulator = "qemu:rv-virt"
 
+# The kernel's `TX_MAX_PRIORITIES`: a sched task priority past it stops the build.
+[board.sched]
+priorities = 32
+
 [board.capabilities]
 heap = true
 atomics = true

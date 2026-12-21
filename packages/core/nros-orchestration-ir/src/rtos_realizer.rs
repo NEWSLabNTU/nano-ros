@@ -200,8 +200,8 @@ pub fn sched_caps_for(target: &str) -> SchedCaps {
             reservation: false,
             preempt_threshold: false,
             affinity: true,
-            // GitHub #7058 -- the family's `configMAX_PRIORITIES`, idle's 0
-            // included.
+            // GitHub #7058 -- `configMAX_PRIORITIES` on nano-ros's own boards,
+            // idle's 0 included. A board on a vendor's kernel states its own.
             n_priorities: 8,
             n_cores: None,
             same_core_lock_handoff: true,

@@ -390,6 +390,7 @@ know about the board's processors in one table:
 ```toml
 [board.sched]
 cores = 2
+priorities = 8
 ```
 
 - **`cores`** is the number of cores in the SMP domain that ONE image's
@@ -405,6 +406,13 @@ cores = 2
   Zephyr's count is read today; NuttX (`CONFIG_SMP_NCPUS`), FreeRTOS SMP
   (`configNUMBER_OF_CORES`) and ThreadX SMP (`TX_THREAD_SMP_MAX_CORES`) are
   not read yet.
+- **`priorities`** (2026-12-22, GitHub #7058) is how many priorities the
+  board's kernel has: `configMAX_PRIORITIES` on FreeRTOS, `TX_MAX_PRIORITIES`
+  on ThreadX. A board on a vendor's kernel owns that number, so the board is
+  what states it. A sched task priority past it stops the build. When a board
+  states none, a priority past the count nano-ros's own boards configure is a
+  warning that names the assumption, never a refusal. NuttX and Linux fix
+  their count, and Zephyr's is each image's Kconfig, so those ignore the key.
 - **An emulator's run facts are never a source.** `[board.run.qemu] smp` and
   `[board.run.fvp]` describe the emulator; a catalog test refuses an in-tree
   board whose emulator offers fewer cores than `cores`, because a run on it

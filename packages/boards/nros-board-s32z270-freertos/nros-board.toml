@@ -75,6 +75,10 @@ ram = 4194304
 # Real hardware runs `s32z270-freertos-rtd`, whose NXP port owns the GIC and
 # the tick, and which states the JTAG flash method.
 
+# The kernel's `configMAX_PRIORITIES`: a sched task priority past it stops the build.
+[board.sched]
+priorities = 8
+
 [board.capabilities]
 heap = true
 atomics = true
@@ -150,6 +154,10 @@ command = "{tool:s32z-jtag-load} {elf} {probe}"
 [board.console]
 kind = "serial"
 baud = 115200
+
+# The kernel's `configMAX_PRIORITIES`: a sched task priority past it stops the build.
+[board.sched]
+priorities = 8
 
 [board.capabilities]
 heap = true

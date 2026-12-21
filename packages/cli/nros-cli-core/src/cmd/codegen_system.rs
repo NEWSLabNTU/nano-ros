@@ -979,6 +979,20 @@ pub fn run(args: Args) -> Result<()> {
         &target_rtos,
     )
     .map_err(|e| eyre::eyre!(e))?;
+    // GitHub #7058 -- a priority the board's kernel does not have.
+    for warning in nros_orchestration_ir::check_sched_task_priorities(
+        &sched_task_table,
+        &target_rtos,
+        crate::orchestration::image_facts::board_priorities_on(
+            &bringup.system,
+            target.as_deref(),
+            &board_catalog,
+        ),
+    )
+    .map_err(|e| eyre::eyre!("codegen-system: {e}"))?
+    {
+        eprintln!("codegen-system: warning: {warning}");
+    }
     // phase-509 P8 (RFC-0108 D8.3) -- a blocking call whose server cannot
     // preempt the client, the same refusal the entry road and `nros::main!`
     // make. Until P9 a level is a sched task.
@@ -2355,6 +2369,74 @@ execution:
 "#,
         )
         .unwrap();
+    }
+
+    // GitHub #7058 -- the kernel's priority count is its board's, and a board
+    // on a vendor's kernel may have more than nano-ros's own.
+    /// Sched tasks at 10 and 3 on a workspace's own FreeRTOS board: a kernel
+    /// it states as 32 runs them, one it states as 8 stops the bake naming
+    /// the count, and one it does not state is an assumption, not a refusal.
+    #[test]
+    fn a_vendor_boards_own_priority_count_decides_what_the_bake_refuses() {
+        crate::test_support::isolate_model_discovery();
+        let bake = |tag: &str, sched: &str| {
+            let dir = scratch_dir(&format!("vendor_priorities_{tag}"));
+            write_sched_task_workspace(&dir);
+            for (file, board) in [("system.toml", true), ("config/system_model.yaml", false)] {
+                let path = dir.join("demo_bringup").join(file);
+                let mut text = fs::read_to_string(&path)
+                    .unwrap()
+                    .replace("posix", "freertos")
+                    .replace("priority = 10", "priority = 3")
+                    .replace("priority: 10", "priority: 3")
+                    .replace("priority = 80", "priority = 10")
+                    .replace("priority: 80", "priority: 10");
+                if board {
+                    text = text.replace("board = \"linux\"", "board = \"vendor-r5f\"");
+                }
+                fs::write(&path, text).unwrap();
+            }
+            fs::write(
+                dir.join("telem_pkg/nros-board.toml"),
+                format!(
+                    "[[board]]\nnames = [\"vendor-r5f\"]\nplatform = \"freertos\"\n\
+                     toolchain = \"stable\"\nentry_kind = \"board-run\"\n\
+                     supported_netstacks = []\n{sched}"
+                ),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("telem_pkg/package.xml"),
+                "<package format=\"3\"><name>telem_pkg</name><version>0.1.0</version>\
+                 <description>d</description><maintainer email=\"a@b.c\">a</maintainer>\
+                 <license>Apache-2.0</license><export>\
+                 <nano_ros_provides kind=\"board\" name=\"vendor-r5f\"/></export></package>",
+            )
+            .unwrap();
+            run(Args {
+                workspace: Some(dir.clone()),
+                bringup: None,
+                target: Some("linux".into()),
+                out: Some(dir.join("build/demo_bringup")),
+                ahead_of_vendor: None,
+                file: None,
+                exec: None,
+                rmw: None,
+                dotconfig: None,
+                levels_dir: None,
+                validate_levels: false,
+                model: None,
+                for_entry: None,
+                nano_ros_path: None,
+            })
+            .map_err(|e| format!("{e:#}"))
+        };
+        bake("32", "[board.sched]\npriorities = 32\n").expect("the kernel has priority 10");
+        bake("unstated", "").expect("an unstated count refuses nothing");
+        let why = bake("8", "[board.sched]\npriorities = 8\n").unwrap_err();
+        for part in ["`high`", "priority 10", "8 priorities"] {
+            assert!(why.contains(part), "no {part:?} in: {why}");
+        }
     }
 
     #[test]
