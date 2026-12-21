@@ -955,6 +955,12 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              state whether an arrival waits one more pass of its level for each callback the \
              reason names: its trigger's semantics in the contract"
         }
+        "message-burst" => {
+            "make the response time of the subscription the reason names at most its period, so \
+             that two of its messages never wait together: a larger `min_interarrival` in its \
+             `arrival_curve`, less jitter, or shorter callbacks beside it; or give the callbacks \
+             it holds up a level of their own"
+        }
         "merge-release" => {
             "state the facts the reason names: each input's rate or arrival bound in the \
              contract (`rate`, `arrival_curve: { min_interarrival }`, `max_rate`, `min_rate`), \
@@ -1056,12 +1062,12 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         "level" | "level-cap" => Diag::RtLevelMerged,
         "priority" | "deadline" | "budget" | "placement" | "cores" | "sched_task"
         | "no_task_binding" => Diag::RtNotRealized,
-        "kernel-overhead" | "core-interference" | "rmw-backend" | "pass-facts" | "slot-rmw"
-        | "floating-work" | "served-release" | "merge-release" | "topic-rate" | "rmw-locks"
-        | "rmw-lock-io" | "self-suspension" | "interrupts" | "queue-depth" | "level-order"
-        | "tick" | "transport-delay" | "wake-granularity" | "monitor-check-cost"
-        | "clock-offset" | "startup" | "mode-change" | "pass-tail-lock" | "wake-rate"
-        | "session-reconnect" => Diag::RtPremiseUnstated,
+        "kernel-overhead" | "core-interference" | "rmw-backend" | "pass-facts"
+        | "message-burst" | "slot-rmw" | "floating-work" | "served-release" | "merge-release"
+        | "topic-rate" | "rmw-locks" | "rmw-lock-io" | "self-suspension" | "interrupts"
+        | "queue-depth" | "level-order" | "tick" | "transport-delay" | "wake-granularity"
+        | "monitor-check-cost" | "clock-offset" | "startup" | "mode-change" | "pass-tail-lock"
+        | "wake-rate" | "session-reconnect" => Diag::RtPremiseUnstated,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

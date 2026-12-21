@@ -596,10 +596,11 @@ fn a_timer_path_that_samples_keeps_its_timer_and_checks_its_queue() {
 
 #[test]
 fn a_sampled_input_from_a_slow_publisher_counts_its_moved_arrivals() {
-    // `/a/tick` publishes `/s` every 10 ms but takes 6 ms or more, so `/s`
+    // `/a/tick` publishes `/s` every 10 ms but takes 3.5 ms or more, so `/s`
     // arrives with that much jitter. `/b/tick` reads it every 10 ms from a
     // queue of 2. As stated (no jitter) two samples land between reads; on the
-    // arrivals the publisher's response time moves, three do.
+    // arrivals the publisher's response time moves, three do. The subscription
+    // itself keeps up (8.5 ms), so its messages never wait together there.
     let mut m = merge(
         path("/b", "tick"),
         MergeRule::Sum,
@@ -615,11 +616,11 @@ fn a_sampled_input_from_a_slow_publisher_counts_its_moved_arrivals() {
             )
         }],
     );
-    m.timer = Some(periodic("/b/tick", 10_000, 0));
+    m.timer = Some(periodic("/b/tick", 10_000, 2_000));
     let ir = ir(
         vec![
-            timer_rec("/a", 10_000, 0, 6_000, 10_000),
-            timer_rec("/b", 10_000, 0, 1_000, 20_000),
+            timer_rec("/a", 10_000, 0, 3_500, 10_000),
+            timer_rec("/b", 10_000, 2_000, 1_000, 20_000),
             sub_rec("/b", "sub_s", 10_000, 500, 20_000),
         ],
         &[
@@ -632,7 +633,7 @@ fn a_sampled_input_from_a_slow_publisher_counts_its_moved_arrivals() {
     let fp = iterate(&ir).expect("built");
     assert!(fp.settled, "{fp:?}");
     let r_a = r_of(&fp, "/a/tick").expect("bounded");
-    assert!(r_a >= 6_000);
+    assert!(r_a >= 3_500);
     let v = fp
         .verdicts
         .iter()

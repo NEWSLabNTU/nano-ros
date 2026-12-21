@@ -173,6 +173,41 @@ fn what_the_simulator_does_not_model_is_refused_by_name() {
     assert!(e.0.contains("suspension"), "{e}");
 }
 
+// GitHub #7449 -- one dispatch of a subscription takes every message that
+// waits. Three of `l`, late enough to arrive together, run ahead of the urgent
+// `h`: 13, where one of them would give 5. The analysis claims no bound for it.
+#[test]
+fn a_burst_holds_up_an_urgent_callback_and_no_bound_is_claimed() {
+    let mut l = task("l", 0, 1, 4, 20, 100);
+    l.arrival = Some(Arrival {
+        period_us: 20,
+        jitter_us: 40,
+    });
+    l.bursts = true;
+    let c = core(vec![task("h", 0, 0, 1, 100, 100), l]);
+    let at = |phase_us, delay_us: Vec<u64>| Choices {
+        phase_us,
+        delay_us,
+        ..Choices::default()
+    };
+    let s = Scenario {
+        horizon_us: 60,
+        choices: BTreeMap::from([
+            ("l".to_string(), at(0, vec![40, 20, 0])),
+            ("h".to_string(), at(41, vec![])),
+        ]),
+    };
+    let t = simulate(&c, &s).unwrap();
+    assert_eq!(
+        t.max_response_us("h"),
+        Some(12),
+        "due 1 after the first starts"
+    );
+    let v = rta::analyse(&c);
+    assert!(oracle::soundness(&v, &t).is_empty(), "{v:?}");
+    assert!(v.iter().all(|v| oracle::claimed_us(v).is_none()), "{v:?}");
+}
+
 // GitHub #7428 -- an urgent timer due just after the front of a pass waits
 // for the rest of it, however urgent: three less urgent callbacks of 4 run
 // first, then it.
@@ -547,7 +582,9 @@ fn arb_core() -> impl Strategy<Value = Core> {
         0usize..3,
         1u64..6,
         4u64..30,
-        0u64..4,
+        // Late enough, sometimes, for its messages to wait together.
+        prop_oneof![3 => 0u64..4, 1 => 0u64..40],
+        any::<bool>(),
         any::<bool>(),
         any::<bool>(),
     );
@@ -555,16 +592,19 @@ fn arb_core() -> impl Strategy<Value = Core> {
         let tasks = ts
             .into_iter()
             .enumerate()
-            .map(|(i, (level, rank, c, t, j, tick_rel, front_only))| {
-                let mut x = task(&format!("t{i}"), level, rank, c, t, t * 4);
-                x.arrival = Some(Arrival {
-                    period_us: t,
-                    jitter_us: j,
-                });
-                x.tick_released = tick_rel && tick > 0;
-                x.extra_pass = front_only;
-                x
-            })
+            .map(
+                |(i, (level, rank, c, t, j, tick_rel, front_only, bursts))| {
+                    let mut x = task(&format!("t{i}"), level, rank, c, t, t * 4);
+                    x.arrival = Some(Arrival {
+                        period_us: t,
+                        jitter_us: j,
+                    });
+                    x.tick_released = tick_rel && tick > 0;
+                    x.extra_pass = front_only;
+                    x.bursts = bursts;
+                    x
+                },
+            )
             .collect();
         let mut c = core(tasks);
         c.overheads.release = stated(ovh);

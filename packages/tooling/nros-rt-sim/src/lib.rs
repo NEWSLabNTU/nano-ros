@@ -18,6 +18,9 @@
 //!   cannot (`extra_pass`: a timer, a slot no arrival is attributed to),
 //!   which are seen only at the front of a pass. A pass is over when nothing
 //!   in it is left to run;
+//! - **bursts** (GitHub #7449): one dispatch of a subscription (`bursts`)
+//!   runs its callback for every message that waits, before anything else of
+//!   its level;
 //! - **`np_with`**: a callback does not preempt a less urgent callback it
 //!   names;
 //! - **backend tasks** run at their level, above that level's callbacks and
@@ -232,6 +235,8 @@ struct Entity {
     np_with: Vec<String>,
     /// Its releases are seen only at the front of a pass (callbacks only).
     front_only: bool,
+    /// One dispatch of it runs every job of it that waits (callbacks only).
+    bursts: bool,
     choices: Choices,
     /// Whether it is a callback whose jobs the trace records.
     recorded: bool,
@@ -322,6 +327,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             tick_released: t.tick_released,
             np_with: t.np_with.clone(),
             front_only: t.extra_pass,
+            bursts: t.bursts,
             choices: pick(&t.name),
             recorded: true,
             prefix_us: per_job,
@@ -338,6 +344,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             tick_released: false,
             np_with: vec![],
             front_only: false,
+            bursts: false,
             choices: pick(&b.name),
             recorded: false,
             prefix_us: per_job,
@@ -358,6 +365,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             tick_released: false,
             np_with: vec![],
             front_only: false,
+            bursts: false,
             choices: pick(&i.name),
             recorded: false,
             prefix_us: irq_entry,
@@ -376,6 +384,7 @@ fn entities(core: &Core, scenario: &Scenario) -> Result<(Vec<Entity>, Vec<Lock>)
             tick_released: false,
             np_with: vec![],
             front_only: false,
+            bursts: false,
             choices: Choices::default(),
             recorded: false,
             prefix_us: 0,
@@ -518,6 +527,8 @@ struct Sim<'a> {
     holder: Vec<Option<usize>>,
     /// Per entity: whether it already ran in its level's running pass.
     ran: Vec<bool>,
+    /// Per level: the entity whose dispatch still has waiting jobs to run.
+    burst: BTreeMap<usize, usize>,
 }
 
 impl Sim<'_> {
@@ -587,6 +598,9 @@ impl Sim<'_> {
         levels.sort_unstable();
         levels.dedup();
         for level in levels {
+            if self.burst.contains_key(&level) {
+                continue;
+            }
             let mine: Vec<usize> = (0..self.jobs.len())
                 .filter(|&j| self.level_of(j) == Some(level))
                 .collect();
@@ -617,6 +631,9 @@ impl Sim<'_> {
         let Class::Callback { level, .. } = self.entities[l.entity].class else {
             return true;
         };
+        if let Some(&e) = self.burst.get(&level) {
+            return l.entity == e;
+        }
         l.started
             || (self.in_pass(j)
                 && !self.jobs.iter().any(|o| {
@@ -666,6 +683,7 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
         running: None,
         holder: vec![None; locks.len()],
         ran: vec![false; entities.len()],
+        burst: BTreeMap::new(),
     };
     let mut trace = Trace::default();
     let mut now = 0u64;
@@ -805,6 +823,12 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
             let finished = sim.jobs.remove(j);
             sim.running = None;
             let e = &entities[finished.entity];
+            if let Class::Callback { level, .. } = e.class {
+                sim.burst.remove(&level);
+                if e.bursts && sim.jobs.iter().any(|l| l.entity == finished.entity) {
+                    sim.burst.insert(level, finished.entity);
+                }
+            }
             if e.recorded {
                 trace.jobs.entry(e.name.clone()).or_default().push(Job {
                     nominal_us: finished.nominal_us,
