@@ -1703,6 +1703,7 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     ("static_memory_declared_pools", NonCell::CompileCheck),
     ("staticlib_duplicate_symbols", NonCell::CompileCheck),
     ("subnode_freestanding_link", NonCell::CompileCheck),
+    ("subscription_backlog", NonCell::FeatureLane),
     ("system_toml_sched_tasks_parse", NonCell::Static),
     ("sched_task_filter", NonCell::FeatureLane),
     ("sched_task_wake_fanout", NonCell::FeatureLane),
