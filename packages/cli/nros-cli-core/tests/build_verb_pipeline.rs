@@ -2393,3 +2393,60 @@ fn each_road_hands_the_callers_arguments_to_its_own_tool_in_order() {
         "`--cargo-args=` then `--`: {line}"
     );
 }
+
+/// #7439 -- a stock C++ package with its own `main()` and no launch file. No
+/// model describes the image, so the generated root itself has to state that it
+/// serves the parameter services: with nothing stated, the XRCE backend kept
+/// its 4 service slots for a node whose 6 parameter services need more.
+///
+/// An image that turns every service family off states nothing, as before: its
+/// program may still register one itself, so silence is not a zero.
+#[test]
+fn a_host_image_with_its_own_main_is_sized_for_the_parameter_services() {
+    let root_for = |defaults: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        write(&ws.join("src/app/package.xml"), &pkg_xml("app"));
+        write(
+            &ws.join("src/app/CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.22)\nproject(app)\n\
+             add_executable(app src/main.cpp)\n",
+        );
+        write(
+            &ws.join("src/app_bringup/package.xml"),
+            &pkg_xml("app_bringup"),
+        );
+        write(
+            &ws.join("src/app_bringup/system.toml"),
+            &format!(
+                "[system]\nname = \"app\"\nrmw = \"xrce\"\ndomain_id = 0\n{defaults}\n\
+                 [image.linux]\nboard = \"linux\"\nentry = \"app\"\n"
+            ),
+        );
+        std::fs::create_dir_all(ws.join("build/nros")).unwrap();
+        plan_builds(&args(ws, &["linux"])).expect("the image plans");
+        std::fs::read_to_string(ws.join("build/posix-xrce-linux-app_bringup-linux/CMakeLists.txt"))
+            .expect("a generated root")
+    };
+
+    let stock = root_for("");
+    let at = stock
+        .find("nros_record_owned_declared_facts(")
+        .unwrap_or_else(|| panic!("the root states no service family:\n{stock}"));
+    assert!(
+        at < stock
+            .find("nano_ros_workspace(")
+            .expect("the workspace call"),
+        "the statement must precede every reader:\n{stock}"
+    );
+    assert!(
+        !stock.contains("nros_sizing_descriptor_retire(ENTRY app)"),
+        "the descriptor it writes must not be retired:\n{stock}"
+    );
+
+    let bare = root_for("node_interfaces = \"none\"\n");
+    assert!(
+        !bare.contains("nros_record_owned_declared_facts("),
+        "{bare}"
+    );
+}

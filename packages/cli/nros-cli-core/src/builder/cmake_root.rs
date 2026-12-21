@@ -275,9 +275,9 @@ pub struct OwnedCensus {
     /// The owned package's directory, relative to the workspace root.
     pub package: String,
     /// Issue 2904 -- a HOST image (posix) is the census's producer and is not
-    /// sized by one, so it gets only what its bringup declares
-    /// (`[lifecycle] managed_nodes`): the descriptor from the bringup's
-    /// declaration, with no census taken.
+    /// sized by one, so it gets only what its bringup declares (the service
+    /// families its nodes serve, and `[lifecycle] managed_nodes`): the
+    /// descriptor from the bringup's declaration, with no census taken.
     pub declared_only: bool,
 }
 
@@ -782,10 +782,11 @@ pub fn render(
     if let Some(c) = spec.owned_census.as_ref().filter(|c| c.declared_only) {
         let ws_rel = super::paths::relative_or_err(manifest_dir, &spec.workspace)?;
         out.push_str(&format!(
-            // History: Issue 2904.
+            // History: Issue 2904, #7439.
             "# A host image's owned entry is sized by what its bringup DECLARES\n\
-             # (`[lifecycle] managed_nodes`): no census, the host build is the\n\
-             # census's own producer. Before the packages, so every reader sees it.\n\
+             # (its service families, `[lifecycle] managed_nodes`): no census, the\n\
+             # host build is the census's own producer. Before the packages, so\n\
+             # every reader sees it.\n\
              include(\"${{NROS_REPO_DIR}}/cmake/NanoRosLeafEntityFacts.cmake\")\n\
              get_filename_component(_nros_owned_ws \"{ws_rel}\" ABSOLUTE)\n\
              nros_record_owned_declared_facts(\n\
