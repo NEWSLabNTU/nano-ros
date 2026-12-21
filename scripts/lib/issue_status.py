@@ -118,9 +118,27 @@ def canonical(ref) -> str | None:
     if m.group("old"):
         return m.group("old")
     slug = repo_slug()
-    if slug and (m.group("repo") or "").lower() != slug.lower():
+    if slug and not same_repo(m.group("repo") or "", slug):
         return None
     return f"#{int(m.group('url'))}"
+
+
+# A repository that MOVED keeps its issue numbers, and GitHub redirects the old
+# URL, so a link written before the move still names one of OUR issues. Keys are
+# the old `owner/name`, lowercased; the value is where it lives now.
+MOVED_REPOS = {
+    "newslabntu/nano-ros": "nano-ros-project/nano-ros",
+}
+
+
+def _current(slug: str) -> str:
+    s = slug.lower()
+    return MOVED_REPOS.get(s, s)
+
+
+def same_repo(a: str, b: str) -> bool:
+    """True when `owner/name` `a` and `b` are one repository, a move included."""
+    return _current(a) == _current(b)
 
 
 def find_refs(text: str) -> list[str]:
@@ -497,6 +515,20 @@ def self_test() -> list[str]:
                 canonical("https://github.com/o/n/issues/902") == "#902")
             chk("another repository's URL is not ours",
                 canonical("https://github.com/x/y/issues/902") is None)
+            chk("a moved repository is one repository, old name or new",
+                same_repo("NEWSLabNTU/nano-ros", "nano-ros-project/nano-ros")
+                and same_repo("nano-ros-project/nano-ros", "newslabntu/NANO-ROS")
+                and not same_repo("NEWSLabNTU/nano-ros-sdk", "nano-ros-project/nano-ros"))
+            for slug in ("nano-ros-project/nano-ros", "NEWSLabNTU/nano-ros"):
+                os.environ["NROS_ISSUES_REPO"] = slug
+                chk(f"from {slug}, the old issues URL is ours",
+                    canonical("https://github.com/NEWSLabNTU/nano-ros/issues/902") == "#902")
+                chk(f"from {slug}, the new issues URL is ours",
+                    canonical("https://github.com/nano-ros-project/nano-ros/issues/902")
+                    == "#902")
+                chk(f"from {slug}, another repository's URL is still not ours",
+                    canonical("https://github.com/x/nano-ros/issues/902") is None)
+            os.environ["NROS_ISSUES_REPO"] = "o/n"
             chk("banana is nothing", canonical("banana") is None)
             chk("True is nothing", canonical(True) is None)
             chk("find_refs reads every spelling in order",

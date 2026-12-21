@@ -384,7 +384,10 @@ def self_test():
     case("GitHub issue", "tracked in issue #5300", {"#5300"})
     case("GitHub pair", "issues #5300/#5301", {"#5300", "#5301"})
     case("a #N tail after an old id is not a reference", "issue 0153 / #188 root", {"0153"})
-    case("issues URL", "https://github.com/NEWSLabNTU/nano-ros/issues/5300", {"#5300"})
+    # The URL of the repository this checkout's `origin` names, never a spelled
+    # one: a spelled owner stops matching the moment the repository moves.
+    here = issue_resolver.repo_slug() or "o/n"
+    case("issues URL", f"https://github.com/{here}/issues/5300", {"#5300"})
     case("a bare #N is no reference", "see #5300 and PR #5229", set())
     # Dangling, per spelling.
     fake = {"#5300": "open", "#5301": "closed", "#5302": issue_resolver.UNVERIFIED}.get
