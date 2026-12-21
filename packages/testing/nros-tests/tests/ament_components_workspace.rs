@@ -100,6 +100,47 @@ fn a_freertos_image_of_the_workspace_builds_only_its_own_entry() -> nros_tests::
     Ok(())
 }
 
+/// GitHub #7456 -- the same workspace as a Zephyr image. A Zephyr build is one
+/// program, and each stock package's own `EXECUTABLE` claimed it before the
+/// bringup's entry could, so the configure was refused. The entry constructs
+/// both stock classes, and no package program is compiled into the image.
+#[test]
+fn a_zephyr_image_of_the_workspace_builds_only_its_own_entry() -> nros_tests::TestResult<()> {
+    let ninja = nros_tests::fixtures::require_west_fixture(
+        "west_ament_components_workspace",
+        "build.ninja",
+    )?;
+    let build_dir = ninja.parent().expect("west fixture build dir");
+    let body = std::fs::read_to_string(build_dir.join("zephyr_entry_nros_main_generated.cpp"))?;
+    for class in ["stock_talker::Talker", "agnocast_talker::Talker"] {
+        let call = format!("::nros_ament_component_detail::construct_static< ::{class}>(__h,");
+        assert!(
+            body.contains(&call),
+            "{class} not constructed in the Zephyr entry:\n{body}"
+        );
+    }
+    let in_app: Vec<String> = std::fs::read_to_string(&ninja)?
+        .lines()
+        // The object each rule makes; its inputs name every target it waits for.
+        .filter_map(|l| l.strip_prefix("build ")?.split_once(": "))
+        .map(|(object, _)| object.to_string())
+        .filter(|object| object.contains("CMakeFiles/app.dir/"))
+        .collect();
+    assert!(
+        in_app
+            .iter()
+            .any(|l| l.contains("zephyr_entry_nros_main_generated.cpp")),
+        "the bringup's entry is not compiled into `app`: {in_app:?}"
+    );
+    for program in ["stock_talker_node", "agnocast_talker_node"] {
+        assert!(
+            !in_app.iter().any(|l| l.contains(program)),
+            "{program}, a package's own program, is compiled into the Zephyr image: {in_app:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Each component was found by the workspace scan and probed: a stock
 /// registration reported "no producer" and had no sidecar before #7189, and
 /// the typed listener's probe compiles only if the workspace's `String` bound

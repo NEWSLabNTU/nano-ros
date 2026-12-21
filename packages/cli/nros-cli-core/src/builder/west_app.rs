@@ -992,6 +992,15 @@ fn render_cmake_app(
          # `find_package(Zephyr)`) already provides NanoRos::*.\n\
          find_package(nano_ros REQUIRED)\n\n",
     );
+    // #7456: the #7208 rule for this road. `nano_ros_workspace(SYSTEM ...)`
+    // sets the same property for the other boards' roots.
+    out.push_str(&format!(
+        "# The image is the bringup's. A package's own program\n\
+         # (`rclcpp_components_register_node(... EXECUTABLE ...)`) is not built\n\
+         # here: the launch file asks for its component. Set before the packages.\n\
+         set_property(GLOBAL PROPERTY NROS_WORKSPACE_SYSTEM \"{}\")\n\n",
+        c.bringup.rsplit('/').next().unwrap_or(&c.bringup)
+    ));
     if !c.rust_node_dirs.is_empty() {
         out.push_str(
             "# A Rust node package opens with the workspace guard (LANGUAGE RUST\n\
@@ -1823,6 +1832,16 @@ mod tests {
         let names: Vec<&str> = c.subdirs.iter().map(|(_, n)| n.as_str()).collect();
         assert_eq!(names, ["c_talker_pkg", "rust_own_pkg"]);
         let body = render_cmakelists(&app);
+        // #7456 -- a package's own program is not the image's: the marker
+        // `add_executable` reads is set before any package is added.
+        let marker = body
+            .find("set_property(GLOBAL PROPERTY NROS_WORKSPACE_SYSTEM \"demo_bringup\")")
+            .unwrap_or_else(|| panic!("the image names its bringup: {body}"));
+        assert!(
+            body.find("find_package(nano_ros REQUIRED)").unwrap() < marker
+                && marker < body.find("\nadd_subdirectory(").unwrap(),
+            "set before the packages: {body}"
+        );
         let reg = body
             .find("nros_register_cargo_node(rust_beat_pkg ")
             .expect("the derived registration is emitted");
