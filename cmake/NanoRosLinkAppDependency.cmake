@@ -35,3 +35,16 @@ function(nros_link_app_dependency target)
         endforeach()
     endif()
 endfunction()
+
+# nros_link_public_dependency(<target> <lib>...)
+#
+# The propagating sibling: what `target_link_libraries(<t> PUBLIC <lib>)` (and
+# the plain signature) writes, both link properties, claiming neither
+# signature. For a target the user created whose consumers need <lib> too: an
+# upstream CMakeLists links its own `ament_auto_add_library` target with the
+# plain signature, and a keyword link from nano-ros on that target failed the
+# configure (GitHub #7084).
+function(nros_link_public_dependency target)
+    set_property(TARGET ${target} APPEND PROPERTY LINK_LIBRARIES ${ARGN})
+    set_property(TARGET ${target} APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${ARGN})
+endfunction()

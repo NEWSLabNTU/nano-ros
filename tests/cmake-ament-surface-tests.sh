@@ -57,6 +57,8 @@
 #      board too: a helper that is not an image (issue 2678).
 #  15. in a configure that states its Zephyr image, an entry in a SUBDIRECTORY
 #      of the application with no DEPLOY is refused (issue 2861).
+#  16. released Autoware packages configure unmodified (GitHub #6929).
+#  17. ...and so do the other spellings they use (GitHub #7084).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
@@ -891,5 +893,89 @@ out="$(AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b3" 2>&1 | tr -s ' \n' '  ')" || 
 expect "16. an executor upstream does not accept is refused as upstream does" \
     "invalid ROS2_EXECUTOR 'EventsExecutor'" "$out"
 fi  # have_cli (case 16)
+
+# 17. GitHub #7084 -- the CMake spellings released Autoware packages use beside
+#     the verbs (osqp_interface, utils_debug, motion_utils, pid): the PLAIN
+#     `target_link_libraries` signature on a target an ament verb made, and the
+#     keyword one on another; sources as `DIRECTORY`; a second target of the
+#     package linking the first without saying so; and
+#     `autoware_ament_auto_package()`. Built, not only configured: the link
+#     lines are what the signatures decide.
+if [ "$have_cli" -eq 1 ]; then
+w="$WORK/aw-spellings"; d="$w/src/aw_lib"; c="$w/src/aw_user"
+mkdir -p "$d/src/deep" "$d/include/aw_lib" "$c/src"
+echo 'int aw_one(); int aw_vendor(); int aw_one() { return aw_vendor(); }' > "$d/src/one.cpp"
+echo 'int aw_two(); int aw_two() { return 2; }' > "$d/src/deep/two.cc"
+echo 'int aw_vendor(); int aw_vendor() { return 1; }' > "$d/vendor.cpp"
+echo 'int aw_one(); int aw_two(); int main() { return aw_one() + aw_two() == 3 ? 0 : 1; }' \
+    | tee "$d/tool.cpp" > "$c/src/main.cpp"
+echo 'int aw_one(); int aw_three(); int aw_three() { return aw_one(); }' > "$d/three.cpp"
+for p in aw_lib aw_user; do cat > "$w/src/$p/package.xml" <<XML
+<?xml version="1.0"?>
+<package format="3">
+  <name>$p</name>
+  <version>0.0.0</version>
+  <description>the spellings of a released Autoware package</description>
+  <maintainer email="none@example.com">none</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>autoware_cmake</buildtool_depend>
+</package>
+XML
+done
+cat > "$d/CMakeLists.txt" <<'CML'
+cmake_minimum_required(VERSION 3.14)
+project(aw_lib)
+find_package(autoware_cmake REQUIRED)
+autoware_package()
+add_library(aw_vendor STATIC vendor.cpp)
+ament_auto_add_library(${PROJECT_NAME} SHARED DIRECTORY src)
+target_link_libraries(${PROJECT_NAME} aw_vendor)
+ament_auto_add_library(aw_lib_more SHARED three.cpp)
+target_link_libraries(aw_lib_more PUBLIC aw_vendor)
+ament_auto_add_library(aw_lib_alone SHARED NO_TARGET_LINK_LIBRARIES vendor.cpp)
+ament_auto_add_executable(aw_tool DIRECTORY tool)
+target_link_libraries(aw_tool aw_vendor)
+rclcpp_components_register_node(${PROJECT_NAME} PLUGIN "aw::Node" EXECUTABLE ${PROJECT_NAME}_node)
+target_link_libraries(${PROJECT_NAME}_node aw_vendor)
+set_target_properties(${PROJECT_NAME}_node PROPERTIES EXCLUDE_FROM_ALL TRUE)
+autoware_ament_auto_package(INSTALL_TO_SHARE config USE_SCOPED_HEADER_INSTALL_DIR EXPORT_LIBRARY_TARGETS)
+CML
+mkdir -p "$d/tool"; mv "$d/tool.cpp" "$d/tool/tool.cpp"
+cat > "$c/CMakeLists.txt" <<'CML'
+cmake_minimum_required(VERSION 3.14)
+project(aw_user)
+find_package(autoware_cmake REQUIRED)
+autoware_package()
+ament_auto_add_executable(aw_user_main src/main.cpp)
+target_link_libraries(aw_user_main aw_lib::aw_lib)
+autoware_ament_auto_package()
+CML
+cat > "$w/CMakeLists.txt" <<CML
+cmake_minimum_required(VERSION 3.22)
+project(ws CXX)
+add_library(nros_runtime_stand_in INTERFACE)
+add_library(NanoRos::NanoRosCpp ALIAS nros_runtime_stand_in)
+include("$ROOT/cmake/NanoRosAmentSurface.cmake")
+add_subdirectory(src/aw_lib)
+add_subdirectory(src/aw_user)
+foreach(_t aw_lib_more aw_lib_alone)
+    get_target_property(_l \${_t} LINK_LIBRARIES)
+    message(STATUS "\${_t} LINK=[\${_l}]")
+endforeach()
+CML
+out="$(AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b" 2>&1)" || true
+expect "17. plain and keyword links beside the ament verbs configure" "Generating done" "$out"
+expect "17. a library links the package's earlier ones" "aw_lib_more LINK=[aw_lib;" "$out"
+refute "17. ...not with NO_TARGET_LINK_LIBRARIES" "aw_lib_alone LINK=[aw_lib" "$out"
+rc=0; bout="$(cmake --build "$w/b" 2>&1)" || rc=$?
+if [ "$rc" -eq 0 ] && "$w/b/src/aw_lib/aw_tool" && "$w/b/src/aw_user/aw_user_main"; then
+    echo "  ok    17. DIRECTORY sources, the plain link and the exported library build and run"
+else
+    echo "  FAIL  17. build rc=$rc"; tail -20 <<<"$bout"; fail=1
+fi
+sed -i 's/DIRECTORY src)/DIRECTORY nowhere)/' "$d/CMakeLists.txt"
+out="$(AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b2" 2>&1 | tr -s ' \n' '  ')" || true
+expect "17. a DIRECTORY with no sources is refused by name" "no source files found in directory" "$out"
+fi  # have_cli (case 17)
 
 [ "$fail" -eq 0 ] && echo "cmake-ament-surface: OK" || { echo "cmake-ament-surface: FAILED"; exit 1; }

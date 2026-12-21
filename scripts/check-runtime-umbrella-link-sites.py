@@ -103,6 +103,12 @@ TLL = re.compile(r"target_link_libraries\s*\(([^()]*)\)", re.DOTALL)
 # exists so a link into a target the user also links claims no signature.
 APP_LINK = re.compile(r"\bnros_link_app_dependency\s*\(([^()]*)\)", re.DOTALL)
 
+# GitHub #7084 -- `nros_link_public_dependency(<target> <lib>...)`, the same
+# file's PROPAGATING sibling: a PUBLIC link that claims no signature. An
+# umbrella handed to it directly is the unguarded propagated link this gate
+# refuses; the resolver is what calls it with the guarded expression.
+PUBLIC_LINK = re.compile(r"\bnros_link_public_dependency\s*\(([^()]*)\)", re.DOTALL)
+
 # A write of the propagated link list by property name.
 PROP_WRITE = re.compile(
     r"(?:set_property|set_target_properties)\s*\(([^()]*)\)", re.DOTALL
@@ -170,6 +176,17 @@ def scan_text(rel: str, raw: str) -> tuple[list[str], int]:
         if _names_an_umbrella(body) or any("${" + v + "}" in body for v in bound):
             private += 1
 
+    for m in PUBLIC_LINK.finditer(text):
+        body = m.group(1)
+        if _names_an_umbrella(body) or any("${" + v + "}" in body for v in bound):
+            violations.append(
+                f"{rel}:{_line_of(text, m.start())}: "
+                f"nros_link_public_dependency(... <umbrella>) — a PROPAGATED "
+                f"umbrella must go through nros_link_runtime_umbrella() "
+                f"({RESOLVER}), which guards it on the consuming binary "
+                f"(issue 1467)."
+            )
+
     for m in PROP_WRITE.finditer(text):
         body = m.group(1)
         if "INTERFACE_LINK_LIBRARIES" not in body:
@@ -191,6 +208,18 @@ def scan_text(rel: str, raw: str) -> tuple[list[str], int]:
 # against the shape it must NOT trip on.
 SELF_TEST_CASES: list[tuple[str, str, int, int]] = [
     # (name, cmake text, expected violations, expected ruled-private)
+    (
+        "propagated link through the signature-neutral helper",
+        "nros_link_public_dependency(lib NanoRos::NanoRosCpp)\n",
+        1,
+        0,
+    ),
+    (
+        "the same helper with another library",
+        "nros_link_public_dependency(lib other_lib)\n",
+        0,
+        0,
+    ),
     (
         "propagated PUBLIC link — the reported class",
         'target_link_libraries(std_msgs__nano_ros_c PUBLIC NanoRos::NanoRosCpp)\n',

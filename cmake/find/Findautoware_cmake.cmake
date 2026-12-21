@@ -30,7 +30,24 @@
 # * No ROS_DISTRO_* definition, no Eigen/lanelet2/TinyXML2 workarounds: they
 #   concern packages nano-ros does not provide.
 
+# `autoware_ament_auto_package()` is Autoware's replacement for
+# `ament_auto_package()`. It differs in what it INSTALLS, and nano-ros has no
+# install layout, so here the two are one: the same packages, libraries and
+# include directory are recorded for the workspace's other packages.
+# EXPORT_LIBRARY_TARGETS also exports what the package appended to
+# `${PROJECT_NAME}_TARGETS`, as upstream does.
+
 set(autoware_cmake_FOUND TRUE)
+
+macro(autoware_ament_auto_package)
+    cmake_parse_arguments(_NROS_AAAP
+        "INSTALL_TO_PATH;USE_SCOPED_HEADER_INSTALL_DIR;EXPORT_LIBRARY_TARGETS" ""
+        "INSTALL_TO_SHARE" ${ARGN})
+    if(_NROS_AAAP_EXPORT_LIBRARY_TARGETS AND ${PROJECT_NAME}_TARGETS)
+        ament_export_libraries(${${PROJECT_NAME}_TARGETS})
+    endif()
+    ament_auto_package(${_NROS_AAAP_UNPARSED_ARGUMENTS})
+endmacro()
 
 macro(autoware_package)
     if(NOT CMAKE_CXX_STANDARD)

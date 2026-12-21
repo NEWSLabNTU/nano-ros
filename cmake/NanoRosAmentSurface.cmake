@@ -62,6 +62,7 @@ include("${_nros_ament_find_dir}/_NrosFindRosMsgPackage.cmake")
 # issue 1467 — `nros_link_runtime_umbrella()`: the ONE decision about which
 # runtime umbrella a target links, and whether the consumer wants one.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosRuntimeUmbrella.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosLinkAppDependency.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDiagnostics.cmake")
 
 # --- Sanity: nros-cpp must be loaded -----------------------------------------
@@ -351,8 +352,49 @@ function(_nros_ament_auto_target_deps target)
     endif()
 endfunction()
 
-function(ament_auto_add_library target kind)
-    # kind ∈ SHARED | STATIC | MODULE. Every kind builds STATIC (phase-488).
+# The arguments `ament_auto_add_library` and `ament_auto_add_executable` share,
+# read as upstream reads them: `DIRECTORY <dir>` adds every C and C++ source
+# under <dir>, beside any source named, and `NO_TARGET_LINK_LIBRARIES` keeps the
+# package's earlier libraries off this target. Sets `<out_srcs>` (sources, and
+# any other argument, for the CMake builtin) and `<out_link_pkg>`.
+#
+# CONFIGURE_DEPENDS is nano-ros's addition: a source added to <dir> re-runs the
+# configure instead of being left out of the build until someone does.
+function(_nros_ament_auto_args verb target out_srcs out_link_pkg)
+    cmake_parse_arguments(_AAA "NO_TARGET_LINK_LIBRARIES" "DIRECTORY" "" ${ARGN})
+    if(NOT _AAA_DIRECTORY AND NOT _AAA_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "${verb}(${target}) called without any source files "
+            "and without a DIRECTORY argument")
+    endif()
+    set(_srcs ${_AAA_UNPARSED_ARGUMENTS})
+    if(_AAA_DIRECTORY)
+        file(GLOB_RECURSE _globbed CONFIGURE_DEPENDS
+            RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${_AAA_DIRECTORY}/*.c"
+            "${_AAA_DIRECTORY}/*.cc"
+            "${_AAA_DIRECTORY}/*.cpp"
+            "${_AAA_DIRECTORY}/*.cxx")
+        if(NOT _globbed)
+            message(FATAL_ERROR "${verb}(${target}) no source files found in "
+                "directory '${CMAKE_CURRENT_SOURCE_DIR}/${_AAA_DIRECTORY}'")
+        endif()
+        list(APPEND _srcs ${_globbed})
+    endif()
+    set(${out_srcs} "${_srcs}" PARENT_SCOPE)
+    if(_AAA_NO_TARGET_LINK_LIBRARIES)
+        set(${out_link_pkg} FALSE PARENT_SCOPE)
+    else()
+        set(${out_link_pkg} TRUE PARENT_SCOPE)
+    endif()
+endfunction()
+
+# Every link below claims no `target_link_libraries` signature. The target is
+# the user's, whose CMakeLists links it too: upstream's `ament_auto_add_*` use
+# the plain signature, so an upstream package writes plain, and CMake refuses a
+# target that has seen both (GitHub #7084).
+
+function(ament_auto_add_library target)
+    # SHARED | STATIC | MODULE | none: every kind builds STATIC (phase-488).
     # Upstream builds a component SHARED so class_loader can dlopen it; nano-ros
     # has no class_loader, and its runtime is a static archive. A SHARED library
     # linked that archive into itself, the executable linked it again, and the
@@ -360,28 +402,31 @@ function(ament_auto_add_library target kind)
     # (`ament_auto_add_library(... SHARED ...)`, the stock component shape)
     # linked and then died at start-up on `undefined symbol:
     # nros_config_variant_sz_...`. One image is one binary.
-    set(_srcs ${ARGN})
-    if("${kind}" STREQUAL "SHARED" OR "${kind}" STREQUAL "STATIC"
-       OR "${kind}" STREQUAL "MODULE")
-        add_library(${target} STATIC ${_srcs})
-    else()
-        # If no kind keyword was passed (ament_cmake_auto often omits it),
-        # treat the first arg as a source path.
-        add_library(${target} STATIC ${kind} ${_srcs})
+    _nros_ament_auto_args(ament_auto_add_library "${target}" _srcs _link_pkg ${ARGN})
+    list(REMOVE_ITEM _srcs SHARED STATIC MODULE)
+    add_library(${target} STATIC ${_srcs})
+    # Upstream links a target against the package's earlier libraries.
+    if(_link_pkg AND ${PROJECT_NAME}_LIBRARIES)
+        nros_link_public_dependency(${target} ${${PROJECT_NAME}_LIBRARIES})
     endif()
     # issue 1467 — PUBLIC, so the umbrella propagates to an unknown consumer and
     # goes through the guarded resolver. The sibling `ament_auto_add_executable`
-    # below stays a literal PRIVATE link: there the consumer IS the target, and
-    # the NuttX boards match that name as a string.
+    # below links the literal name privately: there the consumer IS the target,
+    # and the NuttX boards match that name as a string.
     nros_link_runtime_umbrella(${target} PUBLIC CANDIDATES NanoRos::NanoRosCpp)
     _nros_ament_apply_target_settings(${target})
     _nros_ament_auto_target_deps(${target})
     set_property(GLOBAL APPEND PROPERTY NROS_WS_AUTO_LIBS_${PROJECT_NAME} ${target})
+    set(${PROJECT_NAME}_LIBRARIES ${${PROJECT_NAME}_LIBRARIES} ${target} PARENT_SCOPE)
 endfunction()
 
 function(ament_auto_add_executable target)
-    add_executable(${target} ${ARGN})
-    target_link_libraries(${target} PRIVATE NanoRos::NanoRosCpp)
+    _nros_ament_auto_args(ament_auto_add_executable "${target}" _srcs _link_pkg ${ARGN})
+    add_executable(${target} ${_srcs})
+    if(_link_pkg AND ${PROJECT_NAME}_LIBRARIES)
+        nros_link_public_dependency(${target} ${${PROJECT_NAME}_LIBRARIES})
+    endif()
+    nros_link_app_dependency(${target} NanoRos::NanoRosCpp)
     _nros_ament_apply_target_settings(${target})
     _nros_ament_auto_target_deps(${target})
     _nros_ament_link_app(${target})
@@ -446,7 +491,7 @@ function(rclcpp_components_register_node component_target)
     nros_component_main_source("${_RCRN_PLUGIN}" "${_RCRN_EXECUTABLE}" _gen_content)
     file(GENERATE OUTPUT "${_gen_src}" CONTENT "${_gen_content}")
     add_executable(${_RCRN_EXECUTABLE} "${_gen_src}")
-    target_link_libraries(${_RCRN_EXECUTABLE} PRIVATE
+    nros_link_app_dependency(${_RCRN_EXECUTABLE}
         ${component_target} NanoRos::NanoRosCpp)
     _nros_ament_apply_target_settings(${_RCRN_EXECUTABLE})
     _nros_ament_link_app(${_RCRN_EXECUTABLE})

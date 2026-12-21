@@ -11,8 +11,11 @@ A ROS 2 component package registers its node with
   An `rclcpp::Node` subclass publishing `std_msgs/String` on `/chatter`; its
   source ends in `RCLCPP_COMPONENTS_REGISTER_NODE(stock_talker::Talker)`.
 - `src/agnocast_talker/` — the same component through `autoware_cmake` and
-  `autoware_agnocast_wrapper_register_node`. nano-ros has no agnocast, so the
-  wrapper registers the rclcpp variant and ignores the executor keywords.
+  `autoware_agnocast_wrapper_register_node`, in the other spellings Autoware
+  packages use: sources given as `DIRECTORY src`, a plain
+  `target_link_libraries`, an `EXECUTABLE` written with `${PROJECT_NAME}`, and
+  `autoware_ament_auto_package()`. nano-ros has no agnocast, so the wrapper
+  registers the rclcpp variant and ignores the executor keywords.
 - `src/typed_listener/` — a typed component (`nano_ros_add_node`) that
   subscribes `/chatter`.
 - `src/demo_bringup/` — `system.toml` and `launch/system.launch.xml`, which

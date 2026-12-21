@@ -988,7 +988,8 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
         "ament_auto_add_library",
         "add_library",
     ] {
-        for call in extract_cmake_calls(&stripped, verb) {
+        for (at, call) in extract_cmake_calls_at(&stripped, verb) {
+            let vars = cmake_variables(&stripped, &project, at);
             let toks = tokenize_cmake_body(&call);
             let mut it = toks.into_iter().filter(|t| {
                 !matches!(
@@ -1002,12 +1003,29 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
                         | "ALIAS"
                         | "GLOBAL"
                         | "EXCLUDE_FROM_ALL"
+                        | "NO_TARGET_LINK_LIBRARIES"
                 )
             });
             if let Some(lib) = it.next() {
+                let mut sources = Vec::new();
+                while let Some(tok) = it.next() {
+                    // GitHub #7084 -- `DIRECTORY <dir>`: every C and C++ source
+                    // under it, as `ament_auto_add_library` globs them.
+                    if tok == "DIRECTORY" && verb == "ament_auto_add_library" {
+                        let Some(dir) = it.next() else { break };
+                        let dir = root.join(expand_cmake_vars(&dir, &vars).unwrap_or(dir));
+                        if dir.is_dir() {
+                            let mut found = Vec::new();
+                            collect_matching(&dir, &[".c", ".cc", ".cpp", ".cxx"], &mut found)?;
+                            sources.extend(found.iter().map(|f| f.display().to_string()));
+                        }
+                    } else {
+                        sources.push(tok);
+                    }
+                }
                 lib_sources
-                    .entry(expand_project_name(&lib, &project))
-                    .or_insert_with(|| it.collect());
+                    .entry(expand_cmake_vars(&lib, &vars).unwrap_or(lib))
+                    .or_insert(sources);
             }
         }
     }
@@ -1016,12 +1034,12 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
         VERB_RCLCPP_REGISTER_NODE,
         VERB_AGNOCAST_REGISTER_NODE,
     ] {
-        for call in extract_cmake_calls(&stripped, verb) {
+        for (at, call) in extract_cmake_calls_at(&stripped, verb) {
             let Some(summary) = parse_register_node_call(
                 &call,
                 verb,
                 package_name,
-                &project,
+                &cmake_variables(&stripped, &project, at),
                 &cmakelists,
                 &lib_sources,
             ) else {
@@ -1041,7 +1059,7 @@ fn parse_register_node_call(
     body: &str,
     verb: &str,
     package_name: &str,
-    project: &str,
+    vars: &std::collections::HashMap<String, Option<String>>,
     cmakelists: &Path,
     lib_sources: &std::collections::HashMap<String, Vec<String>>,
 ) -> Option<CmakeNodeSummary> {
@@ -1115,12 +1133,28 @@ fn parse_register_node_call(
             Some("DEPLOY") => deploy.push(tok),
             _ => {
                 if target.is_none() {
-                    target = Some(expand_project_name(&tok, project));
+                    target = Some(tok);
                 }
             }
         }
     }
-    let executable = executable?;
+    // GitHub #7084 -- a name written with a variable (`${PROJECT_NAME}_node`,
+    // the Autoware idiom) is the name CMake sees, not the text. One the
+    // scanner cannot read names no component, so say which call it was.
+    let expand = |what: &str, value: Option<String>| match value {
+        None => Ok(None),
+        Some(v) => expand_cmake_vars(&v, vars).map(Some).map_err(|unread| {
+            eprintln!(
+                "nros: {}: {verb}({what} {v}): cannot read `{unread}` without running CMake, so \
+                 this node is not found. Write the name out, or `set()` the variable once, to \
+                 one value, above the call.",
+                cmakelists.display()
+            );
+        }),
+    };
+    let target = expand("<target>", target).ok()?;
+    let plugin = expand("PLUGIN", plugin).ok()?;
+    let executable = expand("EXECUTABLE", executable).ok()??;
     let empty: Vec<String> = Vec::new();
     let sources = target
         .as_ref()
@@ -1170,6 +1204,60 @@ fn cmake_project_name(stripped: &str) -> Option<String> {
 /// variable must be resolved before it is copied there.
 fn expand_project_name(token: &str, project: &str) -> String {
     token.replace("${PROJECT_NAME}", project)
+}
+
+/// The variables a CMakeLists `set()`s before byte `end`, each with the one
+/// value this scanner can read, or `None` when it cannot: a list, or a second
+/// `set` to something else (which is usually the other arm of an `if`, and the
+/// scanner evaluates no condition).
+fn cmake_variables(
+    stripped: &str,
+    project: &str,
+    end: usize,
+) -> std::collections::HashMap<String, Option<String>> {
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("PROJECT_NAME".to_string(), Some(project.to_string()));
+    for (_, body) in extract_cmake_calls_at(stripped, "set")
+        .into_iter()
+        .take_while(|(at, _)| *at < end)
+    {
+        let mut toks = tokenize_cmake_body(&body).into_iter();
+        let Some(name) = toks.next() else { continue };
+        let value = match (toks.next(), toks.next().as_deref()) {
+            (Some(v), None | Some("CACHE" | "PARENT_SCOPE")) => expand_cmake_vars(&v, &vars).ok(),
+            _ => None,
+        };
+        let known = match vars.get(&name) {
+            Some(prev) if *prev != value => None,
+            _ => value,
+        };
+        vars.insert(name, known);
+    }
+    vars
+}
+
+/// `token` with every `${VAR}` replaced, or the first reference `vars` cannot
+/// answer.
+fn expand_cmake_vars(
+    token: &str,
+    vars: &std::collections::HashMap<String, Option<String>>,
+) -> std::result::Result<String, String> {
+    let mut out = String::new();
+    let mut rest = token;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let Some(len) = rest[at..].find('}') else {
+            return Err(rest[at..].to_string());
+        };
+        let reference = &rest[at..at + len + 1];
+        match vars.get(&reference[2..reference.len() - 1]) {
+            Some(Some(value)) => out.push_str(value),
+            _ => return Err(reference.to_string()),
+        }
+        rest = &rest[at + len + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// The CMake library a registered component builds into.
@@ -1415,6 +1503,14 @@ fn strip_cmake_comments(src: &str) -> String {
 /// balanced parentheses inside the body (none of the cmake fns 219.L
 /// cares about use nested parens, but the walker stays generic).
 fn extract_cmake_calls(src: &str, fn_name: &str) -> Vec<String> {
+    extract_cmake_calls_at(src, fn_name)
+        .into_iter()
+        .map(|(_, body)| body)
+        .collect()
+}
+
+/// [`extract_cmake_calls`], each with the byte offset its call starts at.
+fn extract_cmake_calls_at(src: &str, fn_name: &str) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let needle = format!("{fn_name}(");
     let bytes = src.as_bytes();
@@ -1447,7 +1543,7 @@ fn extract_cmake_calls(src: &str, fn_name: &str) -> Vec<String> {
             j += 1;
         }
         if depth == 0 {
-            out.push(src[body_start..j].to_string());
+            out.push((i, src[body_start..j].to_string()));
             i = j + 1;
         } else {
             // Unterminated call — give up on this match.
@@ -2378,6 +2474,56 @@ mod probe_target_tests {
         assert!(n.factory);
         assert_eq!(n.library_target.as_deref(), Some("repro_agnocast_wrapper"));
         assert_eq!(n.language, ComponentLanguage::Cpp);
+    }
+
+    /// GitHub #7084 -- the names an Autoware package writes with variables,
+    /// and a library given as `DIRECTORY`, whose sources decide the language.
+    #[test]
+    fn a_register_call_written_with_variables_names_what_cmake_sees() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src/deep")).unwrap();
+        std::fs::write(dir.path().join("src/deep/node.c"), "").unwrap();
+        std::fs::write(
+            dir.path().join("CMakeLists.txt"),
+            "project(shift_decider)\n\
+             set(NODE_LIB ${PROJECT_NAME}_component)\n\
+             ament_auto_add_library(${NODE_LIB} SHARED DIRECTORY src)\n\
+             autoware_agnocast_wrapper_register_node(${NODE_LIB}\n  \
+               PLUGIN \"ns::Decider\"\n  \
+               EXECUTABLE ${PROJECT_NAME}_node)\n\
+             set(NODE_LIB later)\n",
+        )
+        .unwrap();
+        let found = discover_cmake_node_metadata(dir.path(), "p").unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        let n = &found[0];
+        assert_eq!(n.executable, "shift_decider_node");
+        assert_eq!(n.component, "shift_decider_node");
+        assert_eq!(n.class.as_deref(), Some("ns::Decider"));
+        assert_eq!(
+            n.library_target.as_deref(),
+            Some("shift_decider_component"),
+            "a `set` below the call is not its value"
+        );
+        // A C source, so the answer can only have come from the directory: the
+        // guess without one is C++.
+        assert_eq!(n.language, ComponentLanguage::C);
+    }
+
+    /// GitHub #7084 -- a name the scanner cannot read is no node, rather than a
+    /// node called `${EXE}`: unset, a list, or two values (the arms of an `if`).
+    #[test]
+    fn a_register_call_whose_variable_is_unreadable_declares_no_node() {
+        for set in ["", "set(EXE a b)", "set(EXE a)\nset(EXE b)"] {
+            let body = format!(
+                "project(p)\n{set}\n\
+                 rclcpp_components_register_node(lib PLUGIN ns::N EXECUTABLE ${{EXE}})\n"
+            );
+            assert!(scanned(&body).is_empty(), "{set:?}");
+        }
+        let same_twice = "project(p)\nset(EXE a)\nset(EXE a)\n\
+             rclcpp_components_register_node(lib PLUGIN ns::N EXECUTABLE ${EXE})\n";
+        assert_eq!(scanned(same_twice)[0].executable, "a");
     }
 
     /// GitHub #7189 -- the nano-ros spelling keeps its HEADER, and states
