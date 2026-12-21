@@ -223,6 +223,38 @@ expect "6. diagnostic_updater links diagnostic_msgs" ";diagnostic_msgs__nano_ros
 refute "6. ...once, however often it is found" \
     "diagnostic_msgs__nano_ros_cpp;diagnostic_msgs__nano_ros_cpp" "$out"
 
+# 6b-6f. The ported ROS libraries come from their port repositories
+#     (`[source.geometry2]`, `[source.angles]`, `[source.cpp_polyfills]`), the
+#     store copies the find modules prefer (RFC-0157 D4/D7). Each case asserts
+#     the include directory the module must choose: the located repository's
+#     `<pkg>/include`, or -- for a repository this host has not provisioned --
+#     the in-tree copy, which is then a reported skip, never a quiet pass.
+ported_unlocated=()
+ported_inc() { # <repo> <pkg> <in-tree dir>
+    local tree
+    if tree="$("$NROS_BIN" locate --format path --index "$ROOT/nros-sdk-index.toml" "$1" 2>/dev/null)" \
+            && [ -n "$tree" ] && [ -d "$tree/$2/include" ]; then
+        printf '%s/%s/include' "$tree" "$2"
+    else
+        printf '%s/packages/api/%s/include' "$ROOT" "$3"
+    fi
+}
+for _repo in geometry2 angles cpp_polyfills; do
+    "$NROS_BIN" locate --format path --index "$ROOT/nros-sdk-index.toml" "$_repo" >/dev/null 2>&1 \
+        || ported_unlocated+=("$_repo")
+done
+if [ "${#ported_unlocated[@]}" -gt 0 ]; then
+    # shellcheck source=scripts/build/check-skip.sh
+    . "$ROOT/scripts/build/check-skip.sh"
+    nros_check_skip cmake-ament-surface \
+        "cases 6b, 6c and 6e ran against the in-tree copies -- port repositories not provisioned: ${ported_unlocated[*]} (nros setup$(printf ' --source %s' "${ported_unlocated[@]}"))"
+fi
+inc_tf2="$(ported_inc geometry2 tf2 nros-tf2)"
+inc_tgm="$(ported_inc geometry2 tf2_geometry_msgs nros-tf2-geometry-msgs)"
+inc_tfe="$(ported_inc geometry2 tf2_eigen nros-tf2-eigen)"
+inc_angles="$(ported_inc angles angles nros-angles)"
+inc_tlx="$(ported_inc cpp_polyfills tl_expected nros-tl-expected)"
+
 # 6b. GitHub #7067 (RFC-0156 D6) -- a ported ROS library resolves to
 #     nano-ros's module, carries its message package once and the library it
 #     builds on, and `ament_target_dependencies` reaches it by its upstream name.
@@ -242,18 +274,21 @@ ament_target_dependencies(consumer INTERFACE tf2 tf2_geometry_msgs)
 get_target_property(_t nros-tf2 INTERFACE_LINK_LIBRARIES)
 get_target_property(_g nros-tf2-geometry-msgs INTERFACE_LINK_LIBRARIES)
 get_target_property(_c consumer INTERFACE_LINK_LIBRARIES)
+get_target_property(_ti nros-tf2 INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(_gi nros-tf2-geometry-msgs INTERFACE_INCLUDE_DIRECTORIES)
 message(STATUS "tf2 LINK=[\${_t}] tgm LINK=[\${_g}] consumer LINK=[\${_c}]")
+message(STATUS "tf2 INC=[\${_ti}] tgm INC=[\${_gi}]")
 CML
 out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/b" 2>&1)" || true
-# (`::@(...)` / `::@` are CMake's directory-scope markers around a link made
-# from another directory, as in case 6.)
-expect "6b. tf2 carries geometry_msgs" ";geometry_msgs__nano_ros_cpp;::@] tgm" "$out"
+expect "6b. tf2 carries geometry_msgs" "tf2 LINK=[geometry_msgs__nano_ros_cpp] tgm" "$out"
 expect "6b. tf2_geometry_msgs carries tf2 and geometry_msgs" \
-    "tgm LINK=[tf2::tf2;::@(" "$out"
+    "tgm LINK=[tf2::tf2;geometry_msgs__nano_ros_cpp]" "$out"
 refute "6b. ...each once, however often they are found" \
     "geometry_msgs__nano_ros_cpp;geometry_msgs__nano_ros_cpp" "$out"
 expect "6b. ament_target_dependencies links both by upstream name" \
     "consumer LINK=[tf2::tf2;tf2_geometry_msgs::tf2_geometry_msgs]" "$out"
+expect "6b. tf2's include dir is the geometry2 port's" "tf2 INC=[$inc_tf2] tgm" "$out"
+expect "6b. tf2_geometry_msgs' include dir is the geometry2 port's" "tgm INC=[$inc_tgm]" "$out"
 
 # 6c. GitHub #7069 / #7075 -- the message-free ported libraries resolve the
 #     same way and reach a consumer by their upstream names.
@@ -276,8 +311,8 @@ CML
 out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/b" 2>&1)" || true
 expect "6c. ament_target_dependencies links angles and tl_expected by name" \
     "pl consumer LINK=[angles::angles;tl_expected::tl_expected]" "$out"
-expect "6c. angles' include dir is nano-ros's port" "packages/api/nros-angles/include" "$out"
-expect "6c. tl_expected's include dir is nano-ros's port" "packages/api/nros-tl-expected/include" "$out"
+expect "6c. angles' include dir is the angles port's" "angles INC=[$inc_angles]" "$out"
+expect "6c. tl_expected's include dir is the cpp_polyfills port's" "tlx INC=[$inc_tlx]" "$out"
 
 # 6d. GitHub #7074 -- `find_package(Eigen3)` resolves to the pinned Eigen
 #     3.4.0 submodule with the variables and targets upstream's config sets,
@@ -352,11 +387,21 @@ expect "6e. tf2_eigen carries tf2 and Eigen" "tfe LINK=[tf2::tf2;Eigen3::Eigen;"
 expect "6e. ...and geometry_msgs" "geometry_msgs__nano_ros_cpp" "$out"
 refute "6e. ...once, however often it is found" \
     "geometry_msgs__nano_ros_cpp;geometry_msgs__nano_ros_cpp" "$out"
-expect "6e. its include dir is nano-ros's port" "packages/api/nros-tf2-eigen/include" "$out"
+expect "6e. its include dir is the geometry2 port's" "INC=[$inc_tfe]" "$out"
 expect "6e. ament_target_dependencies links it by upstream name" \
     "consumer LINK=[tf2_eigen::tf2_eigen]" "$out"
 out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/zmin" -DCONFIG_CPP=y -DBOARD=mps2/an385 2>&1 | tr -s ' \n' '  ')" || true
 expect "6e. a Zephyr minimal-libcpp image is refused through Eigen" "CONFIG_GLIBCXX_LIBCPP=y" "$out"
+
+# 6f. A host that has not provisioned the port repositories (an empty store)
+#     still builds every ported library, from the in-tree copies, and says so.
+mkdir -p "$WORK/empty-nros-home"
+out="$(NROS_HOME="$WORK/empty-nros-home" AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/unprovisioned" 2>&1)" || true
+expect "6f. with no store copy tf2_eigen falls back to the in-tree copy" \
+    "INC=[$ROOT/packages/api/nros-tf2-eigen/include]" "$out"
+expect "6f. ...and the configure names where it came from" \
+    "tf2_eigen from the in-tree copy" "$out"
+expect "6f. ...and still carries tf2 and Eigen" "tfe LINK=[tf2::tf2;Eigen3::Eigen;" "$out"
 
 fi  # have_cli (cases 1-6)
 

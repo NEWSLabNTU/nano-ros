@@ -1,6 +1,7 @@
 # Find module for tf2_eigen — RFC-0156 (ported ROS libraries).
 #
-# nano-ros's port at `packages/api/nros-tf2-eigen/`: upstream's conversions
+# nano-ros's port, the `tf2_eigen/` package of the `geometry2` port repository
+# (in-tree copy `packages/api/nros-tf2-eigen/`): upstream's conversions
 # between Eigen's geometry types and `geometry_msgs` (transformToEigen,
 # eigenToTransform, Point, Vector3, Quaternion, Pose, Twist, Accel), authored
 # against nano-ros's generated messages. No `tf2_ros` and no stamped types.
@@ -15,7 +16,8 @@ if(NOT TARGET Eigen3::Eigen)
     find_package(Eigen3 MODULE REQUIRED)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/_NrosPortedLibrary.cmake")
-_nros_ported_library(nros-tf2-eigen nros-tf2-eigen MSGS geometry_msgs)
+_nros_ported_library(nros-tf2-eigen nros-tf2-eigen
+    REPO geometry2 PACKAGE tf2_eigen LINKS tf2::tf2 Eigen3::Eigen MSGS geometry_msgs)
 
 if(TARGET tf2_eigen::tf2_eigen)
     set(tf2_eigen_FOUND TRUE)
