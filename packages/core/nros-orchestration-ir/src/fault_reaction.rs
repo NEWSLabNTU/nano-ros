@@ -86,11 +86,11 @@ fn same_ref(a: &str, b: &str) -> bool {
 /// counterpart of rlm's `consequence::reaction_start`, which reads a
 /// contract's `PathDecl` where this reads the resolved `PathContract`.
 ///
-// The `trigger` field came with rlm design issue 0052.
 /// A model written before the path's `trigger` was carried has none; then
 /// a non-empty `input` is the trigger, the rule the checker resolves a
 /// contract's legacy `input:` by (`PathDecl::effective_trigger`).
 pub fn reaction_start(path: &PathContract, subscriber: &str) -> ReactionStart {
+    // The `trigger` field came with rlm design issue 0052.
     let trigger = match &path.trigger {
         None if !path.input.is_empty() => EffectiveTrigger::Input(path.input.clone()),
         _ => path.effective_trigger(),
