@@ -5486,6 +5486,23 @@ pub fn build_graph_probe_rmw(rmw: Rmw) -> TestResult<&'static Path> {
     .map(|p| p.as_path())
 }
 
+/// GitHub #7091 -- resolve the prebuilt `async-service-client` image: a client
+/// whose replies arrive in a callback and its servers, on one level, with each
+/// client's timeout declared in the contract. Zenoh only.
+pub fn build_async_service_client() -> TestResult<&'static Path> {
+    static BIN: OnceCell<PathBuf> = OnceCell::new();
+    BIN.get_or_try_init(|| {
+        let dir = "packages/testing/nros-tests/bins/async-service-client";
+        migrated_leaf_binary(
+            dir,
+            Rmw::Zenoh,
+            crate::fixtures::migrated_leaf::LeafVariant::Plain,
+        )
+        .unwrap_or_else(|| Err(not_migrated(dir)))
+    })
+    .map(|p| p.as_path())
+}
+
 /// GitHub #6840 — resolve the prebuilt `nested-action-server` fixture: a
 /// `test_msgs/action/NestedMessage` server on `/nested` that completes every
 /// goal with known non-zero values, for `ros2_action_layout_e2e.rs`'s

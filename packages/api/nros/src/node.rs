@@ -147,8 +147,18 @@ pub enum NodeDeclError {
     /// A tick called a service whose server is on the calling component's own
     /// priority level, in an image with several levels. No callback of that
     /// level runs until the call returns, so it could never be answered: it is
-    /// refused at once, and nothing is sent. Put the two on different levels.
+    /// refused at once, and nothing is sent. Put the two on different levels, or
+    /// send with [`TickCtx::send_request_for_name`], which waits for nothing.
     ServerOnOwnLevel,
+    /// A service client was asked to send while its previous
+    /// [`TickCtx::send_request_for_name`] still waits for a reply. The call in
+    /// flight is untouched and nothing is sent: a client has one call at a time.
+    Busy,
+    /// [`TickCtx::send_request_for_name`] named a service client declared
+    /// without a reply callback, so its reply would reach nobody. Nothing is
+    /// sent. Declare the client with
+    /// [`DeclarativeNode::create_service_client_with_callback_for_name`].
+    NoReplyCallback,
 }
 
 impl NodeDeclError {
@@ -176,7 +186,16 @@ impl NodeDeclError {
             }
             Self::ServerOnOwnLevel => {
                 "the service's server is on the calling component's own priority level, \
-                 which cannot answer while the call waits; put them on different levels"
+                 which cannot answer while the call waits; put them on different levels, or \
+                 send with `send_request_for_name` and take the reply in a callback"
+            }
+            Self::Busy => {
+                "the service client's previous request is still waiting for its reply; a \
+                 client has one call in flight at a time"
+            }
+            Self::NoReplyCallback => {
+                "the service client has no reply callback, so its reply would reach nobody; \
+                 declare it with create_service_client_with_callback_for_name"
             }
             Self::ParameterRejected => {
                 "the parameter store refused the declaration (the store is full, or it \
@@ -1782,6 +1801,63 @@ pub trait DeclarativeNode {
         self.create_service_client::<S>(EntityId::new(name), name)
     }
 
+    /// Declare a service client whose replies arrive in a callback, using
+    /// `name` as the stable entity ID.
+    ///
+    /// Send with [`TickCtx::send_request_for_name`], which returns at once. The
+    /// reply is dispatched during spin to `ExecutableNode::on_callback` as
+    /// `reply_callback_name`, like any other callback of the component: read it
+    /// with `CallbackCtx::message::<S::Reply>()`. Nothing waits, so the
+    /// component keeps ticking and taking its other callbacks meanwhile, and
+    /// the server may be on the component's own priority level.
+    ///
+    /// When no reply comes within the client's declared timeout (contract
+    /// `cli.<endpoint>.timeout`), the same callback runs once with an empty
+    /// payload and [`CallbackCtx::reply_timed_out`] true, and a late reply is
+    /// dropped. A retry is the component's own next send. With no declared
+    /// timeout the call waits for as long as the RMW backend keeps it.
+    ///
+    /// ```ignore
+    /// node.create_service_client_with_callback_for_name::<AddTwoInts>("/add", "on_sum")?;
+    /// // in `tick`:
+    /// ctx.send_request_for_name::<AddTwoIntsRequest, 64>("/add", &request)?;
+    /// // in `on_callback`, for "on_sum":
+    /// if ctx.reply_timed_out() { /* no reply */ } else { let r = ctx.message::<AddTwoIntsResponse>()?; }
+    /// ```
+    #[track_caller]
+    fn create_service_client_with_callback_for_name<
+        'entity,
+        S: RosService<
+                Request: nros_node::rmw_type_registry::MessageForRmw,
+                Reply: nros_node::rmw_type_registry::MessageForRmw,
+            >,
+    >(
+        &mut self,
+        name: &'entity str,
+        reply_callback_name: &str,
+    ) -> NodeResult<NodeServiceClient<'entity, S>> {
+        register_declared_service::<S>()?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id: EntityId::new(name),
+                node_id,
+                kind: EntityKind::ServiceClient,
+                source_name: name,
+                type_name: S::SERVICE_NAME,
+                type_hash: S::SERVICE_HASH,
+                qos: QoSProfile::default(),
+            },
+            |metadata, source| {
+                metadata.callback_id = Some(copy_str(reply_callback_name)?);
+                metadata.callback_source = source.clone();
+                Ok(())
+            },
+        )?;
+        Ok(NodeServiceClient::new(EntityId::new(name)))
+    }
+
     /// Declare an action server. Stable action and callback IDs are required.
     #[track_caller]
     #[doc(hidden)]
@@ -2412,6 +2488,9 @@ pub struct CallbackCtx<'a> {
     // GitHub #6840 -- the payload is an action GetResult reply, a whole
     // `GetResult_Response`, so `message::<M>()` decodes the result from it.
     action_result: bool,
+    /// No reply came for the request this callback answers. Read with
+    /// [`reply_timed_out`](Self::reply_timed_out).
+    reply_timed_out: bool,
     /// The metadata of the message being dispatched, for a subscription
     /// declared with
     /// [`create_subscription_for_callback_name_with_message_info`](DeclarativeNode::create_subscription_for_callback_name_with_message_info)
@@ -2442,6 +2521,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             action_result: false,
+            reply_timed_out: false,
             message_info: None,
         }
     }
@@ -2480,6 +2560,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             action_result: false,
+            reply_timed_out: false,
             message_info: None,
         }
     }
@@ -2514,6 +2595,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             action_result: false,
+            reply_timed_out: false,
             message_info: None,
         }
     }
@@ -2543,6 +2625,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             action_result: false,
+            reply_timed_out: false,
             message_info: None,
         }
     }
@@ -2571,6 +2654,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             action_result: false,
+            reply_timed_out: false,
             message_info: None,
         }
     }
@@ -2663,6 +2747,21 @@ impl<'a> CallbackCtx<'a> {
     /// Raw CDR payload of the triggering message / request. Empty for timers.
     pub fn payload(&self) -> &[u8] {
         self.payload
+    }
+
+    /// Whether this is a service client's reply callback running because NO
+    /// reply came: the client's declared timeout passed (contract
+    /// `cli.<endpoint>.timeout`), or none is declared and the RMW backend gave
+    /// the call up. The payload is empty then. `false` for a reply, and in
+    /// every other callback. See
+    /// [`create_service_client_with_callback_for_name`](DeclarativeNode::create_service_client_with_callback_for_name).
+    pub fn reply_timed_out(&self) -> bool {
+        self.reply_timed_out
+    }
+
+    /// Mark this context as a service call that got no reply.
+    pub(crate) fn mark_reply_timed_out(&mut self) {
+        self.reply_timed_out = true;
     }
 
     /// The call info of the timer activation being dispatched:
@@ -2892,6 +2991,17 @@ pub trait ClientDispatch {
         request_cdr: &[u8],
         response_buf: &mut [u8],
     ) -> NodeResult<usize>;
+
+    /// Send CDR `request_cdr` through the service client `service_entity` and
+    /// return at once. The reply, or its timeout, arrives in the client's
+    /// declared reply callback.
+    ///
+    /// Default `Err(NodeDeclError::Runtime)`, for an implementor with no
+    /// callback dispatch.
+    fn send_request_raw(&mut self, service_entity: &str, request_cdr: &[u8]) -> NodeResult<()> {
+        let _ = (service_entity, request_cdr);
+        Err(NodeDeclError::Runtime)
+    }
 
     /// Send an action-client goal request on `action_entity` carrying
     /// CDR `goal_cdr`; return the assigned [`GoalUuid`] (server-stamped on
@@ -3360,9 +3470,64 @@ impl<'a> TickCtx<'a> {
         self.publish_feedback::<F, N>(EntityId::new(name), goal_id, feedback)
     }
 
+    /// Send a raw-CDR service request and return at once; see
+    /// [`Self::send_request_for_name`].
+    #[doc(hidden)]
+    pub fn send_request_raw(
+        &mut self,
+        service: EntityId<'_>,
+        request_cdr: &[u8],
+    ) -> NodeResult<()> {
+        self.clients.send_request_raw(service.as_str(), request_cdr)
+    }
+
+    /// [`Self::send_request_for_name`] with a request already serialized as CDR
+    /// (encapsulation header included).
+    pub fn send_request_raw_for_name(&mut self, name: &str, request_cdr: &[u8]) -> NodeResult<()> {
+        self.send_request_raw(EntityId::new(name), request_cdr)
+    }
+
+    /// Send a typed service request and return at once; see
+    /// [`Self::send_request_for_name`].
+    #[doc(hidden)]
+    pub fn send_request<Req: RosMessage, const N: usize>(
+        &mut self,
+        service: EntityId<'_>,
+        request: &Req,
+    ) -> NodeResult<()> {
+        let mut buf = [0u8; N];
+        let mut writer =
+            crate::CdrWriter::new_with_header(&mut buf).map_err(|_| NodeDeclError::Runtime)?;
+        request
+            .serialize(&mut writer)
+            .map_err(|_| NodeDeclError::Runtime)?;
+        let len = writer.position();
+        self.send_request_raw(service, &buf[..len])
+    }
+
+    /// Send a typed request through the service client synthesized from `name`
+    /// and return at once: the non-blocking counterpart of
+    /// [`Self::call_for_name`]. `N` stack-sizes the request's CDR buffer.
+    ///
+    /// The client must be declared with
+    /// [`DeclarativeNode::create_service_client_with_callback_for_name`]
+    /// ([`NodeDeclError::NoReplyCallback`] otherwise): the reply, or the
+    /// declared timeout, runs that callback. A client has one call in flight,
+    /// so a second send before that answers [`NodeDeclError::Busy`] and leaves
+    /// the first call as it is.
+    pub fn send_request_for_name<Req: RosMessage, const N: usize>(
+        &mut self,
+        name: &str,
+        request: &Req,
+    ) -> NodeResult<()> {
+        self.send_request::<Req, N>(EntityId::new(name), request)
+    }
+
     /// Issue a service-client raw-CDR request and block on the reply
     /// (M-F.4 — tick-only). Writes the response CDR into `response_buf`
-    /// and returns the response length in bytes.
+    /// and returns the response length in bytes. Waits for the client's
+    /// declared timeout (contract `cli.<endpoint>.timeout`), or 2 s when none
+    /// is declared; [`Self::send_request_for_name`] does not wait.
     #[doc(hidden)]
     pub fn call_raw(
         &mut self,

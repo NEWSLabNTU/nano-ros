@@ -213,6 +213,44 @@ adds 1 to a counter: `a` counts up, `b` is 1.
 
 <!-- /tabs -->
 
+## Call without waiting, in Rust
+
+`call_for_name` waits inside `tick`, and none of the component's other
+callbacks run until it returns. A component that has to keep its period
+declares a reply callback instead, sends, and carries on:
+
+```rust,ignore
+// in `register`
+node.create_service_client_with_callback_for_name::<AddTwoInts>("/add_two_ints", "on_sum")?;
+
+// in `tick`: returns at once
+ctx.send_request_for_name::<AddTwoIntsRequest, 64>("/add_two_ints", &req)?;
+
+// in `on_callback`, when `callback.as_str() == "on_sum"`
+if ctx.reply_timed_out() {
+    // no reply in time; send again if it matters
+} else {
+    let reply = ctx.message::<AddTwoIntsResponse>()?;
+}
+```
+
+The server may run on the client's own priority level, where a waiting call
+is refused. A client has one request in flight: sending again before its
+callback has run returns `NodeDeclError::Busy`.
+
+How long either kind of call waits is the client's `timeout` in the
+[contract](../reference/contract-format.md):
+
+```yaml
+nodes:
+  add_client:
+    cli:
+      add_two_ints: { call: async, timeout: 500ms }
+```
+
+With no `timeout`, a waiting call gives up after 2 s, and a request sent
+without waiting stays open for as long as the RMW backend keeps it.
+
 ## Add an action server and its client
 
 <!-- tabs -->
@@ -435,7 +473,7 @@ If you write ROS 2 nodes in C++, the mapping is direct:
 | rclcpp | nano-ros |
 |---|---|
 | `create_service<Srv>(name, handler)` | a server bound to a callback by name (Rust) or to a member by identity (C++) |
-| `create_client<Srv>(name)`, then `async_send_request` and `spin_until_future_complete` | a client that sends in a callback or `tick` and takes the reply in `tick` |
+| `create_client<Srv>(name)`, then `async_send_request` and `spin_until_future_complete` | a client that sends in a callback or `tick` and takes the reply in `tick`, or in a reply callback (Rust: `create_service_client_with_callback_for_name`) |
 | `rclcpp_action::create_server` with goal, cancel and accepted handlers | `on_goal`, `on_cancel` and `on_accepted`, with the work in `tick` |
 | a multi-threaded executor so a handler can block | one executor; nothing blocks inside a callback |
 

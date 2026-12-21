@@ -55,12 +55,11 @@ extern crate alloc;
 
 #[cfg(feature = "alloc")]
 use alloc::{boxed::Box, vec::Vec};
-#[cfg(feature = "alloc")]
-use core::time::Duration;
 use core::{
     cell::{Ref, RefCell, UnsafeCell},
     marker::PhantomData,
     mem::MaybeUninit,
+    time::Duration,
 };
 use nros_node::executor::ffi::{
     ActionClientCoreFfi as _, ActionClientRawHandleFfi as _, ActionServerRawHandleFfi as _,
@@ -425,7 +424,7 @@ struct ComponentCell<
     // action-SERVER request/goal dispatch is owned by the executor (the
     // trampolines registered in `create_entity`); only the action-server
     // handle is kept here so the tick can complete goals / publish feedback.
-    service_clients: RefCell<heapless::Vec<(IdStr, crate::HandleId), SVCS>>,
+    service_clients: RefCell<heapless::Vec<ServiceClientSlot, SVCS>>,
     action_clients: RefCell<heapless::Vec<(IdStr, usize), ACTC>>,
     action_servers: RefCell<heapless::Vec<(IdStr, crate::internals::ActionServerRawHandle), ACTS>>,
     /// Issue 2075 — the component's controllable declared timers, keyed by
@@ -440,6 +439,8 @@ struct ComponentCell<
     // with the cell (executor drop), after which no trampoline can fire.
     svc_ctxs: [UnsafeCell<MaybeUninit<ServiceServerCtx>>; SSRV],
     svc_ctxs_used: core::cell::Cell<usize>,
+    svc_cli_ctxs: [UnsafeCell<MaybeUninit<ServiceClientCtx>>; SVCS],
+    svc_cli_ctxs_used: core::cell::Cell<usize>,
     act_srv_ctxs: [UnsafeCell<MaybeUninit<ActionServerCtx>>; ACTS],
     act_srv_ctxs_used: core::cell::Cell<usize>,
     act_cli_ctxs: [UnsafeCell<MaybeUninit<ActionClientCtx>>; ACTC],
@@ -492,6 +493,10 @@ impl<
         for ctx in &self.svc_ctxs[..self.svc_ctxs_used.get()] {
             // SAFETY: entries [0, used) were initialized by `place_service_ctx`
             // and are dropped exactly once, here.
+            unsafe { (*ctx.get()).assume_init_drop() };
+        }
+        for ctx in &self.svc_cli_ctxs[..self.svc_cli_ctxs_used.get()] {
+            // SAFETY: as above, for `place_service_client_ctx`.
             unsafe { (*ctx.get()).assume_init_drop() };
         }
         for ctx in &self.act_srv_ctxs[..self.act_srv_ctxs_used.get()] {
@@ -559,7 +564,7 @@ trait CellView {
     /// The publisher registered under `entity_id`, if this component declared
     /// one. Holds the registry's shared borrow for the returned `Ref`'s life.
     fn publisher(&self, entity_id: &str) -> Option<Ref<'_, EmbeddedRawPublisher>>;
-    fn service_clients(&self) -> Ref<'_, [(IdStr, crate::HandleId)]>;
+    fn service_clients(&self) -> Ref<'_, [ServiceClientSlot]>;
     fn action_clients(&self) -> Ref<'_, [(IdStr, usize)]>;
     fn action_servers(&self) -> Ref<'_, [(IdStr, crate::internals::ActionServerRawHandle)]>;
     /// Run `f` over the component slot unless it is already mutably borrowed
@@ -584,7 +589,7 @@ trait CellView {
     /// component declared more entities of that kind than its cell's bound,
     /// which the caller reports loudly (never a silent drop).
     fn push_publisher(&self, id: IdStr, handle: EmbeddedRawPublisher) -> Result<(), ()>;
-    fn push_service_client(&self, id: IdStr, handle: crate::HandleId) -> Result<(), ()>;
+    fn push_service_client(&self, slot: ServiceClientSlot) -> Result<(), ()>;
     fn push_action_client(&self, id: IdStr, entry_index: usize) -> Result<(), ()>;
     fn push_action_server(
         &self,
@@ -596,6 +601,7 @@ trait CellView {
     /// `Err(())` = slab full (the class declared fewer of that kind than
     /// `register()` creates). The entry lives — and is dropped — with the cell.
     fn place_service_ctx(&self, ctx: ServiceServerCtx) -> Result<*mut core::ffi::c_void, ()>;
+    fn place_service_client_ctx(&self, ctx: ServiceClientCtx) -> Result<*mut ServiceClientCtx, ()>;
     fn place_action_server_ctx(&self, ctx: ActionServerCtx) -> Result<*mut core::ffi::c_void, ()>;
     fn place_action_client_ctx(&self, ctx: ActionClientCtx) -> Result<*mut core::ffi::c_void, ()>;
     /// Issue 2075 — file a declared timer's handle under its id's key.
@@ -646,11 +652,8 @@ impl<
             .map_err(|_| ())
     }
 
-    fn push_service_client(&self, id: IdStr, handle: crate::HandleId) -> Result<(), ()> {
-        self.service_clients
-            .borrow_mut()
-            .push((id, handle))
-            .map_err(|_| ())
+    fn push_service_client(&self, slot: ServiceClientSlot) -> Result<(), ()> {
+        self.service_clients.borrow_mut().push(slot).map_err(|_| ())
     }
 
     fn push_action_client(&self, id: IdStr, entry_index: usize) -> Result<(), ()> {
@@ -685,6 +688,16 @@ impl<
             unsafe { (*self.svc_ctxs[i].get()).write(ctx) as *mut ServiceServerCtx }
                 as *mut core::ffi::c_void,
         )
+    }
+
+    fn place_service_client_ctx(&self, ctx: ServiceClientCtx) -> Result<*mut ServiceClientCtx, ()> {
+        let i = self.svc_cli_ctxs_used.get();
+        if i >= SVCS {
+            return Err(());
+        }
+        self.svc_cli_ctxs_used.set(i + 1);
+        // SAFETY: as `place_service_ctx`.
+        Ok(unsafe { (*self.svc_cli_ctxs[i].get()).write(ctx) as *mut ServiceClientCtx })
     }
 
     fn place_action_server_ctx(&self, ctx: ActionServerCtx) -> Result<*mut core::ffi::c_void, ()> {
@@ -759,7 +772,7 @@ impl<
         .ok()
     }
 
-    fn service_clients(&self) -> Ref<'_, [(IdStr, crate::HandleId)]> {
+    fn service_clients(&self) -> Ref<'_, [ServiceClientSlot]> {
         Ref::map(self.service_clients.borrow(), |v| v.as_slice())
     }
 
@@ -1212,6 +1225,8 @@ impl ExecutorNodeRuntime {
             timers: RefCell::new(heapless::Vec::new()),
             svc_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
             svc_ctxs_used: core::cell::Cell::new(0),
+            svc_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
+            svc_cli_ctxs_used: core::cell::Cell::new(0),
             act_srv_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
             act_srv_ctxs_used: core::cell::Cell::new(0),
             act_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
@@ -1492,6 +1507,7 @@ fn tick_one_cell(cell: &dyn CellView, exec_ptr: *mut Executor<'static>) {
     // Issue 2075 — ops the pass's callbacks requested, then the tick, then
     // the ops the tick requested.
     apply_timer_ops(cell, exec_ptr);
+    expire_calls(cell, &service_clients, exec_ptr);
     cell.try_with_slot_mut(&mut |slot| slot.tick(&mut ctx));
     apply_timer_ops(cell, exec_ptr);
 }
@@ -2233,6 +2249,40 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                 Ok(())
             }),
             EntityKind::ServiceClient => out_of_line(|| {
+                // The contract's `cli.<e>.timeout` for THIS node's client.
+                let timeout = nros_node::declared_inventory::declared_client_timeout(
+                    &node_name,
+                    &node_ns,
+                    metadata.type_name,
+                    entity_name,
+                    |written| {
+                        nros_node::names::resolve_name_layered(
+                            written,
+                            &node_name,
+                            &node_ns,
+                            self.remaps.iter(),
+                            nros_node::ros_args::argv_fallback(&*executor, &node_name, &node_ns),
+                        )
+                        .map_err(|_| ())
+                    },
+                );
+                // A bound `callback_id`
+                // (`create_service_client_with_callback_for_name`) routes the
+                // reply into `on_callback`. Without one the client is for the
+                // blocking `call`, which takes its reply itself.
+                let reply = match metadata.callback_id.as_ref() {
+                    Some(cb) => Some(
+                        self.cell
+                            .view()
+                            .place_service_client_ctx(ServiceClientCtx {
+                                cell: self.cell.clone(),
+                                callback_id: id_str(cb.as_str())?,
+                                in_flight: core::cell::Cell::new(None),
+                            })
+                            .map_err(|_| cell_full("service clients"))?,
+                    ),
+                    None => None,
+                };
                 let hid = executor
                     .register_service_client_raw_sized_on::<1024>(
                         node,
@@ -2240,14 +2290,20 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         metadata.type_name,
                         metadata.type_hash,
                         crate::QoSProfile::services_default(),
-                        None,
-                        core::ptr::null_mut(),
+                        reply.map(|_| service_reply_trampoline as _),
+                        reply.map_or(core::ptr::null_mut(), |c| c.cast()),
                     )
                     .map_err(decl_err_from_node)?;
                 executor.set_entry_owner(hid, node);
                 self.cell
                     .view()
-                    .push_service_client(id_str(metadata.id.as_str())?, hid)
+                    .push_service_client(ServiceClientSlot {
+                        id: id_str(metadata.id.as_str())?,
+                        handle: hid,
+                        timeout,
+                        default_wait_said: core::cell::Cell::new(false),
+                        reply,
+                    })
                     .map_err(|_| cell_full("service clients"))?;
                 Ok(())
             }),
@@ -2679,6 +2735,42 @@ struct ServiceServerCtx {
     callback_id: IdStr,
 }
 
+/// One declared service client, as the tick reaches it.
+struct ServiceClientSlot {
+    id: IdStr,
+    handle: crate::HandleId,
+    /// The contract's `cli.<e>.timeout`, when it states one.
+    timeout: Option<Duration>,
+    /// The blocking call has logged that it waits for the default.
+    default_wait_said: core::cell::Cell<bool>,
+    /// The reply callback's context, in the owning cell's slab. `None` for a
+    /// client declared without one.
+    reply: Option<*mut ServiceClientCtx>,
+}
+
+impl ServiceClientSlot {
+    /// The reply callback's context. It lives in the cell that holds `self`,
+    /// and only its `Cell` ever changes, so a shared reference is sound.
+    fn reply_ctx(&self) -> Option<&ServiceClientCtx> {
+        // SAFETY: placed at registration, never moved, dropped with the cell.
+        self.reply.map(|c| unsafe { &*c })
+    }
+}
+
+/// A request sent with `send_request`, until its callback has run.
+#[derive(Clone, Copy)]
+struct InFlight {
+    /// When the declared timeout passes, on [`crate::time::now`]'s clock.
+    deadline: Option<Duration>,
+}
+
+/// Leaked context for a service client's reply callback.
+struct ServiceClientCtx {
+    cell: CellHandle,
+    callback_id: IdStr,
+    in_flight: core::cell::Cell<Option<InFlight>>,
+}
+
 /// Leaked context for an action-server arena callback (goal + cancel + the
 /// optional accepted hook all share one).
 struct ActionServerCtx {
@@ -2693,6 +2785,88 @@ struct ActionClientCtx {
     cell: CellHandle,
     result_callback_id: IdStr,
     feedback_callback_id: Option<IdStr>,
+}
+
+/// Run a service client's reply callback, once, and end its call. `None` is
+/// "no reply came". Nothing runs, and the call stays in flight, when the
+/// component is in the middle of a callback or tick of its own.
+fn dispatch_reply(cctx: &ServiceClientCtx, reply: Option<&[u8]>) {
+    let cell = cctx.cell.view();
+    let resolver = CellResolver { cell };
+    let mut cb = CallbackCtx::new(reply.unwrap_or(&[]), &resolver);
+    if reply.is_none() {
+        cb.mark_reply_timed_out();
+    }
+    #[cfg(feature = "param-store")]
+    cb.set_param_server(cell.view_param_server(), cell.view_param_node());
+    cell.try_with_slot_mut(&mut |slot| {
+        cctx.in_flight.set(None);
+        cell.note_dispatch(reply.is_some());
+        slot.dispatch(&cctx.callback_id, &mut cb);
+    });
+}
+
+/// Service-client reply callback: the executor took the reply to the call in
+/// flight during spin; route it into the component's `on_callback`.
+unsafe extern "C" fn service_reply_trampoline(
+    reply: *const u8,
+    reply_len: usize,
+    ctx: *mut core::ffi::c_void,
+) {
+    let cctx = unsafe { &*(ctx as *const ServiceClientCtx) };
+    let reply = unsafe { core::slice::from_raw_parts(reply, reply_len) };
+    // The component is never busy here: `call_raw` holds its own component's
+    // replies back while it spins.
+    dispatch_reply(cctx, Some(reply));
+}
+
+/// End the calls of this component that will get no reply: those past their
+/// declared timeout, and those without one that the backend gave up. Runs
+/// before each tick, between callbacks. The request's ids are forgotten first,
+/// so a reply that still comes is dropped.
+fn expire_calls(
+    cell: &dyn CellView,
+    clients: &[ServiceClientSlot],
+    exec_ptr: *mut Executor<'static>,
+) {
+    for client in clients {
+        let Some(cctx) = client.reply_ctx() else {
+            continue;
+        };
+        let Some(call) = cctx.in_flight.get() else {
+            continue;
+        };
+        // Asked before anything is forgotten: a nested spin reaches this while
+        // the component's own tick runs, and the call must outlive that.
+        let mut free = false;
+        cell.try_with_slot_mut(&mut |_| free = true);
+        if !free {
+            return;
+        }
+        {
+            // SAFETY: as `apply_timer_ops`; the reference ends with the block.
+            let executor = unsafe { &mut *exec_ptr };
+            let Some(slot) = executor.resolve_handle(client.handle) else {
+                continue;
+            };
+            // SAFETY: a handle this runtime registered as a service client.
+            let Some(entry) = (unsafe { executor.service_client_entry_mut(slot) }) else {
+                continue;
+            };
+            let over = match call.deadline {
+                Some(at) => crate::time::now() >= at,
+                // The executor clears `pending` when the backend reports that
+                // the request failed.
+                None => !entry.pending,
+            };
+            if !over {
+                continue;
+            }
+            entry.pending = false;
+            entry.sequences.clear();
+        }
+        dispatch_reply(cctx, None);
+    }
 }
 
 /// Action-client result callback: the executor's spin auto-drives the goal to
@@ -2960,73 +3134,42 @@ impl crate::node::GraphQuery for RuntimeGraph {
 /// disjoint fields).
 struct RuntimeClientDispatch<'a> {
     executor: *mut Executor<'static>,
-    services: &'a [(IdStr, crate::HandleId)],
+    services: &'a [ServiceClientSlot],
     actions: &'a [(IdStr, usize)],
 }
 
-impl RuntimeClientDispatch<'_> {
-    fn service(&self, entity: &str) -> NodeResult<crate::HandleId> {
-        self.services
-            .iter()
-            .find(|(e, _)| e == entity)
-            .map(|(_, h)| *h)
-            .ok_or(NodeDeclError::Runtime)
-    }
-
-    fn action_entry(&self, entity: &str) -> NodeResult<usize> {
-        self.actions
-            .iter()
-            .find(|(e, _)| e == entity)
-            .map(|(_, i)| *i)
-            .ok_or(NodeDeclError::Runtime)
-    }
-}
-
-impl ClientDispatch for RuntimeClientDispatch<'_> {
-    fn call_raw(
+impl<'a> RuntimeClientDispatch<'a> {
+    /// Wait up to `wait` for the reply to the request just sent through `hid`.
+    fn wait_for_reply(
         &mut self,
-        service_entity: &str,
-        request_cdr: &[u8],
+        hid: crate::HandleId,
+        wait: Duration,
         response_buf: &mut [u8],
     ) -> NodeResult<usize> {
-        use nros_rmw::ClientTrait;
-        let hid = self.service(service_entity)?;
-        {
-            let executor = unsafe { &mut *self.executor };
-            let slot = executor.resolve_handle(hid).ok_or(NodeDeclError::Runtime)?;
-            if executor.refuses_call_to_own_level(slot) {
-                return Err(NodeDeclError::ServerOnOwnLevel);
-            }
-            let entry =
-                unsafe { executor.service_client_entry_mut(slot) }.ok_or(NodeDeclError::Runtime)?;
-            let seq = entry
-                .handle
-                .send_request_raw(request_cdr)
-                .map_err(|_| NodeDeclError::Runtime)?;
-            // Issue 2009 — only the reply naming this request completes the
-            // call; an earlier call's late reply is dropped.
-            entry.record_send(seq, false);
-        }
-        // Bounded wait — caps total time so the tick loop stays responsive.
-        //
         // GitHub #6833 -- a spin here holds the executor's lock for the whole
         // wait, so on an executor that levels share the call waits with the
         // lock given up instead, and no callback of its own level runs.
-        const WAIT: core::time::Duration = core::time::Duration::from_secs(2);
-        const SPIN: core::time::Duration = core::time::Duration::from_millis(10);
-        const POLL: core::time::Duration = core::time::Duration::from_millis(1);
+        const SPIN: Duration = Duration::from_millis(10);
+        const POLL: Duration = Duration::from_millis(1);
         let start = crate::time::now();
-        let mut slices = 0;
-        // A platform with no clock counts the slices it asked for.
-        while slices < WAIT.as_millis() as u32 && crate::time::now().saturating_sub(start) < WAIT {
+        let mut slices = Duration::ZERO;
+        loop {
+            let waited = crate::time::now().saturating_sub(start);
+            // A platform with no clock counts the slices it asked for. Only
+            // then: a spin returns early whenever a callback runs, so the
+            // slices of a busy component add up faster than the time.
+            if waited >= wait || (waited.is_zero() && slices >= wait) {
+                break;
+            }
             // SAFETY: a tick runs holding the lock once, and no reference to
             // the executor is live here.
             if unsafe { Executor::wait_in_pass(self.executor, POLL) } {
-                slices += POLL.as_millis() as u32;
+                slices += POLL;
             } else {
                 let executor = unsafe { &mut *self.executor };
-                executor.spin_once(SPIN);
-                slices += SPIN.as_millis() as u32;
+                let slice = SPIN.min(wait.saturating_sub(waited));
+                executor.spin_once(slice);
+                slices += slice;
             }
             let executor = unsafe { &mut *self.executor };
             let slot = executor.resolve_handle(hid).ok_or(NodeDeclError::Runtime)?;
@@ -3049,9 +3192,116 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
         Err(NodeDeclError::Runtime)
     }
 
+    fn service(&self, entity: &str) -> NodeResult<&'a ServiceClientSlot> {
+        self.services
+            .iter()
+            .find(|c| c.id == entity)
+            .ok_or(NodeDeclError::Runtime)
+    }
+
+    /// Whether this component's reply callbacks may run. Its tick is running,
+    /// so a reply dispatched by a spin inside a blocking call would be dropped:
+    /// held, the executor leaves it with the backend until the next spin.
+    fn hold_replies(&mut self, hold: bool) {
+        for client in self.services.iter().filter(|c| c.reply.is_some()) {
+            let executor = unsafe { &mut *self.executor };
+            if let Some(slot) = executor.resolve_handle(client.handle)
+                && let Some(entry) = unsafe { executor.service_client_entry_mut(slot) }
+            {
+                entry.callback = (!hold).then_some(service_reply_trampoline as _);
+            }
+        }
+    }
+
+    fn action_entry(&self, entity: &str) -> NodeResult<usize> {
+        self.actions
+            .iter()
+            .find(|(e, _)| e == entity)
+            .map(|(_, i)| *i)
+            .ok_or(NodeDeclError::Runtime)
+    }
+}
+
+impl ClientDispatch for RuntimeClientDispatch<'_> {
+    fn call_raw(
+        &mut self,
+        service_entity: &str,
+        request_cdr: &[u8],
+        response_buf: &mut [u8],
+    ) -> NodeResult<usize> {
+        use nros_rmw::ClientTrait;
+        let client = self.service(service_entity)?;
+        let hid = client.handle;
+        // Sending here would forget the request that call waits on.
+        if client
+            .reply_ctx()
+            .is_some_and(|c| c.in_flight.get().is_some())
+        {
+            return Err(NodeDeclError::Busy);
+        }
+        // Bounded wait: the client's declared timeout, or a default, so the
+        // tick never waits without end.
+        const DEFAULT_WAIT: Duration = Duration::from_secs(2);
+        let wait = client.timeout.unwrap_or(DEFAULT_WAIT);
+        if client.timeout.is_none() && !client.default_wait_said.replace(true) {
+            nros_log::log_info!(
+                nros_log::get_logger("nros"),
+                "nros: the call through service client `{}` waits up to {} ms for its reply: its \
+                 contract declares no `timeout`",
+                service_entity,
+                DEFAULT_WAIT.as_millis() as u32
+            );
+        }
+        {
+            let executor = unsafe { &mut *self.executor };
+            let slot = executor.resolve_handle(hid).ok_or(NodeDeclError::Runtime)?;
+            if executor.refuses_call_to_own_level(slot) {
+                return Err(NodeDeclError::ServerOnOwnLevel);
+            }
+            let entry =
+                unsafe { executor.service_client_entry_mut(slot) }.ok_or(NodeDeclError::Runtime)?;
+            let seq = entry
+                .handle
+                .send_request_raw(request_cdr)
+                .map_err(|_| NodeDeclError::Runtime)?;
+            // Issue 2009 — only the reply naming this request completes the
+            // call; an earlier call's late reply is dropped.
+            entry.record_send(seq, false);
+        }
+        self.hold_replies(true);
+        let answer = self.wait_for_reply(hid, wait, response_buf);
+        self.hold_replies(false);
+        answer
+    }
+
+    fn send_request_raw(&mut self, service_entity: &str, request_cdr: &[u8]) -> NodeResult<()> {
+        use nros_rmw::ClientTrait;
+        let client = self.service(service_entity)?;
+        let cctx = client.reply_ctx().ok_or(NodeDeclError::NoReplyCallback)?;
+        if cctx.in_flight.get().is_some() {
+            return Err(NodeDeclError::Busy);
+        }
+        let executor = unsafe { &mut *self.executor };
+        let slot = executor
+            .resolve_handle(client.handle)
+            .ok_or(NodeDeclError::Runtime)?;
+        let entry =
+            unsafe { executor.service_client_entry_mut(slot) }.ok_or(NodeDeclError::Runtime)?;
+        let seq = entry
+            .handle
+            .send_request_raw(request_cdr)
+            .map_err(|_| NodeDeclError::Runtime)?;
+        entry.record_send(seq, false);
+        entry.pending = true;
+        cctx.in_flight.set(Some(InFlight {
+            deadline: client.timeout.map(|t| crate::time::now().saturating_add(t)),
+        }));
+        Ok(())
+    }
+
     fn service_is_ready(&self, service_entity: &str) -> NodeResult<bool> {
         use nros_rmw::ClientTrait;
-        let hid = self.service(service_entity)?;
+        let hid = self.service(service_entity)?.handle;
         let executor = unsafe { &mut *self.executor };
         let slot = executor.resolve_handle(hid).ok_or(NodeDeclError::Runtime)?;
         let entry =
@@ -3244,6 +3494,8 @@ where
             timers: RefCell::new(heapless::Vec::new()),
             svc_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
             svc_ctxs_used: core::cell::Cell::new(0),
+            svc_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
+            svc_cli_ctxs_used: core::cell::Cell::new(0),
             act_srv_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
             act_srv_ctxs_used: core::cell::Cell::new(0),
             act_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],

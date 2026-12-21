@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 11
+reason = "GitHub #7091: the declarative service client's reply callback. One extern \"C\" trampoline that the executor's raw client entry calls, its context placed in and read from the component cell's slab, and the raw executor reborrows of the tick-side send, the expiry sweep and the reply hold, each under the contract the blocking call beside them already states."
+
+[[change]]
+crate = "nros"
+kind = "extern"
+from = 33
+delta = 1
+reason = "GitHub #7091: the declarative service client's reply callback. One extern \"C\" trampoline that the executor's raw client entry calls, its context placed in and read from the component cell's slab, and the raw executor reborrows of the tick-side send, the expiry sweep and the reply hold, each under the contract the blocking call beside them already states."

@@ -2934,6 +2934,19 @@ bringup = "src/graph_probe_bringup"
 image = "linux"
 target_dir = "target-linux"
 
+# GitHub #7091 -- the Rust service client whose reply arrives in a callback: one
+# image with the client and its servers on one level, and each client's timeout
+# declared in the contract. Consumed by tests/async_service_client_e2e.rs.
+[[workspace_fixture]]
+id = "async-service-client"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/bins/async-service-client"
+bringup = "src/async_service_client_bringup"
+image = "linux"
+target_dir = "target"
+
 # phase-381 step 2 — the CYCLONE build of the graph probe. W5 gave Cyclone a
 # `ros_discovery_info` READER and only zenoh was ever run live; given that
 # zenoh's path had THREE stacked defects every unit test passed (issue 0903),
