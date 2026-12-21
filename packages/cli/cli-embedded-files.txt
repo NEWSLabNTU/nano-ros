@@ -248,6 +248,8 @@ packages/tooling/nros-diagnostic-codes/explain/NROS-0039.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0043.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0044.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0046.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0047.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0048.md
 packages/tooling/nros-entry-lower/Cargo.toml
 packages/tooling/nros-knob-catalog/Cargo.toml
 packages/tooling/nros-knob-catalog/config-exemptions.toml
