@@ -16,10 +16,10 @@
 // about. The file said so, and the lane's error text said so.
 //
 // W5 removed the premise rather than the rule. `Publisher<M>::SharedPtr` is
-// `rclcpp::Owned<Publisher<M>>` now: the publisher BY VALUE, move-only, with an
-// `operator->` so `pub->publish(m)` keeps working, and with no allocator, no
-// control block and no `<memory>`. W4 measured the case for it — the Rust
-// `create_publisher_with_qos` returns an `EmbeddedPublisher<M>` by value with a
+// `rclcpp::Owned<Publisher<M>>` then (`rclcpp::SharedPublisher` since GitHub
+// #7083, a copyable handle over a block from a static pool): with an
+// `operator->` so `pub->publish(m)` keeps working, and with no `<memory>`. W4 measured the case for
+// it — the Rust `create_publisher_with_qos` returns an `EmbeddedPublisher<M>` by value with a
 // `Drop` that `Owned<T>` mirrors. (Its other argument, that the arena had no
 // removal path, expired with `9768795b1d`.) With
 // no allocation to hide, there is nothing left to refuse, and refusing anyway

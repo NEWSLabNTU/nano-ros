@@ -1,0 +1,5 @@
+{
+  "key": "cpp:SharedPublisher::swap",
+  "verdict": "extension",
+  "why": "`shared_ptr::swap`: exchange two handles; neither count changes."
+}

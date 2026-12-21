@@ -2858,6 +2858,30 @@
       "prompt": "The image's launch file seeds a parameter"
     },
     {
+      "id": "PUBSUB_MAX_PUBLISHER_BLOCKS",
+      "name": "pubsub.max_publisher_blocks",
+      "table": "pubsub",
+      "field": "max_publisher_blocks",
+      "surface": null,
+      "env": "NROS_PUBSUB_MAX_PUBLISHER_BLOCKS",
+      "kconfig": null,
+      "cmake_override": null,
+      "board_key": null,
+      "type": null,
+      "range": null,
+      "unit": "count",
+      "choices": [],
+      "default": {
+        "from": "build"
+      },
+      "scope": "image",
+      "class": "carrier",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": null
+    },
+    {
       "id": "PUBSUB_QOS_DEPTH",
       "name": "pubsub.qos_depth",
       "table": "pubsub",

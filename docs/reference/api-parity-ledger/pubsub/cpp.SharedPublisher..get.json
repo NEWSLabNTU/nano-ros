@@ -1,0 +1,5 @@
+{
+  "key": "cpp:SharedPublisher::get",
+  "verdict": "extension",
+  "why": "`shared_ptr::get`: the publisher's address, or null when empty. Stable for the publisher's life, because the publisher stays in its block and never moves."
+}

@@ -1348,7 +1348,7 @@ class Node {
     // and the lane's own error text named the reason — "the hosted overload
     // returns std::shared_ptr and there is no allocator here".
     //
-    // The return type is `Publisher<M>::SharedPtr` = `rclcpp::Owned<Publisher<M>>`
+    // The return type is `Publisher<M>::SharedPtr` = `rclcpp::SharedPublisher<Publisher<M>>`
     // now, which needs no allocator and exists everywhere, so the reason is
     // gone and the gate goes with it. ONE API, byte-for-byte the
     // same shape on every target, reached by removing what made it differ.

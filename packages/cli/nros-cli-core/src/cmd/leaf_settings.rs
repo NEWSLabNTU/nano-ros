@@ -957,11 +957,18 @@ pub fn app_rung(
     Ok(rows)
 }
 
-/// phase-581 W7 (RFC-0140 D3) -- the zenoh pools a stated entity DEMAND
-/// carries to: (demand env, pool env, whether the pool sizes a fixed C array
-/// and is therefore floored). A test holds it equal to the registry's carrier
-/// rows ([`nros_zephyr_build::carried_knob`]).
+/// phase-581 W7 (RFC-0140 D3) -- the pools a stated entity DEMAND carries
+/// to: (demand env, pool env, whether the pool sizes a fixed array and is
+/// therefore floored). A test holds it equal to the registry's carrier rows
+/// ([`nros_zephyr_build::carried_knob`]), in registry order. The zenoh pools,
+/// and the C++ API's shared publisher blocks (GitHub #7083), which every RMW
+/// has.
 const DEMAND_POOLS: &[(&str, &str, bool)] = &[
+    (
+        "NROS_ENTITY_MAX_PUBLISHERS",
+        "NROS_PUBSUB_MAX_PUBLISHER_BLOCKS",
+        true,
+    ),
     (
         "NROS_ENTITY_MAX_LARGE_SUBSCRIBERS",
         "NROS_ZENOH_MAX_LARGE_SUBSCRIBERS",

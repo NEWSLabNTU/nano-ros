@@ -237,6 +237,10 @@ panic-platform = ["nros-c/panic-platform"]
 # static, so enabling this on both was a duplicate-symbol link error waiting to
 # happen. Same single-runtime rule as the allocator and the panic handler.
 alloc-stats = ["nros-c/alloc-stats"]
+# The C++ API's shared publisher blocks come from the static pool even on
+# the native host, where they are otherwise heap allocations. For tests of
+# the pool (exhaustion, reuse) on the host.
+publisher-block-pool = []
 
 # issue 0287 — HOST-ONLY. `just check workspace-embedded` builds the whole
 # workspace for a thumb target, and cargo unifies features across ALL members
