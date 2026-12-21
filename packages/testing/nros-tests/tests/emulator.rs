@@ -907,11 +907,58 @@ fn rtic_levels_trace(output: &str) -> (Vec<UrgentFire>, Vec<(i64, i64)>) {
     (fires, burns)
 }
 
+/// When the boot level's second callback ran (`BESIDE_FIRE <now_us>`).
+fn rtic_levels_beside(output: &str) -> Vec<i64> {
+    output
+        .lines()
+        .filter_map(|line| line.split("BESIDE_FIRE ").nth(1)?.trim().parse().ok())
+        .collect()
+}
+
+/// How soon after a burn the callback that waited for it runs.
+const RTIC_LEVELS_NEXT_CALLBACK_US: i64 = 2_000;
+
+// GitHub #7447.
+/// SAME LEVEL: the second callback never starts inside a burn. It has the
+/// burner's period and was registered with it, so it is due as each burn
+/// starts; a run right after a burn's end is one that waited the burn out.
+/// `Err` names what broke, or that too few runs waited to judge by.
+///
+/// Its reported lateness is not used: it leaves out a wait inside the pass
+/// (#7454).
+fn check_rtic_levels_same_level(beside: &[i64], burns: &[(i64, i64)]) -> Result<usize, String> {
+    let inside: Vec<_> = beside
+        .iter()
+        .filter(|&&at| burns.iter().any(|&(a, b)| a <= at && at < b))
+        .collect();
+    if !inside.is_empty() {
+        return Err(format!(
+            "a callback started inside a burn of its own level: {:?}",
+            &inside[..inside.len().min(5)]
+        ));
+    }
+    let waited = burns
+        .iter()
+        .filter(|&&(_, b)| {
+            beside
+                .iter()
+                .any(|&at| (b..b + RTIC_LEVELS_NEXT_CALLBACK_US).contains(&at))
+        })
+        .count();
+    if waited < 20 {
+        return Err(format!(
+            "{waited} of {} burns had the second callback run right after them: too few to judge",
+            burns.len()
+        ));
+    }
+    Ok(waited)
+}
+
 /// phase-562 W10 -- derived sched tasks run as RTIC levels.
 ///
 /// `baremetal_levels_rtic` derives two levels from its contract: `urgent`
 /// (100 Hz) on its own RTIC software task above `burner` (5 Hz, 50 ms of CPU a
-/// callback), which boots with the transport. Two claims, one run:
+/// callback), which boots with the transport. Three claims, one run:
 ///
 /// - ORDER: the urgent level preempts the boot level, so urgent activations
 ///   land INSIDE burns. On one level they would wait for each burn to end.
@@ -920,6 +967,13 @@ fn rtic_levels_trace(output: &str) -> (Vec<UrgentFire>, Vec<(i64, i64)>) {
 ///   wake (a board one-shot at the earliest non-boot deadline) is what makes
 ///   that true while the boot level parks; without it the urgent level waits
 ///   for the boot level's own 200 ms timer.
+/// - SAME LEVEL: the boot level's second callback, due with every burn, starts
+///   only after the burn ends.
+///
+/// ORDER and SAME LEVEL are rules 3 and 4 of the scheduling rules the
+/// machine-checked response-time proof assumes (`Rta/Levels.lean`, `Valid`): a
+/// more urgent level preempts, and callbacks of one level never preempt each
+/// other.
 ///
 /// Times are the guest's (`nros::time::now_us`) at a fixed `-icount`; the
 /// deadline is the activation's `now - late`, and every deadline must sit on
@@ -946,8 +1000,9 @@ fn test_qemu_rtic_levels_preempt_and_wake_on_time() {
 
     let mut qemu = QemuProcess::start_mps2_an385_networked_measured(bin)
         .expect("Failed to start the RTIC levels QEMU");
-    // 1000 activations: 10 s of guest time, ~50 burns.
-    let output = qemu.collect_until_count("URGENT_FIRE ", 1000, Duration::from_secs(120));
+    // 1000 activations: 10 s of guest time, ~50 burns. A few more are awaited,
+    // because the last line read can be cut short.
+    let output = qemu.collect_until_count("URGENT_FIRE ", 1005, Duration::from_secs(120));
     qemu.kill();
 
     let (fires, burns) = rtic_levels_trace(&output);
@@ -989,6 +1044,10 @@ fn test_qemu_rtic_levels_preempt_and_wake_on_time() {
     );
 
     check_rtic_levels_timer(&fires, burns.len());
+
+    let waited = check_rtic_levels_same_level(&rtic_levels_beside(&output), &burns)
+        .unwrap_or_else(|e| panic!("{e}\n--- tail ---\n{}", tail()));
+    eprintln!("RTIC levels: the second callback waited out {waited} burns");
 }
 
 /// TIMER: deadlines on the timer's grid, activations not early, the busy
@@ -1328,7 +1387,10 @@ fn cases_bound_to_matrix_cells() {
 
 /// What [`check_rtic_levels_timer`] refuses, over synthetic traces.
 mod rtic_levels_check {
-    use super::{RTIC_LEVELS_PERIOD_US, UrgentFire, check_rtic_levels_timer};
+    use super::{
+        RTIC_LEVELS_PERIOD_US, UrgentFire, check_rtic_levels_same_level, check_rtic_levels_timer,
+        rtic_levels_beside,
+    };
 
     /// 1000 activations on the 10 ms grid, every fourth inside a burn;
     /// `late(i, in_burn)` gives each one's lateness.
@@ -1397,5 +1459,40 @@ mod rtic_levels_check {
     fn an_early_activation_is_refused() {
         let err = refused(trace(|i, _| if i == 9 { -40 } else { 200 }));
         assert!(err.contains("before their deadline"), "{err}");
+    }
+
+    /// 50 burns of 50 ms, and a run of the second callback `after` microseconds
+    /// into each.
+    fn beside(after: i64) -> (Vec<i64>, Vec<(i64, i64)>) {
+        let burns: Vec<_> = (0..50)
+            .map(|i| 1_000_000 + i * 200_000)
+            .map(|start| (start, start + 50_000))
+            .collect();
+        let lines: String = burns
+            .iter()
+            .map(|(start, _)| format!("[INFO] BESIDE_FIRE {}\n", start + after))
+            .collect();
+        (rtic_levels_beside(&lines), burns)
+    }
+
+    #[test]
+    fn a_callback_that_waited_out_the_burn_passes() {
+        let (beside, burns) = beside(50_300);
+        assert_eq!(check_rtic_levels_same_level(&beside, &burns), Ok(50));
+    }
+
+    #[test]
+    fn a_callback_that_preempts_its_own_level_is_refused() {
+        let (beside, burns) = beside(300);
+        let err = check_rtic_levels_same_level(&beside, &burns).unwrap_err();
+        assert!(err.contains("inside a burn of its own level"), "{err}");
+    }
+
+    /// Runs between burns had nothing to wait for and say nothing.
+    #[test]
+    fn a_trace_where_nothing_had_to_wait_is_refused() {
+        let (beside, burns) = beside(90_000);
+        let err = check_rtic_levels_same_level(&beside, &burns).unwrap_err();
+        assert!(err.contains("too few to judge"), "{err}");
     }
 }
