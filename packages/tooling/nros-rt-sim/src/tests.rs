@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use nros_orchestration_ir::rta::{
-    self, Arrival, Core, LockProtocol, LockUse, RmwLock, Term, TermEvidence,
+    self, Arrival, Core, LockProtocol, LockUse, RmwLock, STREAM, Term, TermEvidence,
     test_support::{core, task},
 };
 use proptest::prelude::*;
@@ -587,13 +587,16 @@ fn arb_core() -> impl Strategy<Value = Core> {
         any::<bool>(),
         any::<bool>(),
         any::<bool>(),
+        // A second publisher of the callback before it, when that is one.
+        proptest::bool::weighted(0.25),
     );
     (proptest::collection::vec(one, 1..5), 0u64..3, 0u64..3).prop_map(|(ts, ovh, tick)| {
-        let tasks = ts
+        let streams: Vec<bool> = ts.iter().map(|t| t.8).collect();
+        let mut tasks: Vec<Task> = ts
             .into_iter()
             .enumerate()
             .map(
-                |(i, (level, rank, c, t, j, tick_rel, front_only, bursts))| {
+                |(i, (level, rank, c, t, j, tick_rel, front_only, bursts, _))| {
                     let mut x = task(&format!("t{i}"), level, rank, c, t, t * 4);
                     x.arrival = Some(Arrival {
                         period_us: t,
@@ -606,6 +609,18 @@ fn arb_core() -> impl Strategy<Value = Core> {
                 },
             )
             .collect();
+        // GitHub #7449 -- two publishers of one topic: the same callback, so
+        // the same place, cost and dispatch, with arrivals of its own.
+        for i in 1..tasks.len() {
+            let first = tasks[i - 1].clone();
+            if streams[i] && first.bursts && !first.name.contains(STREAM) {
+                let x = &mut tasks[i];
+                x.name = format!("{}{STREAM}1", first.name);
+                (x.level, x.rank, x.c_us) = (first.level, first.rank, first.c_us);
+                (x.bursts, x.extra_pass) = (true, first.extra_pass);
+                x.tick_released = first.tick_released;
+            }
+        }
         let mut c = core(tasks);
         c.overheads.release = stated(ovh);
         c.overheads.scheduling = stated(ovh);
