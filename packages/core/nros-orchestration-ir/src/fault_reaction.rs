@@ -6,7 +6,9 @@
 //! node, and either
 //!
 //! - its trigger includes the subscription: the detection releases it, and
-//!   the hop costs the path's `max_latency`; or
+//!   the hop costs the path's `max_latency`. Not for a silence only the
+//!   node's own clock notices (mechanism `application`, register K46): an
+//!   input that went silent releases nothing; or
 //! - it is a timer path that evaluates the subscription on its tick (a
 //!   watchdog, a *polled* reaction): a violation detected at t releases it by
 //!   t + one period + the timer's release jitter, and that wait is charged to
@@ -38,7 +40,9 @@
 
 use std::fmt;
 
-use ros_launch_manifest_model::{PathContract, SystemModel};
+use ros_launch_manifest_model::{
+    DetectMechanism, FaultKind, PathContract, SubContract, SystemModel,
+};
 use ros_launch_manifest_sched::EffectiveTrigger;
 use ros_launch_manifest_types::consequence::sampling_cost_ms;
 
@@ -134,22 +138,64 @@ fn timer_polls(model: &SystemModel, path: &PathContract, subscriber: &str) -> bo
                 .any(|(r, p)| node_of(r) == node && names(p)))
 }
 
-/// How `path`, named by `subscriber`'s fault reaction, starts: the model's
-/// counterpart of rlm's `consequence::reaction_start`, which reads a
-/// contract's `PathDecl` where this reads the resolved `PathContract`.
+/// The trigger in effect for `path`.
 ///
 /// A model written before the path's `trigger` was carried has none; then
 /// a non-empty `input` is the trigger, the rule the checker resolves a
 /// contract's legacy `input:` by (`PathDecl::effective_trigger`).
-pub fn reaction_start(model: &SystemModel, path: &PathContract, subscriber: &str) -> ReactionStart {
+fn trigger_of(path: &PathContract) -> EffectiveTrigger {
     // The `trigger` field came with rlm design issue 0052.
-    let trigger = match &path.trigger {
+    match &path.trigger {
         None if !path.input.is_empty() => EffectiveTrigger::Input(path.input.clone()),
         _ => path.effective_trigger(),
-    };
-    match trigger {
+    }
+}
+
+/// Whether `subscriber` is one of the inputs that trigger `path`.
+fn triggers(path: &PathContract, subscriber: &str) -> bool {
+    matches!(trigger_of(path), EffectiveTrigger::Input(eps)
+        if eps.iter().any(|e| same_ref(e, subscriber)))
+}
+
+/// Whether the reaction has to cover a silence that only the node's own clock
+/// notices: rlm's `consequence::silence_is_noticed_by_the_node` (register K46)
+/// over the model. The mechanism is `application`, and `on` names `omission`
+/// or `loss`, or is omitted while the subscriber states a `max_outage`.
+fn silent(sub: &SubContract) -> bool {
+    sub.on_violation.as_ref().is_some_and(|ov| {
+        ov.mechanism == DetectMechanism::Application
+            && if ov.on.is_empty() {
+                sub.max_outage_ms.is_some()
+            } else {
+                ov.on
+                    .iter()
+                    .any(|k| matches!(k, FaultKind::Omission | FaultKind::Loss))
+            }
+    })
+}
+
+/// What an unreachable reaction tells the author when [`silent`] is why:
+/// rlm's `consequence::SILENT_INPUT_HELP`.
+const SILENT_INPUT_HELP: &str = "the path is released by the input it reacts to, and an input \
+     that went silent releases nothing: name the path that evaluates the timeout, a timer path or \
+     one that `reads:` the input";
+
+/// How `path`, named by `subscriber`'s fault reaction, starts: the model's
+/// counterpart of rlm's `consequence::reaction_start`, which reads a
+/// contract's `PathDecl` where this reads the resolved `PathContract`.
+pub fn reaction_start(model: &SystemModel, path: &PathContract, subscriber: &str) -> ReactionStart {
+    match trigger_of(path) {
         EffectiveTrigger::Input(eps) if eps.iter().any(|e| same_ref(e, subscriber)) => {
-            ReactionStart::Triggered
+            let silent = model
+                .contracts
+                .sub_endpoints
+                .iter()
+                .any(|(r, s)| same_ref(r, subscriber) && silent(s));
+            if silent {
+                ReactionStart::Unreachable
+            } else {
+                ReactionStart::Triggered
+            }
         }
         EffectiveTrigger::Input(eps) if path.reads.iter().any(|r| same_ref(r, subscriber)) => {
             let wait_ms = match eps.as_slice() {
@@ -183,6 +229,9 @@ pub struct ReactionHop {
     /// The reaction path's ref.
     pub reaction: String,
     pub start: ReactionStart,
+    /// The path is unreachable because the input that triggers it is the one
+    /// that went silent.
+    pub silent_input: bool,
     /// The path's `max_latency_ms`; `None` when it states none.
     pub max_latency_ms: Option<f64>,
     /// `fault_reaction.within`, ms, when stated.
@@ -239,6 +288,9 @@ impl fmt::Display for ReactionHop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "`{}` -> `{}`: ", self.endpoint, self.reaction)?;
         match &self.start {
+            ReactionStart::Unreachable if self.silent_input => {
+                return write!(f, "{SILENT_INPUT_HELP}");
+            }
             ReactionStart::Unreachable => {
                 return write!(
                     f,
@@ -346,10 +398,14 @@ pub fn reaction_hops(model: &SystemModel) -> Vec<ReactionHop> {
         else {
             continue;
         };
+        let start = reaction_start(model, path, ep_ref);
         out.push(ReactionHop {
             endpoint: ep_ref.clone(),
             reaction: path_ref.clone(),
-            start: reaction_start(model, path, ep_ref),
+            silent_input: start == ReactionStart::Unreachable
+                && silent(sub)
+                && triggers(path, ep_ref),
+            start,
             max_latency_ms: path.max_latency_ms,
             within_ms: ov.within_ms,
         });
@@ -522,6 +578,77 @@ mod tests {
         // Not sampled: what the path does read says nothing about the input.
         assert!(polls(false, Some(odom), &[]));
         assert!(polls(false, None, &[]));
+    }
+
+    /// Under `application` only the node's own clock notices a silence, so a
+    /// path the silent input triggers is no reaction to one. Every other
+    /// mechanism and fault class keeps its start, as rlm tests them.
+    #[test]
+    fn a_path_released_by_the_silent_input_is_unreachable() {
+        use DetectMechanism as M;
+        use FaultKind as F;
+        const ON_INPUT: &str = "/system/mrm_handler/on_availability";
+        let judged = |reaction: &str, on: &[F], mechanism: M, outage: bool, both: bool| {
+            let mut m = model(reaction, "", &timer(Some(0.0)));
+            let c = &mut m.contracts;
+            let sub = c
+                .sub_endpoints
+                .get_mut("/system/mrm_handler/availability")
+                .expect("sub");
+            if !outage {
+                sub.max_outage_ms = None;
+            }
+            let ov = sub.on_violation.as_mut().expect("reaction");
+            ov.on = on.to_vec();
+            ov.mechanism = mechanism;
+            if both {
+                let p = c.node_paths.get_mut(ON_INPUT).expect("path");
+                p.input.push("/system/mrm_handler/gear".into());
+                p.trigger = Some(EffectiveTrigger::Input(p.input.clone()));
+            }
+            check_model(&m).map(|h| h[0].start.clone())
+        };
+        let refused = |r: Result<ReactionStart, FaultReactionError>| {
+            let text = r.expect_err("refused").to_string();
+            assert!(text.contains(SILENT_INPUT_HELP), "{text}");
+        };
+        for on in [&[F::Omission][..], &[F::Loss], &[F::Late, F::Omission], &[]] {
+            refused(judged(ON_INPUT, on, M::Application, true, false));
+            // Another trigger input: its wait is not stated either.
+            refused(judged(ON_INPUT, on, M::Application, true, true));
+            // An event callback or the updater can start it.
+            for m in [M::Qos, M::Diagnostics] {
+                assert_eq!(
+                    judged(ON_INPUT, on, m, true, false),
+                    Ok(ReactionStart::Triggered),
+                    "{on:?}"
+                );
+            }
+            // The path that evaluates the timeout, its period counted.
+            assert!(matches!(
+                judged(DECIDE, on, M::Application, true, false),
+                Ok(ReactionStart::Polled { .. })
+            ));
+        }
+        // Noticed on a message that arrives.
+        for k in [
+            F::Late,
+            F::Reported,
+            F::Repetition,
+            F::Resequencing,
+            F::Insertion,
+        ] {
+            assert_eq!(
+                judged(ON_INPUT, &[k], M::Application, true, false),
+                Ok(ReactionStart::Triggered),
+                "{k:?}"
+            );
+        }
+        // No `on` and no `max_outage`: no silence is claimed.
+        assert_eq!(
+            judged(ON_INPUT, &[], M::Application, false, false),
+            Ok(ReactionStart::Triggered)
+        );
     }
 
     /// An input path that reads the faulty input reacts at its next release:

@@ -569,6 +569,7 @@ PathDecl
 PathDecl::effective_trigger
 UPDATE_RANKED_PLAN_SNAPSHOT
 boundaries_without_wcet
+consequence::silence_is_noticed_by_the_node
 core_id
 effective_qos
 every_contract_fixture_ranks_to_its_committed_plan
