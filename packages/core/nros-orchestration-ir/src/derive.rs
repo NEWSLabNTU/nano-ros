@@ -117,8 +117,8 @@ pub struct DerivedSchedule {
     /// dimension, and the safety refusals (S6). Report only: the caller
     /// surfaces `realization.refusals` and `realization.reports`.
     pub realization: crate::realization::Realization,
-    /// Why this build must not proceed. Every road that derives a schedule
-    /// stops on a non-empty list, printing [`refusal_message`].
+    /// Why this build must not proceed. The real-time driver codes each one
+    /// as a hard error, and every road stops on it.
     pub refusals: Vec<BuildRefusal>,
 }
 
@@ -186,25 +186,6 @@ pub enum RefusalKind {
     /// deadline or budget the port does not realize as asked, on a core that
     /// runs a protected callback.
     UnrealizedBound,
-}
-
-/// The one message every road prints when it stops on `refusals`, `who` the
-/// road's prefix (`nros::main!`, `codegen entry`, ...).
-#[must_use]
-pub fn refusal_message(who: &str, refusals: &[BuildRefusal]) -> String {
-    let mut out = format!(
-        "{who}: this image supervises a deadline, and its derived schedule cannot \
-         back that guarantee, so the build stops ({} reason(s)):",
-        refusals.len()
-    );
-    for r in refusals {
-        let what = match r.kind {
-            RefusalKind::Unanalysable => "unbounded arrivals",
-            RefusalKind::UnrealizedBound => "unrealized bound",
-        };
-        out.push_str(&format!("\n  - {} [{what}]: {}", r.subject, r.reason));
-    }
-    out
 }
 
 /// The node FQNs whose contract supervises a deadline: a node path
@@ -1701,10 +1682,12 @@ mod tests {
                 r.reason
             );
         }
-        let msg = refusal_message("codegen entry", &safety.refusals);
         assert!(
-            msg.contains("- level 0 [unrealized bound]: its urgency is not realized"),
-            "{msg}"
+            safety.refusals[0]
+                .reason
+                .starts_with("its urgency is not realized"),
+            "{:?}",
+            safety.refusals
         );
     }
 
@@ -1731,12 +1714,6 @@ mod tests {
         let r = &safety.refusals[0];
         assert_eq!(r.subject, "/telem_node/event");
         assert_eq!(r.kind, RefusalKind::Unanalysable);
-        let msg = refusal_message("codegen entry", &safety.refusals);
-        assert!(
-            msg.starts_with("codegen entry: this image supervises a deadline")
-                && msg.contains("- /telem_node/event [unbounded arrivals]: "),
-            "{msg}"
-        );
     }
 
     /// The island's shape: one allocated sched task, three members, the most

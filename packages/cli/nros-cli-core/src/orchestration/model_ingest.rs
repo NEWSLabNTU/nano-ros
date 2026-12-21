@@ -345,19 +345,13 @@ pub fn derive_execution_in_plan(
     // afterwards, and a verdict that exists only in scrollback cannot be
     // audited.
     // issue 2432 - the derived table, in the line every road prints.
-    // A safety image whose schedule cannot back its guarantee stops here,
-    // before the bringup is written.
-    if !derived.refusals.is_empty() {
-        bail!(
-            "{}",
-            nros_orchestration_ir::derive::refusal_message("codegen-system", &derived.refusals)
-        );
-    }
     for line in nros_orchestration_ir::entry_groups::derived_lines(&derived, target_rtos) {
         eprintln!("codegen-system: {line}");
     }
     let mut warnings = Vec::new();
     // RFC-0151 D4: the driver codes and levels every finding; this road prints.
+    // A refusal is one of them, at `forbid`: a safety image whose schedule
+    // cannot back its guarantee stops here, before the bringup is written.
     for line in &report.lines {
         eprintln!("{line}");
     }
@@ -1476,7 +1470,7 @@ mod tests {
             .to_string();
         assert!(
             err.starts_with("codegen-system: this image supervises a deadline")
-                && err.contains("/ctrl/event [unbounded arrivals]"),
+                && err.contains("error[NROS-0047]: /ctrl/event: "),
             "{err}"
         );
         assert!(system.sched_tasks.is_empty());

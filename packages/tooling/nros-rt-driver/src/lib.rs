@@ -256,7 +256,8 @@ impl Compilation {
     }
 
     /// What `road` prints: every diagnostic not at `allow`, one line each,
-    /// prefixed with the road's name, and the error when any is at `deny`.
+    /// prefixed with the road's name, and the error when any is at `deny` or
+    /// `forbid` (a refusal of the derivation is `forbid`).
     #[must_use]
     pub fn report(&self, road: &str) -> Report {
         let mut out = Report::default();
@@ -294,7 +295,7 @@ impl Compilation {
                 ""
             };
             out.error = Some(format!(
-                "{road}: {why}{} finding(s) at `deny` stop the build:\n{}",
+                "{road}: {why}{} finding(s) at `deny` or `forbid` stop the build:\n{}",
                 errors.len(),
                 errors.join("\n")
             ));
@@ -303,8 +304,20 @@ impl Compilation {
     }
 }
 
-/// Code and level the findings: every degradation of the lowering, then each
-/// validator's and pass's finding in run order.
+// GitHub #6326 -- RFC-0151 M1: no uncoded refusal reaches a user.
+/// The code of a refusal of the derivation. Neither is a lint, so each is
+/// `forbid`: no `[lints]` row lowers a refusal.
+fn refusal_diag(kind: nros_orchestration_ir::derive::RefusalKind) -> Diag {
+    use nros_orchestration_ir::derive::RefusalKind;
+    match kind {
+        RefusalKind::Unanalysable => Diag::RtSafetyUnbounded,
+        RefusalKind::UnrealizedBound => Diag::RtSafetyUnrealized,
+    }
+}
+
+/// Code and level the findings: every refusal of the derivation, every
+/// degradation of the lowering, then each validator's and pass's finding in
+/// run order.
 fn diagnostics_of(
     schedule: &DerivedSchedule,
     findings: &[nros_rt_passes::Finding],
@@ -322,6 +335,14 @@ fn diagnostics_of(
         help,
     };
     let mut out = Vec::new();
+    for r in &schedule.refusals {
+        out.push(leveled(
+            refusal_diag(r.kind),
+            r.subject.clone(),
+            r.reason.clone(),
+            None,
+        ));
+    }
     for d in &schedule.degradations {
         // A dimension with no code still reaches the user, as a realization
         // finding; the test `every_dimension_has_a_code` keeps that empty.

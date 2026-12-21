@@ -82,5 +82,9 @@
 #define NROS_DIAG_INTERFACE_PACKAGE_UNREADABLE "NROS-0044"
 /** a bound rests on a stated assumption about how soon the link drains */
 #define NROS_DIAG_RT_LINK_ASSUMPTION "NROS-0046"
+/** an image that supervises a deadline has a callback whose arrivals nothing bounds */
+#define NROS_DIAG_RT_SAFETY_UNBOUNDED "NROS-0047"
+/** a level a protected callback depends on is not realized as the analysis asked */
+#define NROS_DIAG_RT_SAFETY_UNREALIZED "NROS-0048"
 
 #endif /* NROS_DIAGNOSTICS_H */

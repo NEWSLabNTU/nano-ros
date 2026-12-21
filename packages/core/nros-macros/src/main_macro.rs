@@ -1525,21 +1525,12 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             }
             let report = compiled.report("nros::main!");
             let derived = compiled.schedule;
-            // A safety image whose schedule cannot back its guarantee does
-            // not expand.
-            if !derived.refusals.is_empty() {
-                return Err(syn::Error::new(
-                    model_lit.span(),
-                    nros_orchestration_ir::derive::refusal_message(
-                        "nros::main!",
-                        &derived.refusals,
-                    ),
-                ));
-            }
             // Fail-loud: surface every recorded weakening at expansion time
             // (build stderr) — the macro has no runtime channel for these.
             // RFC-0151 D4: the driver codes and levels every finding; this
-            // road prints them, and a finding at `deny` stops the expansion.
+            // road prints them, and a finding at `deny` stops the expansion. A
+            // refusal is one, at `forbid`: a safety image whose schedule
+            // cannot back its guarantee does not expand.
             for line in &report.lines {
                 eprintln!("{line}");
             }
@@ -5022,15 +5013,12 @@ mod s1_safety_stop_tests {
             &[("rt-unbounded-release", "warn")][..],
             &[("rt-unbounded-release", "allow")][..],
         ] {
-            let derived = compiled(&model, lints).schedule;
+            let error = compiled(&model, lints)
+                .report("nros::main!")
+                .error
+                .unwrap_or_else(|| panic!("{lints:?}: the safety image stops"));
             assert!(
-                !derived.refusals.is_empty(),
-                "{lints:?}: the safety image stops"
-            );
-            let error =
-                nros_orchestration_ir::derive::refusal_message("nros::main!", &derived.refusals);
-            assert!(
-                error.contains("[unbounded arrivals]")
+                error.contains("error[NROS-0047]: /r/x")
                     && error.contains("no release bound on /r/x")
                     && error.contains("nodes.r.sub.x.arrival_curve.min_interarrival"),
                 "{lints:?}: {error}"

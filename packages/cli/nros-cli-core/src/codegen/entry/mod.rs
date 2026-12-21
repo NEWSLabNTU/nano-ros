@@ -1126,14 +1126,6 @@ fn derive_entry_sched_tasks(
         .map_err(|e| eyre::eyre!("codegen entry: {e}"))?;
     let report = compiled.report("codegen entry");
     let derived = compiled.schedule;
-    // A safety image whose schedule cannot back its guarantee stops here,
-    // before anything is emitted.
-    if !derived.refusals.is_empty() {
-        bail!(
-            "{}",
-            nros_orchestration_ir::derive::refusal_message("codegen entry", &derived.refusals)
-        );
-    }
     for line in nros_orchestration_ir::entry_groups::derived_lines(&derived, target_rtos) {
         eprintln!("codegen entry: {line}");
     }
@@ -1141,6 +1133,8 @@ fn derive_entry_sched_tasks(
     // a weakened guarantee and a node left on the default sched task are both things
     // the person running this build has to be able to see.
     // RFC-0151 D4: the driver codes and levels every finding; this road prints.
+    // A refusal is one of them, at `forbid`: a safety image whose schedule
+    // cannot back its guarantee stops here, before anything is emitted.
     for line in &report.lines {
         eprintln!("{line}");
     }
@@ -1790,8 +1784,8 @@ mod tests {
             let refused = derive_grouped(&mut plan, lints).expect_err("refused by the driver");
             let msg = format!("{refused:#}");
             assert!(
-                msg.contains("its derived schedule cannot back that guarantee")
-                    && msg.contains("[unbounded arrivals]")
+                msg.contains("this image supervises a deadline")
+                    && msg.contains("error[NROS-0047]: /r/x")
                     && msg.contains("no release bound on /r/x")
                     && msg.contains("nodes.r.sub.x.arrival_curve.min_interarrival"),
                 "{lints:?}: {msg}"

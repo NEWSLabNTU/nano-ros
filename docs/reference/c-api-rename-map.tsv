@@ -158,6 +158,8 @@ NROS_DIAG_RT_MERGE_UNMATCHED	NROS_DIAG_RT_MERGE_UNMATCHED	build	a diagnostic cod
 NROS_DIAG_RT_NOT_REALIZED	NROS_DIAG_RT_NOT_REALIZED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_OUT_OF_ANALYSIS	NROS_DIAG_RT_OUT_OF_ANALYSIS	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_PREMISE_UNSTATED	NROS_DIAG_RT_PREMISE_UNSTATED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_RT_SAFETY_UNBOUNDED	NROS_DIAG_RT_SAFETY_UNBOUNDED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_RT_SAFETY_UNREALIZED	NROS_DIAG_RT_SAFETY_UNREALIZED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_UNBOUNDED_RELEASE	NROS_DIAG_RT_UNBOUNDED_RELEASE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_UNKNOWN_DIAG_CODE	NROS_DIAG_UNKNOWN_DIAG_CODE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DOMAIN_ID_EXPLICIT_ZERO	NROS_DOMAIN_ID_EXPLICIT_ZERO	build	build or configuration fact

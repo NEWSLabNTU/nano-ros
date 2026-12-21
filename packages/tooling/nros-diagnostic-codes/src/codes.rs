@@ -424,4 +424,34 @@ diagnostics! {
                  `[lints] rt-link-assumption = \"warn\"`",
         lint: ("rt-link-assumption", Warn),
     }
+
+    // GitHub #6326, RFC-0151 D4: a safety refusal, coded.
+    /// An image that supervises a deadline has a callback whose arrivals
+    /// nothing bounds, so no response time can be stated for it and the
+    /// guarantee the contract asks for cannot be backed. It is a refusal, not
+    /// a lint: no `[lints]` row lowers it. On an image that supervises
+    /// nothing, the same callback is the `rt-unbounded-release` lint.
+    /// History: RFC-0150 S1/S2, GitHub #6812.
+    0047 RtSafetyUnbounded {
+        title: "an image that supervises a deadline has a callback whose arrivals nothing bounds",
+        surfaces: [Cli, BuildScript],
+        remedy: "state what bounds the callback's arrivals, as the reason names: `max_rate` or \
+                 `arrival_curve: { min_interarrival }` in its contract, or a budget in the \
+                 platform file",
+    }
+
+    // GitHub #6326, RFC-0151 D4: a safety refusal, coded.
+    /// On an image that supervises a deadline, a level's urgency, deadline or
+    /// budget is not realized by the port as the analysis asked, on a core
+    /// that runs a protected callback, so the bound that callback's guarantee
+    /// rests on does not hold. A refusal, not a lint. On an image that
+    /// supervises nothing it is the `rt-realization` lint.
+    /// History: RFC-0150 S6.R8.
+    0048 RtSafetyUnrealized {
+        title: "a level a protected callback depends on is not realized as the analysis asked",
+        surfaces: [Cli, BuildScript],
+        remedy: "the reason names the level, the dimension and what the port did instead; \
+                 choose a board or kernel configuration that realizes it, or move the \
+                 protected callbacks to a core that does",
+    }
 }

@@ -48,3 +48,5 @@ NROS-0039 RtChainMisses live
 NROS-0043 RtLateCreation live
 NROS-0044 InterfacePackageUnreadable live
 NROS-0046 RtLinkAssumption live
+NROS-0047 RtSafetyUnbounded live
+NROS-0048 RtSafetyUnrealized live
