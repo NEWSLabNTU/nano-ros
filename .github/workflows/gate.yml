@@ -949,7 +949,7 @@ jobs:
           source ./activate.sh
           scripts/ci/net-retry.sh -- nros setup \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
-            --source micro-xrce-dds-client --source cyclonedds-src
+            --source micro-xrce-dds-client --source cyclonedds-src --source magic-enum
 
       - name: Provision the sources the fast-line source gates read
         timeout-minutes: 8
@@ -1007,6 +1007,15 @@ jobs:
         run: |
           source ./activate.sh
           just check ported-upstream-parity
+      # GitHub #7467 -- magic_enum from the store, through its find module: a
+      # small CMake build and run, and the refusal for a minimal C++ library
+      # (~0.7 s). On the events that provision the compile-tier sources, which
+      # include `magic-enum` (one 2 MB clone, ~1 s).
+      - name: just check magic-enum
+        if: ${{ !cancelled() && contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
+        run: |
+          source ./activate.sh
+          just check magic-enum
       # The zenoh-pico fork's own tests: a zenoh-pico build plus nine test
       # binaries (~14 s cold), compile work, so not the source-only fast tier.
       - name: just check zenoh-pico-fork-tests
@@ -3397,6 +3406,11 @@ jobs:
         run: |
           source ./activate.sh
           just check zenoh-pico-fork-tests
+      - name: just check magic-enum (warms `check-fast-compile`)
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check magic-enum
 
       # GitHub #7131 -- the two compile tiers no warm step covered. On the
       # merge group that prompted this, workspace-all hit 31.75 % and
