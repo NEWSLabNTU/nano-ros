@@ -964,6 +964,205 @@ mod tests {
         );
     }
 
+    // ── Empty sequences against live Humble bytes ──────────────────────────
+    //
+    // GitHub #7393 asked whether an EMPTY sequence of 8-byte primitives is
+    // aligned to 8 before its (absent) first element. Measured on Humble with
+    // `rclpy.serialization.serialize_message` under rmw_fastrtps_cpp,
+    // rmw_cyclonedds_cpp and rmw_zenoh_cpp: mid-message, NO RMW aligns it, so
+    // the next member's count sits 4 bytes after the empty sequence's count.
+    // That is what nano-ros writes and reads. Past the LAST member Fast DDS and
+    // zenoh may append alignment bytes for an empty trailing sequence (and
+    // leave every pad uninitialized); Cyclone appends none. A reader stops at
+    // its last member, so those bytes must be tolerated, never required.
+
+    fn unhex(parts: &[&str]) -> std::vec::Vec<u8> {
+        let s: std::string::String = parts.concat();
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// `test_msgs/msg/UnboundedSequences` with only `int8_values = [0x7f]` set,
+    /// every other field at its `.msg` default — rmw_cyclonedds_cpp on Humble,
+    /// 332 bytes (its pads are zeros, so the bytes are deterministic). The
+    /// `float64_values`, `int64_values` and `uint64_values` sequences are empty
+    /// and each is followed by another member.
+    const HUMBLE_UNBOUNDED_SEQUENCES: &[&str] = &[
+        "000100000000000000000000000000000000000000000000010000007f0000000000000000000000",
+        "00000000000000000000000000000000000000000000000000000000000000000000000003000000",
+        "00010000030000000001ff000300000000017f00030000000000903f00000000000090bf03000000",
+        "000000006f1283c0ca21094000000000000000006f1283c0ca2109c003000000007f800003000000",
+        "0001ff00030000000000ff7f008000000300000000000100ffff00000300000000000000ffffff7f",
+        "00000080030000000000000001000000ffffffff03000000000000000000000000000000ffffffff",
+        "ffffff7f0000000000000080030000000000000000000000000000000100000000000000ffffffff",
+        "ffffffff0300000001000000000000000a0000006d61782076616c75650000000a0000006d696e20",
+        "76616c756500000000000000",
+    ];
+
+    /// One `UnboundedSequences` primitive sequence, by element width.
+    #[derive(Debug, Clone, PartialEq)]
+    enum Seq {
+        B1(std::vec::Vec<u8>),
+        B2(std::vec::Vec<u16>),
+        B4(std::vec::Vec<u32>),
+        B8(std::vec::Vec<u64>),
+        Str(std::vec::Vec<std::string::String>),
+    }
+
+    /// Element widths of the message's sequences in declaration order: the 13
+    /// primitive sequences, `string_values`, three struct sequences (empty here,
+    /// read as counts), the 13 `*_default` sequences, `string_values_default`.
+    const WIDTHS: [u8; 31] = [
+        1, 1, 1, 4, 8, 1, 1, 2, 2, 4, 4, 8, 8, 0, 9, 9, 9, //
+        1, 1, 1, 4, 8, 1, 1, 2, 2, 4, 4, 8, 8, 0,
+    ];
+
+    /// `borrowed` reads the 2-, 4- and 8-byte sequences through
+    /// [`CdrReader::read_le_slice`], the borrowed reader that carries the
+    /// empty-sequence alignment rule itself, instead of element by element.
+    fn read_unbounded(r: &mut CdrReader, borrowed: bool) -> (std::vec::Vec<Seq>, i32) {
+        let mut out = std::vec::Vec::new();
+        for w in WIDTHS {
+            if borrowed && matches!(w, 2 | 4 | 8) {
+                out.push(match w {
+                    2 => Seq::B2(r.read_le_slice::<u16>().unwrap().iter().collect()),
+                    4 => Seq::B4(r.read_le_slice::<u32>().unwrap().iter().collect()),
+                    _ => Seq::B8(r.read_le_slice::<u64>().unwrap().iter().collect()),
+                });
+                continue;
+            }
+            let n = r.read_u32().unwrap() as usize;
+            out.push(match w {
+                1 => Seq::B1((0..n).map(|_| r.read_u8().unwrap()).collect()),
+                2 => Seq::B2((0..n).map(|_| r.read_u16().unwrap()).collect()),
+                4 => Seq::B4((0..n).map(|_| r.read_u32().unwrap()).collect()),
+                8 => Seq::B8((0..n).map(|_| r.read_u64().unwrap()).collect()),
+                0 => Seq::Str((0..n).map(|_| r.read_string().unwrap().into()).collect()),
+                _ => {
+                    assert_eq!(n, 0, "struct sequences are empty in this capture");
+                    Seq::B1(std::vec::Vec::new())
+                }
+            });
+        }
+        (out, r.read_i32().unwrap())
+    }
+
+    fn write_unbounded(w: &mut CdrWriter, seqs: &[Seq], alignment_check: i32) {
+        for s in seqs {
+            match s {
+                Seq::B1(v) => {
+                    w.write_u32(v.len() as u32).unwrap();
+                    v.iter().for_each(|x| w.write_u8(*x).unwrap());
+                }
+                Seq::B2(v) => {
+                    w.write_u32(v.len() as u32).unwrap();
+                    v.iter().for_each(|x| w.write_u16(*x).unwrap());
+                }
+                Seq::B4(v) => {
+                    w.write_u32(v.len() as u32).unwrap();
+                    v.iter().for_each(|x| w.write_u32(*x).unwrap());
+                }
+                Seq::B8(v) => {
+                    w.write_u32(v.len() as u32).unwrap();
+                    v.iter().for_each(|x| w.write_u64(*x).unwrap());
+                }
+                Seq::Str(v) => {
+                    w.write_u32(v.len() as u32).unwrap();
+                    v.iter().for_each(|x| w.write_string(x).unwrap());
+                }
+            }
+        }
+        w.write_i32(alignment_check).unwrap();
+    }
+
+    /// Mid-message, an empty 8-byte sequence takes no alignment on Humble, and
+    /// nano-ros agrees in both directions: the reader consumes the capture to
+    /// its last byte with the expected values, and the writer reproduces it
+    /// byte for byte.
+    #[test]
+    #[allow(
+        clippy::approx_constant,
+        reason = "3.1415 is the .msg default the capture holds, not an approximation of pi"
+    )]
+    fn empty_eight_byte_sequences_mid_message_match_humble_both_ways() {
+        let humble = unhex(HUMBLE_UNBOUNDED_SEQUENCES);
+        assert_eq!(humble.len(), 332);
+        // The pinned offset itself: after five empty sequences (the last one
+        // `float64[]`), `int8_values`' count is at relative 20, absolute 24.
+        assert_eq!(&humble[24..29], &[0x01, 0x00, 0x00, 0x00, 0x7f]);
+
+        let mut r = CdrReader::new_with_header(&humble).unwrap();
+        let (seqs, alignment_check) = read_unbounded(&mut r, false);
+        assert_eq!(
+            r.remaining(),
+            0,
+            "the reader must end exactly at the capture's end"
+        );
+        let mut r = CdrReader::new_with_header(&humble).unwrap();
+        assert_eq!(
+            read_unbounded(&mut r, true),
+            (seqs.clone(), alignment_check),
+            "the borrowed reader must read the capture alike"
+        );
+        assert_eq!(
+            r.remaining(),
+            0,
+            "the borrowed reader must end at the capture's end"
+        );
+        assert_eq!(seqs[5], Seq::B1(std::vec![0x7f]), "int8_values");
+        assert_eq!(seqs[4], Seq::B8(std::vec![]), "float64_values");
+        assert_eq!(
+            seqs[21],
+            Seq::B8(std::vec![
+                3.1415f64.to_bits(),
+                0f64.to_bits(),
+                (-3.1415f64).to_bits()
+            ]),
+            "float64_values_default"
+        );
+        assert_eq!(
+            seqs[30],
+            Seq::Str(std::vec!["".into(), "max value".into(), "min value".into()]),
+            "string_values_default"
+        );
+        assert_eq!(alignment_check, 0);
+
+        let mut buf = [0u8; 512];
+        let n = {
+            let mut w = CdrWriter::new_with_header(&mut buf).unwrap();
+            write_unbounded(&mut w, &seqs, alignment_check);
+            w.position()
+        };
+        assert_eq!(&buf[..n], &humble[..], "nano-ros must write Humble's bytes");
+    }
+
+    /// `std_msgs/Float64MultiArray{layout{dim:[], data_offset:0}, data:[]}`: the
+    /// empty `float64[]` is the LAST member. Cyclone writes 16 bytes; Fast DDS
+    /// (and zenoh, through the same Fast CDR) write 20, the last 4 an
+    /// uninitialized alignment pad. nano-ros writes Cyclone's 16 and reads both.
+    #[test]
+    fn a_trailing_empty_sequence_pad_from_fast_cdr_is_tolerated() {
+        let cyclone = unhex(&["00010000000000000000000000000000"]);
+        let fastrtps = unhex(&["0001000000000000000000000000000079000000"]);
+        for (who, bytes) in [("cyclone", &cyclone), ("fastrtps", &fastrtps)] {
+            let mut r = CdrReader::new_with_header(bytes).unwrap();
+            assert_eq!(r.read_u32().unwrap(), 0, "{who}: layout.dim");
+            assert_eq!(r.read_u32().unwrap(), 0, "{who}: layout.data_offset");
+            assert_eq!(r.read_u32().unwrap(), 0, "{who}: data");
+        }
+        let mut buf = [0u8; 32];
+        let n = {
+            let mut w = CdrWriter::new_with_header(&mut buf).unwrap();
+            w.write_u32(0).unwrap();
+            w.write_u32(0).unwrap();
+            w.write_u32(0).unwrap();
+            w.position()
+        };
+        assert_eq!(&buf[..n], &cyclone[..]);
+    }
+
     /// The XCDR2 (jazzy build) Header: appendable → a DHEADER per struct. The
     /// encapsulation flips to `00 09`, and Cyclone/a modern peer negotiating
     /// XCDR2 reads the DHEADERs. Round-trips through the reader.
