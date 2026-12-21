@@ -2362,7 +2362,7 @@ pub(super) fn validate_attachment(
         i64::from_le_bytes(b)
     };
     let message_seq = le8(0);
-    let age_ms = nros_rmw::frame_age_ms(le8(8), now_ns);
+    let stamp_ns = le8(8);
     // The sender's GID, so a restarted publisher (a new GID whose sequence
     // starts again) re-baselines instead of reading as a duplicate forever.
     let publisher = (usize::from(attachment[16]) == RMW_GID_SIZE).then(|| {
@@ -2371,7 +2371,7 @@ pub(super) fn validate_attachment(
         nros_rmw::pad_publisher_gid(&gid)
     });
     let crc_valid = super::safety_tail_verdict(attachment, payload, 0);
-    validator.validate_frame(publisher.as_ref(), message_seq, crc_valid, age_ms)
+    validator.validate_stamped(publisher.as_ref(), message_seq, crc_valid, stamp_ns, now_ns)
 }
 
 // ============================================================================

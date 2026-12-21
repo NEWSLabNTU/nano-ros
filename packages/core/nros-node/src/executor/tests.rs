@@ -1412,6 +1412,7 @@ fn a_validated_c_callback_sees_the_publisher_change() {
             crc_valid: Some(true),
             publisher_changed,
             age_ms: Some(AGE_SEEN_MS as u32),
+            ahead_ms: 0,
             // Varied with `publisher_changed` so a swapped argument shows.
             late: publisher_changed,
         });
@@ -1448,6 +1449,7 @@ fn aged(age_ms: u32) -> nros_rmw::IntegrityStatus {
         crc_valid: Some(true),
         publisher_changed: false,
         age_ms: Some(age_ms),
+        ahead_ms: 0,
         late: false,
     }
 }

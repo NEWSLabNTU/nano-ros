@@ -1160,12 +1160,14 @@ pub enum ParameterValueGhost {
 ///     pub crc_valid: Option<bool>,
 ///     pub publisher_changed: bool,
 ///     pub age_ms: Option<u32>,
+///     pub ahead_ms: u32,
 ///     pub late: bool,
 /// }
 /// ```
 ///
-/// `publisher_changed` and `age_ms` are reported facts that `is_valid` does
-/// not read, so the ghost leaves them out; `late` is read, so it is here.
+/// `publisher_changed`, `age_ms` and `ahead_ms` are reported facts that
+/// `is_valid` does not read, so the ghost leaves them out; `late` is read, so
+/// it is here.
 pub struct IntegrityStatusGhost {
     /// Sequence gap (0 = normal, >0 = messages lost)
     pub gap: i64,

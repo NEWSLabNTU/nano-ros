@@ -1084,6 +1084,7 @@ impl MessageInfoSlot {
                 crc_valid: None,
                 publisher_changed: false,
                 age_ms: None,
+                ahead_ms: 0,
                 late: false,
             }),
             #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
@@ -5700,6 +5701,7 @@ impl nros_rmw::Subscription for CffiSubscription {
             crc_valid: None,
             publisher_changed: false,
             age_ms: None,
+            ahead_ms: 0,
             late: false,
         });
         Ok(Some(nros_rmw::ValidatedTake::Message { len, status }))

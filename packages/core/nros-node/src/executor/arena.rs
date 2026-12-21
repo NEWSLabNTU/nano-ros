@@ -3078,6 +3078,7 @@ where
                 crc_valid: None,
                 publisher_changed: false,
                 age_ms: None,
+                ahead_ms: 0,
                 late: false,
             }
             .judged_against(entry.max_latency_ms),

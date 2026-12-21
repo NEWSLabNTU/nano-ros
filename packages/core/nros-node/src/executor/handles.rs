@@ -1755,8 +1755,12 @@ impl<const RX_BUF: usize> RawSubscription<RX_BUF> {
         &mut self,
     ) -> Result<Option<(usize, nros_rmw::IntegrityStatus)>, NodeError> {
         use nros_rmw::Subscription as _;
+        // GitHub #7407 -- a polling handle states no latency bound, so the
+        // status is judged with none: a stamp further ahead than the default
+        // tolerance has an unknown age, and nothing is late.
         self.handle
             .take_validated(&mut self.buffer)
+            .map(|taken| taken.map(|(n, status)| (n, status.judged_against(None))))
             .map_err(NodeError::Transport)
     }
 
