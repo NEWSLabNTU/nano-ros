@@ -997,9 +997,13 @@ lane-arg-spelling:
 # `ament_auto_add_*` take `include/` and the `package.xml` deps nano-ros answers
 # for, and an AMENT message package gets a Find stub
 # (tests/cmake-ament-surface-tests.sh).
+# `needs:submodules`: its find_package(Eigen3) case reads third-party/eigen/eigen,
+# the [[provision.submodule]] row whose `reads` names this gate. A lane that
+# provisions no submodules (the self-hosted runner's) leaves it to one that does.
 [private]
 [group('needs:cli')]
 [group('needs:cmake')]
+[group('needs:submodules')]
 [metadata("topic", "codegen")]
 cmake-ament-surface:
     #!/usr/bin/env bash
