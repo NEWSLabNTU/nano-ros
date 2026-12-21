@@ -820,7 +820,20 @@ typedef struct rmw_publisher_options_t {
      *  that does not act on it holds the writer as for any publisher. The
      *  runtime sets it only when `publish_on_demand` is non-NULL. */
     uint8_t on_demand;
-    uint8_t _reserved[6];     /**< Reserved; must be zero. */
+    uint8_t _reserved[2];     /**< Reserved; must be zero. */
+    /** The publisher also sends E2E companion frames: every sample goes out
+     *  unchanged on its topic AND, wrapped in a frame carrying `data_id`, on
+     *  the companion topic (`/si/e2e` + the topic) as a
+     *  `std_msgs/msg/UInt8MultiArray` with the topic's QoS, so a stock ROS 2
+     *  receiver behind a frame checker can verify it. `0` = an ordinary
+     *  publisher, which every caller that names nothing passes (these four
+     *  bytes were reserved and zero). Otherwise
+     *  `NROS_RMW_E2E_COMPANION_PRESENT | data_id`, as for a subscription.
+     *
+     *  - NOT advisory: a backend that does not send companion frames MUST
+     *    refuse the publisher (`NROS_RMW_RET_UNSUPPORTED`). Publishing the
+     *    topic alone would leave every protected receiver without a frame. */
+    uint32_t e2e_companion;
 } rmw_publisher_options_t;
 
 /**
@@ -911,7 +924,8 @@ typedef struct rmw_subscription_options_t {
     uint32_t e2e_companion;
 } rmw_subscription_options_t;
 
-/** The present bit of `rmw_subscription_options_t.e2e_companion`. */
+/** The present bit of `rmw_subscription_options_t.e2e_companion` and
+ *  `rmw_publisher_options_t.e2e_companion`. */
 #define NROS_RMW_E2E_COMPANION_PRESENT 0x10000u
 
 /* ---- Standard QoS profile constants ---- */

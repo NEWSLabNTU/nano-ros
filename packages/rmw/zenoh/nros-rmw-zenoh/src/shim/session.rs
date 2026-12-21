@@ -669,6 +669,72 @@ fn environment_properties(
 }
 
 impl ZenohSession {
+    /// Give `publisher` the companion publisher it sends every sample through
+    /// as an E2E frame of Data ID `data_id`: a publisher of
+    /// `std_msgs/msg/UInt8MultiArray` on the companion topic
+    /// ([`nros_rmw::companion::TOPIC_PREFIX`] then the resolved topic),
+    /// created through this same path with the original topic's profile, so
+    /// it has its own graph identity. Refused without `safety-e2e` (the
+    /// sender) and `alloc` (the staging buffer), and for an on-demand
+    /// publisher, which holds no writer to follow.
+    // GitHub #7382.
+    fn attach_companion(
+        &mut self,
+        _publisher: &mut ZenohPublisher,
+        topic: &TopicInfo,
+        _qos: QoSProfile,
+        _data_id: u16,
+    ) -> Result<(), TransportError> {
+        if topic.on_demand {
+            return Err(TransportError::Unsupported);
+        }
+        #[cfg(not(all(feature = "safety-e2e", feature = "alloc")))]
+        {
+            Err(TransportError::Unsupported)
+        }
+        #[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+        {
+            let mut name = heapless::String::<256>::new();
+            let ok = if topic.name.starts_with('/') {
+                core::fmt::write(
+                    &mut name,
+                    format_args!("{}{}", nros_rmw::companion::TOPIC_PREFIX, topic.name),
+                )
+            } else {
+                core::fmt::write(
+                    &mut name,
+                    format_args!(
+                        "{}{}/{}",
+                        nros_rmw::companion::TOPIC_PREFIX,
+                        topic.namespace.trim_end_matches('/'),
+                        topic.name
+                    ),
+                )
+            };
+            ok.map_err(|_| TransportError::InvalidArgument)?;
+            let companion_topic = TopicInfo {
+                name: &name,
+                type_name: COMPANION_TYPE_NAME,
+                type_hash: COMPANION_TYPE_HASH,
+                source_name: None,
+                companion_data_id: None,
+                ..topic.clone()
+            };
+            let inner = nros_rmw::Session::create_publisher(self, &companion_topic, _qos)?;
+            _publisher.set_companion(super::publisher::CompanionTx::new(inner, _data_id));
+            Ok(())
+        }
+    }
+}
+
+/// The companion message type, as a stock ROS 2 peer names it.
+#[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+const COMPANION_TYPE_NAME: &str = "std_msgs::msg::dds_::UInt8MultiArray_";
+/// Its type hash as a Humble peer states it (Humble has no type hashes).
+#[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+const COMPANION_TYPE_HASH: &str = "TypeHashNotSupported";
+
+impl ZenohSession {
     /// Create a new shim session with the given configuration
     ///
     /// # Arguments
@@ -1523,6 +1589,9 @@ impl Session for ZenohSession {
         topic: &TopicInfo,
         qos: QoSProfile,
     ) -> Result<Self::PublisherHandle, Self::Error> {
+        // GitHub #7382 -- a publisher that also sends E2E companion frames needs
+        // the companion publisher beside it, asked with the same profile.
+        let requested_qos = qos;
         // issue 0829 — resolve the SYSTEM_DEFAULT sentinel FIRST, before
         // anything is derived from the profile. The liveliness-token keyexpr
         // below serialises this QoS in upstream's numbering for a ROS
@@ -1587,6 +1656,9 @@ impl Session for ZenohSession {
             });
         publisher.set_liveliness(liveliness_token);
         publisher.set_gid(gid);
+        if let Some(data_id) = topic.companion_data_id {
+            self.attach_companion(&mut publisher, topic, requested_qos, data_id)?;
+        }
         Ok(publisher)
     }
 

@@ -77,12 +77,19 @@ pub struct TopicInfo<'a> {
     /// private. Every transport ignores it: the wire name is always
     /// [`Self::name`].
     pub source_name: Option<&'a str>,
-    /// The Data ID of E2E companion frames this subscription receives, when
-    /// its topic's messages come from a stock ROS 2 publisher as companion
-    /// frames (the `companion` module, with `safety-e2e`). `Some` means
-    /// [`Self::name`] and [`Self::type_name`] already name the companion
-    /// topic, and the backend unwraps and verifies each frame and hands back
-    /// the original message's CDR. `None` for every other endpoint.
+    /// The Data ID of an endpoint's E2E companion frames (the `companion`
+    /// module, with `safety-e2e`); `None` for every other endpoint.
+    ///
+    /// - **Subscription**: its topic's messages come from a stock ROS 2
+    ///   publisher as companion frames. [`Self::name`] and
+    ///   [`Self::type_name`] already name the companion topic, and the
+    ///   backend unwraps and verifies each frame and hands back the original
+    ///   message's CDR.
+    /// - **Publisher**: [`Self::name`] and [`Self::type_name`] name the
+    ///   original topic, and the backend sends every sample there unchanged
+    ///   AND as a frame carrying this Data ID on the companion topic, with
+    ///   the same QoS. A backend that cannot send frames refuses the
+    ///   publisher (`Unsupported`).
     pub companion_data_id: Option<u16>,
 }
 
@@ -166,8 +173,8 @@ impl<'a> TopicInfo<'a> {
         self
     }
 
-    /// Receive this topic as E2E companion frames of Data ID `data_id`:
-    /// see [`Self::companion_data_id`].
+    /// Receive (a subscription) or also send (a publisher) this topic as E2E
+    /// companion frames of Data ID `data_id`: see [`Self::companion_data_id`].
     pub const fn with_companion_data_id(mut self, data_id: u16) -> Self {
         self.companion_data_id = Some(data_id);
         self

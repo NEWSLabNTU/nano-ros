@@ -1,28 +1,30 @@
 //! A SystemModel's E2E protection, lowered to what a nano-ros image does with
-//! it: the topics it receives as companion frames, each with its Data ID.
+//! it: the topics it receives or sends as companion frames, each with its Data
+//! ID.
 //!
 //! The contract states a topic's Data ID (`topics.<t>.e2e: { data_id }`); the
 //! target's platform file states how it is carried
 //! (`realization.topics.<t>.e2e: { carrier: companion | native }`). For each
-//! protected topic this image subscribes to:
+//! protected topic this image subscribes to or publishes:
 //!
 //! - `companion` is a row of the table [`render_companion_rs`] bakes, which
 //!   the generated entry installs (`nros_node::companion`) before any
-//!   subscription is created;
+//!   subscription or publisher is created. A subscription receives the
+//!   topic's frames; a publisher sends every sample on the topic and, as a
+//!   frame, on its companion topic;
 //! - `native` (nano-ros's own E2E header carrying the contract's Data ID) is
 //!   refused: a per-endpoint Data ID is not wired yet, and a protected topic
 //!   is never received unprotected;
 //! - no carrier is refused (`e2e-carrier-unstated`), as play_launch refuses it.
 //!
 //! A subscriber that states `e2e: required` on a topic with no Data ID is
-//! refused too, and so is a companion topic this image publishes: nano-ros does
-//! not publish companion frames yet.
-// GitHub #7325.
+//! refused too.
+// GitHub #7325; publishers since GitHub #7382.
 
 use crate::contract_monitors::{ContractRowError, RenderPaths, row_node_fqn};
 use ros_launch_manifest_model::{E2eCarrier, SystemModel};
 
-/// One topic this image receives as companion frames.
+/// One topic this image receives or sends as companion frames.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CompanionRow {
     /// The original topic, fully resolved.
@@ -33,8 +35,8 @@ pub struct CompanionRow {
 
 /// The companion rows of `model` for the image whose nodes `keep` admits (by
 /// node FQN, `/ns/node`; the model spans the whole system): one per protected
-/// topic with a subscriber on a kept node and carrier `companion`, in topic
-/// order. Refuses such a topic whose carrier is `native` or unstated, and an
+/// topic with a subscriber or a publisher on a kept node and carrier
+/// `companion`, in topic order. Refuses such a topic whose carrier is `native` or unstated, and an
 /// `e2e: required` subscriber of a kept node on an unprotected topic.
 pub fn companion_rows(
     model: &SystemModel,
@@ -64,28 +66,15 @@ pub fn companion_rows(
     let mut rows = Vec::new();
     for (topic, tc) in &model.contracts.topics {
         let Some(e2e) = tc.e2e else { continue };
-        // GitHub #7354 -- nano-ros does not frame what it publishes yet: a
-        // companion topic one of this image's nodes publishes would reach its
-        // protected subscribers plain, and their checker would never see a frame.
-        let published_here = model
-            .structure
-            .topics
-            .get(topic)
-            .and_then(|w| w.publishers.iter().find(|ep| keep(row_node_fqn(ep))));
-        if let (Some(ep), Some(E2eCarrier::Companion)) = (published_here, e2e.carrier) {
-            return Err(ContractRowError(format!(
-                "SystemModel: topic '{topic}' is protected (Data ID {:#06x}) with carrier \
-                 `companion`, and this image publishes it ('{ep}'); nano-ros does not publish \
-                 companion frames yet, so its protected subscribers would see none",
-                e2e.data_id
-            )));
-        }
-        let subscribed = model
-            .structure
-            .topics
-            .get(topic)
-            .is_some_and(|w| w.subscribers.iter().any(|ep| keep(row_node_fqn(ep))));
-        if !subscribed {
+        // GitHub #7382 -- a kept publisher sends the topic's frames as well as
+        // the topic, so a published topic is a row as a subscribed one is.
+        let here = model.structure.topics.get(topic).is_some_and(|w| {
+            w.subscribers
+                .iter()
+                .chain(&w.publishers)
+                .any(|ep| keep(row_node_fqn(ep)))
+        });
+        if !here {
             continue;
         }
         match e2e.carrier {
@@ -116,16 +105,17 @@ pub fn companion_rows(
 }
 
 /// Refuse, on a road that installs no companion table (`road` names it), a
-/// model in which this image subscribes to a companion-carried topic: built
-/// there, the subscription would open the original topic and wait for samples
-/// the stock publisher sends only as frames. Carries [`companion_rows`]'
-/// refusals too.
+/// model in which this image subscribes to or publishes a companion-carried
+/// topic: built there, a subscription would open the original topic and wait
+/// for samples the stock publisher sends only as frames, and a publisher would
+/// send no frame for a protected receiver to check. Carries
+/// [`companion_rows`]' refusals too.
 pub fn refuse_unwired(model: &SystemModel, road: &str) -> Result<(), ContractRowError> {
     let rows = companion_rows(model, |_| true)?;
     match rows.first() {
         None => Ok(()),
         Some(r) => Err(ContractRowError(format!(
-            "SystemModel: this image receives {} topic(s) as E2E companion frames \
+            "SystemModel: this image receives or sends {} topic(s) as E2E companion frames \
              (first: '{}', Data ID {:#06x}), and the {road} road does not install a \
              companion table yet; build the image with `nros::main!`, or call \
              `nros_node::companion::set_companion_table` from a Rust entry",
@@ -138,8 +128,8 @@ pub fn refuse_unwired(model: &SystemModel, road: &str) -> Result<(), ContractRow
 
 /// Render the companion table and its installer for the generated entry:
 /// `NROS_COMPANION_TOPICS`, a compile-time assertion that the build can
-/// receive companion frames, and `nros_install_companions()`, to call before
-/// any subscription is created. No rows render nothing, so an image with no
+/// receive and send companion frames, and `nros_install_companions()`, to
+/// call before any subscription or publisher is created. No rows render nothing, so an image with no
 /// protected topic names no companion item.
 pub fn render_companion_rs(rows: &[CompanionRow], paths: RenderPaths) -> String {
     if rows.is_empty() {
@@ -147,7 +137,9 @@ pub fn render_companion_rs(rows: &[CompanionRow], paths: RenderPaths) -> String 
     }
     let c = paths.companion;
     let mut out = String::new();
-    out.push_str("// GENERATED: the topics this image receives as E2E companion frames.\n");
+    out.push_str(
+        "// GENERATED: the topics this image receives or sends as E2E companion frames.\n",
+    );
     out.push_str(&format!(
         "pub static NROS_COMPANION_TOPICS: {c}::CompanionTable = {c}::CompanionTable {{\n    topics: &[\n"
     ));
@@ -159,7 +151,7 @@ pub fn render_companion_rs(rows: &[CompanionRow], paths: RenderPaths) -> String 
     }
     out.push_str("    ],\n};\n");
     out.push_str(&format!(
-        "const _: () = assert!(\n    {c}::ENABLED,\n    \"this contract protects {n} subscribed topic(s) with E2E companion frames: \
+        "const _: () = assert!(\n    {c}::ENABLED,\n    \"this contract protects {n} topic(s) this image uses with E2E companion frames: \
          build with the `safety-e2e` feature\"\n);\n",
         n = rows.len()
     ));
@@ -219,15 +211,31 @@ mod tests {
     }
 
     #[test]
-    fn a_topic_this_image_only_publishes_is_not_a_row() {
-        let rows = companion_rows_all(&model(Some(E2eCarrier::Companion), false)).unwrap();
+    fn a_topic_this_image_only_publishes_is_a_row() {
+        let rows = companion_rows(&model(Some(E2eCarrier::Companion), false), |n| {
+            n == "/planner"
+        })
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![CompanionRow {
+                topic: "/planning/trajectory".into(),
+                data_id: 0x0101
+            }]
+        );
+    }
+
+    #[test]
+    fn a_topic_no_kept_node_uses_is_not_a_row() {
+        let rows =
+            companion_rows(&model(Some(E2eCarrier::Companion), true), |n| n == "/other").unwrap();
         assert!(rows.is_empty());
     }
 
     #[test]
     fn a_subscriber_on_another_image_is_not_this_images_row() {
         let m = model(Some(E2eCarrier::Native), true);
-        let rows = companion_rows(&m, |n| n != "/control/controller").unwrap();
+        let rows = companion_rows(&m, |n| n != "/control/controller" && n != "/planner").unwrap();
         assert!(
             rows.is_empty(),
             "nor is its native carrier this image's refusal"
@@ -257,16 +265,27 @@ mod tests {
             .subscribers
             .clear();
         assert!(refuse_unwired(&m, "C entry").is_ok());
+        // A publisher alone is refused there too: it would send no frame.
+        m.structure
+            .topics
+            .get_mut("/planning/trajectory")
+            .unwrap()
+            .publishers
+            .push("/planner/out".into());
+        assert!(refuse_unwired(&m, "C entry").is_err());
     }
 
     #[test]
-    fn a_companion_topic_this_image_publishes_is_refused() {
-        let e = companion_rows(&model(Some(E2eCarrier::Companion), true), |_| true).unwrap_err();
-        assert!(
-            e.0.contains("this image publishes it ('/planner/out')"),
-            "{}",
-            e.0
-        );
+    fn a_companion_topic_published_and_subscribed_here_is_one_row() {
+        let rows = companion_rows(&model(Some(E2eCarrier::Companion), true), |_| true).unwrap();
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn a_native_carrier_on_a_published_topic_is_refused() {
+        let e = companion_rows(&model(Some(E2eCarrier::Native), false), |n| n == "/planner")
+            .unwrap_err();
+        assert!(e.0.contains("carrier `native`"), "{}", e.0);
     }
 
     #[test]

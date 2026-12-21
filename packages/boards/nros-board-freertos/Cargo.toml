@@ -79,6 +79,9 @@ nros = { path = "../../api/nros", default-features = false, features = ["alloc",
 # `#[used]` static — is the correct mechanism (mirrors `nros-board-nuttx`).
 nros-rmw-zenoh = { path = "../../rmw/zenoh/nros-rmw-zenoh", default-features = false, features = [
     "platform-freertos",
+    # GitHub #7382 -- a publisher that sends E2E companion frames stages each
+    # frame on the heap; this board's images link one (`nros/alloc` above).
+    "alloc",
 ], optional = true }
 
 [build-dependencies]

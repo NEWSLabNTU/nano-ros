@@ -245,7 +245,9 @@ pub struct rmw_publisher_options_t {
     #[doc = " On-demand request: non-zero = the runtime publishes this publisher\n  ONLY through `vtable->publish_on_demand`, handing the topic back on\n  every call. A backend may then hold no transport writer for it, only\n  its graph identity (zenoh: a liveliness token, gid and sequence\n  number), and put each sample on a key it builds per call. A backend\n  that does not act on it holds the writer as for any publisher. The\n  runtime sets it only when `publish_on_demand` is non-NULL."]
     pub on_demand: u8,
     #[doc = "< Reserved; must be zero."]
-    pub _reserved: [u8; 6usize],
+    pub _reserved: [u8; 2usize],
+    #[doc = " The publisher also sends E2E companion frames: every sample goes out\n  unchanged on its topic AND, wrapped in a frame carrying `data_id`, on\n  the companion topic (`/si/e2e` + the topic) as a\n  `std_msgs/msg/UInt8MultiArray` with the topic's QoS, so a stock ROS 2\n  receiver behind a frame checker can verify it. `0` = an ordinary\n  publisher, which every caller that names nothing passes (these four\n  bytes were reserved and zero). Otherwise\n  `NROS_RMW_E2E_COMPANION_PRESENT | data_id`, as for a subscription.\n\n  - NOT advisory: a backend that does not send companion frames MUST\n    refuse the publisher (`NROS_RMW_RET_UNSUPPORTED`). Publishing the\n    topic alone would leave every protected receiver without a frame."]
+    pub e2e_companion: u32,
 }
 #[doc = " Subscription creation options — the home for subscription-side\n transport hints (upstream: `rmw_subscription_options_t`). Passed as a\n NULLable trailing param to `create_subscription`; NULL = all defaults."]
 #[repr(C)]

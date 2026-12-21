@@ -264,6 +264,73 @@ pub const fn receive_bytes(payload_bound: usize) -> usize {
     payload_bound + UINT8_MULTI_ARRAY_PREFIX + HEADER_LEN
 }
 
+/// One companion publisher's side: the Data ID its frames carry and the
+/// counter its next frame carries (from 0, +1 a frame, 255 wraps to 0).
+// GitHub #7382 -- the sending half of the same frame format, so a nano-ros
+// publisher's frames are exactly what `CompanionVerifier` and play_launch's
+// receiver check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompanionSender {
+    data_id: u16,
+    counter: u8,
+}
+
+impl CompanionSender {
+    /// A sender of frames of Data ID `data_id` that has sent none.
+    pub const fn new(data_id: u16) -> Self {
+        Self {
+            data_id,
+            counter: 0,
+        }
+    }
+
+    /// The Data ID this sender's frames carry.
+    pub const fn data_id(&self) -> u16 {
+        self.data_id
+    }
+
+    /// The counter the next frame carries.
+    pub const fn counter(&self) -> u8 {
+        self.counter
+    }
+
+    /// Write the companion message for `payload` into `out`: the
+    /// `std_msgs/msg/UInt8MultiArray` CDR (little-endian, empty layout) whose
+    /// `data` is the frame, the header then `payload`. `timestamp_ns` is the
+    /// sender's wall clock (ns since the Unix epoch). Returns the bytes
+    /// written, [`message_bytes`]`(payload.len())`, and advances the counter;
+    /// `None`, with the counter unchanged, when `out` is too small or the
+    /// payload too long for the header's length field.
+    pub fn write_message(
+        &mut self,
+        timestamp_ns: u64,
+        payload: &[u8],
+        out: &mut [u8],
+    ) -> Option<usize> {
+        let header = Header::for_payload(self.data_id, self.counter, timestamp_ns, payload)?;
+        let frame_len = HEADER_LEN.checked_add(payload.len())?;
+        let total = message_bytes(payload.len());
+        let out = out.get_mut(..total)?;
+        // Encapsulation (CDR little-endian), `layout.dim` empty,
+        // `layout.data_offset` 0, then the length of `data`.
+        out[0..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+        out[4..12].fill(0);
+        out[12..16].copy_from_slice(&u32::try_from(frame_len).ok()?.to_le_bytes());
+        let data = &mut out[UINT8_MULTI_ARRAY_PREFIX..];
+        data[..HEADER_LEN].copy_from_slice(&header.encode());
+        data[HEADER_LEN..].copy_from_slice(payload);
+        self.counter = self.counter.wrapping_add(1);
+        Some(total)
+    }
+}
+
+/// Bytes of the companion message a sender writes for a payload of
+/// `payload_len` bytes: the `UInt8MultiArray` wrapper, the frame header and
+/// the payload.
+pub const fn message_bytes(payload_len: usize) -> usize {
+    receive_bytes(payload_len)
+}
+
 /// The frame inside one received `std_msgs/msg/UInt8MultiArray` (its CDR, as
 /// taken): the byte range of `data`. A message that is not an empty-layout
 /// array of that many bytes is a [`FrameFault::ShortHeader`] carrying its

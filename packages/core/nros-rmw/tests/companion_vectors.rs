@@ -144,3 +144,72 @@ fn the_vector_file_is_the_one_play_launch_pins() {
         "the vector file changed: play_launch's copy must change with it"
     );
 }
+
+/// A nano-ros companion publisher sends every frame of the file byte for byte.
+///
+/// Each frame's sender inputs (Data ID, counter, timestamp, payload) go
+/// through [`CompanionSender::write_message`], brought to the frame's counter
+/// by sending frames before it, and the message's `data` must be the frame's
+/// `frame_hex`. A frame that declares another length than its payload's is a
+/// sender FAULT, which a correct sender cannot produce, so it is skipped.
+// GitHub #7382.
+#[test]
+fn the_sender_reproduces_every_frame_of_the_file() {
+    use nros_rmw::companion::{CompanionSender, UINT8_MULTI_ARRAY_PREFIX, message_bytes};
+    let doc: Value = serde_json::from_str(VECTORS).expect("vector file parses");
+    let mut checked = 0;
+    for case in doc["cases"].as_array().expect("cases") {
+        for f in case["frames"].as_array().expect("frames") {
+            if f.get("length").is_some() {
+                continue;
+            }
+            let data_id = f["data_id"].as_u64().unwrap() as u16;
+            let counter = f["counter"].as_u64().unwrap() as u8;
+            let ts = f["timestamp_ns"].as_u64().unwrap();
+            let payload = hex(f["payload_hex"].as_str().unwrap());
+            let want = hex(f["frame_hex"].as_str().unwrap());
+
+            let mut sender = CompanionSender::new(data_id);
+            let mut scratch = [0u8; 64];
+            for _ in 0..counter {
+                sender.write_message(0, &[], &mut scratch).unwrap();
+            }
+            assert_eq!(sender.counter(), counter);
+            let mut out = vec![0u8; message_bytes(payload.len())];
+            let n = sender.write_message(ts, &payload, &mut out).unwrap();
+            assert_eq!(n, out.len());
+            assert_eq!(&out[..4], &[0x00, 0x01, 0x00, 0x00], "{}", case["name"]);
+            assert_eq!(&out[4..12], &[0u8; 8], "{}: empty layout", case["name"]);
+            assert_eq!(
+                u32::from_le_bytes(out[12..16].try_into().unwrap()) as usize,
+                want.len(),
+                "{}: data length",
+                case["name"]
+            );
+            assert_eq!(
+                &out[UINT8_MULTI_ARRAY_PREFIX..],
+                &want[..],
+                "{}: counter {counter}",
+                case["name"]
+            );
+            assert_eq!(
+                nros_rmw::companion::frame_in(&out).unwrap(),
+                UINT8_MULTI_ARRAY_PREFIX..out.len(),
+                "the receiver finds the frame where the sender put it"
+            );
+            assert_eq!(sender.counter(), counter.wrapping_add(1));
+            checked += 1;
+        }
+    }
+    assert!(checked > 40, "only {checked} frames checked");
+}
+
+/// A buffer too small leaves the counter where it was.
+#[test]
+fn a_frame_that_does_not_fit_is_not_counted() {
+    use nros_rmw::companion::{CompanionSender, message_bytes};
+    let mut sender = CompanionSender::new(0x0101);
+    let mut out = vec![0u8; message_bytes(8) - 1];
+    assert_eq!(sender.write_message(1, &[0u8; 8], &mut out), None);
+    assert_eq!(sender.counter(), 0);
+}

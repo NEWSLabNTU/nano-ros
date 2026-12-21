@@ -385,10 +385,12 @@ targets = ["status_events_matrix", "matched_events_live", "in_process_graph", "l
            "session_config_keys"]
 
 # GitHub #7325 -- E2E companion frames over a live session (needs a router).
+# `alloc` for the sending side (GitHub #7382: a companion publisher's staging
+# buffer).
 [[lane]]
 runner = "required-features-tests"
 crate = "nros-rmw-zenoh"
-features = ["platform-posix", "safety-e2e"]
+features = ["platform-posix", "safety-e2e", "alloc"]
 tolerant = true
 # Two sessions in one process: the sending one stands in for the stock node.
 env = { NROS_ZENOH_MAX_SESSIONS = "2" }

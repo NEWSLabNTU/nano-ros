@@ -494,6 +494,9 @@ impl<'a> NodeHandle<'a> {
             <M as RosMessage>::TYPE_NAME,
             <M as RosMessage>::TYPE_HASH,
         );
+        // GitHub #7382 -- a topic the companion table names also goes out as
+        // E2E companion frames.
+        let topic = crate::companion::publisher_topic(topic)?;
         // issue 1608 -- the publisher half of the declared-QoS check. BEFORE
         // validation, so a policy the contract raises this publisher to is
         // one the backend is asked whether it can honour.
@@ -573,6 +576,8 @@ impl<'a> NodeHandle<'a> {
             type_name,
             type_hash,
         );
+        // GitHub #7382 -- see `create_publisher_with_qos`.
+        let topic = crate::companion::publisher_topic(topic)?;
         // issue 1608 -- see `create_publisher_with_qos`.
         let qos = crate::declared_qos::honour_publisher(topic.type_name, topic.name, qos)?;
         let claim = crate::declared_inventory::admit(

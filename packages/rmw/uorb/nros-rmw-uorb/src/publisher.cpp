@@ -40,8 +40,12 @@ rmw_ret_t publisher_create(const rmw_node_t* node,
                                 const char *topic_name,
                                 uint32_t /*domain_id*/,
                                 const rmw_qos_profile_t *qos,
-                                const rmw_publisher_options_t * /*options*/,
+                                const rmw_publisher_options_t *options,
                                 rmw_publisher_t *out) {
+    /* GitHub #7382 -- this backend does not send E2E companion frames, so it
+     * refuses a companion publisher rather than publish the topic alone
+     * (`rmw_publisher_options_t.e2e_companion`). */
+    if (options != nullptr && options->e2e_companion != 0u) return NROS_RMW_RET_UNSUPPORTED;
     // Phase 376 W5/B1 — the entity is created ON ITS NODE, as upstream does.
     // The node carries the route to its session (our `context`).
     if (node == nullptr) return NROS_RMW_RET_INVALID_ARGUMENT;

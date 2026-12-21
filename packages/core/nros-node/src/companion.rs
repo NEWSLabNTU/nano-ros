@@ -1,5 +1,5 @@
-//! Which topics this image receives as E2E companion frames, and the Data ID
-//! each carries.
+//! Which topics this image receives or sends as E2E companion frames, and the
+//! Data ID each carries.
 //!
 //! A stock ROS 2 publisher carries no nano-ros E2E header; a library preloaded
 //! into it publishes each message again as a companion frame on
@@ -8,10 +8,15 @@
 //! unwraps and verifies each frame and delivers the original message on the
 //! original topic: the application's code does not change.
 //!
-//! The table is set once, before the first subscription is created, and is
-//! read by every executor in the process. Receiving companion frames needs the
-//! `safety-e2e` feature ([`ENABLED`]); without it, a subscription on a topic
-//! the table names is refused, never opened on the original topic.
+//! A publisher on a topic named here sends every sample twice: on the topic
+//! as itself, for every stock subscriber, and as a companion frame on the
+//! companion topic, for a receiver that checks frames.
+//!
+//! The table is set once, before the first subscription or publisher is
+//! created, and is read by every executor in the process. Companion frames
+//! need the `safety-e2e` feature ([`ENABLED`]); without it, a subscription or
+//! publisher on a topic the table names is refused, never opened on the
+//! original topic alone.
 // GitHub #7325. Fed from the per-topic E2E declaration once its home is
 // settled; until then an image sets it in code.
 
@@ -116,6 +121,28 @@ pub(crate) fn refuse_polling(ns: &str, name: &str) -> Result<(), crate::executor
             nros_rmw::TransportError::Unsupported,
         )),
         None => Ok(()),
+    }
+}
+
+/// `topic` as a publisher creates it: marked to also send companion frames
+/// when the table names its resolved topic (with `safety-e2e`), refused
+/// without `safety-e2e`, unchanged otherwise. The backend sends every sample
+/// on the topic as itself and, as a frame, on its companion topic.
+// GitHub #7382.
+#[allow(dead_code)] // as `resolved_topic`
+pub(crate) fn publisher_topic(
+    topic: nros_rmw::TopicInfo<'_>,
+) -> Result<nros_rmw::TopicInfo<'_>, crate::executor::NodeError> {
+    match companion_data_id(&resolved_topic(topic.namespace, topic.name)) {
+        None => Ok(topic),
+        #[cfg(feature = "safety-e2e")]
+        Some(data_id) => Ok(topic.with_companion_data_id(data_id)),
+        // Without `safety-e2e` the frames cannot be sent; publishing the topic
+        // alone would leave every protected receiver without one.
+        #[cfg(not(feature = "safety-e2e"))]
+        Some(_) => Err(crate::executor::NodeError::Transport(
+            nros_rmw::TransportError::Unsupported,
+        )),
     }
 }
 

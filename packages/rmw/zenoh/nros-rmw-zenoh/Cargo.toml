@@ -125,6 +125,9 @@ ffi-sync = ["dep:critical-section"]
 log = ["dep:log"]
 
 # E2E safety protocol (CRC-32 + sequence tracking)
+# A publisher that sends E2E companion frames also needs `alloc` (its staging
+# buffer, GitHub #7382); without it such a publisher is refused, never sent
+# without its frames.
 safety-e2e = ["nros-rmw/safety-e2e", "nros-rmw-cffi/safety-e2e"]
 # Test fixtures only: arm one E2E fault (corrupted CRC, repeated, reordered or
 # lost sample) for the next sample published on a topic (`e2e_fault`). Requires

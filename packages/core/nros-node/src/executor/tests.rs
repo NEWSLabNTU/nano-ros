@@ -26622,20 +26622,132 @@ mod declared_inventory_enforcement {
     }
 }
 
+/// The companion table every companion test installs. The table is one per
+/// process and tests run on parallel threads, so each test installing a table
+/// of its own would replace another's mid-test: one table, every test's rows.
+fn install_companion_test_table() {
+    use crate::companion::{CompanionTable, CompanionTopic, set_companion_table};
+    static TABLE: CompanionTable = CompanionTable {
+        topics: &[
+            CompanionTopic {
+                topic: "/companion_test/trajectory",
+                data_id: 0x0101,
+            },
+            CompanionTopic {
+                topic: "/companion_off/trajectory",
+                data_id: 0x0101,
+            },
+            CompanionTopic {
+                topic: "/companion_pub/state",
+                data_id: 0x0202,
+            },
+            CompanionTopic {
+                topic: "/companion_pub/raw",
+                data_id: 0x0203,
+            },
+            CompanionTopic {
+                topic: "/companion_pub/generic",
+                data_id: 0x0204,
+            },
+            CompanionTopic {
+                topic: "/companion_pub/rel",
+                data_id: 0x0205,
+            },
+        ],
+    };
+    set_companion_table(&TABLE);
+}
+
+/// GitHub #7382 -- a publisher on a topic the companion table names is created
+/// on its own topic, marked to also send companion frames with the row's Data
+/// ID, on every executor publisher path (typed, raw, generic, a relative name);
+/// any other topic is untouched.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_companion_topic_is_published_with_its_companion_frames() {
+    install_companion_test_table();
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    {
+        let mut node = exec.create_node("cpub").expect("node");
+        let _typed = node
+            .create_publisher::<TestMsg>("/companion_pub/state")
+            .expect("typed publisher");
+        let _raw = node
+            .create_publisher_raw("/companion_pub/raw", "test/msg/TestMsg", "test_hash")
+            .expect("raw publisher");
+        let _rel = node
+            .create_publisher::<TestMsg>("companion_pub/rel")
+            .expect("relative publisher");
+        let _plain = node
+            .create_publisher::<TestMsg>("/companion_pub/plain")
+            .expect("plain publisher");
+    }
+    let nid = exec.node_builder("gpub").build().unwrap();
+    let _generic = exec
+        .node_mut(nid)
+        .create_generic_publisher("/companion_pub/generic", "test/msg/TestMsg", "test_hash")
+        .expect("generic publisher");
+    let s = exec.session();
+    assert_eq!(
+        s.publisher_companion("/companion_pub/state"),
+        Some(Some(0x0202))
+    );
+    assert_eq!(
+        s.publisher_companion("/companion_pub/raw"),
+        Some(Some(0x0203))
+    );
+    assert_eq!(
+        s.publisher_companion("/companion_pub/generic"),
+        Some(Some(0x0204))
+    );
+    assert_eq!(
+        s.publisher_companion("companion_pub/rel"),
+        Some(Some(0x0205))
+    );
+    assert_eq!(
+        s.publisher_companion("/companion_pub/plain"),
+        Some(None),
+        "a topic the table does not name sends no frames"
+    );
+    assert!(
+        s.created_hash("/si/e2e/companion_pub/state").is_none(),
+        "the executor creates no companion publisher itself: the backend does"
+    );
+}
+
+/// GitHub #7382 -- without `safety-e2e` a publisher on a topic the companion
+/// table names is refused: the topic alone would leave every protected
+/// receiver without a frame.
+#[cfg(not(feature = "safety-e2e"))]
+#[test]
+fn without_e2e_a_companion_publisher_is_refused() {
+    install_companion_test_table();
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    {
+        let mut node = exec.create_node("cpub_off").expect("node");
+        let refused = node.create_publisher::<TestMsg>("/companion_pub/state");
+        assert!(
+            matches!(
+                refused,
+                Err(NodeError::Transport(TransportError::Unsupported))
+            ),
+            "{:?}",
+            refused.err()
+        );
+    }
+    assert_eq!(
+        exec.session().publisher_companion("/companion_pub/state"),
+        None
+    );
+}
+
 /// GitHub #7325 -- a subscription on a topic the companion table names goes to
 /// the companion topic, typed as the companion message, with room for the
 /// wrapper and the frame header; any other topic is untouched.
 #[cfg(feature = "safety-e2e")]
 #[test]
 fn a_companion_topic_is_subscribed_through_its_companion_frames() {
-    use crate::companion::{CompanionTable, CompanionTopic, set_companion_table};
-    static TABLE: CompanionTable = CompanionTable {
-        topics: &[CompanionTopic {
-            topic: "/companion_test/trajectory",
-            data_id: 0x0101,
-        }],
-    };
-    set_companion_table(&TABLE);
+    install_companion_test_table();
     let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
     let nid = exec.node_builder("n1").build().unwrap();
     let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
@@ -26781,14 +26893,7 @@ fn type_erased_slot_bytes_is_the_larger_of_hint_and_default() {
 #[cfg(not(feature = "safety-e2e"))]
 #[test]
 fn without_e2e_a_companion_topic_is_refused() {
-    use crate::companion::{CompanionTable, CompanionTopic, set_companion_table};
-    static TABLE: CompanionTable = CompanionTable {
-        topics: &[CompanionTopic {
-            topic: "/companion_off/trajectory",
-            data_id: 0x0101,
-        }],
-    };
-    set_companion_table(&TABLE);
+    install_companion_test_table();
     let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
     let nid = exec.node_builder("n1").build().unwrap();
     let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;

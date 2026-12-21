@@ -3289,7 +3289,10 @@ impl Session for CffiSession {
             // publishes such a publisher; without it `publish_on_demand`
             // below falls back to `publish`, which needs a held writer.
             on_demand: (topic.on_demand && self.vtable.publish_on_demand.is_some()) as u8,
-            _reserved: [0u8; 6],
+            _reserved: [0u8; 2],
+            // GitHub #7382 -- a publisher that also sends companion frames must
+            // reach the backend as one, as a companion subscription does.
+            e2e_companion: e2e_companion_to_c(topic.companion_data_id),
         };
 
         let mut pub_state = CffiPublisher {

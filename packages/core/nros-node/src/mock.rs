@@ -870,6 +870,8 @@ pub struct MockSession {
     /// in order, so a test can assert which receive buffer the backend was
     /// told about. Heap-held for the reason `created_on` is.
     pub(crate) rx_hints: RefCell<std::vec::Vec<(std::string::String, usize)>>,
+    /// GitHub #7382 -- each publisher's companion Data ID, as created.
+    pub(crate) pub_companions: RefCell<std::vec::Vec<(std::string::String, Option<u16>)>>,
     /// Issue 2920 -- the policies this session reports it honours. Every one
     /// by default (`None`, see `supported_qos_policies`); a test that is
     /// ABOUT a backend's mask narrows it with
@@ -916,6 +918,17 @@ impl MockSession {
         let _ = self.created.borrow_mut().push((n, h, qos));
     }
 
+    /// The companion Data ID the publisher named `name` was created with:
+    /// `None` when no such publisher exists, `Some(None)` for one that sends
+    /// no companion frames.
+    pub fn publisher_companion(&self, name: &str) -> Option<Option<u16>> {
+        self.pub_companions
+            .borrow()
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, id)| *id)
+    }
+
     /// The type hash the entity named `name` was created with, if one was.
     pub fn created_hash(&self, name: &str) -> Option<heapless::String<80>> {
         self.created
@@ -948,6 +961,7 @@ impl MockSession {
             created_on: RefCell::new(std::vec::Vec::new()),
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
+            pub_companions: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1001,6 +1015,7 @@ impl MockSession {
             created_on: RefCell::new(std::vec::Vec::new()),
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
+            pub_companions: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1081,6 +1096,7 @@ impl MockSession {
             created_on: RefCell::new(std::vec::Vec::new()),
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
+            pub_companions: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1107,6 +1123,7 @@ impl MockSession {
             created_on: RefCell::new(std::vec::Vec::new()),
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
+            pub_companions: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1204,6 +1221,9 @@ impl Session for MockSession {
         self.record_created(topic.name, topic.type_hash, qos);
         self.record_node(topic.name, topic.node_name);
         self.record_creator(topic.name, topic.runtime_created);
+        self.pub_companions
+            .borrow_mut()
+            .push((topic.name.into(), topic.companion_data_id));
         let publisher = MockPublisher::new_named(topic.name);
         if let Some(live) = self.endpoint_live(true) {
             publisher.track_live(live);

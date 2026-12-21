@@ -4102,6 +4102,8 @@ impl<'s> Executor<'s> {
         if !node_name.is_empty() {
             info = info.with_node_name(&node_name);
         }
+        // GitHub #7382 -- see `create_raw_publisher_handle_on`.
+        let info = crate::companion::publisher_topic(info)?;
         let session = self
             .session_at_mut(session_idx)
             .ok_or(NodeError::BackendMismatch)?;
@@ -7818,6 +7820,10 @@ impl<'s> Executor<'s> {
         if !node_name.is_empty() {
             topic = topic.with_node_name(&node_name);
         }
+        // GitHub #7382 -- a topic the companion table names also goes out as
+        // E2E companion frames. Every executor publisher path, the C and C++
+        // ones included, comes through here.
+        let topic = crate::companion::publisher_topic(topic)?;
         // issue 1608 -- the publisher half of the declared-QoS check, before
         // validation so a policy the contract raises this publisher to is one
         // the backend is asked about. See `declared_qos::honour_publisher`.
