@@ -727,3 +727,20 @@ ffi-executor-derive:
 [metadata("guideline", "GL-0063")]
 ported-upstream:
     @python3 scripts/check-ported-upstream.py
+
+# RFC-0157 D4 -- a port repository's store copy (`[source.geometry2]`,
+# `[source.angles]`, `[source.cpp_polyfills]`, which the ported libraries'
+# find modules prefer) is the in-tree port: every file either tree's
+# UPSTREAM.toml lists is byte-identical, the two lists and their carried hashes
+# agree, the located clone is at the row's `ref`, and `claim_sources`
+# provisions the row. The package list is read from the find modules. NOT
+# VERIFIED with no store copy. Self-tests an edited byte, a missing file and a
+# disagreeing manifest on the normal path. Buildless.
+[private]
+[group('needs:cli')]
+[group('needs:sources')]
+[metadata("topic", "cmake-build")]
+[metadata("issue", "#7340")]
+[metadata("guideline", "none", "a migration-window identity check between two copies of the ported libraries; it retires with the in-tree copies")]
+ported-store-identity:
+    @python3 scripts/check/check-ported-store-identity.py
