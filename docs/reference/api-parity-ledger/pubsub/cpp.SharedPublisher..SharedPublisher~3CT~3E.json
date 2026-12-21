@@ -1,0 +1,5 @@
+{
+  "key": "cpp:SharedPublisher::SharedPublisher<T>",
+  "verdict": "extension",
+  "why": "`std::shared_ptr`'s constructors as far as ported code uses them: default and `nullptr` (empty), copy (one more handle on the same publisher), move (the source becomes empty), and an explicit constructor that moves a publisher into a new block, leaving the handle empty when no block is available. The explicit form is what `create_publisher` calls; ported code never names it."
+}

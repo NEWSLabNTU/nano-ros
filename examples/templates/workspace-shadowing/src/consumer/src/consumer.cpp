@@ -43,8 +43,8 @@ class ShadowConsumer : public rclcpp::Node {
     // so the name is a flat alias for `rclcpp::Timer`.
     rclcpp::TimerBase::SharedPtr timer_;
     // phase-456 W5 — the nested alias, never `std::shared_ptr<...>`: nano-ros
-    // spells a publisher handle `rclcpp::Owned<Publisher<M>>` (no allocator on a
-    // freestanding target) and upstream spells it `std::shared_ptr`, so only
+    // spells a publisher handle `rclcpp::SharedPublisher<Publisher<M>>` (no
+    // `<memory>` on a freestanding target) and upstream spells it `std::shared_ptr`, so only
     // the alias compiles both ways.
     rclcpp::Publisher<std_msgs::msg::Marker>::SharedPtr publisher_;
 };

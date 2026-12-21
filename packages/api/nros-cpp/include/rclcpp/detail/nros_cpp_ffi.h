@@ -215,6 +215,14 @@
 #define NROS_CPP_SERIALIZATION_FORMAT_ID 1
 
 /**
+ * Bytes a block reserves beyond the publisher storage
+ * (`NROS_CPP_PUBLISHER_STORAGE_SIZE`): the 256-byte topic-name cache and the
+ * C++ object's other members, with headroom. C++ checks
+ * `sizeof(Publisher<M>)` against the same sum at compile time.
+ */
+#define NROS_CPP_PUBLISHER_BLOCK_EXTRA 384
+
+/**
  * Byte of a feedback message where the feedback fields start
  * (`[encap 4][GoalUuid.uuid 16][fields]`); mirror of
  * `nros_node::action_frame::FEEDBACK_PAYLOAD_OFFSET`.
@@ -4404,6 +4412,57 @@ nros_cpp_ret_t nros_cpp_publisher_local_gid(uint8_t *out_gid, size_t gid_capacit
  */
 nros_cpp_ret_t nros_cpp_publisher_get_actual_qos(const void *storage,
                                                  struct nros_cpp_qos_t *out_qos);
+
+/**
+ * Acquire a block holding one handle, for a C++ object of `size` bytes and
+ * `align` alignment. Writes the payload address to `out_payload`.
+ *
+ * Returns null, and leaves `out_payload` untouched, when the object does not
+ * fit a block (a build mismatch, never a configuration) or when every block
+ * of the static pool is in use; the second is reported once, naming the knob.
+ *
+ * # Safety
+ * `out_payload` must be writable.
+ */
+void *nros_cpp_publisher_block_acquire(size_t size, size_t align, void **out_payload);
+
+/**
+ * Add one handle to a block. Returns the count after the increment.
+ *
+ * # Safety
+ * `block` must be a block from [`nros_cpp_publisher_block_acquire`] that
+ * still has at least one handle.
+ */
+uint32_t nros_cpp_publisher_block_retain(void *block);
+
+/**
+ * Drop one handle from a block. Returns the count after the decrement: zero
+ * means the caller held the last handle and must destroy the object, then
+ * call [`nros_cpp_publisher_block_free`].
+ *
+ * # Safety
+ * `block` must be a block from [`nros_cpp_publisher_block_acquire`] on which
+ * the caller holds a handle.
+ */
+uint32_t nros_cpp_publisher_block_release(void *block);
+
+/**
+ * The number of handles on a block (upstream's `use_count()`). A snapshot:
+ * another thread may copy or drop a handle right after.
+ *
+ * # Safety
+ * `block` must be a live block.
+ */
+uint32_t nros_cpp_publisher_block_use_count(const void *block);
+
+/**
+ * Return a block whose count is zero and whose object has been destroyed.
+ *
+ * # Safety
+ * `block` must be a block from [`nros_cpp_publisher_block_acquire`] whose
+ * last handle was released, and nothing may use it afterwards.
+ */
+void nros_cpp_publisher_block_free(void *block);
 
 /**
  * `rcl_logging_rosout_enabled()`: true iff this image was built with the

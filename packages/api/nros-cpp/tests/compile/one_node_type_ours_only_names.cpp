@@ -90,8 +90,8 @@ struct CounterMsg {
 // phase-456 W5 — WHAT THESE TWO ASSERTIONS USED TO SAY, and why the change is
 // not a weakening. They named `std::shared_ptr<Publisher<M>>` literally, which
 // was the ported family's return type until W5 made it
-// `rclcpp::Owned<Publisher<M>>`. The distinction this file exists to draw is
-// between the PORTED family and the OURS-ONLY one, and both are still
+// `rclcpp::Owned<Publisher<M>>` (`rclcpp::SharedPublisher` since GitHub #7083). The distinction
+// this file exists to draw is between the PORTED family and the OURS-ONLY one, and both are still
 // distinguishable by return type: the ported verb hands back a HOLDER
 // (`::SharedPtr`), the `_in` verb hands back the publisher itself. Naming the
 // alias rather than one of its spellings is what keeps that question asked

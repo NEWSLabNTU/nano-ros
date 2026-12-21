@@ -65,6 +65,10 @@ reason = "zenoh-pico over RPMsg, a link with two endpoints, on which a peer sess
 class = "harness"
 reason = "the census build: a host-only recording run of an image's own code, never an image a board boots, so it is no product configuration with matrix cells; it decides whether the census-only code and its tests compile (GitHub #6518)"
 
+[feature.publisher-block-pool]
+class = "harness"
+reason = "a test-only switch: the C++ API's shared publisher blocks come from the static pool on the native host too, where they are otherwise heap allocations, so the pool's own unit tests (declared count, refusal, reuse only after free) can run on the host"
+
 [feature.census-param-store-test]
 class = "harness"
 reason = "gives nros-rmw-metadata's tests a parameter store for the imperative-declaration and imperative timer and guard census tests and the probe launch-seed tests, without unifying `nros/param-store` into every workspace build (issue 2670)"
@@ -621,6 +625,14 @@ targets = ["rtic_integration"]
 
 # Recipes that still spell their own invocation. The gate reads each one's
 # text for every target listed here.
+[[lane]]
+runner = "cpp-runtime"
+generated = false
+crate = "nros-cpp"
+no_default = true
+features = ["alloc", "env", "log", "rmw-cffi", "publisher-block-pool"]
+lib = true
+
 [[lane]]
 runner = "node-std-tests"
 generated = false

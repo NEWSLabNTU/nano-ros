@@ -20,9 +20,39 @@ use crate::shared::{
 // nros-cpp's storage sizes are now sourced from `nros::sizes` probes
 // instead of pointer-width hand-math.
 
+/// The size of the C++ API's shared publisher-block pool, written to
+/// `OUT_DIR/publisher_blocks.rs` as `PUBLISHER_BLOCK_COUNT` for
+/// `nros-cpp`'s `publisher_block` module.
+///
+/// `pubsub.max_publisher_blocks` is a CARRIER of the publisher demand
+/// (`entity.max_publishers`), read the way the zenoh publisher pool reads its
+/// own: the carried value, else the stated demand, else the sizing
+/// descriptor's `publisher_count`, else 8. Floored at 1 HERE, at the consumer,
+/// because it sizes a fixed array; the shared derivation publishes demand,
+/// where zero is an answer.
+fn emit_publisher_block_count(out_dir: &str) {
+    let described = nros_sizing_descriptor::from_build_env()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .and_then(|d| d.image.publisher_count().stated().copied());
+    let count = nros_zephyr_build::knob("NROS_PUBSUB_MAX_PUBLISHER_BLOCKS")
+        .from_demand(1)
+        .resolve(described.unwrap_or(8))
+        .max(1);
+    let body = format!(
+        "/// Shared publisher blocks in the static pool (`pubsub.max_publisher_blocks`).\n\
+         pub(crate) const PUBLISHER_BLOCK_COUNT: usize = {count};\n\
+         const _: () = assert!(PUBLISHER_BLOCK_COUNT >= 1, \"a fixed pool of zero blocks\");\n"
+    );
+    let dest = std::path::Path::new(out_dir).join("publisher_blocks.rs");
+    if std::fs::read_to_string(&dest).ok().as_deref() != Some(body.as_str()) {
+        std::fs::write(&dest, body).expect("write publisher_blocks.rs");
+    }
+}
+
 pub fn run() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = env::var("OUT_DIR").unwrap();
+    emit_publisher_block_count(&out_dir);
     // Issue 0360 — emit FIRST and unconditionally; `lib.rs` `include!`s it, so
     // a skipped path would break the crate build rather than the check. The
     // size probe below has early-outs this must not depend on.

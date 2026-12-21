@@ -1,0 +1,5 @@
+{
+  "key": "cpp:SharedPublisher::reset",
+  "verdict": "extension",
+  "why": "`shared_ptr::reset()`: drop this handle; the publisher is destroyed if it was the last one. Unlike `cpp:Owned::reset`, which destroyed at once because it was the only reference, this is upstream's meaning exactly."
+}

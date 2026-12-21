@@ -146,36 +146,29 @@ struct StubService {
     static constexpr const char* TYPE_HASH = "RIHS01_srv_stub";
 };
 
-// phase-456 W5 — `Publisher<M>::SharedPtr` is DELIBERATELY not a
-// `std::shared_ptr`, and these three assertions inverted to say so.
+// `Publisher<M>::SharedPtr` is not a `std::shared_ptr`, which a freestanding
+// target cannot have, but it COPIES like one (GitHub #7083): it is
+// `rclcpp::SharedPublisher`, a reference-counted handle to a publisher kept in
+// a block (a static pool sized from the image's declared publisher count, or
+// the heap on the native host), with an atomic count.
 //
-// It is `rclcpp::Owned<Publisher<M>>`: the publisher BY VALUE, move-only, with an
-// `operator->` so every `pub_->publish(m)` in the porting corpus (41 sites)
-// keeps working, and with no allocator, control block or `<memory>` — so the
-// alias exists on a freestanding target, which is the one thing
-// `std::shared_ptr` could not do.
-//
-// NOT an arena handle, unlike `Subscription<M>::SharedPtr` below, and W4
-// measured why: the Rust side returns `EmbeddedPublisher<M>` BY VALUE with a
-// `Drop`, and `Owned<T>` mirrors that lifetime exactly; an arena slot would
-// diverge from it. (W4's no-removal-path argument expired with `9768795b1d`.)
+// NOT an arena handle, unlike `Subscription<M>::SharedPtr` below: a publisher
+// has no dispatch, and the Rust side's `EmbeddedPublisher<M>` is a value with a
+// `Drop`; the block is where that value lives while C++ shares it.
 static_assert(std::is_same<::rclcpp::Publisher<StringMsg>::SharedPtr,
-                           ::rclcpp::Owned<::rclcpp::Publisher<StringMsg>>>::value,
-              "Publisher<M>::SharedPtr must be rclcpp::Owned<Publisher<M>>");
-// `ConstSharedPtr` and `UniquePtr` are the SAME TYPE, and each for its own
-// reason. `Owned<const T>` is a hard error (`owned.hpp` says so and names the
-// resolution: a const VIEW is `const Owned<T>&`, because a const/mutable
-// distinction over a handle presupposes shared ownership a sole owner has not
-// got). And `Owned<T>` already IS unique ownership, so a separate unique alias
-// would be a second spelling of one type — measured zero uses in the tree
-// before the collapse.
+                           ::rclcpp::SharedPublisher<::rclcpp::Publisher<StringMsg>>>::value,
+              "Publisher<M>::SharedPtr must be rclcpp::SharedPublisher<Publisher<M>>");
+static_assert(std::is_copy_constructible<::rclcpp::Publisher<StringMsg>::SharedPtr>::value &&
+                  std::is_copy_assignable<::rclcpp::Publisher<StringMsg>::SharedPtr>::value,
+              "Publisher<M>::SharedPtr copies, as upstream's does");
+// `ConstSharedPtr` and `UniquePtr` are the SAME TYPE: a const view is
+// `const SharedPtr&`, and a separate unique alias had zero uses in the tree.
 static_assert(std::is_same<::rclcpp::Publisher<StringMsg>::ConstSharedPtr,
                            ::rclcpp::Publisher<StringMsg>::SharedPtr>::value,
               "Publisher<M>::ConstSharedPtr is the SAME type as SharedPtr");
 static_assert(std::is_same<::rclcpp::Publisher<StringMsg>::UniquePtr,
                            ::rclcpp::Publisher<StringMsg>::SharedPtr>::value,
-              "Publisher<M>::UniquePtr is the SAME type as SharedPtr -- Owned<T> IS unique "
-              "ownership, so a second alias would be a second spelling of one type");
+              "Publisher<M>::UniquePtr is the SAME type as SharedPtr");
 // The publisher handle DEREFERENCES, which is the property that separates it
 // from the two arena handles below. A ported body calls `publish` on it 41
 // times across the corpus; a two-word arena handle deliberately has no

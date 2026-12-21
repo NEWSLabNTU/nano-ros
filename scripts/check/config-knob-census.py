@@ -386,6 +386,7 @@ KNOB_CLASS = {
     # --- sizing: the zenoh-pico entity caps and buffers. The largest single
     # --- family left, and the one the phase doc calls "the per-entity caps".
     "NROS_ZENOH_MAX_PUBLISHERS": ("derived", "entity cap; phase-392 is deciding whether it is derived from the declaration"),
+    "NROS_PUBSUB_MAX_PUBLISHER_BLOCKS": ("derived", "carrier of entity.max_publishers; sizes the C++ API's shared publisher-block pool, floored at 1 by its consumer"),
     "NROS_ZENOH_MAX_SUBSCRIBERS": ("derived", "entity cap; phase-392"),
     "NROS_ZENOH_MAX_QUERYABLES": ("derived", "already a CHECKED OVERRIDE over a derived default (phase-392 W5.f)"),
     "NROS_ZENOH_MAX_SESSIONS": ("derived", "phase-392 poses it explicitly: joins the model, or stays a knob and that phase says so"),

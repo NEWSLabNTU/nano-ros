@@ -19,7 +19,7 @@
 #include "rclcpp/detail/std_detect.hpp"  // `NROS_CPP_HAS_SHARED_PTR`
 #include "rclcpp/detail/entity_name.hpp" // the one entity-name copy
 #include "rclcpp/executor.hpp"           // the graph counter these forward to
-#include "rclcpp/owned.hpp"              // `Publisher<M>::SharedPtr` IS `Owned<Publisher<M>>`
+#include "rclcpp/shared_publisher.hpp" // `Publisher<M>::SharedPtr` IS `SharedPublisher<Publisher<M>>`
 #include "rclcpp/result.hpp"
 #include "rclc/detail/message_info.h" // `rmw_gid_t`, what `get_gid()` returns
 #include "rclcpp/logging.hpp"         // rclcpp::detail::say_refused
@@ -72,8 +72,8 @@ inline void say_subscription_count_unknown_once() {
 // on. The predicate that decided it needed three separate corrections to get
 // right.
 //
-// The aliases name `rclcpp::Owned<Publisher<M>>` now, which is ours and exists
-// everywhere, so there is no capability left to probe: the alias is present
+// The aliases name `rclcpp::SharedPublisher<Publisher<M>>` now, which is ours
+// and exists everywhere, so there is no capability left to probe: the alias is present
 // unconditionally and means the same thing on every target. That is the freestanding-API rule
 // — one API, no shape decided by a toolchain flag — reached by deleting the
 // question rather than by answering it more carefully.
@@ -140,8 +140,9 @@ namespace rclcpp {
 /// construction: `Node::create_publisher_with_qos` hands back an
 /// `EmbeddedPublisher<M>` BY VALUE, a caller-owned value with a `Drop`. So the
 /// phase's principle, that entity lifetime is a Rust data structure's, is
-/// already satisfied here, and `rclcpp::Owned<Publisher<M>>` mirrors that
-/// structure exactly.
+/// already satisfied here. `Publisher<M>::SharedPtr` shares that value: it is a
+/// reference-counted handle to a publisher kept in a block, and the last
+/// handle destroys it, as the value's `Drop` would.
 ///
 /// It was also argued that it could not be moved without losing something —
 /// the arena then had no removal path, so an arena publisher could never have
@@ -203,41 +204,25 @@ template <typename M> class Publisher {
     /// `rclcpp::Publisher<M>::SharedPtr`.
     ///
     /// `rclcpp::Publisher<M>::SharedPtr member_;` is close to universal in
-    /// ported source, so this alias must exist on EVERY target — which
-    /// `std::shared_ptr` does not. It names `rclcpp::Owned<Publisher<M>>`: the
-    /// publisher BY VALUE, with `operator->` so every ported `pub_->publish(m)`
-    /// keeps working, and no allocator, control block or `<memory>` anywhere.
+    /// ported source, so this alias exists on EVERY target, which
+    /// `std::shared_ptr` does not. It names `rclcpp::SharedPublisher`: a
+    /// copyable, reference-counted handle with an atomic count, as upstream's
+    /// is, so ported code that hands a copy to a helper (Autoware's
+    /// `TimeKeeper`) compiles and shares one publisher. The publisher lives in
+    /// a block from a static pool sized from the image's declared publisher
+    /// count, or on the heap on the native host. `shared_publisher.hpp` has the
+    /// long form.
     ///
-    /// IT IS NOT AN ARENA HANDLE, and that is a decision rather than an
-    /// omission — W4 measured the case and refused it. It was first argued from
-    /// the arena having no removal path (`EntryKind` has no publisher at all), so
-    /// that `~Publisher()` and `Owned<T>::reset()` would become no-ops; that
-    /// argument expired with `9768795b1d`. The Rust side is what
-    /// settles it: `create_publisher_with_qos`
-    /// returns an `EmbeddedPublisher<M>` BY VALUE, with a `Drop`, and this
-    /// phase's principle is that the C++ lifetime mirrors the Rust one.
-    /// `owned.hpp` carries the long form.
-    ///
-    /// WHAT CHANGED FOR A PORTED FILE: one reference, not a shared count. The
-    /// entity is destroyed when the holder is, which is what upstream does when
-    /// the holder was the last owner — and the W0 census found no entity handle
-    /// copied anywhere in this tree or the porting corpus.
-    using SharedPtr = ::rclcpp::Owned<Publisher<M>>;
-    /// `rclcpp::Publisher<M>::ConstSharedPtr` — the SAME type as `SharedPtr`.
-    ///
-    /// `Owned<const T>` is refused by a `static_assert` in `owned.hpp`: it
-    /// declares cleanly and is ill-formed on the first move or `reset()`, which
-    /// is worse than a refusal. A const/mutable distinction drawn over a
-    /// handle presupposes shared ownership, which a sole owner does not have;
-    /// `const SharedPtr&` already yields the `const Publisher<M>*` view.
-    using ConstSharedPtr = ::rclcpp::Owned<Publisher<M>>;
-    /// `rclcpp::Publisher<M>::UniquePtr` — also the SAME type as `SharedPtr`.
-    ///
-    /// `Owned<T>` IS unique ownership — move-only, one owner, destroys on scope
-    /// exit — so a separate alias would be a second spelling of one type.
-    /// Measured before the collapse: zero uses in the tree
-    /// outside this definition and the one probe asserting its old shape.
-    using UniquePtr = ::rclcpp::Owned<Publisher<M>>;
+    /// IT IS NOT AN ARENA HANDLE. A publisher has no dispatch, so the executor
+    /// holds nothing for it, and Rust's `EmbeddedPublisher<M>` is a value with a
+    /// `Drop`; the block is where that value lives when C++ shares it.
+    using SharedPtr = ::rclcpp::SharedPublisher<Publisher<M>>;
+    /// `rclcpp::Publisher<M>::ConstSharedPtr`: the SAME type as `SharedPtr`;
+    /// `const SharedPtr&` gives the `const Publisher<M>*` view.
+    using ConstSharedPtr = ::rclcpp::SharedPublisher<Publisher<M>>;
+    /// `rclcpp::Publisher<M>::UniquePtr`: also the same type. Measured before
+    /// the collapse: zero uses in the tree outside its definition.
+    using UniquePtr = ::rclcpp::SharedPublisher<Publisher<M>>;
 
     /// Width of the buffer `get_gid()` fills — upstream's
     /// `RMW_GID_STORAGE_SIZE`.
