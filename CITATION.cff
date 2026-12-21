@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: "If you use nano-ros, please cite it as below."
+title: "nano-ros: ROS 2 nodes on microcontrollers and real-time operating systems"
+type: software
+authors:
+  - family-names: Lin
+    given-names: Hsiang-Jui
+    affiliation: National Taiwan University
+  - family-names: Shih
+    given-names: Chi-Sheng
+    affiliation: National Taiwan University
+repository-code: "https://github.com/nano-ros-project/nano-ros"
+url: "https://nano-ros-project.github.io/nano-ros-book/"
+license:
+  - MIT
+  - Apache-2.0
+keywords:
+  - ROS 2
+  - embedded
+  - real-time
+  - RTOS
+  - Zephyr
+preferred-citation:
+  type: conference-paper
+  title: "A Safety Island That Keeps Its Timing Contract for Software-Defined Vehicles"
+  authors:
+    - family-names: Lin
+      given-names: Hsiang-Jui
+      affiliation: National Taiwan University
+    - family-names: Shih
+      given-names: Chi-Sheng
+      affiliation: National Taiwan University
+  collection-title: "RTSS@Work, IEEE Real-Time Systems Symposium (RTSS)"
+  year: 2026
+  notes: "Demo"

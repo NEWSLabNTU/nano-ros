@@ -1,19 +1,57 @@
 # nano-ros
 
-[![CI](https://github.com/NEWSLabNTU/nano-ros/actions/workflows/gate.yml/badge.svg)](https://github.com/NEWSLabNTU/nano-ros/actions/workflows/gate.yml)
-[![Book](https://img.shields.io/badge/docs-book-blue)](https://newslabntu.github.io/nano-ros-book/)
+[![CI](https://github.com/nano-ros-project/nano-ros/actions/workflows/gate.yml/badge.svg)](https://github.com/nano-ros-project/nano-ros/actions/workflows/gate.yml)
+[![Book](https://img.shields.io/badge/docs-book-blue)](https://nano-ros-project.github.io/nano-ros-book/)
 ![ROS 2](https://img.shields.io/badge/ROS%202-Humble%20%7C%20Jazzy-22314E)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-**ROS 2 nodes on microcontrollers and real-time operating systems.** You write
-a node in Rust, C or C++, nano-ros builds it into firmware for your board, and
-it joins your ROS 2 graph like any other node: `ros2 topic echo` on your
-computer sees what the board publishes.
+**ROS 2 nodes on microcontrollers and real-time operating systems.**
 
-It runs with no operating system or on Zephyr, FreeRTOS, NuttX and ThreadX,
-talks over Zenoh, Cyclone DDS or XRCE-DDS, and sizes its node, topic and
-message pools when you build. Whether an image needs a heap depends on the
-middleware you pick.
+You write a node in Rust, C or C++. nano-ros builds it into firmware for your
+board, and the board joins your ROS 2 graph like any other node: `ros2 topic
+echo` on your computer sees what it publishes, and a ROS 2 launch file can
+bring it up.
+
+**[Read the book](https://nano-ros-project.github.io/nano-ros-book/)** to install nano-ros, run your first node and pick a
+board.
+
+## Seen in a real system: RTSS@Work 2026
+
+At RTSS@Work 2026, a small NXP S32K344 board running nano-ros on Zephyr served
+as the **safety island** of an automated car. It ran Autoware's own
+minimal-risk-maneuver nodes, ported with their upstream sources, launch files
+and messages nearly unchanged. It watched an NVIDIA AGX Orin running Autoware
+2.1.0 while that computer drove a car in the CARLA simulator, and it stopped
+the car by itself when the main computer failed:
+
+| What went wrong | What the island did | Measured |
+| --- | --- | --- |
+| Autoware froze, heartbeat lost | emergency stop on its own | detected 73 to 80 ms after the last heartbeat |
+| Only the planner hung | saw the trajectory stop advancing, emergency stop | detected 329 ms after the last trajectory |
+| The car left its operating domain and no driver answered | asked for a takeover, then a comfortable stop | the stop began 10,134 ms after the request, within its 10,149 ms bound |
+
+The island spoke ROS 2 directly on Autoware's own network, with no bridge, and
+its messages carried end-to-end protection (CRC and sequence counter). See the
+[demo](https://github.com/NEWSLabNTU/2026-rtss-work-demo) and the
+[safety island source](https://github.com/NEWSLabNTU/2026-rtss-safety-island).
+
+## Why nano-ros
+
+- **It is ROS 2 on the wire.** Your board talks to ROS 2 Humble and Jazzy
+  nodes over Zenoh, Cyclone DDS or XRCE-DDS. There is no special bridge to
+  run.
+- **Bare metal or an RTOS.** The same node builds for no operating system, or
+  for Zephyr, FreeRTOS, NuttX or ThreadX.
+- **Your existing ROS code moves over.** Packages keep their `package.xml`,
+  messages and launch files, and nano-ros generates the message code from
+  them.
+- **Sized when you build.** Node, topic and message pools are fixed at build
+  time from what your system declares, so you know the memory an image needs
+  before it boots.
+- **Built for safety-minded work.** The build checks the timing and delivery
+  contracts your system states, protected messages carry end-to-end checks,
+  and the book says, property by property, [how far each guarantee is
+  backed](https://nano-ros-project.github.io/nano-ros-book/background/what-nano-ros-guarantees.html).
 
 ## Who it is for
 
@@ -24,16 +62,16 @@ middleware you pick.
 - **Products**: teams who need reproducible images, offline builds and every
   board fact on a page.
 
-[Choose your path](https://newslabntu.github.io/nano-ros-book/start/choose-your-path.html) gives each a route
-through the book.
+[Choose your path](https://nano-ros-project.github.io/nano-ros-book/start/choose-your-path.html) gives each a route through
+the book.
 
 ## Try it on your machine
 
-On Ubuntu 22.04 with [ROS 2 Humble installed](https://newslabntu.github.io/nano-ros-book/start/install.html), a C++
+On Ubuntu 22.04 with [ROS 2 Humble installed](https://nano-ros-project.github.io/nano-ros-book/start/install.html), a C++
 talker runs as a program on your machine, no board or emulator needed:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/nano-ros-project/nano-ros/main/scripts/install.sh | sh
 export PATH="$HOME/.nros/bin:$PATH"
 sudo apt-get install -y ros-humble-rmw-cyclonedds-cpp
 nros setup linux --rmw cyclonedds
@@ -44,8 +82,8 @@ cd host_ws
 nros run host_node --expect "Publishing: 'Hello World: 1'"
 ```
 
-Then [put the same talker on a board](https://newslabntu.github.io/nano-ros-book/starters/pick-your-board.html):
-every starter runs in an emulator or on your host first.
+Then [put the same talker on a board](https://nano-ros-project.github.io/nano-ros-book/starters/pick-your-board.html): every
+starter runs in an emulator or on your host first.
 
 ## What runs where
 
@@ -71,34 +109,50 @@ Each row is a starter in the book, with the languages its tabs cover today:
 
 <!-- END GENERATED language matrix -->
 
-[Supported Boards](https://newslabntu.github.io/nano-ros-book/reference/supported-boards.html) lists every board
-the release knows, and [Board support levels](https://newslabntu.github.io/nano-ros-book/reference/board-support-levels.html)
-says what each level means. Both are generated from the same registry.
+[Supported Boards](https://nano-ros-project.github.io/nano-ros-book/reference/supported-boards.html) lists every board the
+release knows, and [Board support levels](https://nano-ros-project.github.io/nano-ros-book/reference/board-support-levels.html)
+says what each level means.
 
-## Measured
+## Small enough for a microcontroller
 
-One image, measured on 2026-11-09 at commit `a9dc35a5e1`: the
-[mps2-an385 bare-metal starter](book/src/starters/mps2-an385-bare-metal.md)'s
-Rust talker over Zenoh, built with `nros build -- --release` and measured with
-`just mem-report` and `arm-none-eabi-size`.
+The [mps2-an385 bare-metal starter](book/src/starters/mps2-an385-bare-metal.md)'s
+Rust talker over Zenoh, built for release (measured on 2026-11-09):
 
 | | Bytes |
-|---|---|
-| Flash: code and constants (`text`) | 397,852 |
+| --- | --- |
+| Flash: code and constants | 397,852 |
 | RAM: everything but the heap | 40,128 |
 | RAM: the heap Zenoh's session uses, sized by the board | 132,816 |
 
-The book's [static memory and pools](https://newslabntu.github.io/nano-ros-book/background/static-memory-and-pools.html)
-page explains where each pool comes from, and `just mem-report <elf>` prints
-the same breakdown for your own image.
+[Static memory and pools](https://nano-ros-project.github.io/nano-ros-book/background/static-memory-and-pools.html) explains
+where each number comes from, and `just mem-report <elf>` prints the same
+breakdown for your own image.
 
 ## Learn more
 
-- [The book](https://newslabntu.github.io/nano-ros-book/): install, starters, a ten-chapter Tutorial, guides and
+- [The book](https://nano-ros-project.github.io/nano-ros-book/): install, starters, a ten-chapter tutorial, guides and
   reference.
-- [How nano-ros differs from ROS 2 and micro-ROS](https://newslabntu.github.io/nano-ros-book/background/differences-from-ros2.html).
+- [How nano-ros differs from ROS 2 and micro-ROS](https://nano-ros-project.github.io/nano-ros-book/background/differences-from-ros2.html).
+- [What nano-ros guarantees](https://nano-ros-project.github.io/nano-ros-book/background/what-nano-ros-guarantees.html).
 - [Contributing](CONTRIBUTING.md): building from a checkout, tests and the
   contributor book.
+
+## Citation
+
+If you use nano-ros in your research, please cite the RTSS@Work 2026 demo:
+
+```bibtex
+@inproceedings{lin2026safetyisland,
+  title     = {A Safety Island That Keeps Its Timing Contract for Software-Defined Vehicles},
+  author    = {Lin, Hsiang-Jui and Shih, Chi-Sheng},
+  booktitle = {RTSS@Work, IEEE Real-Time Systems Symposium (RTSS)},
+  year      = {2026},
+  note      = {Demo}
+}
+```
+
+To cite the software itself, use GitHub's "Cite this repository" button, which
+reads [CITATION.cff](CITATION.cff).
 
 ## License
 
