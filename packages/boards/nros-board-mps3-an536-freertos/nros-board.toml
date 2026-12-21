@@ -106,8 +106,10 @@ ram = 50331648
 # The chip: two Cortex-R52; QEMU's `mps3-an536` starts one unless told
 # otherwise. The kernel: `configNUMBER_OF_CORES` is not set, and FreeRTOS
 # defaults it to 1.
+# Its `configMAX_PRIORITIES`: a sched task priority past it stops the build.
 [board.sched]
 cores = 1
+priorities = 8
 
 [board.capabilities]
 heap = true

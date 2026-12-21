@@ -47,6 +47,10 @@ kind = "serial"
 [board.entry]
 type = "::nros_board_fixture_r5f_freertos::FixtureR5f"
 
+# The family header's `configMAX_PRIORITIES`.
+[board.sched]
+priorities = 8
+
 [board.capabilities]
 heap = true
 atomics = true
@@ -106,6 +110,10 @@ kind = "serial"
 
 [board.entry]
 type = "::nros_board_fixture_r5f_freertos::FixtureR5f"
+
+# The family header's `configMAX_PRIORITIES`.
+[board.sched]
+priorities = 8
 
 [board.capabilities]
 heap = true

@@ -444,6 +444,34 @@ pub fn measure_whole_tail_for_image(
     measure_whole_tail_on(sys, image_id, bringup_dir, nano_ros_root, &catalog)
 }
 
+// GitHub #7058.
+/// The priority count `image_id`'s board states for its kernel
+/// (`[board.sched] priorities`). `None` when the image names no board, or
+/// the board states none.
+pub fn board_priorities_on(
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+) -> Option<u16> {
+    let (origin, board) =
+        crate::orchestration::sched_task_resolver::target_board_id(sys, image_id)?;
+    let d = crate::orchestration::image::resolve_board_id(catalog, &origin, &board).ok()?;
+    Some(d.sched?.priorities?.get())
+}
+
+// GitHub #7058.
+/// [`board_priorities_on`] for a road that holds no board catalog, loaded as
+/// [`measure_whole_tail_for_image`] loads it.
+pub fn board_priorities_for_image(
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+) -> Option<u16> {
+    let catalog = crate::cmd::board::catalog_for_dir(nano_ros_root?, bringup_dir).ok()?;
+    board_priorities_on(sys, image_id, &catalog)
+}
+
 // GitHub #6852.
 /// Who reads the image's RMW sessions on its build: the backend's
 /// `[[rmw.realtime.rx]]` server rows read with the image's platform port

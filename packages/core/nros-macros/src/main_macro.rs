@@ -1611,6 +1611,16 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
             nros_orchestration_ir::validate_sched_task_platform_applicability(&table, &rtos)
                 .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
+            // GitHub #7058 -- a priority the board's kernel does not have.
+            for warning in nros_orchestration_ir::check_sched_task_priorities(
+                &table,
+                &rtos,
+                board_descriptor.as_ref().and_then(|d| d.priorities),
+            )
+            .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?
+            {
+                eprintln!("nros::main!: warning: {warning}");
+            }
             // Issue 2732 -- the build sized the allocator that holds these
             // stacks (the ThreadX byte pool) from what the sizing descriptor
             // states; this table must spawn exactly that.
