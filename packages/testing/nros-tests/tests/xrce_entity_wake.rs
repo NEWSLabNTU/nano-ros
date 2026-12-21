@@ -222,3 +222,93 @@ fn a_pushed_xrce_spin_dispatches_without_probing_readiness() {
     let _ = exec.close();
     drop(agent);
 }
+
+// GitHub #7448.
+/// Four messages that come in together reach their callback within `BOUND`,
+/// far under the spin's budget: what a pass leaves in XRCE's ring does not wait
+/// out the park. At depth 1 and with a message info a pass takes one message.
+/// The zenoh sibling, over every registration call, is
+/// `subscription_backlog.rs`.
+#[test]
+fn xrce_messages_that_arrive_together_are_delivered_without_a_park_between() {
+    use std::sync::{Arc, Mutex};
+    const BURST: usize = 4;
+    const BUDGET: Duration = Duration::from_secs(4);
+    const BOUND: Duration = Duration::from_secs(1);
+
+    require_xrce_agent();
+    let agent = XrceAgent::start_unique().expect("start XRCE agent");
+    let _ = nros_rmw_xrce_cffi::register();
+    let addr = agent.addr();
+    let config = ExecutorConfig::new(&addr)
+        .node_name("xrce_backlog")
+        .domain_id(u32::from(nros_tests::unique_ros_domain_id()));
+    let mut exec = Executor::open(&config).expect("Executor::open over XRCE");
+    let node = exec.node_builder("xrce_backlog").build().expect("node");
+
+    for with_info in [false, true] {
+        let topic = format!("/xrce_backlog/info_{with_info}");
+        let delivered: Arc<Mutex<Vec<Instant>>> = Arc::default();
+        let d = delivered.clone();
+        {
+            let mut node = exec.node_mut(node);
+            let builder = node
+                .subscription(&topic)
+                .generic(TYPE, "")
+                .qos(QoSProfile {
+                    depth: 1,
+                    ..QoSProfile::default()
+                })
+                .rx_buffer::<256>();
+            if with_info {
+                builder
+                    .message_info()
+                    .build(move |_: &[u8], _| d.lock().unwrap().push(Instant::now()))
+            } else {
+                builder.build(move |_: &[u8]| d.lock().unwrap().push(Instant::now()))
+            }
+            .expect("subscription");
+        }
+        let publisher = exec
+            .node_mut(node)
+            .create_publisher_raw(&topic, TYPE, "")
+            .expect("publisher");
+        // Until the Agent has matched the two ends.
+        let start = Instant::now();
+        while delivered.lock().unwrap().is_empty() {
+            assert!(start.elapsed() < ARRIVAL_BUDGET, "{topic}: no arrival");
+            publisher.publish_serialized(PAYLOAD).expect("publish");
+            exec.spin_once(Duration::from_millis(50));
+        }
+        for _ in 0..10 {
+            exec.spin_once(Duration::from_millis(20));
+        }
+        delivered.lock().unwrap().clear();
+
+        let start = Instant::now();
+        for _ in 0..BURST {
+            publisher.publish_serialized(PAYLOAD).expect("publish");
+        }
+        // All of them reach the session in one drive, before any pass.
+        while start.elapsed() < Duration::from_millis(200) {
+            let _ = exec.session_mut().drive_io(20);
+        }
+        while delivered.lock().unwrap().len() < BURST && start.elapsed() < BUDGET * 2 {
+            exec.spin_once(BUDGET);
+        }
+        let late: Vec<Duration> = delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|t| *t - start)
+            .collect();
+        println!("{topic}: delivered after {late:?}");
+        assert_eq!(late.len(), BURST, "{topic}: delivered after {late:?}");
+        assert!(
+            late.iter().all(|d| *d < BOUND),
+            "{topic}: delivered after {late:?}: a message waited out a park"
+        );
+    }
+    let _ = exec.close();
+    drop(agent);
+}

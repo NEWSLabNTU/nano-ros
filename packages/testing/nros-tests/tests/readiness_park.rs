@@ -48,9 +48,10 @@ use std::{
 use nros_node::executor::*;
 use nros_rmw_cffi::{
     EMPTY_VTABLE, NROS_RMW_READINESS_NONE, NROS_RMW_READINESS_NOTIFY, NROS_RMW_READINESS_WAITABLE,
-    NROS_RMW_RET_OK, NROS_RMW_RET_UNSUPPORTED, NrosRmwClient, NrosRmwNode, NrosRmwPublisher,
-    NrosRmwQos, NrosRmwRet, NrosRmwService, NrosRmwSession, NrosRmwSessionOptions,
-    NrosRmwSubscription, NrosRmwVtable, nros_rmw_cffi_register_named, rmw_session_t,
+    NROS_RMW_RET_ERROR, NROS_RMW_RET_OK, NROS_RMW_RET_UNSUPPORTED, NrosRmwClient, NrosRmwNode,
+    NrosRmwPublisher, NrosRmwQos, NrosRmwRet, NrosRmwService, NrosRmwSession,
+    NrosRmwSessionOptions, NrosRmwSubscription, NrosRmwVtable, nros_rmw_cffi_register_named,
+    rmw_session_t,
 };
 
 /// When the writer puts its byte on the socket, after the spin entered.
@@ -1417,5 +1418,792 @@ fn a_requested_stop_ends_the_spin() {
             elapsed >= Duration::from_millis(100) && elapsed < Duration::from_secs(1),
             "a stop asked at 100 ms ended the spin after {elapsed:?}"
         );
+    }
+}
+
+// GitHub #7447.
+/// The scheduling rules the machine-checked response-time proof assumes
+/// (`Rta/Levels.lean`, `Valid`), held against the executor itself: a random
+/// schedule of arrivals on a test clock, with no thread and no real wait.
+///
+/// The image has a spawned level (0) and the boot level (1) on one executor and
+/// four callbacks, all on one level or two on each ([`IMAGES`]). The park of
+/// each level is the test's own function: it is called where a port's task would
+/// block, so it knows the instant the level goes idle, and it moves the clock
+/// instead of waiting. Arrivals come while a level is parked, inside a
+/// callback, and at any read of the clock, which is anywhere in a pass.
+mod scheduling_rules {
+    use super::*;
+    use nros_node::{TimerDuration, executor::ffi::ExecutorFfi, timer::TimerCallInfo};
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    enum Kind {
+        #[default]
+        Unset,
+        /// With this depth and this way of dispatching its messages.
+        Subscription(u32, Takes),
+        /// With this period, in us.
+        Timer(u64),
+        Guard,
+    }
+    use Kind::*;
+
+    /// How many of its waiting messages one dispatch of a subscription takes.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Takes {
+        /// As many as its depth, one at depth 1: the executor buffers them.
+        Buffered,
+        /// One, with its message info, at any depth.
+        WithInfo,
+        /// Up to 64, straight out of the backend.
+        InPlace,
+    }
+    use Takes::*;
+
+    /// As many as a host build of the executor holds.
+    const N: usize = 4;
+    /// Each callback's level and kind.
+    type Image = [(usize, Kind); N];
+    const IMAGES: [Image; 7] = [
+        [
+            (0, Subscription(1, Buffered)),
+            (0, Subscription(10, WithInfo)),
+            (0, Timer(3_000)),
+            (0, Guard),
+        ],
+        [
+            (BOOT, Subscription(1, Buffered)),
+            (BOOT, Subscription(10, WithInfo)),
+            (BOOT, Timer(3_000)),
+            (BOOT, Guard),
+        ],
+        [
+            (0, Subscription(2, Buffered)),
+            (0, Timer(5_000)),
+            (BOOT, Subscription(1, Buffered)),
+            (BOOT, Guard),
+        ],
+        [
+            (0, Subscription(1, WithInfo)),
+            (0, Guard),
+            (BOOT, Subscription(2, Buffered)),
+            (BOOT, Timer(5_000)),
+        ],
+        [
+            (0, Subscription(10, Buffered)),
+            (0, Timer(5_000)),
+            (BOOT, Subscription(10, InPlace)),
+            (BOOT, Guard),
+        ],
+        [
+            (0, Subscription(1, InPlace)),
+            (0, Guard),
+            (BOOT, Subscription(10, WithInfo)),
+            (BOOT, Timer(5_000)),
+        ],
+        [
+            (0, Subscription(4, Buffered)),
+            (0, Subscription(1, Buffered)),
+            (BOOT, Subscription(1, WithInfo)),
+            (BOOT, Subscription(1, InPlace)),
+        ],
+    ];
+    /// The most messages the backend keeps for a subscription, whatever its
+    /// depth: zenoh's default ring. A message that finds it full is lost.
+    const RING: u32 = 4;
+    /// The boot level, the executor's own worker.
+    const BOOT: usize = 1;
+    const T0_US: u64 = 1_000_000;
+    const PASS: Duration = Duration::from_millis(10);
+
+    /// What the outside world has asked of one callback and not yet had.
+    #[derive(Default)]
+    struct Callback {
+        /// Messages the callback has not had, or 1 for a triggered guard
+        /// condition.
+        waiting: Cell<u32>,
+        /// Those of them the executor has not taken from the backend: it takes
+        /// all there are into the subscription's own buffer and runs the
+        /// callback on one.
+        queued: Cell<u32>,
+        /// Messages lost to a full ring, and refused by a take.
+        lost: Cell<u32>,
+        refused: Cell<u32>,
+        /// The grid point a timer's next release counts from.
+        anchor_us: Cell<u64>,
+        /// The new-message callback the executor installed, and its context.
+        on_message: Cell<usize>,
+        on_message_ctx: Cell<usize>,
+        arrived: Cell<u32>,
+        ran: Cell<u32>,
+    }
+
+    /// Where an arrival came: each has to happen for the run to mean anything.
+    #[derive(Clone, Copy, Debug)]
+    enum At {
+        Parked,
+        InCallback,
+        ClockRead,
+    }
+
+    #[derive(Default)]
+    struct World {
+        image: Cell<Image>,
+        rng: Cell<u64>,
+        now_us: Cell<u64>,
+        /// Whether anything arrives: off while the image is set up and drained.
+        live: Cell<bool>,
+        /// What the backend keeps for each subscription.
+        ring: Cell<u32>,
+        /// Every take fails and takes nothing: a broken backend.
+        broken: Cell<bool>,
+        /// No message is refused.
+        intact: Cell<bool>,
+        takes: Cell<u32>,
+        /// Announce a message on its subscription, or on the session only.
+        attributed: Cell<bool>,
+        callbacks: [Callback; N],
+        guard: RefCell<Option<GuardCondition<'static>>>,
+        /// Signals posted on the spawned level's wake object.
+        level_posts: Cell<u32>,
+        /// How often each level went idle, and where arrivals came.
+        idles: [Cell<u32>; 2],
+        arrivals: [Cell<u32>; 3],
+        idle_with_work: RefCell<Vec<String>>,
+        ran_without_work: RefCell<Vec<String>>,
+    }
+
+    thread_local! {
+        static WORLD: World = World::default();
+    }
+
+    fn world<R>(f: impl FnOnce(&World) -> R) -> R {
+        WORLD.with(f)
+    }
+
+    fn add(c: &Cell<u32>, n: u32) {
+        c.set(c.get() + n);
+    }
+
+    impl World {
+        /// A number in `0..n` (xorshift).
+        fn pick(&self, n: u64) -> u64 {
+            let mut x = self.rng.get();
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.rng.set(x);
+            x % n
+        }
+
+        /// When callback `i` is next due, if it is a timer.
+        fn due_us(&self, i: usize) -> Option<u64> {
+            match self.image.get()[i].1 {
+                Timer(period_us) => Some(self.callbacks[i].anchor_us.get() + period_us),
+                _ => None,
+            }
+        }
+
+        fn is_ready(&self, i: usize) -> bool {
+            self.due_us(i).map_or_else(
+                || self.callbacks[i].waiting.get() > 0,
+                |due| due <= self.now_us.get(),
+            )
+        }
+
+        fn of_level(&self, level: usize) -> impl Iterator<Item = usize> {
+            let image = self.image.get();
+            (0..N).filter(move |&i| image[i].0 == level)
+        }
+
+        /// One arrival, for a callback that is not a timer.
+        fn arrive(&self, at: At) {
+            let mut i = self.pick(N as u64) as usize;
+            while self.due_us(i).is_some() {
+                i = (i + 1) % N;
+            }
+            let c = &self.callbacks[i];
+            add(&self.arrivals[at as usize], 1);
+            if self.image.get()[i].1 == Guard {
+                c.waiting.set(1);
+                if let Some(guard) = &*self.guard.borrow() {
+                    guard.trigger();
+                }
+                return;
+            }
+            // Now and then a burst.
+            self.send(i, if self.pick(4) == 0 { 3 } else { 1 });
+        }
+
+        /// `burst` messages arrive for subscription `i`, announced once.
+        fn send(&self, i: usize, burst: u32) {
+            let c = &self.callbacks[i];
+            let kept = burst.min(self.ring.get() - c.queued.get());
+            add(&c.arrived, burst);
+            add(&c.lost, burst - kept);
+            add(&c.waiting, kept);
+            add(&c.queued, kept);
+            if !self.attributed.get() {
+                fire_installed_wake_callback();
+                return;
+            }
+            let cb = c.on_message.get();
+            assert_ne!(cb, 0, "the executor armed no waker on callback {i}");
+            // SAFETY: stored from an `rmw_event_callback_t` by `on_message`,
+            // and the executor that owns its context is alive.
+            let cb: unsafe extern "C" fn(*const core::ffi::c_void, usize) =
+                unsafe { std::mem::transmute(cb) };
+            unsafe { cb(c.on_message_ctx.get() as *const _, burst as usize) };
+        }
+
+        /// Callback `i` runs: it had to have work, and it takes a while.
+        fn run(&self, i: usize, had_work: bool) {
+            let c = &self.callbacks[i];
+            add(&c.ran, 1);
+            if !had_work {
+                self.ran_without_work.borrow_mut().push(format!(
+                    "callback {i} ran at {} us with nothing to do",
+                    self.now_us.get()
+                ));
+            }
+            for _ in 0..self.pick(4) {
+                self.now_us.set(self.now_us.get() + self.pick(400));
+                if self.live.get() && self.pick(4) == 0 {
+                    self.arrive(At::InCallback);
+                }
+            }
+        }
+
+        /// The wait of `level` for at most `us`, `signalled` taking its wake
+        /// object's signal if one is posted: whether a signal ended it. A wait
+        /// with a signal posted returns at once, so the level is idle only
+        /// from the first look that finds none.
+        fn park(&self, level: usize, us: u64, mut signalled: impl FnMut() -> bool) -> bool {
+            let end = self.now_us.get() + us;
+            let mut idle = false;
+            loop {
+                if signalled() {
+                    return true;
+                }
+                let now = self.now_us.get();
+                if now >= end {
+                    return false;
+                }
+                if !idle {
+                    add(&self.idles[level], 1);
+                    idle = true;
+                }
+                let ready: Vec<_> = self.of_level(level).filter(|&i| self.is_ready(i)).collect();
+                if !ready.is_empty() {
+                    self.idle_with_work.borrow_mut().push(format!(
+                        "level {level} is idle at {now} us, for up to {} us more, while \
+                         callbacks {ready:?} wait",
+                        end - now
+                    ));
+                    self.now_us.set(end);
+                    return false;
+                }
+                // To what comes next: an arrival, this level's timer, the end.
+                let due = self.of_level(level).filter_map(|i| self.due_us(i)).min();
+                let arrival = now + 1 + self.pick(6_000);
+                let next = arrival.min(due.unwrap_or(end)).min(end);
+                self.now_us.set(next);
+                if next == arrival && self.live.get() {
+                    self.arrive(At::Parked);
+                }
+            }
+        }
+    }
+
+    /// The executor's clock. Something may arrive at any read of it.
+    fn now_us() -> u64 {
+        world(|w| {
+            if w.live.get() && w.pick(24) == 0 {
+                w.arrive(At::ClockRead);
+            }
+            w.now_us.get()
+        })
+    }
+
+    unsafe extern "C" fn boot_park(wake: *mut core::ffi::c_void, us: u64) -> i8 {
+        // SAFETY: `wake` is the executor's own wake object, and a wait of 0 ms
+        // only takes a signal that is there.
+        let signalled = || unsafe { nros_platform_cffi::nros_platform_wake_wait_ms(wake, 0) } == 0;
+        if world(|w| w.park(BOOT, us, signalled)) {
+            PARK_SIGNALLED
+        } else {
+            PARK_EXPIRED
+        }
+    }
+
+    unsafe extern "C" fn level_post(_: *mut core::ffi::c_void) {
+        world(|w| add(&w.level_posts, 1));
+    }
+
+    unsafe extern "C" fn level_park(_: *mut core::ffi::c_void, us: u64) -> i32 {
+        world(|w| {
+            let signalled = || {
+                let posts = w.level_posts.get();
+                w.level_posts.set(posts.saturating_sub(1));
+                posts > 0
+            };
+            i32::from(!w.park(0, us, signalled))
+        })
+    }
+
+    // The backend: one queue per subscription, its index in `backend_data`
+    // (one up, since the runtime reads a NULL as a failed create).
+    unsafe extern "C" fn create_subscription(
+        _: *const NrosRmwNode,
+        _: *const nros_rmw_cffi::generated::rmw_message_type_support_t,
+        topic: *const core::ffi::c_char,
+        _: u32,
+        _: *const NrosRmwQos,
+        _: *const nros_rmw_cffi::rmw_subscription_options_t,
+        out: *mut NrosRmwSubscription,
+    ) -> NrosRmwRet {
+        // SAFETY: a NUL-terminated name, per the slot's contract.
+        let topic = unsafe { core::ffi::CStr::from_ptr(topic) }
+            .to_str()
+            .unwrap();
+        let i: usize = topic.rsplit('s').next().unwrap().parse().unwrap();
+        unsafe { (*out).backend_data = core::ptr::without_provenance_mut(i + 1) };
+        NROS_RMW_RET_OK
+    }
+
+    fn with_queue<R>(sub: *const NrosRmwSubscription, f: impl FnOnce(&Callback) -> R) -> R {
+        // SAFETY: a live subscription `create_subscription` filled in.
+        let i = unsafe { (*sub).backend_data } as usize - 1;
+        world(|w| f(&w.callbacks[i]))
+    }
+
+    unsafe extern "C" fn has_data(sub: *mut NrosRmwSubscription, out: *mut bool) -> NrosRmwRet {
+        unsafe { *out = with_queue(sub, |c| c.queued.get() > 0) };
+        NROS_RMW_RET_OK
+    }
+
+    unsafe extern "C" fn take(
+        sub: *const NrosRmwSubscription,
+        out: *mut nros_rmw_cffi::generated::rmw_mut_byte_span_t,
+        taken: *mut bool,
+    ) -> NrosRmwRet {
+        unsafe { *taken = false };
+        match take_one(sub) {
+            None => NROS_RMW_RET_OK,
+            Some(false) => NROS_RMW_RET_ERROR,
+            Some(true) => {
+                unsafe {
+                    *taken = true;
+                    core::ptr::copy_nonoverlapping([0u8, 1, 0, 0].as_ptr(), (*out).data, 4);
+                    (*out).len = 4;
+                }
+                NROS_RMW_RET_OK
+            }
+        }
+    }
+
+    /// A take of the oldest message: whether it could be handed over, `None`
+    /// with nothing queued. One in eight cannot, and is gone, as a message too
+    /// big for its buffer is.
+    fn take_one(sub: *const NrosRmwSubscription) -> Option<bool> {
+        let (broken, refuses) = world(|w| {
+            add(&w.takes, 1);
+            (w.broken.get(), !w.intact.get() && w.pick(8) == 0)
+        });
+        with_queue(sub, |c| {
+            let queued = c.queued.get();
+            if queued == 0 || broken {
+                return (queued > 0).then_some(false);
+            }
+            c.queued.set(queued - 1);
+            if refuses {
+                add(&c.refused, 1);
+                c.waiting.set(c.waiting.get() - 1);
+            }
+            Some(!refuses)
+        })
+    }
+
+    unsafe extern "C" fn supports_in_place(
+        sub: *mut NrosRmwSubscription,
+        out: *mut bool,
+    ) -> NrosRmwRet {
+        // SAFETY: a live subscription `create_subscription` filled in.
+        let i = unsafe { (*sub).backend_data } as usize - 1;
+        let yes = world(|w| matches!(w.image.get()[i].1, Subscription(_, InPlace)));
+        unsafe { *out = yes };
+        NROS_RMW_RET_OK
+    }
+
+    unsafe extern "C" fn process_in_place(
+        sub: *mut NrosRmwSubscription,
+        ctx: *mut core::ffi::c_void,
+        cb: Option<
+            unsafe extern "C" fn(*mut core::ffi::c_void, nros_rmw_cffi::generated::rmw_byte_span_t),
+        >,
+        processed: *mut bool,
+    ) -> NrosRmwRet {
+        let took = take_one(sub);
+        unsafe { *processed = took == Some(true) };
+        if took == Some(false) {
+            return NROS_RMW_RET_ERROR;
+        }
+        if took == Some(true) {
+            let message = [0u8, 1, 0, 0];
+            let span = nros_rmw_cffi::generated::rmw_byte_span_t {
+                data: message.as_ptr(),
+                len: message.len(),
+            };
+            // SAFETY: the runtime's callback and its context, for this call.
+            unsafe { cb.unwrap()(ctx, span) };
+        }
+        NROS_RMW_RET_OK
+    }
+
+    unsafe extern "C" fn on_message(
+        sub: *mut NrosRmwSubscription,
+        cb: nros_rmw_cffi::generated::rmw_event_callback_t,
+        ctx: *const core::ffi::c_void,
+    ) -> NrosRmwRet {
+        with_queue(sub, |c| {
+            c.on_message.set(cb.map_or(0, |f| f as usize));
+            c.on_message_ctx.set(ctx as usize);
+        });
+        NROS_RMW_RET_OK
+    }
+
+    static ATTRIBUTED: NrosRmwVtable = NrosRmwVtable {
+        supported_qos_policies: Some(loopback_qos),
+        create_subscription: Some(create_subscription),
+        has_data: Some(has_data),
+        take: Some(take),
+        subscription_set_on_new_message_callback: Some(on_message),
+        subscription_supports_in_place: Some(supports_in_place),
+        process_raw_in_place: Some(process_in_place),
+        ..VTABLE_WITH_WAKE_SLOT
+    };
+    /// A backend that cannot say which subscription a message is for.
+    static UNATTRIBUTED: NrosRmwVtable = NrosRmwVtable {
+        subscription_set_on_new_message_callback: None,
+        ..ATTRIBUTED
+    };
+
+    /// Register callback `i` of the image.
+    fn register(exec: &mut Executor<'static>, i: usize) {
+        let (level, kind) = world(|w| w.image.get()[i]);
+        exec.set_registering_level(level as u8);
+        if kind == Guard {
+            let guard = exec
+                .register_guard_condition(move || {
+                    world(|w| {
+                        let had_work = w.callbacks[i].waiting.replace(0) > 0;
+                        w.run(i, had_work);
+                    })
+                })
+                .expect("guard condition")
+                .1;
+            world(|w| w.guard.replace(Some(guard)));
+            return;
+        }
+        let node = exec.node_builder(&format!("n{i}")).build().expect("node");
+        if let Timer(period_us) = kind {
+            exec.node_mut(node)
+                .create_timer_with_info(
+                    TimerDuration::from_micros(period_us),
+                    TimerClockSource::Steady,
+                    true,
+                    move |info: &TimerCallInfo| {
+                        // Every grid point up to the time the pass credited is
+                        // done with this call; a later one is still to come.
+                        let credited = info.since_last_call_ns as u64 / 1_000;
+                        world(|w| {
+                            let anchor = &w.callbacks[i].anchor_us;
+                            let had_work = w.is_ready(i);
+                            anchor.set(anchor.get() + credited / period_us * period_us);
+                            w.run(i, had_work);
+                        })
+                    },
+                )
+                .expect("timer");
+            return;
+        }
+        let Subscription(depth, takes) = kind else {
+            panic!("callback {i} has no kind");
+        };
+        let ran = move || {
+            world(|w| {
+                let waiting = w.callbacks[i].waiting.get();
+                w.callbacks[i].waiting.set(waiting.saturating_sub(1));
+                w.run(i, waiting > 0);
+            })
+        };
+        let topic = format!("/s{i}");
+        let mut node = exec.node_mut(node);
+        let builder = node
+            .subscription(&topic)
+            .generic("T", "H")
+            .qos(nros_node::QoSProfile {
+                depth,
+                ..Default::default()
+            })
+            .rx_buffer::<64>();
+        if takes == WithInfo {
+            builder.message_info().build(move |_: &[u8], _| ran())
+        } else {
+            builder.build(move |_: &[u8]| ran())
+        }
+        .expect("subscription");
+    }
+
+    /// The image on an executor, and its spawned level's worker.
+    struct Rig {
+        exec: Executor<'static>,
+        level: BandWorker,
+    }
+
+    impl Rig {
+        /// Set the thread's world up and open the image over the stub, with
+        /// nothing arriving yet.
+        fn new(image: Image, seed: u64, attributed: bool) -> Self {
+            KIND.store(NROS_RMW_READINESS_NOTIFY as u8, Ordering::SeqCst);
+            world(|w| {
+                w.image.set(image);
+                w.ring.set(RING);
+                w.rng.set(0x9e37_79b9_7f4a_7c15 ^ (seed + 1));
+                w.now_us.set(T0_US);
+                w.attributed.set(attributed);
+            });
+            let (name, vtable) = if attributed {
+                ("scheduling_rules_entity", &ATTRIBUTED)
+            } else {
+                ("scheduling_rules_session", &UNATTRIBUTED)
+            };
+            let c_name = format!("{name}\0");
+            // SAFETY: a NUL-terminated name and a vtable that lives for the
+            // process.
+            let ret = unsafe { nros_rmw_cffi_register_named(c_name.as_ptr().cast(), vtable) };
+            assert_eq!(ret, NROS_RMW_RET_OK, "register the stub backend");
+            let config = ExecutorConfig::new("stub/0")
+                .node_name("scheduling_rules")
+                .rmw(name)
+                .clock_us(now_us);
+            let mut exec = Executor::open(&config).expect("open over the stub");
+            assert!(exec.set_level(BOOT as u8));
+            for i in 0..N {
+                register(&mut exec, i);
+            }
+            let wake = ExecutorFfi::wake_raw_ptr(&exec);
+            assert!(!wake.is_null(), "this build has no wake object");
+            ExecutorFfi::set_park_primitive(&mut exec, boot_park, wake, 1);
+            // One waiter per executor, for good: the attach never unlinks it.
+            // SAFETY: the functions use the thread's `WORLD` and ignore the
+            // context.
+            let waiter: &'static BandWaiter = Box::leak(Box::new(unsafe {
+                BandWaiter::new(level_post, level_post, level_park, core::ptr::null_mut())
+            }));
+            let level = BandWorker::new(0, Band::ALL).with_waiter(waiter);
+            exec.attach_band_worker(&level);
+            let mut rig = Self { exec, level };
+            // Both workers' timers count from their first pass: the same
+            // instant.
+            rig.pass(0, Duration::ZERO);
+            rig.pass(BOOT, Duration::ZERO);
+            world(|w| {
+                for c in &w.callbacks {
+                    c.anchor_us.set(T0_US);
+                }
+            });
+            rig
+        }
+
+        fn pass(&mut self, level: usize, budget: Duration) {
+            if level == BOOT {
+                self.exec.spin_once(budget);
+            } else {
+                // SAFETY: one thread, and no borrow of the executor is live.
+                unsafe { Executor::spin_band_once(&mut self.exec, &mut self.level, budget) };
+            }
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            // The guard condition borrows the executor's flag.
+            world(|w| w.guard.replace(None));
+        }
+    }
+
+    /// 800 passes of the image's levels in a random order, then enough quiet
+    /// passes to finish what is left. The world is left behind for the caller
+    /// to judge.
+    fn run_random_schedule(image: Image, seed: u64, attributed: bool) {
+        let mut rig = Rig::new(image, seed, attributed);
+        world(|w| w.live.set(true));
+        for _ in 0..800 {
+            let next = world(|w| w.pick(N as u64)) as usize;
+            rig.pass(image[next].0, PASS);
+        }
+        world(|w| w.live.set(false));
+        for n in 0..400 {
+            rig.pass(image[n % N].0, PASS);
+        }
+    }
+
+    /// Run the schedules, each in a fresh world, and hand each world to `judge`.
+    fn for_each_schedule(judge: impl Fn(&World, &str) + Sync) {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for case in 0..IMAGES.len() * 2 * 6 {
+            let (image, attributed, seed) = (case / 12, case % 2 == 0, case % 12 / 2);
+            let what = format!("image {image}, attributed {attributed}, seed {seed}");
+            // A thread has its own `WORLD`.
+            std::thread::scope(|sc| {
+                let run = sc.spawn(|| {
+                    run_random_schedule(IMAGES[image], seed as u64, attributed);
+                    world(|w| {
+                        for (at, n) in w.arrivals.iter().enumerate() {
+                            assert!(n.get() >= 20, "{what}: {} arrivals of kind {at}", n.get());
+                        }
+                        for (level, _) in IMAGES[image] {
+                            let n = w.idles[level].get();
+                            assert!(n >= 50, "{what}: level {level} went idle {n} times");
+                        }
+                        judge(w, &what);
+                    });
+                });
+                if let Err(e) = run.join() {
+                    std::panic::resume_unwind(e);
+                }
+            });
+        }
+    }
+
+    /// Rule 2 of the proof: the processor is never idle while a callback waits.
+    /// Of one worker, that is: it does not go idle, or stay idle, while a
+    /// callback of its own level has something to run. Every message the
+    /// backend kept has run or was refused at the end, so a level that spins
+    /// without running it fails too.
+    #[test]
+    fn a_level_is_never_idle_while_one_of_its_callbacks_waits() {
+        for_each_schedule(|w, what| {
+            let idle = w.idle_with_work.borrow();
+            assert!(
+                idle.is_empty(),
+                "{what}: {} times, first: {}",
+                idle.len(),
+                idle[0]
+            );
+            for (i, c) in w.callbacks.iter().enumerate() {
+                assert_eq!(c.waiting.get(), 0, "{what}: callback {i} still waits");
+                if matches!(w.image.get()[i].1, Subscription(..)) {
+                    let gone = c.lost.get() + c.refused.get();
+                    assert_eq!(c.ran.get() + gone, c.arrived.get(), "{what}: callback {i}");
+                    assert!(c.refused.get() > 0, "{what}: callback {i} refused nothing");
+                }
+            }
+        });
+    }
+
+    /// Rule 1 of the proof, its first half: only a callback with work runs. A
+    /// subscription runs once for each message, a timer not before it is due,
+    /// a guard condition only when triggered since it last ran.
+    #[test]
+    fn a_callback_with_nothing_to_do_is_not_run() {
+        for_each_schedule(|w, what| {
+            let ran = w.ran_without_work.borrow();
+            assert!(
+                ran.is_empty(),
+                "{what}: {} times, first: {}",
+                ran.len(),
+                ran[0]
+            );
+            for (i, c) in w.callbacks.iter().enumerate() {
+                assert!(c.ran.get() >= 20, "{what}: callback {i} hardly ran");
+            }
+        });
+    }
+
+    // GitHub #7448.
+    /// A dispatch out of the backend's own memory stops after 64 messages. The
+    /// ones behind them run in the passes right after, with no park between.
+    #[test]
+    fn a_burst_past_the_drain_limit_runs_without_a_park() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for level in [0, BOOT] {
+            let mut image = [(level, Guard); N];
+            image[0].1 = Subscription(1, InPlace);
+            for other in &mut image[1..N - 1] {
+                other.1 = Subscription(1, Buffered);
+            }
+            let mut rig = Rig::new(image, 1, true);
+            world(|w| {
+                w.ring.set(200);
+                w.intact.set(true);
+                w.send(0, 150);
+            });
+            let start = world(|w| w.idles[level].get());
+            let mut passes = 0;
+            while world(|w| w.idles[level].get()) == start {
+                passes += 1;
+                assert!(passes < 100, "level {level} never went idle");
+                rig.pass(level, PASS);
+            }
+            world(|w| {
+                let c = &w.callbacks[0];
+                let idle = w.idle_with_work.take();
+                assert!(idle.is_empty(), "level {level}: {idle:?}");
+                assert_eq!(c.waiting.get(), 0, "level {level}");
+                assert_eq!(c.ran.replace(0), 150);
+                assert!(passes >= 3, "150 messages took {passes} passes of 64");
+            });
+        }
+    }
+
+    // GitHub #7448.
+    /// A take that fails and takes nothing leaves its message waiting for good.
+    /// The level asks for a few more passes and then parks: it does not run
+    /// for ever, which would keep every less urgent level off the processor.
+    /// The next message that can be taken brings the rest again.
+    #[test]
+    fn a_message_no_take_can_remove_does_not_keep_its_level_running() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        for takes in [Buffered, WithInfo, InPlace] {
+            for level in [0, BOOT] {
+                for attributed in [true, false] {
+                    let what = format!("{takes:?}, level {level}, attributed {attributed}");
+                    let mut image = [(level, Subscription(1, takes)); N];
+                    image[N - 1].1 = Guard;
+                    std::thread::scope(|sc| {
+                        sc.spawn(|| {
+                            let mut rig = Rig::new(image, 1, attributed);
+                            world(|w| {
+                                w.broken.set(true);
+                                w.intact.set(true);
+                                w.send(0, 4);
+                            });
+                            let mut passes = 0;
+                            while world(|w| w.idles[level].get()) == 0 {
+                                passes += 1;
+                                assert!(passes <= 20, "{what}: still running");
+                                rig.pass(level, PASS);
+                            }
+                            let takes = world(|w| w.takes.get());
+                            assert!((2..=20).contains(&takes), "{what}: {takes} takes");
+                            world(|w| {
+                                assert_eq!(w.callbacks[0].ran.get(), 0, "{what}");
+                                w.idle_with_work.borrow_mut().clear();
+                                w.broken.set(false);
+                                w.send(0, 0);
+                                w.idles[level].set(0);
+                            });
+                            while world(|w| w.idles[level].get()) == 0 {
+                                rig.pass(level, PASS);
+                            }
+                            world(|w| assert_eq!(w.callbacks[0].waiting.get(), 0, "{what}"));
+                        });
+                    });
+                }
+            }
+        }
     }
 }
