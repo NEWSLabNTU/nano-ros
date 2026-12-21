@@ -959,6 +959,50 @@ pub enum NodeError {
     NodeIdentityCollision,
 }
 
+#[cfg(any(
+    feature = "param-services",
+    all(feature = "sim-time", any(has_rmw, test))
+))]
+impl NodeError {
+    /// Would creating the same endpoint again on a later spin fail the same way?
+    ///
+    /// The spin creates two kinds of endpoint on the runtime's own behalf and
+    /// retries them: the parameter services and the `use_sim_time` `/clock`
+    /// subscription. This is their one answer to "is a retry worth anything".
+    ///
+    /// Yes for what the build fixed: a table with no slot left (both the zenoh
+    /// and the XRCE backend report theirs as `InvalidConfig`), a type or a QoS
+    /// the backend does not serve, a name it does not accept. Everything else,
+    /// a transport that is not up yet or a peer that did not answer, may clear.
+    pub(crate) fn is_permanent_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::Transport(
+                TransportError::Unsupported
+                    | TransportError::InvalidConfig
+                    | TransportError::IncompatibleQos(_)
+                    | TransportError::TopicNameInvalid
+                    | TransportError::IncompatibleAbi
+            ) | Self::NameTooLong
+                | Self::BufferTooSmall
+                | Self::NodeTableFull
+                | Self::ExecutorFull
+                | Self::DeclaredDepthMismatch
+        )
+    }
+
+    /// What to read next, for a log line that reports this refusal.
+    pub(crate) fn refusal_hint(&self) -> &'static str {
+        match self {
+            Self::Transport(TransportError::InvalidConfig) => {
+                "Not retrying: this needs a rebuild; the backend's error names the setting."
+            }
+            e if e.is_permanent_refusal() => "Not retrying: this needs a rebuild.",
+            _ => "Retrying on every spin; logged once.",
+        }
+    }
+}
+
 /// A callback group, as a [`NodeError::CallbackGroupSplit`] refusal names it.
 ///
 /// Small by design (see that variant). [`CallbackGroupRef::DEFAULT`] is a node's

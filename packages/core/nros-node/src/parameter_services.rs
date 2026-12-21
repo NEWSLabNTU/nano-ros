@@ -2203,9 +2203,10 @@ impl ParameterServiceServers {
 /// Recorded where the failure happens, because that is the only place that
 /// knows both the node and which of the six was being created. `permanent`
 /// asks one question: can a retry change this? A transport that refuses the
-/// TYPE (`Unsupported`) answers no — the descriptor set is a property of the
+/// TYPE, or whose service table is full, answers no — both are properties of the
 /// build, not of when you ask — so the spin stops retrying rather than running
 /// six `create_service` calls per spin for the life of the image.
+/// `NodeError::is_permanent_refusal` is the rule.
 pub(crate) struct ParamServiceReconcileFailure {
     /// The node the six would have been published under.
     pub(crate) node_fqn: heapless::String<256>,

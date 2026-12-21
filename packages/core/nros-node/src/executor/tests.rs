@@ -5596,6 +5596,126 @@ fn a_permanent_parameter_service_failure_is_asked_once_and_names_what_failed() {
     );
 }
 
+/// A full service table is asked once. Both the XRCE and the zenoh
+/// backend report one as `InvalidConfig`: the table's size is fixed when the
+/// image is built. Retried on every spin, the attempts took about 90 ms each on
+/// an XRCE image and a 20 ms timer ran 51 times in 5 s instead of 250.
+#[cfg(feature = "param-services")]
+#[test]
+fn parameter_services_that_do_not_fit_the_table_are_refused_once() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    ATTEMPTS.store(0, Ordering::SeqCst);
+
+    let session =
+        MockSession::with_failing_service_create(TransportError::InvalidConfig, &ATTEMPTS);
+    let mut executor: Executor = Executor::from_session_with(session, &ExecutorConfig::default());
+    executor.set_node_identity("full", "/");
+    executor
+        .register_parameter_services()
+        .expect("the request is recorded even with no node yet");
+    for _ in 0..5 {
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    }
+
+    assert_eq!(
+        ATTEMPTS.load(Ordering::SeqCst),
+        1,
+        "a full table stays full until a rebuild"
+    );
+    assert!(!executor.parameter_services_pending());
+}
+
+/// The other half: an error a later spin can clear is still retried.
+#[cfg(feature = "param-services")]
+#[test]
+fn parameter_services_are_retried_while_the_transport_is_down() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    ATTEMPTS.store(0, Ordering::SeqCst);
+
+    let session =
+        MockSession::with_failing_service_create(TransportError::ConnectionFailed, &ATTEMPTS);
+    let mut executor: Executor = Executor::from_session_with(session, &ExecutorConfig::default());
+    executor.set_node_identity("late", "/");
+    executor
+        .register_parameter_services()
+        .expect("the request is recorded even with no node yet");
+    for _ in 0..5 {
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    }
+
+    assert_eq!(ATTEMPTS.load(Ordering::SeqCst), 5);
+    assert!(executor.parameter_services_pending());
+}
+
+/// The `/clock` subscription `use_sim_time` asks for is created on the
+/// same kind of retry, and its error used to be dropped: five spins, five
+/// attempts, and nothing said the image would never see simulated time.
+#[cfg(all(feature = "sim-time", feature = "param-store"))]
+#[test]
+fn a_clock_subscription_that_does_not_fit_is_refused_once_until_asked_again() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    ATTEMPTS.store(0, Ordering::SeqCst);
+
+    let _sim_time = SimTimeGuard::acquire();
+    let session =
+        MockSession::with_failing_subscription_create(TransportError::InvalidConfig, &ATTEMPTS);
+    let mut executor: Executor = executor_with_clock(session);
+    assert!(executor.declare_parameter("use_sim_time", nros_params::ParameterValue::Bool(true)));
+    let _ = executor.create_node("full").expect("create node");
+    let spin5 = |e: &mut Executor| {
+        for _ in 0..5 {
+            let _ = e.spin_once(core::time::Duration::from_millis(0));
+        }
+    };
+
+    spin5(&mut executor);
+    assert_eq!(
+        ATTEMPTS.load(Ordering::SeqCst),
+        1,
+        "a full table stays full until a rebuild"
+    );
+    assert!(!executor.ros_time_source_installed());
+
+    // Off and on again is somebody asking, not the spin guessing.
+    for on in [false, true] {
+        executor
+            .params_mut()
+            .expect("store")
+            .apply(
+                super::node_record::NodeId::PRIMARY.into(),
+                "use_sim_time",
+                nros_params::ParameterValue::Bool(on),
+            )
+            .expect("a declared parameter accepts a set");
+        executor.refresh_use_sim_time_from_store();
+        spin5(&mut executor);
+    }
+    assert_eq!(ATTEMPTS.load(Ordering::SeqCst), 2);
+}
+
+/// ...and it is still retried while the transport is down.
+#[cfg(all(feature = "sim-time", feature = "param-store"))]
+#[test]
+fn a_clock_subscription_is_retried_while_the_transport_is_down() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    ATTEMPTS.store(0, Ordering::SeqCst);
+
+    let _sim_time = SimTimeGuard::acquire();
+    let session =
+        MockSession::with_failing_subscription_create(TransportError::ConnectionFailed, &ATTEMPTS);
+    let mut executor: Executor = executor_with_clock(session);
+    assert!(executor.declare_parameter("use_sim_time", nros_params::ParameterValue::Bool(true)));
+    let _ = executor.create_node("late").expect("create node");
+    for _ in 0..5 {
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    }
+    assert_eq!(ATTEMPTS.load(Ordering::SeqCst), 5);
+}
+
 /// phase-430 W2 — the same, for a node that declares NOTHING WHATEVER and only
 /// registers the six parameter services.
 ///
