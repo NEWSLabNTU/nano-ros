@@ -94,3 +94,51 @@ fn every_subscription_and_timer_reports_the_group_it_was_placed_in() {
         "one placement per subscription and timer, as the executor recorded it: {json}"
     );
 }
+
+// #7404 -- the row a subscription files carries the topic as the code WROTE
+// it; the placement names the topic as the executor RESOLVED it. A relative
+// or private name differs between the two, and its placement must still land
+// on its own row.
+#[test]
+fn a_relative_or_private_subscription_name_still_gets_its_group() {
+    let _turn = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = nros_rmw_metadata::nros_rmw_metadata_register();
+    nros::metadata_mode::reset();
+    nros::metadata_mode::listen_for_registrations();
+
+    let config = nros::ExecutorConfig::new("").rmw("metadata");
+    let mut exec = nros::Executor::open(&config).expect("the metadata backend must open");
+    let id = exec
+        .node_builder("gate")
+        .namespace("/control")
+        .build()
+        .expect("node gate registers");
+    {
+        let mut node = exec.node_mut(id);
+        let cmd = node.create_callback_group("cmd");
+        node.create_subscription_in_group::<TestMsg, _>(&cmd, "input/relative", |_| {})
+            .expect("relative subscription in cmd");
+        node.create_subscription_in_group::<TestMsg, _>(&cmd, "~/private", |_| {})
+            .expect("private subscription in cmd");
+        node.create_subscription::<TestMsg, _>("input/default", |_| {})
+            .expect("relative subscription in the default group");
+    }
+
+    let export = nros::node_metadata::SourceMetadataExport::new("fixture_pkg", "gate")
+        .executable("gate")
+        .language("rust");
+    let json = nros::metadata_mode::to_json(&export).expect("serialize");
+
+    let mut got = groups(&json);
+    got.sort();
+    let mut want = vec![
+        r#"{"node":"/control/gate","group":"cmd"}"#.to_owned(),
+        r#"{"node":"/control/gate","group":"cmd"}"#.to_owned(),
+        r#"{"node":"/control/gate","group":null}"#.to_owned(),
+    ];
+    want.sort();
+    assert_eq!(
+        got, want,
+        "every subscription row carries its placement, whatever its name's kind: {json}"
+    );
+}

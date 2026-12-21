@@ -1752,6 +1752,20 @@ mod census_written_names {
             json.contains("\"in_place\":true"),
             "the registration observer found the `~/x` row: {json}"
         );
+        // #7404 -- and so does its group placement. The placement names the
+        // RESOLVED topic (`/ns/cpp_ns_node/x`); the row holds `~/x`, so a join
+        // on the name alone found no row and the census warned instead.
+        let x_row = {
+            let at = json
+                .find(&written("unresolved_topic", "~/x", "private"))
+                .expect("~/x row");
+            let row = &json[at..];
+            String::from(&row[..row.find("},{\"id\":").unwrap_or(row.len())])
+        };
+        assert!(
+            x_row.contains("\"registered_group\":{\"node\":\"/ns/cpp_ns_node\",\"group\":null}"),
+            "the `~/x` row carries the default-group placement its registration reported: {x_row}"
+        );
         // GitHub #7001 -- each polling row carries the fact its create stated,
         // joined by the WRITTEN private name, so the contract join can attribute
         // it through the launch's remap.
@@ -1898,6 +1912,16 @@ mod census_written_names {
             polled.contains("\"in_place\":false")
                 && polled.contains("\"buffered\":\"typed_bound\""),
             "the polling `~/x` row carries in_place false and typed_bound: {polled}"
+        );
+        // #7404 -- the relative `heard`, registered by the executor, carries
+        // the placement its registration reported (resolved `/ns/heard`).
+        let heard = subs
+            .split(",{\"id\":")
+            .find(|r| r.contains(&written("unresolved_topic", "heard", "relative")))
+            .unwrap_or_else(|| panic!("no `heard` row: {subs}"));
+        assert!(
+            heard.contains("\"registered_group\":{\"node\":\"/ns/c_ns_node\",\"group\":null}"),
+            "the `heard` row carries its default-group placement: {heard}"
         );
     }
 }
