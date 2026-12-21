@@ -1226,6 +1226,9 @@ pub struct RenderPaths {
     pub monitor: &'static str,
     /// Path of the `Executor` type.
     pub executor: &'static str,
+    /// Path of the module holding the E2E companion table
+    /// (`CompanionTable`, `CompanionTopic`, `ENABLED`, `set_companion_table`).
+    pub companion: &'static str,
 }
 
 impl RenderPaths {
@@ -1233,11 +1236,13 @@ impl RenderPaths {
     pub const NROS_NODE: Self = Self {
         monitor: "::nros_node::executor::monitor",
         executor: "::nros_node::executor::Executor",
+        companion: "::nros_node::companion",
     };
     /// The `nros` umbrella's re-exports — the `nros::main!` expansion.
     pub const NROS: Self = Self {
         monitor: "::nros::monitor",
         executor: "::nros::Executor",
+        companion: "::nros::companion",
     };
 }
 

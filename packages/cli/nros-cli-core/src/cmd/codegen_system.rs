@@ -627,6 +627,9 @@ pub fn run(args: Args) -> Result<()> {
             crate::orchestration::model_ingest::monitor_rows_with_tick(&model, tick_us)?;
         // W3b.5 — subscriber age contracts ride alongside.
         model_ages = crate::orchestration::model_ingest::age_rows(&model)?;
+        // GitHub #7325 -- `system_monitors.rs` carries no companion table yet.
+        nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "codegen-system")
+            .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
         // phase-462 W3b -- the hazards this image observes, as rows of the two
         // tables above.
         model_hazards =

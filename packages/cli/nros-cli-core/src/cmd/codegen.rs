@@ -672,6 +672,10 @@ fn run_entry(args: EntryArgs) -> Result<()> {
         Some(model_path) => {
             let model =
                 crate::orchestration::model_ingest::load_model(model_path, args.image.as_deref())?;
+            // GitHub #7325 -- no C/C++ companion table yet: refuse, never open the
+            // original topic of a stock publisher that sends it only as frames.
+            nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "C/C++ entry")
+                .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?;
             safety_image = !nros_orchestration_ir::derive::supervised_nodes(&model).is_empty();
             let modes =
                 nros_orchestration_ir::mode_variants::all_variants_with_tick(&model, tick_us)

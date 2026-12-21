@@ -929,6 +929,9 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     // phase-462 W3b -- kept only when the model declares hazards, which the
     // monitor-table emitter lowers onto the rows above.
     let mut hazard_model: Option<ros_launch_manifest_model::SystemModel> = None;
+    // GitHub #7325 -- the topics this entry's nodes receive as E2E companion
+    // frames, from the contract's Data ID and the platform file's carrier.
+    let mut companion_rows: Vec<nros_orchestration_ir::e2e_companion::CompanionRow> = Vec::new();
     // phase-462 W4c -- each mode's derived sched task deadlines and switch budget.
     let mut mode_sched_task =
         nros_orchestration_ir::mode_variants::ModeSchedTaskDeadlines::default();
@@ -1318,6 +1321,9 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 .into_iter()
                 .filter(|r| kept.contains(row_node_fqn(&r.fqn)))
                 .collect();
+            companion_rows =
+                nros_orchestration_ir::e2e_companion::companion_rows(&model, |n| kept.contains(n))
+                    .map_err(to_err)?;
             if !model.contracts.hazards.is_empty() {
                 hazard_model = Some(model.model.clone());
             }
@@ -2383,6 +2389,15 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 .map(|t| t.name.as_str()),
         },
     );
+    // GitHub #7325 -- the companion table is the process's, installed once
+    // before the first executor's monitors (so before any subscription).
+    let (contract_items_ts, contract_monitors_call) = {
+        let (items, call) = companion_tokens(&companion_rows)?;
+        (
+            quote! { #contract_items_ts #items },
+            quote! { #call #contract_monitors_call },
+        )
+    };
     // phase-302 W4 (issue 0265) — reject multi-sched-task systems on targets with
     // no `run_sched_tasks` EARLY with a real diagnostic. Previously the deploy fell
     // back to the posix sched task rules and died later with a misleading
@@ -5302,6 +5317,34 @@ struct ModeTokens<'a> {
     single_sched_task: Option<&'a str>,
 }
 
+/// GitHub #7325 -- the E2E companion table's items and install call for the
+/// topics this entry's nodes receive as companion frames: nothing for none.
+fn companion_tokens(
+    rows: &[nros_orchestration_ir::e2e_companion::CompanionRow],
+) -> syn::Result<(proc_macro2::TokenStream, proc_macro2::TokenStream)> {
+    let rendered = nros_orchestration_ir::e2e_companion::render_companion_rs(
+        rows,
+        nros_orchestration_ir::contract_monitors::RenderPaths::NROS,
+    );
+    if rendered.is_empty() {
+        return Ok((quote! {}, quote! {}));
+    }
+    let body: proc_macro2::TokenStream = rendered.parse().map_err(|e| {
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            format!("nros::main!: internal error rendering the E2E companion table: {e}"),
+        )
+    })?;
+    Ok((
+        quote! {
+            #[doc(hidden)]
+            #[allow(dead_code)]
+            mod __nros_e2e_companion { #body }
+        },
+        quote! { __nros_e2e_companion::nros_install_companions(); },
+    ))
+}
+
 /// Issue 1676 — the contract-monitor tables a Rust entry bakes, and the call
 /// that installs them on the executor a register body runs against.
 ///
@@ -7981,6 +8024,32 @@ mod contract_monitor_tests {
     /// phase-462 W3b -- a model with a hazard its table observes bakes the
     /// hazard table and installs it after the monitor tables, on the same
     /// executor.
+    /// GitHub #7325 -- a contract's companion-carried topic, read from the
+    /// model's own YAML, bakes a table the expansion parses and an install call;
+    /// an image with no such topic bakes neither.
+    #[test]
+    fn a_companion_topic_bakes_its_table_and_install_call() {
+        let yaml = "meta:\n  version: 1\nstructure:\n  nodes: {}\n  \
+                    topics:\n    /planning/trajectory:\n      type: std_msgs/msg/Empty\n      \
+                    sub: [/control/ctl/trajectory]\n\
+                    contracts:\n  topics:\n    /planning/trajectory:\n      \
+                    e2e: { data_id: 257, carrier: companion }\n";
+        let model = ros_launch_manifest_model::SystemModel::from_yaml_str(yaml).expect("parses");
+        let rows =
+            nros_orchestration_ir::e2e_companion::companion_rows(&model, |_| true).expect("rows");
+        let (items, call) = companion_tokens(&rows).expect("tokens");
+        let items = items.to_string();
+        assert!(items.contains("\"/planning/trajectory\""), "{items}");
+        assert!(items.contains("0x0101"), "{items}");
+        assert!(items.contains("ENABLED"), "{items}");
+        assert!(
+            call.to_string().contains("nros_install_companions"),
+            "{call}"
+        );
+        let (none, none_call) = companion_tokens(&[]).expect("tokens");
+        assert!(none.is_empty() && none_call.is_empty());
+    }
+
     #[test]
     fn a_hazard_the_table_observes_is_baked_and_installed() {
         let yaml = "meta:\n  version: 1\nstructure:\n  scopes:\n    d.launch.xml:\n      \

@@ -51,6 +51,8 @@ pub mod runtime_interface_types;
 // issue 1676 — the contract-monitor rows, shared by the CLI's C/C++ emitters
 // and the `nros::main!` proc-macro (which cannot dep `nros-cli-core`).
 pub mod contract_monitors;
+// GitHub #7325 -- a model's E2E protection lowered to companion rows.
+pub mod e2e_companion;
 // phase-446 W6 -- the parameters each node's contract declares, in the one
 // shape the C++ header renderer and the `nros::main!` expansion both read.
 /// How many cores one image's kernel schedules.
