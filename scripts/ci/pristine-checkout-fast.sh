@@ -293,7 +293,6 @@ pristine_selftest() {
         exit 1
     fi
 }
-pristine_selftest
 
 # GitHub #7284 -- the `pristine` lane claims `crates` (.config/gate-lanes.toml):
 # the root workspace's crates in the cargo cache, which the fast tier reads
@@ -323,6 +322,12 @@ if [ "$crates_rc" -ne 0 ]; then
     tail -20 "$tmp/crates.log" | sed 's/^/    /' >&2
     exit 1
 fi
+
+# The selftest runs the gate runner in the clone, and its lane preflight
+# probes every claim, `crates` included, so it runs after the claim above is
+# provisioned: run before it, a cold cargo cache stopped the control in the
+# preflight with no gate run (the nightly's pristine-checkout step, 2026-12-21).
+pristine_selftest
 
 echo "pristine-checkout: running \`just check fast\` in a submodule-free clone of"
 echo "  $(git rev-parse --short HEAD) (+ working-tree edits) at $clone"
