@@ -1255,7 +1255,9 @@ Each decision below states what was chosen, the alternatives, the argument that 
 
 **Alternative.** Global scheduling across cores.
 
-**Argument.** Global fixed-priority analysis is far more pessimistic and less mature, and nano-ros runs one executor per core (RFC-0108 D5) on kernels whose multicore support is per-task affinity. Partitioning matches the construct and reduces analysis to the uniprocessor case, which is exact.
+**Argument.** Global fixed-priority analysis is far more pessimistic and less mature, and nano-ros runs one executor per core (RFC-0108 D5) on kernels whose multicore support is per-task affinity. Partitioning matches the construct and reduces analysis to the uniprocessor case, which is exact when the cores share nothing.
+
+**What it leaves out (#6307).** Cores share caches, buses, the memory controller and DMA, and each slows the others down. No term of R(κ) bounds that, and a C measured with the other cores idle is optimistic. So on an image with more than one core every verdict carries the gap `core-interference`, which says the interference is not bounded; it never counts as zero. EASA AMC 20-193 and FAA AC 20-193 require each interference channel to be identified, then bounded or mitigated. An image whose core count nobody states is still analysed as one core, without this gap; that is open under #6307.
 
 **Cost accepted.** Partitioning can waste capacity, and placing callbacks well is bin packing, which no fast rule solves optimally. S2.R13 (9.15) derives placement with an analysis-gated heuristic; a unit it cannot place is reported as not found, not as infeasible.
 

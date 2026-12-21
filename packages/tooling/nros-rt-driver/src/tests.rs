@@ -254,6 +254,7 @@ fn a_safety_image_stops_on_a_link_assumption_until_it_accepts_it() {
 fn every_denied_dimension_has_help() {
     for dim in [
         "kernel-overhead",
+        "core-interference",
         "rmw-backend",
         "pass-facts",
         "slot-rmw",

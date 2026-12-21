@@ -311,7 +311,7 @@ placed where their facts first exist. "Gap" marks an analysis RFC-0150 does not 
 | **Interrupt interference** | L4 | **gap** | unanalysable until stated | each interrupt source as a top-priority sporadic task with its C and rate; a network receive interrupt's rate follows the traffic, not our releases |
 | **Tick granularity** | L4 | **gap** | (adds jitter) | a timer release is rounded to the tick: up to one tick of release jitter, added by the lowering |
 | **Cache-related preemption delay** | L4 | **gap** | (adds to C) | a per-preemption cost on cores with caches; zero on cache-less Cortex-M0/M3/M4 |
-| **Interference between cores** | L4 | **gap** | stated precondition | clusters (D14); shared bus, memory, DMA and cross-core locks (cross-core locks are D13 `MrsP` resources); AMC 20-193 and AC 20-193 require each channel identified and bounded or mitigated |
+| **Interference between cores** | L4 | **gap**, stated on every verdict of a multi-core image (`core-interference`, #6307) | stated precondition | clusters (D14); shared bus, memory, DMA and cross-core locks (cross-core locks are D13 `MrsP` resources); AMC 20-193 and AC 20-193 require each channel identified and bounded or mitigated |
 | Response time (S7.R1 to S7.R5) | L4 | exists, unwired (`rta`) | miss: error on a hard deadline | |
 | S3/S7 fixed point | L4 | gap in wiring | | RFC-0150 §3.3 |
 | Hop delay and loss (S3, §6.7a) | L4 | exists (`transport_delay`, `can_bus`) | | |
