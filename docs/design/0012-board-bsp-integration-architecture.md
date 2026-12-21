@@ -410,13 +410,15 @@ cores = 2
   board whose emulator offers fewer cores than `cores`, because a run on it
   would not exercise the placement.
 
-Every in-tree board states it, with its sources beside it, except three that no
-one number is right for (#6307):
+Every in-tree board states it, with its sources beside it, except four, which
+say why (#6307):
 
 - `linux` and `linux-aarch64-musl`: the machine the image runs on decides it;
 - `nuttx` (Arm): the board is built with one core or with two
   (`nuttx-config/arm`, `arm-smp`), and the kernel's `CONFIG_SMP_NCPUS` is not
-  read yet.
+  read yet;
+- `s32z270-freertos-rtd`: its config sets no count, and NXP's licensed kernel is
+  not in the tree, so that kernel's default has not been read.
 
 `qemu-cortex-a53` states 2 and `fvp-aemv8r-smp` 4, each equal to its Zephyr
 board's defconfig. The others state 1.
