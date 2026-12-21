@@ -186,20 +186,14 @@ impl TimerClockSource {
         self.clock().map(|c| c.now().to_nanos()).unwrap_or(0)
     }
 
-    /// "Now" on this source, for a timer DISPATCH — issue 1974's
-    /// `actual_call_time`.
-    ///
-    /// `last_clock_ns` is the reading `timer_clock_step` took on this very
-    /// poll for a `Ros`/`System` timer, so it IS now on the timer's clock and
-    /// reading again would only add skew. A `Steady` timer reads no clock to
-    /// advance (it consumes the spin delta), so its time base is the
-    /// platform's monotonic clock — the same quantity `RCL_STEADY_TIME`
-    /// answers in C — read once, only when an activation actually fires.
-    pub(crate) fn dispatch_now_ns(self, last_clock_ns: i64) -> i64 {
-        match self {
-            TimerClockSource::Steady => nros_core::clock::Clock::steady().now().to_nanos(),
-            TimerClockSource::Ros | TimerClockSource::System => last_clock_ns,
-        }
+    /// "Now" on this source as a timer's callback starts (issue 1974's
+    /// `actual_call_time`), never before `pass_ns`, the pass's own reading: a
+    /// clock that can step back must not have a callback run before it was due.
+    /// A `Steady` timer's is the platform's monotonic clock, the same quantity
+    /// `RCL_STEADY_TIME` answers in C.
+    pub(crate) fn dispatch_now_ns(self, pass_ns: i64) -> i64 {
+        let clock = self.clock().unwrap_or_else(nros_core::clock::Clock::steady);
+        clock.now().to_nanos().max(pass_ns)
     }
 
     /// Whether the time left on a timer with this source is a quantity of WALL
@@ -288,9 +282,11 @@ impl TimerClockSource {
 /// callback. The C (`rcl_timer_call_info_t`) and C++ (`rclcpp::TimerInfo`)
 /// surfaces copy these two numbers; neither computes its own.
 ///
-/// * `actual_call_time` — the timer's clock as read for this dispatch.
-/// * `expected_call_time` — `actual_call_time` minus how far `elapsed_us` had
-///   run past the period, i.e. the deadline the dispatcher was serving. Under
+/// * `actual_call_time` — the timer's clock as its callback starts.
+/// * `expected_call_time` — when the activation was due: the pass's reading of
+///   the clock minus how far `elapsed_us` had run past the period by then. The
+///   time spent behind the callbacks that ran before this one in the pass is
+///   therefore part of the lateness. Under
 ///   `TimerOverrunPolicy::CatchUp` each replayed activation reports its own
 ///   (earlier) deadline.
 ///

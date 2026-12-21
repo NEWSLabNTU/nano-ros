@@ -117,6 +117,33 @@ int main() {
     info_timer.reset();
     late_timer.reset();
 
+    // --- GitHub #7454: the wait behind another callback of the same spin -----
+    // Two 10 ms timers are due together at t1 + 10 ms and run from t1 + 12 ms.
+    // The first takes until t1 + 500 ms, so the second is 490 ms late.
+    const int64_t t1 = t0 + 45 * MS;
+    rclcpp::TimerBase::SharedPtr busy_timer = rclcpp::create_timer(
+        node, node.get_clock(), rclcpp::Duration::from_nanoseconds(10 * MS),
+        [&ros_clock, t1] { (void)rcl_set_ros_time_override(&ros_clock, t1 + 500 * MS); });
+    rclcpp::TimerBase::SharedPtr waiting_timer =
+        rclcpp::create_timer(node, node.get_clock(), rclcpp::Duration::from_nanoseconds(10 * MS),
+                             [](const rclcpp::TimerInfo& info) {
+                                 g_last_info = info;
+                                 ++g_info_fires;
+                             });
+    check(busy_timer && waiting_timer, "create the busy and the waiting timer");
+    g_info_fires = 0;
+    check(rcl_set_ros_time_override(&ros_clock, t1 + 12 * MS) == RCL_RET_OK, "/clock +12 ms");
+    for (int i = 0; i < 10 && g_info_fires == 0; ++i) {
+        spin_n(1);
+    }
+    check(g_info_fires == 1, "the waiting timer fired");
+    check(g_last_info.expected_call_time.nanoseconds() == t1 + 10 * MS,
+          "a wait inside the spin does not move the time the timer was due");
+    check(g_last_info.actual_call_time.nanoseconds() == t1 + 500 * MS,
+          "actual_call_time is when the callback ran, not when the spin began");
+    busy_timer.reset();
+    waiting_timer.reset();
+
     // --- TimerInfo on a WALL timer, plus the alias type ----------------------
     rclcpp::TimerBase::SharedPtr wall_timer =
         node.create_wall_timer(rclcpp::Duration::from_nanoseconds(1 * MS),

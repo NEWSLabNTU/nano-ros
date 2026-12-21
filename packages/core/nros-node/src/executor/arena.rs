@@ -385,8 +385,10 @@ pub(crate) struct TimerEntry<F> {
     /// Which clock advances `elapsed_us` (phase-425 W4). `Steady` consumes the
     /// executor's spin delta; the others read their clock in `try_process`.
     pub(crate) clock_source: TimerClockSource,
-    /// Last reading of `clock_source`, in nanoseconds. Meaningless — and never
-    /// read — while `clock_source` is `Steady`.
+    /// The reading of `clock_source` that `elapsed_us` was last credited up to,
+    /// in nanoseconds: the pass's. A `Steady` timer is credited the executor's
+    /// spin delta and not by this; its dispatch sets it, for its call info
+    /// (`Executor::note_timer_pass`).
     pub(crate) last_clock_ns: i64,
     pub(crate) callback: F,
 }
@@ -3277,24 +3279,27 @@ pub(crate) fn skip_overrun(elapsed_us: u64, period_us: u64) -> (u64, u64) {
 /// The call info for an activation that is due NOW — issue 1974.
 ///
 /// `actual` is now on the timer's clock ([`TimerClockSource::dispatch_now_ns`]);
-/// `expected` subtracts how far `elapsed_us` has run past `period_us`. A
-/// zero-period timer ("fire every spin") has no deadline to be late for, so its
-/// two times coincide.
+/// `expected` is how far `elapsed_us` has run past `period_us` before
+/// `pass_ns`, the reading `elapsed_us` is as of. The callbacks this one waited
+/// behind ran between the two readings. A zero-period timer ("fire every
+/// spin") has no deadline to be late for, so its two times coincide.
+// GitHub #7454.
 pub(crate) fn timer_call_info(
     clock_source: TimerClockSource,
-    last_clock_ns: i64,
+    pass_ns: i64,
     elapsed_us: u64,
     period_us: u64,
 ) -> TimerCallInfo {
-    let actual = clock_source.dispatch_now_ns(last_clock_ns);
-    let late_us = if period_us == 0 {
-        0
+    let actual = clock_source.dispatch_now_ns(pass_ns);
+    let expected = if period_us == 0 {
+        actual
     } else {
-        elapsed_us.saturating_sub(period_us)
+        let late_us = elapsed_us.saturating_sub(period_us);
+        let late_ns = i64::try_from(late_us.saturating_mul(1_000)).unwrap_or(i64::MAX);
+        pass_ns.saturating_sub(late_ns)
     };
-    let late_ns = i64::try_from(late_us.saturating_mul(1_000)).unwrap_or(i64::MAX);
     TimerCallInfo {
-        expected_call_time: actual.saturating_sub(late_ns),
+        expected_call_time: expected,
         actual_call_time: actual,
         clock: clock_source,
         since_last_call_ns: i64::try_from(elapsed_us.saturating_mul(1_000)).unwrap_or(i64::MAX),
@@ -3344,8 +3349,8 @@ where
         // Issue 1974 — the ONE producer of a timer's call info, computed from
         // the very comparison that just decided the activation is due, so the
         // three language surfaces read the dispatcher's answer rather than
-        // keeping their own. Lateness is how far `elapsed_us` ran past the
-        // period; it is never negative here, so `actual >= expected` always.
+        // keeping their own. The lateness is never negative here, so
+        // `actual >= expected` always.
         let info = timer_call_info(
             entry.clock_source,
             entry.last_clock_ns,
