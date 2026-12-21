@@ -300,10 +300,48 @@ fn probe_table_packages(comps: &[CmakeProbeOptions]) -> Vec<String> {
     tables_needed(&ws, &members).unwrap_or_default()
 }
 
+/// The packages the workspace's bringups name that no probed component stands
+/// for, and the workspace packages each reaches: the hand-written C/C++ entry
+/// of an image (`[image.<id>] entry`), which registers no component, and a
+/// `[[component]]` row whose package the probe found no registration in. The
+/// seed reads tables for them like any package a configure adds. One that cannot
+/// be found is left out: its own build reports it. #7086.
+fn bringup_named_packages(ws: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for bringup in crate::cmd::ws::bringup_dirs(ws, &[]).unwrap_or_default() {
+        let Some(sys) = nros_system_include::read_to_string(bringup.join("system.toml"))
+            .ok()
+            .and_then(|raw| {
+                toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw).ok()
+            })
+        else {
+            continue;
+        };
+        let rows = sys.components.iter().map(|c| c.pkg.as_str());
+        if let Ok(reached) = crate::cmd::build::package_closure(ws, &[], rows) {
+            out.extend(reached.into_iter().map(|(_, d)| d));
+        }
+        for (id, image) in sys.resolved_images() {
+            let Ok(Some(entry)) = crate::cmd::build::owned_entry_dir(ws, &[], &id, &image) else {
+                continue;
+            };
+            if !entry.join("CMakeLists.txt").is_file() || out.contains(&entry) {
+                continue;
+            }
+            out.extend(
+                crate::cmd::build::owned_entry_closure_dirs(ws, &[], &entry).unwrap_or_default(),
+            );
+            out.push(entry);
+        }
+    }
+    out
+}
+
 /// #7086 -- the interface packages an image launching `members` (package name
 /// and directory) needs a bound table for, by the seed's own two rules: the
-/// workspace packages those reach (`build::package_closure`, run-time
-/// dependencies included), and the interface packages each of them reaches
+/// workspace packages those and the ones the bringups name reach
+/// (`build::package_closure`, run-time dependencies included), and the interface
+/// packages each of them reaches
 /// (`message_bound_knobs::interface_closure`). The probe generates this set and
 /// its completeness check asks for it, so neither can fall short of the seed.
 /// `None` when it cannot be resolved.
@@ -312,6 +350,7 @@ pub(crate) fn tables_needed(ws: &Path, members: &[(&str, &Path)]) -> Option<Vec<
     let reached =
         crate::cmd::build::package_closure(ws, &[], members.iter().map(|(name, _)| *name)).ok()?;
     dirs.extend(reached.into_iter().map(|(_, d)| d));
+    dirs.extend(bringup_named_packages(ws));
     dirs.sort();
     dirs.dedup();
     // No `--base-paths`: the members come from the flagless root set.
@@ -2126,6 +2165,61 @@ mod tests {
             txt[..at].contains("set(NROS_FIND_PACKAGE_VALIDATE_ONLY OFF)"),
             "{txt}"
         );
+    }
+
+    /// #7086 -- a hand-written entry registers no component, and a
+    /// `[[component]]` row may name a package the probe finds no registration
+    /// in. The seed reads tables for the message packages both reach.
+    #[test]
+    fn the_packages_a_bringup_names_get_tables() {
+        use std::fs;
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join(".colcon_workspace"), "").unwrap();
+        let pkg = |name: &str, dep: &str| {
+            let d = t.path().join("src").join(name);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(
+                d.join("package.xml"),
+                format!(
+                    "<package format=\"3\"><name>{name}</name><version>1.0.0</version>\
+                     <description>d</description>{dep}</package>\n"
+                ),
+            )
+            .unwrap();
+            fs::write(d.join("CMakeLists.txt"), format!("project({name} CXX)\n")).unwrap();
+            d
+        };
+        let node = pkg("controller", "");
+        pkg("logutils", "<depend>std_msgs</depend>");
+        pkg("host_test", "<depend>logutils</depend>");
+        let members = [("controller", node.as_path())];
+        assert_eq!(
+            tables_needed(t.path(), &members).unwrap(),
+            Vec::<String>::new(),
+            "no image names the entry yet"
+        );
+
+        let bringup = t.path().join("src/demo_bringup");
+        fs::create_dir_all(&bringup).unwrap();
+        fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"d\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
+             [image.linux]\nboard = \"linux\"\n\n\
+             [image.host_test]\nboard = \"linux\"\nentry = \"host_test\"\n",
+        )
+        .unwrap();
+        let needed = tables_needed(t.path(), &members).unwrap();
+        assert!(needed.contains(&"std_msgs".to_string()), "{needed:?}");
+
+        // The same package as a row, with no entry naming it.
+        fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"d\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
+             [[component]]\npkg = \"host_test\"\nclass = \"host_test::T\"\nname = \"t\"\n",
+        )
+        .unwrap();
+        let needed = tables_needed(t.path(), &members).unwrap();
+        assert!(needed.contains(&"std_msgs".to_string()), "row: {needed:?}");
     }
 
     /// Issue 2787 -- every probe executable links the census's CAN mock, so a
