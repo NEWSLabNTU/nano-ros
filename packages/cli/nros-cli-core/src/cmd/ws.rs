@@ -5228,6 +5228,10 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     let topo = topo_sort_msg_pkgs(&msg_pkgs)?;
 
     if args.verbose || args.dry_run {
+        // RFC-0152 D3, GitHub #6206: why each one is generated.
+        for (name, chain) in codegen_chains(&scan) {
+            println!("sync: generating {name}: {chain}");
+        }
         println!(
             "sync: scanned {} pkgs ({} msg, {} rust) under {}",
             scan.len(),
@@ -7264,6 +7268,63 @@ fn codegen_set(scan: &[WsPkg]) -> (Vec<&WsPkg>, Vec<String>) {
     let mut left: Vec<String> = left.into_iter().map(|p| p.name.clone()).collect();
     left.sort();
     (kept, left)
+}
+
+/// Why each interface package [`codegen_set`] keeps is generated, by name:
+/// the code package that reaches it and the `<*depend>` path, the first
+/// found breadth-first from the code packages in name order (so the
+/// shortest), or that nothing here carries code. What `configure --verbose`
+/// prints (RFC-0152 D3).
+// GitHub #6206.
+fn codegen_chains(scan: &[WsPkg]) -> Vec<(String, String)> {
+    let (kept, _) = codegen_set(scan);
+    let kept: HashSet<&str> = kept.iter().map(|p| p.name.as_str()).collect();
+    let carries_code = |p: &WsPkg| {
+        // source-root: package-src -- the package's own sources, not a root.
+        !p.is_msg_pkg || p.dir.join("Cargo.toml").is_file() || p.dir.join("src").is_dir()
+    };
+    let mut roots: Vec<&WsPkg> = scan.iter().filter(|p| carries_code(p)).collect();
+    roots.sort_by(|a, b| a.name.cmp(&b.name));
+    let by_name: HashMap<&str, &WsPkg> = scan.iter().map(|p| (p.name.as_str(), p)).collect();
+    // name -> the path from a root to it, the root first.
+    let mut path: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    let mut queue: std::collections::VecDeque<Vec<String>> =
+        roots.iter().map(|r| vec![r.name.clone()]).collect();
+    while let Some(walk) = queue.pop_front() {
+        let last = walk.last().expect("a walk starts at a root");
+        let Some(p) = by_name.get(last.as_str()) else {
+            continue;
+        };
+        if p.is_msg_pkg && kept.contains(p.name.as_str()) && !path.contains_key(&p.name) {
+            path.insert(p.name.clone(), walk.clone());
+        }
+        let mut deps: Vec<&String> = p.deps.iter().collect();
+        deps.sort();
+        for d in deps {
+            if kept.contains(d.as_str()) && !path.contains_key(d) && !walk.contains(d) {
+                let mut next = walk.clone();
+                next.push(d.clone());
+                queue.push_back(next);
+            }
+        }
+    }
+    let mut out: Vec<(String, String)> = kept
+        .iter()
+        .map(|name| {
+            let why = match path.get(*name) {
+                Some(walk) if walk.len() == 1 => {
+                    format!("{name} carries code of its own")
+                }
+                Some(walk) => format!("{} depends on it ({})", walk[0], walk.join(" -> ")),
+                None => "no package here carries code, so every interface package is \
+                         generated"
+                    .to_string(),
+            };
+            (name.to_string(), why)
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// The workspace interface packages a configure of the workspace at `ws`
@@ -13801,6 +13862,38 @@ mod codegen_set_tests {
                 "autoware_planning_msgs",
                 "tier4_debug_msgs",
                 "tier4_perception_msgs"
+            ]
+        );
+    }
+
+    /// `configure --verbose` says why each package is generated: the code
+    /// package that reaches it and the shortest path (RFC-0152 D3).
+    // GitHub #6206.
+    #[test]
+    fn each_generated_package_names_the_code_package_that_reaches_it() {
+        let t = tempfile::tempdir().unwrap();
+        vendored_workspace(t.path());
+        let own = t.path().join("src/own_msgs_node");
+        interface_pkg(&own, "own_msgs_node", &[]);
+        fs::create_dir_all(own.join("src")).unwrap();
+        let (_, scan, _) = scan_for_query(Some(t.path()), Path::new("generated")).unwrap();
+        assert_eq!(
+            codegen_chains(&scan),
+            [
+                (
+                    "autoware_common_msgs".to_string(),
+                    "controller depends on it (controller -> autoware_control_msgs -> \
+                     autoware_common_msgs)"
+                        .to_string()
+                ),
+                (
+                    "autoware_control_msgs".to_string(),
+                    "controller depends on it (controller -> autoware_control_msgs)".to_string()
+                ),
+                (
+                    "own_msgs_node".to_string(),
+                    "own_msgs_node carries code of its own".to_string()
+                ),
             ]
         );
     }

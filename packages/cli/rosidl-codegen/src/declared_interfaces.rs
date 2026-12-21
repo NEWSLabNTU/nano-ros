@@ -67,11 +67,25 @@ const RECORDING_SHIM: &str =
 /// it unless `SKIP_GROUP_MEMBERSHIP_CHECK`).
 const INTERFACE_GROUP: &str = "rosidl_interface_packages";
 
+/// Where a package's declared list was read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Declaration {
+    /// The ament index `rosidl_interfaces` resource of an installed package.
+    Installed,
+    /// The package's own `rosidl_generate_interfaces(...)` call, recorded.
+    Recorded,
+}
+
 /// The interface files `pkg_dir` declares, as absolute paths, or `None` when
 /// it has no declaration (see the module docs).
 pub fn declared_interface_paths(pkg_dir: &Path) -> io::Result<Option<Vec<PathBuf>>> {
+    Ok(declared_interface_list(pkg_dir)?.map(|(_, files)| files))
+}
+
+/// [`declared_interface_paths`], with where the list was read from.
+pub fn declared_interface_list(pkg_dir: &Path) -> io::Result<Option<(Declaration, Vec<PathBuf>)>> {
     if let Some(list) = installed_resource(pkg_dir)? {
-        return Ok(Some(list));
+        return Ok(Some((Declaration::Installed, list)));
     }
     // Inside a recording configure: never start a second one.
     if std::env::var_os(RECORDING_ENV).is_none() && is_source_interface_package(pkg_dir) {
@@ -80,13 +94,14 @@ pub fn declared_interface_paths(pkg_dir: &Path) -> io::Result<Option<Vec<PathBuf
         let canon = pkg_dir.canonicalize()?;
         return record_source_package(pkg_dir).map(|files| {
             files.map(|files| {
-                files
+                let files = files
                     .into_iter()
                     .map(|f| match f.strip_prefix(&canon) {
                         Ok(rel) => pkg_dir.join(rel),
                         Err(_) => f,
                     })
-                    .collect()
+                    .collect();
+                (Declaration::Recorded, files)
             })
         });
     }

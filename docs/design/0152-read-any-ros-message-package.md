@@ -99,7 +99,10 @@ Notes:
     `<absolute>:<relative>` tuples, so a regular expression over
     `CMakeLists.txt` cannot be right in general.
   - On the cmake road the list already arrives as arguments, because
-    nano-ros provides `rosidl_generate_interfaces` there.
+    nano-ros provides `rosidl_generate_interfaces` there. A package
+    generated without a list (a dependency, or a call naming no files) gets
+    the CLI's list: `nros dev codegen interface-files`, the same reader the
+    cargo road calls.
   - The cargo and west roads run a **recording configure**: CMake runs the
     package's own `CMakeLists.txt`, unchanged, and nothing reads it as text
     (Q1 ruling: never a static parse). Inside the recording configure only:
@@ -172,7 +175,9 @@ Notes:
 - **The sizing closure is the start.** `message_bound_knobs::interface_closure`
   already computes this closure for sizing; generation uses the same one.
 - **An unused package is reported.** An interface package in the workspace
-  that no image reaches is not generated, and `--explain` says so.
+  that no image reaches is not generated, and configure names it.
+  `configure --verbose` says why each generated one is: the code package that
+  reaches it and the path.
 
 ### D4 — `.idl`-only packages
 
@@ -282,3 +287,4 @@ ruled the three open questions:
 - 2026-12: drafted for the user's ruling.
 - 2026-12-12: Accepted. Q1 (run CMake; the stand-ins take option (c)), Q2 (Jazzy or later only) and Q3 (markers honoured in underlays) are recorded under "Rulings", and D1, D5 and the alternatives follow them.
 - 2026-12-15: W2 (#6333). D2 as built: an underlay is an entry of `NROS_INTERFACE_SEARCH_PATH`; a package configured on its own names itself and the interface packages beside it, never its parent, which a search at any depth would read to the bottom; and a link to a package is followed, a link to any other directory is not.
+- 2026-12-21: W1 part 2 (#6332), W4's cmake half (#6335), W3's report (#6206). The cmake and west roads read a package's files from the CLI's one list (`nros dev codegen interface-files`), `.idl` included, and no CMake file globs an interface folder (`check-interface-file-lists`, which replaced `interface-glob-configure-depends`). A type defined by both a native file and a hand-written `.idl` is refused naming both. D3's report is `configure --verbose`, not a new `--explain` flag.

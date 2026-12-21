@@ -316,7 +316,6 @@
 1965	fast::check::infra-queryable-counts
 4354	fast::check::inherited-checkout-paths
 8604	fast::check::interface-files
-1918	fast::check::interface-glob-configure-depends
 2223	fast::check::gate-map#interlock-visibility
 2514	fast::check::interop-cell-runners
 20551	fast::check::interop-verdict-ledger

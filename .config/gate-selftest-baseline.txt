@@ -26,7 +26,6 @@ scripts/check-fixture-id-guard.sh
 scripts/check-flavour-lanes.py
 scripts/check-generated-leaf-regenerable.sh
 scripts/check-image-panic-policy.py
-scripts/check-interface-glob-configure-depends.py
 scripts/check-lane-scope-consumers.py
 scripts/check-manifests-parse.py
 scripts/check-no-absolute-model-paths.sh

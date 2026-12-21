@@ -175,7 +175,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0052](../guidelines/0052-no-silent-fallbacks.md) | I3 | No silent fallbacks or swallowed errors | convention | 0 |
 | [GL-0053](../guidelines/0053-one-source-of-truth.md) | I4 | One fact, one source, derived everywhere else | `cli-embedded-files`, `codegen-search-path`, `fixture-row-readers`, `fixture-row-rmw`, `guideline-restated` | 0 |
 | [GL-0054](../guidelines/0054-no-ifdef-thickets.md) | I5 | No platform `#ifdef` thickets | convention | 0 |
-| [GL-0055](../guidelines/0055-class-fixes-sweep-siblings.md) | I6 | A class fix sweeps every site | `record-jitter-through-helper`, `semihosting-traps` | 0 |
+| [GL-0055](../guidelines/0055-class-fixes-sweep-siblings.md) | I6 | A class fix sweeps every site | `interface-file-lists`, `record-jitter-through-helper`, `semihosting-traps` | 0 |
 
 ## J. Copy-out examples
 

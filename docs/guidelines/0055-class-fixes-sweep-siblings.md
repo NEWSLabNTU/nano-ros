@@ -7,6 +7,7 @@ legacy:
 status: active
 source: []
 gate:
+- interface-file-lists
 - record-jitter-through-helper
 - semihosting-traps
 nets: []
