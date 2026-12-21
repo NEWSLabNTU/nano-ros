@@ -959,9 +959,11 @@ pub enum NodeError {
     NodeIdentityCollision,
 }
 
-#[cfg(any(
-    feature = "param-services",
-    all(feature = "sim-time", any(has_rmw, test))
+// The callers' own gate: `executor::spin` is compiled for a backend or a test,
+// and these two features hold the endpoints it creates.
+#[cfg(all(
+    any(has_rmw, test),
+    any(feature = "param-services", feature = "sim-time")
 ))]
 impl NodeError {
     /// Would creating the same endpoint again on a later spin fail the same way?
