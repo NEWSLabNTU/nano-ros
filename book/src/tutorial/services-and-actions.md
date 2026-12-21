@@ -248,8 +248,10 @@ nodes:
       add_two_ints: { call: async, timeout: 500ms }
 ```
 
-With no `timeout`, a waiting call gives up after 2 s, and a request sent
-without waiting stays open for as long as the RMW backend keeps it.
+With no `timeout`, a waiting call gives up after 2 s. A request sent without
+waiting stays open for as long as the RMW backend keeps it, so the build warns
+about a client that states `call: async` and no `timeout`, and refuses it on an
+image whose contract supervises a deadline (`supervise:`).
 
 ## Add an action server and its client
 

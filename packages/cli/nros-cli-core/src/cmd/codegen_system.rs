@@ -993,6 +993,13 @@ pub fn run(args: Args) -> Result<()> {
         {
             eprintln!("codegen-system: {}", f.render());
         }
+        // GitHub #7091 -- an async client whose request nothing bounds.
+        let unbounded = nros_orchestration_ir::blocking_calls::unbounded_calls(model, &levels);
+        nros_orchestration_ir::blocking_calls::refuse_if_supervised(model, &unbounded)
+            .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
+        for f in &unbounded {
+            eprintln!("codegen-system: warning: {}", f.render());
+        }
         // Issue 2174 -- a server's `stale_after` on a backend that states it
         // carries no request source timestamp.
         let members: Vec<&str> = bringup

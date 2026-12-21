@@ -593,6 +593,9 @@ These hold for every image, and they block the first board run with N > 1.
    level; a node no sched task of a multi-sched-task image holds is reported, and a
    server outside the image is not checked. The check runs on the three
    bake roads after each resolves its sched task table.
+   The same roads report an `async` service client that states no `timeout`,
+   since a request nobody answers then has no bound, and refuse it on an image
+   whose contract supervises a deadline (GitHub #7091).
 4. **Shared state between levels** follows RFC-0107's concurrency table; with
    levels on one core a critical section suffices, on SMP a spinlock.
 

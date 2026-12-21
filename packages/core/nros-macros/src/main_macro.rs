@@ -1685,7 +1685,9 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         // and codegen-system make. Until P9 a level is a sched task; no table is one
         // level.
         {
-            use nros_orchestration_ir::blocking_calls::{ImageLevels, check_model};
+            use nros_orchestration_ir::blocking_calls::{
+                ImageLevels, check_model, refuse_if_supervised, unbounded_calls,
+            };
             let members = node_instances.iter().map(String::as_str);
             let levels = match &resolved_sched_tasks {
                 Some(t) => ImageLevels::from_sched_tasks(
@@ -1695,14 +1697,21 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 ),
                 None => ImageLevels::one_level(members),
             };
-            let reports = check_model(&model, &levels).map_err(|e| {
+            let refused = |e: String| {
                 syn::Error::new(
                     model_lit.span(),
                     format!("nros::main!: model `{}`: {e}", model_path.display()),
                 )
-            })?;
+            };
+            let reports = check_model(&model, &levels).map_err(|e| refused(e.to_string()))?;
             for f in &reports {
                 eprintln!("nros::main!: note - {}", f.render());
+            }
+            // GitHub #7091 -- an async client whose request nothing bounds.
+            let unbounded = unbounded_calls(&model, &levels);
+            refuse_if_supervised(&model, &unbounded).map_err(|e| refused(e.to_string()))?;
+            for f in &unbounded {
+                eprintln!("nros::main!: warning - {}", f.render());
             }
         }
 

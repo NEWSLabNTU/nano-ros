@@ -1592,7 +1592,9 @@ fn check_blocking_calls(
     table: Option<&ResolvedSchedTaskTable>,
     target_rtos: &str,
 ) -> Result<()> {
-    use nros_orchestration_ir::blocking_calls::{ImageLevels, check_model};
+    use nros_orchestration_ir::blocking_calls::{
+        ImageLevels, check_model, refuse_if_supervised, unbounded_calls,
+    };
     if plan.bringup != "system-model" {
         return Ok(());
     }
@@ -1613,6 +1615,12 @@ fn check_blocking_calls(
     };
     for f in check_model(&model, &levels).map_err(|e| eyre::eyre!("codegen entry: {e}"))? {
         eprintln!("codegen entry: {}", f.render());
+    }
+    // GitHub #7091 -- an async client whose request nothing bounds.
+    let unbounded = unbounded_calls(&model, &levels);
+    refuse_if_supervised(&model, &unbounded).map_err(|e| eyre::eyre!("codegen entry: {e}"))?;
+    for f in &unbounded {
+        eprintln!("codegen entry: warning: {}", f.render());
     }
     // Issue 2174 -- a server's `stale_after` on a backend that states it
     // carries no request source timestamp. This road knows the backend only
@@ -1813,6 +1821,54 @@ mod tests {
             plan_from_model_for(&model, Some("zephyr".into()), None, FixedPointFollows::Yes)
                 .expect("nothing supervised");
         derive_grouped(&mut plan, &[("rt-unbounded-release", "warn")]).expect("a warning only");
+    }
+
+    // GitHub #7091.
+    /// `/c` calls `/add` with `call: async` and no `timeout`. The entry road
+    /// builds it with a warning, and refuses it by name when the contract
+    /// supervises a deadline; stating the timeout passes this check there too.
+    ///
+    /// The plan is made before the contract supervises anything: today
+    /// `plan_from_model` refuses every service client on a supervised image
+    /// (GitHub #6813), which would answer first.
+    #[test]
+    fn an_async_client_without_a_timeout_stops_a_supervised_image_on_the_entry_road() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let write = |supervised: bool, timeout: &str| {
+            let supervise = if supervised {
+                "      supervise:\n        route_deadline_ms: 30.0\n        reaction: /c/beat\n\
+                 \x20       mechanism: timer\n"
+            } else {
+                ""
+            };
+            let model = tmp.path().join("system_model.yaml");
+            std::fs::write(
+                &model,
+                format!(
+                    "meta:\n  version: 1\nstructure:\n  scopes:\n    /: {{}}\n  nodes:\n\
+                     \x20   /c:\n      scope: /\n      pkg: c_pkg\n      exec: c\n\
+                     \x20 services:\n    /add:\n      type: x/srv/Add\n      client: [/c/add]\n\
+                     execution: {{}}\ncontracts:\n  node_paths:\n\
+                     \x20   /c/beat:\n      output: [/c/add]\n      trigger:\n        kind: timer\n\
+                     \x20       value:\n          rate_hz: 10\n{supervise}\
+                     \x20 cli_endpoints:\n    /c/add:\n      call: async\n{timeout}"
+                ),
+            )
+            .unwrap();
+            model
+        };
+        let plan = plan_from_model(&write(false, ""), Some("linux".into()), None).expect("a plan");
+        let bake = |supervised: bool, timeout: &str| {
+            write(supervised, timeout);
+            check_blocking_calls(&plan, None, "posix")
+        };
+        bake(false, "").expect("a warning only");
+        let msg = format!("{:#}", bake(true, "").expect_err("refused"));
+        assert!(
+            msg.contains("`supervise:` on `/c`") && msg.contains("State `cli.add.timeout`"),
+            "{msg}"
+        );
+        bake(true, "      timeout_ms: 500.0\n").expect("the timeout is stated");
     }
 
     #[test]
