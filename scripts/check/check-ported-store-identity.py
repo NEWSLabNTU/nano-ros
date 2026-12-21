@@ -19,7 +19,13 @@ And so the copy this compares is the one the gates read:
   4. the located copy is a checkout at `ref` (a clone the store keeps by
      `version`, so a moved `ref` without a moved `version` would be stale);
   5. `scripts/lib/claim-provision.sh`'s `claim_sources` provisions the row, so
-     `just setup-worktree` and every lane claiming `sources` have the copy.
+     `just setup-worktree` and every lane claiming `sources` have the copy;
+  6. the store copy's `<pkg>/include/` holds no file its UPSTREAM.toml does not
+     list. That directory is what a consumer's include path gets, so an
+     unported upstream header there would resolve where the in-tree copy has
+     nothing (RFC-0157 D2: the patch line carries only the ported subset);
+  7. the located copy has no uncommitted change, so being at `ref` means
+     holding `ref`'s files.
 
 The package list is READ from the find modules (`cmake/find/Find*.cmake`), the
 one place that names repository, package and in-tree directory together, so
@@ -27,8 +33,8 @@ there is no second list to drift. A repository not provisioned here is NOT
 VERIFIED (`check_skip`), never a pass.
 
 The negative control runs on the normal path: an in-memory pair of trees with
-one edited byte, one missing file and one disagreeing manifest must produce
-all three refusals, and a planted find-module call must parse.
+one edited byte, one missing file, one disagreeing manifest and one unlisted
+include file must produce all four refusals, and a planted find-module call must parse.
 
 Buildless; a few file reads and one `nros locate` per repository.
 """
@@ -112,6 +118,20 @@ def compare(name: str, in_manifest: dict, store_manifest: dict,
     return errs
 
 
+def unlisted(name: str, manifest: dict, present: set[str]) -> list[str]:
+    """`present`: every file under the store copy's include/, package-relative."""
+    return [f"{name}: the store copy's `{p}` is under include/ but not in its UPSTREAM.toml -- "
+            "the port repository's patch line carries only the ported subset (RFC-0157 D2)"
+            for p in sorted(present - listed(manifest))]
+
+
+def include_files(pkg_dir: Path) -> set[str]:
+    inc = pkg_dir / "include"
+    # walk-ok: one small include/ in the SDK store, outside this checkout; an
+    # untracked or ignored file there is reachable too, and `git ls-files` hides it.
+    return {f.relative_to(pkg_dir).as_posix() for f in inc.rglob("*") if f.is_file()} if inc.is_dir() else set()
+
+
 def read_listed(base: Path, paths: set[str]) -> dict[str, bytes | None]:
     return {p: ((base / p).read_bytes() if (base / p).is_file() else None) for p in paths}
 
@@ -132,6 +152,9 @@ def self_test() -> None:
     missing = [w for w in want if not any(w in e for e in errs)]
     if missing:
         sys.exit(f"check-{NAME}: self-test did not refuse {missing}: {errs}")
+    if not unlisted("selftest", m_in, {"include/a.h", "include/b.h", "include/z.h"}) or \
+            unlisted("selftest", m_in, {"include/a.h", "include/b.h"}):
+        sys.exit(f"check-{NAME}: self-test: the unlisted-include refusal is wrong")
     if compare("selftest", m_in, m_in, {"include/a.h": b"a", "include/b.h": b"b"},
                {"include/a.h": b"a", "include/b.h": b"b"}):
         sys.exit(f"check-{NAME}: self-test refused identical trees")
@@ -183,6 +206,11 @@ def main() -> int:
             if row.get("ref") and head != row["ref"]:
                 errs.append(f"{repo}: the located copy {tree} is at {head or '<no HEAD>'}, the row pins "
                             f"{row['ref']} -- re-provision it (nros setup --source {repo})")
+            dirty = subprocess.run(["git", "-C", str(tree), "status", "--porcelain"],
+                                   capture_output=True, text=True).stdout.strip()
+            if dirty:
+                errs.append(f"{repo}: the located copy {tree} has uncommitted changes -- "
+                            f"re-provision it (nros setup --source {repo}):\n{dirty}")
         trees[repo] = tree
     files = 0
     for p in pkgs:
@@ -204,6 +232,7 @@ def main() -> int:
             errs.append(f"{name}: UPSTREAM.toml lists no file -- nothing to compare would pass on absence")
         files += len(paths)
         errs += compare(name, m_in, m_st, read_listed(in_dir, paths), read_listed(st_dir, paths))
+        errs += unlisted(name, m_st, include_files(st_dir))
     if errs:
         for e in errs:
             print(f"  {e}", file=sys.stderr)
