@@ -3396,7 +3396,12 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
         outside,
     };
     let waits = level.is_shared() && (me.extra_pass || level.reruns(me.arrival, c + os + own));
-    if waits && matches!(me.service, Service::KernelServer { .. }) {
+    // Behind the kernel's server the wait has no rule, so it is refused, and
+    // for an arrival also when the callback is alone on its level: the end of
+    // the pass it waits for spends the server's supply. A timer alone there
+    // keeps the bound it has: it waits for no other callback.
+    let served_wait = waits || (me.extra_pass && !me.tick_released);
+    if served_wait && matches!(me.service, Service::KernelServer { .. }) {
         let r = Refusal {
             construct: "a callback behind the kernel's server that waits one more pass".into(),
             rule: "the kernel server's bound assumes a job starts within its supply",
@@ -6159,6 +6164,33 @@ mod tests {
             bounded += usize::from(new.is_some());
         }
         assert!(bounded >= 2, "the comparison is not vacuous");
+    }
+
+    // GitHub #7428 -- a callback that waits for a pass behind the kernel's
+    // server gets no bound: an arrival, alone or not, and a timer that shares
+    // its level. A timer alone waits for no other callback and keeps its
+    // bound.
+    #[test]
+    fn a_callback_that_waits_behind_the_kernels_server_has_no_bound() {
+        let outcome = |timer: bool, shared: bool| {
+            let mut k = task("k", 0, 0, 2, 100, 100);
+            k.service = Service::KernelServer { q: 2, p: 10 };
+            k.extra_pass = true;
+            k.tick_released = timer;
+            let mut tasks = vec![k];
+            if shared {
+                tasks.push(task("mate", 0, 1, 1, 100, 100));
+            }
+            r_of(&analyse(&core(tasks)), "k")
+        };
+        for (timer, shared) in [(false, false), (false, true), (true, true)] {
+            assert!(
+                matches!(outcome(timer, shared), Outcome::Refused { .. }),
+                "timer {timer}, shared {shared}: {:?}",
+                outcome(timer, shared)
+            );
+        }
+        assert!(matches!(outcome(true, false), Outcome::Meets { .. }));
     }
 
     // Jitter: a 2 µs release jitter on A lets two of its releases land in
