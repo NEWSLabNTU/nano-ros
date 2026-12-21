@@ -9,7 +9,8 @@
 #      rosidl names them, and an interface file the call does NOT list is not
 #      recorded (colcon would not generate it either);
 #   2. a list built with variables and foreach: resolved as CMake resolves it;
-#   3. an `<absolute>:<relative>` tuple keeps its relative half;
+#   3. an `<absolute base>:<relative>` tuple is the file `<base>/<relative>`,
+#      named by its relative half (as rosidl resolves it);
 #   4. a REQUIRED dependency that is not installed does not stop the record
 #      (ruling Q1, option (c));
 #   5. DEPENDENCIES are recorded, and LIBRARY_NAME's value is not a file;
@@ -93,16 +94,16 @@ check "2. a list built with variables and foreach resolves as CMake resolves it"
 
 p="$tmp/tuple_msgs"
 pkg_xml "$p" tuple_msgs
-put "$p/gen/Odd.msg" 'uint8 x'
+put "$p/gen/msg/Odd.msg" 'uint8 x'
 put "$p/CMakeLists.txt" 'cmake_minimum_required(VERSION 3.8)
 project(tuple_msgs NONE)
 find_package(ament_cmake REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
-rosidl_generate_interfaces(${PROJECT_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/gen/Odd.msg:msg/Odd.msg")
+rosidl_generate_interfaces(${PROJECT_NAME} "${CMAKE_CURRENT_SOURCE_DIR}/gen:msg/Odd.msg")
 ament_package()'
 record "$p"
-check "3. an <absolute>:<relative> tuple keeps its relative half" \
-    "$(has "FILE $p/gen/Odd.msg|msg/Odd.msg" && has END; echo $?)"
+check "3. an <absolute base>:<relative> tuple is the file <base>/<relative>, by its relative half" \
+    "$(has "FILE $p/gen/msg/Odd.msg|msg/Odd.msg" && has END; echo $?)"
 
 p="$tmp/dep_msgs"
 pkg_xml "$p" dep_msgs
