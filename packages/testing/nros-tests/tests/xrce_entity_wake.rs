@@ -226,7 +226,12 @@ fn a_pushed_xrce_spin_dispatches_without_probing_readiness() {
 // GitHub #7448.
 /// Four messages that come in together reach their callback within `BOUND`,
 /// far under the spin's budget: what a pass leaves in XRCE's ring does not wait
-/// out the park. At depth 1 and with a message info a pass takes one message.
+/// out the park. With a message info a pass takes one message.
+///
+/// The depth holds the whole burst. At depth 1 the Agent's reader keeps one
+/// sample and overwrites the rest before the client takes them, so the test
+/// measured the Agent's history, not the park (lost, never late: 1 to 3 of 4
+/// on a loaded host).
 /// The zenoh sibling, over every registration call, is
 /// `subscription_backlog.rs`.
 #[test]
@@ -256,7 +261,7 @@ fn xrce_messages_that_arrive_together_are_delivered_without_a_park_between() {
                 .subscription(&topic)
                 .generic(TYPE, "")
                 .qos(QoSProfile {
-                    depth: 1,
+                    depth: BURST as u32,
                     ..QoSProfile::default()
                 })
                 .rx_buffer::<256>();
