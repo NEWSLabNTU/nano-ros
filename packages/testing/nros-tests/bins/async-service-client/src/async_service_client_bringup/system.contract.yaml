@@ -1,0 +1,34 @@
+# GitHub #7091 -- each client's `timeout` is what the image waits, so the test
+# reads the two numbers below back from the running image. Neither is the 2 s a
+# blocking call waits when no timeout is declared.
+
+nodes:
+  async_client:
+    paths:
+      beat:
+        trigger: { timer: { rate: 100Hz } }
+        output: []
+    cli:
+      add_two_ints: { call: async, timeout: 5s }
+      absent: { call: async, timeout: 300ms }
+      mute: { timeout: 700ms }
+  sum_server:
+    srv:
+      add_two_ints: {}
+  mute_server:
+    srv:
+      mute: {}
+
+services:
+  /add_two_ints:
+    type: example_interfaces/srv/AddTwoInts
+    server: [sum_server/add_two_ints]
+    client: [async_client/add_two_ints]
+  /absent:
+    type: example_interfaces/srv/AddTwoInts
+    external: server
+    client: [async_client/absent]
+  /mute:
+    type: example_interfaces/srv/AddTwoInts
+    server: [mute_server/mute]
+    client: [async_client/mute]

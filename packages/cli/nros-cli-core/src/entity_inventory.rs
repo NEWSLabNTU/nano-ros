@@ -647,6 +647,14 @@ pub struct EntityDecl {
     /// The deadline, liveliness and lifespan the contract declares for this
     /// endpoint. Every one is absent on a producer that is not the contract.
     pub timing: TimingQos,
+    /// A service CLIENT's declared `cli.<e>.timeout`, microseconds, from
+    /// `contracts.cli_endpoints.<ep>.timeout_ms`. Absent when nobody stated
+    /// one, and on every other kind.
+    ///
+    /// Carried to the runtime on the node's `[[inventory]]` row
+    /// ([`nros_sizing_descriptor::InventoryEntry::call_timeout_us`]), where a
+    /// Rust component's call waits exactly this long.
+    pub call_timeout_us: nros_sizing_descriptor::Fact<u64>,
 }
 
 /// The three time-based QoS policies a contract declares for an endpoint,
@@ -871,6 +879,7 @@ impl EntityDecl {
             cardinality: None,
             probe: None,
             timing: TimingQos::default(),
+            call_timeout_us: nros_sizing_descriptor::Fact::Absent,
         }
     }
 
@@ -4892,8 +4901,20 @@ impl EntityInventory {
                                 .and_then(|c| DeclaredCardinality::from_model(c.count, c.created)),
                             _ => None,
                         };
+                        let call_timeout_us = match kind {
+                            EntityKind::ServiceClient => millis_f64_to_us(
+                                "timeout",
+                                model
+                                    .contracts
+                                    .cli_endpoints
+                                    .get(ep.as_str())
+                                    .and_then(|c| c.timeout_ms),
+                            ),
+                            _ => nros_sizing_descriptor::Fact::Absent,
+                        };
                         per_node.entry(node_of(ep)).or_default().push(EntityDecl {
                             cardinality,
+                            call_timeout_us,
                             ..EntityDecl::bare(
                                 kind,
                                 Some(wiring.srv_type.clone()),

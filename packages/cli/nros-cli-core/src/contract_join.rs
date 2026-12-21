@@ -715,6 +715,7 @@ fn inventory_row(node: &str, e: &Entry) -> Option<InventoryEntry> {
                 match field {
                     "deadline_us" => row.set_deadline_us(Some(*v)),
                     "liveliness_lease_us" => row.set_liveliness_lease_us(Some(*v)),
+                    "call_timeout_us" => row.set_call_timeout_us(Some(*v)),
                     _ => row.set_lifespan_us(Some(*v)),
                 };
             }
@@ -727,6 +728,7 @@ fn inventory_row(node: &str, e: &Entry) -> Option<InventoryEntry> {
     duration(&mut row, "deadline_us", &t.deadline_us);
     duration(&mut row, "liveliness_lease_us", &t.liveliness_lease_us);
     duration(&mut row, "lifespan_us", &t.lifespan_us);
+    duration(&mut row, "call_timeout_us", &d.call_timeout_us);
     match &t.liveliness {
         Fact::Stated(l) => {
             row.set_liveliness(Some(*l));
@@ -880,6 +882,7 @@ fn join_instance(
             drain_rate: c.drain_rate,
             arrival_rate: c.arrival_rate,
             timing: c.timing.clone(),
+            call_timeout_us: c.call_timeout_us.clone(),
             contract_refusal: None,
             ..row.clone()
         });
@@ -2284,6 +2287,48 @@ mod tests {
         // never dropped to "nobody said".
         let why = right.liveliness().refusal().expect("refused").to_string();
         assert!(why.contains("manual_by_node"), "{why}");
+    }
+
+    /// A service client's declared `timeout` reaches its own node's
+    /// `[[inventory]]` row: two nodes that call one service keep two times, a
+    /// client that states none has none, and one that is not a duration is
+    /// refused naming it.
+    #[test]
+    fn a_clients_declared_timeout_reaches_its_nodes_inventory_row() {
+        let mut text = String::from("meta:\n  version: 1\nstructure:\n  nodes:\n");
+        for n in ["a", "b", "c", "d"] {
+            text += &format!(
+                "    /{n}:\n      scope: system.launch.xml\n      pkg: demo\n      exec: {n}\n"
+            );
+        }
+        text += "  services:\n    /reset:\n      type: std_srvs/srv/Trigger\n      client:\n";
+        for n in ["a", "b", "c", "d"] {
+            text += &format!("      - /{n}/reset\n");
+        }
+        text += "contracts:\n  cli_endpoints:\n\
+                 \x20   /a/reset: { timeout_ms: 250.5 }\n\
+                 \x20   /b/reset: { timeout_ms: 40 }\n\
+                 \x20   /d/reset: { timeout_ms: 0 }\n";
+        let m = SystemModel::from_yaml_str(&text).expect("parses");
+        let rows = declared_inventory(
+            &EntityInventory::from_model("contract", &loaded(&m)).expect("wired"),
+            &loaded(&m),
+        )
+        .expect("an inventory");
+        let of = |node: &str| {
+            rows.iter()
+                .find(|r| r.node == node)
+                .unwrap_or_else(|| panic!("no row for {node}"))
+                .call_timeout_us()
+        };
+        assert_eq!(of("/a").get(), Some(250_500));
+        assert_eq!(of("/b").get(), Some(40_000));
+        assert_eq!(of("/c").tag(), "absent");
+        let d = of("/d");
+        assert!(
+            d.refusal().is_some_and(|w| w.contains("timeout of 0 ms")),
+            "{d:?}"
+        );
     }
 
     /// #6461 -- an edge the launch resolver INFERRED from a remap

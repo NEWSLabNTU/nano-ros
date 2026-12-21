@@ -1301,6 +1301,13 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     ),
     // GitHub #7189 -- upstream component registration beside a typed package.
     ("ament_components_workspace", NonCell::CompileCheck),
+    // GitHub #7091 -- the declarative client that never waits.
+    (
+        "async_service_client_e2e",
+        NonCell::Secondary(
+            "Linux/Rust/Zenoh/Service/Workspace — answered by roundtrip_xprocess_e2e; this one asserts the reply callback and the contract's client timeouts",
+        ),
+    ),
     ("board_agnostic_run_plan", NonCell::CompileCheck),
     ("board_import", NonCell::CompileCheck),
     // Issue 2754 -- the generated root a real `nros build` wrote.

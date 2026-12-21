@@ -529,7 +529,7 @@ unsafe extern "C" fn tick_unlock(_: *mut core::ffi::c_void) -> i8 {
 }
 
 /// Wait for `done`, 10 s at most.
-fn tick_wait(what: &str, done: impl Fn() -> bool) {
+fn tick_wait(what: &str, mut done: impl FnMut() -> bool) {
     let t = std::time::Instant::now();
     while !done() {
         assert!(t.elapsed() < Duration::from_secs(10), "{what}");
@@ -806,6 +806,223 @@ fn a_call_in_a_tick_to_a_server_on_its_own_level_is_refused_at_once(zenohd_uniqu
         served,
         "no request was sent"
     );
+}
+
+// =============================================================================
+// GitHub #7091 -- a service client whose reply arrives in a callback.
+// =============================================================================
+
+/// What the async client saw. One test at a time writes it: each registers its
+/// own component types.
+#[derive(Default)]
+struct AsyncLog {
+    sent: bool,
+    second_send: Option<NodeResult<()>>,
+    blocking: Option<NodeResult<TestMsg>>,
+    replies: Vec<(bool, NodeResult<TestMsg>)>,
+}
+
+/// Answers `/async_call` with the request's value plus one.
+struct AsyncIncrement;
+impl Component for AsyncIncrement {
+    const NAME: &'static str = "async_increment";
+    fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        let mut node = ctx.create_node(NodeOptions::new("async_increment"))?;
+        node.create_service_server_for_name::<TestSrv>("/async_call")
+            .map(|_| ())
+    }
+}
+impl ExecutableNode for AsyncIncrement {
+    type State = ();
+    const HAS_TICK: bool = false;
+    fn init() -> Self::State {}
+    fn on_callback(_s: &mut (), _cb: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
+        let Ok(req) = ctx.message::<TestMsg>() else {
+            return;
+        };
+        let _ = ctx.reply::<TestMsg, 64>(&TestMsg { data: req.data + 1 });
+    }
+}
+
+static OWN_LEVEL_LOG: std::sync::Mutex<Option<AsyncLog>> = std::sync::Mutex::new(None);
+
+/// Sends once, from its tick, to a server on its own level.
+struct AsyncCaller;
+impl Component for AsyncCaller {
+    const NAME: &'static str = "async_caller";
+    fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        let mut node = ctx.create_node(NodeOptions::new("async_caller"))?;
+        node.create_service_client_for_name::<TestSrv>("/no_callback")?;
+        node.create_service_client_with_callback_for_name::<TestSrv>("/async_call", "on_sum")
+            .map(|_| ())
+    }
+}
+impl ExecutableNode for AsyncCaller {
+    type State = ();
+    fn init() -> Self::State {}
+    fn on_callback(_s: &mut (), cb: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
+        assert_eq!(cb.as_str(), "on_sum");
+        let mut log = OWN_LEVEL_LOG.lock().unwrap();
+        log.get_or_insert_default()
+            .replies
+            .push((ctx.reply_timed_out(), ctx.message::<TestMsg>()));
+    }
+    fn tick(_s: &mut (), ctx: &mut nros::TickCtx<'_>) {
+        let mut log = OWN_LEVEL_LOG.lock().unwrap();
+        let log = log.get_or_insert_default();
+        if log.sent || !matches!(ctx.service_is_ready_for_name("/async_call"), Ok(true)) {
+            return;
+        }
+        assert_eq!(
+            ctx.send_request_for_name::<TestMsg, 64>("/no_callback", &TestMsg { data: 1 }),
+            Err(NodeDeclError::NoReplyCallback)
+        );
+        ctx.send_request_for_name::<TestMsg, 64>("/async_call", &TestMsg { data: 41 })
+            .expect("the first send");
+        log.sent = true;
+        // In flight: a second send, and a blocking call, leave it alone.
+        log.second_send =
+            Some(ctx.send_request_for_name::<TestMsg, 64>("/async_call", &TestMsg { data: 1 }));
+        log.blocking = Some(
+            ctx.call_for_name::<TestMsg, TestMsg, 64, 64>("/async_call", &TestMsg { data: 1 }),
+        );
+    }
+}
+
+/// The server is on the client's own level of a two-level image, where a
+/// blocking call is refused. Nothing waits here, so the reply comes, through
+/// the callback, exactly once.
+#[rstest]
+fn a_request_to_a_server_on_the_callers_own_level_is_answered_in_a_callback(
+    zenohd_unique: ZenohRouter,
+) {
+    require_zenohd();
+    let locator = zenohd_unique.locator();
+    let config = ExecutorConfig::new(&locator)
+        .node_name("async_own_level")
+        .domain_id(181);
+    let executor = Executor::open(&config).expect("Executor::open failed");
+    let runtime = ExecutorNodeRuntime::from_executor(executor);
+    // SAFETY: as the tests above.
+    let core = unsafe {
+        nros::levels::LevelCore::new(
+            runtime,
+            2,
+            1,
+            core::ptr::NonNull::<u8>::dangling().as_ptr().cast(),
+            tick_lock,
+            tick_unlock,
+            tick_thread_id,
+        )
+    }
+    .expect("a two-level core");
+    // SAFETY: nothing borrowed leaves the closure.
+    unsafe {
+        core.with_runtime(|rt| {
+            rt.register_node::<AsyncIncrement>().expect("the server");
+            rt.register_node::<AsyncCaller>().expect("the caller");
+        })
+    };
+    tick_wait("no reply callback ran", || {
+        // SAFETY: this is the boot level's thread.
+        let _ = unsafe { core.spin_boot_once(Duration::from_millis(5)) };
+        OWN_LEVEL_LOG
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| !l.replies.is_empty())
+    });
+    for _ in 0..20 {
+        // SAFETY: as above.
+        let _ = unsafe { core.spin_boot_once(Duration::from_millis(5)) };
+    }
+    let log = OWN_LEVEL_LOG.lock().unwrap().take().unwrap();
+    assert_eq!(log.replies, [(false, Ok(TestMsg { data: 42 }))]);
+    assert_eq!(log.second_send, Some(Err(NodeDeclError::Busy)));
+    assert_eq!(log.blocking, Some(Err(NodeDeclError::Busy)));
+}
+
+static HELD_LOG: std::sync::Mutex<Option<AsyncLog>> = std::sync::Mutex::new(None);
+
+/// Sends through one client, then blocks on another in the same tick.
+struct HeldCaller;
+impl Component for HeldCaller {
+    const NAME: &'static str = "held_caller";
+    fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        let mut node = ctx.create_node(NodeOptions::new("held_caller"))?;
+        node.create_service_client_with_callback_for_name::<TestSrv>("/async_call", "on_sum")?;
+        node.create_service_client_for_name::<TestSrv>("/mute")
+            .map(|_| ())
+    }
+}
+impl ExecutableNode for HeldCaller {
+    type State = ();
+    fn init() -> Self::State {}
+    fn on_callback(_s: &mut (), _cb: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
+        let mut log = HELD_LOG.lock().unwrap();
+        log.get_or_insert_default()
+            .replies
+            .push((ctx.reply_timed_out(), ctx.message::<TestMsg>()));
+    }
+    fn tick(_s: &mut (), ctx: &mut nros::TickCtx<'_>) {
+        if HELD_LOG.lock().unwrap().is_some()
+            || !matches!(ctx.service_is_ready_for_name("/async_call"), Ok(true))
+            || !matches!(ctx.service_is_ready_for_name("/mute"), Ok(true))
+        {
+            return;
+        }
+        ctx.send_request_for_name::<TestMsg, 64>("/async_call", &TestMsg { data: 41 })
+            .expect("the send");
+        let t = std::time::Instant::now();
+        // Spins for its whole wait, so the reply above arrives during it.
+        let blocking = ctx.call_for_name::<TestMsg, TestMsg, 64, 64>("/mute", &TestMsg { data: 1 });
+        let mut log = HELD_LOG.lock().unwrap();
+        let log = log.get_or_insert_default();
+        assert!(log.replies.is_empty(), "a callback ran inside the tick");
+        assert!(
+            t.elapsed() >= Duration::from_millis(1900),
+            "the blocking call must outlast the reply, and took {:?}",
+            t.elapsed()
+        );
+        log.blocking = Some(blocking);
+    }
+}
+
+/// A reply that arrives while the component's own tick is blocked in another
+/// call is not lost: its callback runs once the tick is over.
+#[rstest]
+fn a_reply_that_arrives_during_a_blocking_call_is_kept_for_its_callback(
+    zenohd_unique: ZenohRouter,
+) {
+    require_zenohd();
+    let locator = zenohd_unique.locator();
+    let config = ExecutorConfig::new(&locator)
+        .node_name("async_held")
+        .domain_id(182);
+    let mut executor = Executor::open(&config).expect("Executor::open failed");
+    // A server that is there and never answers: nothing polls it. A call to a
+    // service nobody serves would fail at once instead of waiting.
+    let _mute = executor
+        .create_node("mute")
+        .expect("a node")
+        .create_polling_service::<TestSrv>("/mute")
+        .expect("the mute server");
+    let mut runtime = ExecutorNodeRuntime::from_executor(executor);
+    runtime
+        .register_node::<AsyncIncrement>()
+        .expect("the server");
+    runtime.register_node::<HeldCaller>().expect("the caller");
+    tick_wait("the held reply never reached its callback", || {
+        let _ = runtime.spin_once(Duration::from_millis(5));
+        HELD_LOG
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| !l.replies.is_empty())
+    });
+    let log = HELD_LOG.lock().unwrap().take().unwrap();
+    assert_eq!(log.replies, [(false, Ok(TestMsg { data: 42 }))]);
+    assert_eq!(log.blocking, Some(Err(NodeDeclError::Runtime)));
 }
 
 // =============================================================================

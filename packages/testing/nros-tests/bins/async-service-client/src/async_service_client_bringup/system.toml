@@ -1,0 +1,27 @@
+# GitHub #7091 fixture -- one image, one level: the client and both servers run
+# on it, so nothing that waits inside a callback or tick could be answered by it.
+
+[system]
+name = "async_service_client"
+rmw = "zenoh"
+domain_id = 0
+
+[[component]]
+pkg = "async_client"
+class = "async_client::AsyncClient"
+name = "async_client"
+
+[[component]]
+pkg = "sum_server"
+class = "sum_server::SumServer"
+name = "sum_server"
+
+[[component]]
+pkg = "mute_server"
+class = "mute_server::MuteServer"
+name = "mute_server"
+
+# Host build; the locator and domain stay runtime env (`NROS_LOCATOR` /
+# `ROS_DOMAIN_ID`).
+[image.linux]
+board = "linux"

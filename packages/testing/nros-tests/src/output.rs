@@ -652,6 +652,19 @@ pub const HOSTED_SPIN_MESSAGE_CALLBACKS_KEY: &str = "message_callbacks=";
 /// line the binary prints, or when a test deliberately wants the last marker.
 pub const LISTENER_WAITING_BANNER: &str = "Waiting for messages";
 
+/// The `async-service-client` image's line for a reply taken in a callback
+/// (`"async reply: sum=5"`).
+pub const ASYNC_REPLY_PREFIX: &str = "async reply: sum=";
+
+/// Its line for a request nobody answered: how long it was outstanding and how
+/// often the client's 10 ms timer fired meanwhile
+/// (`"async timeout: ms=300 beats=30"`).
+pub const ASYNC_TIMEOUT_PREFIX: &str = "async timeout: ms=";
+
+/// Its line for a blocking call nobody answered
+/// (`"blocking call: ms=700 answered=false"`). Printed last.
+pub const BLOCKING_CALL_PREFIX: &str = "blocking call: ms=";
+
 /// Readiness marker of the mixed workspace's service + action SERVER
 /// components (`"server ready"`). The C and C++ workspaces run the tutorial
 /// servers since phase-535 and print [`SERVICE_SERVER_READY_MARKER`] /

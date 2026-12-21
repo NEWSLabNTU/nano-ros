@@ -705,6 +705,7 @@ pub struct InventoryEntry {
     liveliness: Option<Liveliness>,
     liveliness_lease_us: Option<u64>,
     lifespan_us: Option<u64>,
+    call_timeout_us: Option<u64>,
     #[serde(default)]
     refused: BTreeMap<String, String>,
 }
@@ -719,6 +720,7 @@ impl InventoryEntry {
         "liveliness",
         "liveliness_lease_us",
         "lifespan_us",
+        "call_timeout_us",
     ];
 
     /// A row stating its identity and shape, in no choice group, with no QoS.
@@ -749,6 +751,7 @@ impl InventoryEntry {
             liveliness: None,
             liveliness_lease_us: None,
             lifespan_us: None,
+            call_timeout_us: None,
             refused: BTreeMap::new(),
         }
     }
@@ -793,6 +796,17 @@ impl InventoryEntry {
     pub fn lifespan_us(&self) -> Fact<u64> {
         fact(&self.lifespan_us, "lifespan_us", &self.refused)
     }
+    /// A SERVICE CLIENT's declared `timeout`, microseconds: how long its code
+    /// waits for the reply before it gives up. `Fact::Absent` where nobody
+    /// declared one, and on every other kind.
+    ///
+    /// Here and not on `[[endpoint]]` because it is a fact about one node's
+    /// code: two nodes may call one service and wait for different times.
+    /// ADDITIVE: a file written before it has no such key and reads `Absent`,
+    /// so the schema version did not move.
+    pub fn call_timeout_us(&self) -> Fact<u64> {
+        fact(&self.call_timeout_us, "call_timeout_us", &self.refused)
+    }
 
     pub fn set_history(&mut self, v: Option<History>) -> &mut Self {
         self.history = v;
@@ -826,6 +840,10 @@ impl InventoryEntry {
         self.lifespan_us = v;
         self
     }
+    pub fn set_call_timeout_us(&mut self, v: Option<u64>) -> &mut Self {
+        self.call_timeout_us = v;
+        self
+    }
 
     /// Record that `field` could not be stated, and why.
     pub fn refuse(&mut self, field: &str, reason: impl Into<String>) -> &mut Self {
@@ -851,6 +869,7 @@ impl InventoryEntry {
             "liveliness" => format!("\"{}\"", self.liveliness?.tag()),
             "liveliness_lease_us" => self.liveliness_lease_us?.to_string(),
             "lifespan_us" => self.lifespan_us?.to_string(),
+            "call_timeout_us" => self.call_timeout_us?.to_string(),
             _ => return None,
         })
     }
@@ -909,6 +928,11 @@ impl InventoryEntry {
             }
             _ => {}
         }
+        if self.call_timeout_us.is_some() && self.kind != EndpointKind::ServiceClient {
+            return Err(format!(
+                "[{section}] states call_timeout_us, which only a service client has"
+            ));
+        }
         if self.history == Some(History::KeepAll) && self.depth.is_some() {
             return Err(format!(
                 "[{section}] states a depth beside history = keep_all, which bounds nothing"
@@ -927,6 +951,7 @@ impl InventoryEntry {
                 ("liveliness", self.liveliness.is_some()),
                 ("liveliness_lease_us", self.liveliness_lease_us.is_some()),
                 ("lifespan_us", self.lifespan_us.is_some()),
+                ("call_timeout_us", self.call_timeout_us.is_some()),
             ],
         )
     }
@@ -2531,6 +2556,7 @@ mod inventory_tests {
             2,
         );
         client.refuse("deadline_us", "the contract's deadline is not a duration");
+        client.set_call_timeout_us(Some(250_000));
         d.inventory.push(client);
         for (ty, topic) in [
             ("sensor_msgs/msg/Image", "/left/image"),

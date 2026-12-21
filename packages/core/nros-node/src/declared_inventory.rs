@@ -117,6 +117,9 @@ pub struct InventoryEntry {
     pub liveliness: Option<QoSLivelinessPolicy>,
     pub liveliness_lease_us: Option<u64>,
     pub lifespan_us: Option<u64>,
+    /// A service client's declared `timeout`: how long its code waits for a
+    /// reply. `None` where the contract states none, and on every other kind.
+    pub call_timeout_us: Option<u64>,
 }
 
 include!(concat!(env!("OUT_DIR"), "/nros_declared_inventory.rs"));
@@ -356,6 +359,32 @@ fn topic_is(
         return false;
     };
     resolve(source).is_ok_and(|r| &*r == registered)
+}
+
+/// The `timeout` the contract declares for one node's client of a service, or
+/// `None` when it declares none (or the image states no inventory).
+///
+/// `registered` is the client's resolved service name, and `resolve` the
+/// registering road's own name resolver, as [`admit`] takes it, so a remapped
+/// client reads the row that names it as written.
+pub fn declared_client_timeout(
+    node_name: &str,
+    namespace: &str,
+    type_name: &str,
+    registered: &str,
+    resolve: impl Fn(&str) -> Result<crate::names::ResolvedName, ()>,
+) -> Option<core::time::Duration> {
+    let (table, _) = active()?;
+    table
+        .iter()
+        .find(|r| {
+            r.kind == InventoryKind::ServiceClient
+                && node_is(r.node, node_name, namespace)
+                && (r.type_name == type_name || r.type_name_dds == type_name)
+                && topic_is(r.topic, Some(registered), &resolve)
+        })?
+        .call_timeout_us
+        .map(core::time::Duration::from_micros)
 }
 
 /// A registration's place in the inventory: it gives the count back if the
@@ -605,7 +634,55 @@ mod tests {
             liveliness: None,
             liveliness_lease_us: None,
             lifespan_us: None,
+            call_timeout_us: None,
         }
+    }
+
+    /// Two nodes that call one service wait for their own declared times, and
+    /// a client with no declared timeout, another node, type or service, reads
+    /// none.
+    #[test]
+    fn a_clients_declared_timeout_is_read_per_node() {
+        const fn client(node: &'static str, us: Option<u64>) -> InventoryEntry {
+            InventoryEntry {
+                node,
+                kind: InventoryKind::ServiceClient,
+                type_name: "pkg/srv/S",
+                type_name_dds: "pkg::srv::dds_::S_",
+                topic: "/reset",
+                created: Created::Init,
+                count: 1,
+                waived: false,
+                source: EntrySource::Contract,
+                one_of: None,
+                history: None,
+                depth: None,
+                reliability: None,
+                durability: None,
+                deadline_us: None,
+                liveliness: None,
+                liveliness_lease_us: None,
+                lifespan_us: None,
+                call_timeout_us: us,
+            }
+        }
+        static T: [InventoryEntry; 3] = [
+            client("/a", Some(250_000)),
+            client("/b", Some(1_500)),
+            client("/c", None),
+        ];
+        let _g = inject_for_test(&T);
+        let ask = |node: &'static str, ty: &str, name: &str| {
+            declared_client_timeout(node, "/", ty, name, plain(node, "/"))
+        };
+        let us = core::time::Duration::from_micros;
+        assert_eq!(ask("a", "pkg::srv::dds_::S_", "/reset"), Some(us(250_000)));
+        assert_eq!(ask("a", "pkg/srv/S", "/reset"), Some(us(250_000)));
+        assert_eq!(ask("b", "pkg/srv/S", "/reset"), Some(us(1_500)));
+        assert_eq!(ask("c", "pkg/srv/S", "/reset"), None);
+        assert_eq!(ask("d", "pkg/srv/S", "/reset"), None);
+        assert_eq!(ask("a", "pkg/srv/Other", "/reset"), None);
+        assert_eq!(ask("a", "pkg/srv/S", "/other"), None);
     }
 
     /// #6461 -- a registration hands `admit` the name its road RESOLVED,
@@ -726,6 +803,7 @@ mod tests {
             liveliness: None,
             liveliness_lease_us: None,
             lifespan_us: None,
+            call_timeout_us: None,
         }];
         let _inv = inject_for_test(&T);
         let topic = TopicInfo::new("/out", "pkg::msg::dds_::T_", "h")
