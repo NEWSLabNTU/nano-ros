@@ -73,6 +73,10 @@ reason = "a test-only switch: the C++ API's shared publisher blocks come from th
 class = "harness"
 reason = "gives nros-rmw-metadata's tests a parameter store for the imperative-declaration and imperative timer and guard census tests and the probe launch-seed tests, without unifying `nros/param-store` into every workspace build (issue 2670)"
 
+[feature.subscription-backlog-test]
+class = "harness"
+reason = "`trigger-test` plus `safety-e2e` in the executor and the zenoh shim, so the burst test can receive E2E companion frames and integrity statuses"
+
 [feature.trigger-test]
 class = "harness"
 reason = "pulls nros-node + the zenoh backend into nros-tests for the trigger/wake tests; the trigger API itself is always built"
@@ -298,6 +302,15 @@ targets = ["trigger_conditions", "wake_latency",
            # phase-510 W2 — behind `component-runtime-test` since issue 0900
            # and in no lane's `--test` list, so it never ran.
            "executor_arena_advisory"]
+
+# GitHub #7448 — messages that arrive together, on every subscription road. Its
+# own lane because it alone turns `safety-e2e` on in the executor and zenoh.
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-tests"
+features = ["subscription-backlog-test"]
+tolerant = true
+targets = ["subscription_backlog"]
 
 # phase-427 W10 — the rclrs talker port + its diff against upstream's text. Its
 # own lane because `rclrs-port-test` is the CHEAP feature: no router, no

@@ -224,6 +224,16 @@ dispatch to an empty queue is permitted — callbacks already tolerate this,
 because the idempotent-insert contract has always allowed one ready bit to
 stand for any number of queued messages.
 
+The other half of the same rule: a dispatch need not take everything that
+arrived (one message with its info, one at depth 1, one request), and what it
+leaves has no wake of its own any more. So **the end of every dispatch asks the
+entry `has_data`, and sets the slot's bit and wakes its level again when there is
+more**, for every kind of entry but a timer (`Executor::ask_for_the_rest`,
+#6860, #7448). A level therefore never parks while one of its callbacks has a
+message, the response-time proof's second scheduling rule. A refused message
+asks too, up to 15 in a row, so a backend whose take fails without removing
+anything cannot keep a level running.
+
 ### 4.5 The token also names the owner
 
 Several executors can share one session (a sched-task image's spawned sched tasks; C

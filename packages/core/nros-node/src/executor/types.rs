@@ -1272,6 +1272,30 @@ pub(crate) struct SlotTag {
     pub(crate) prec_pos: u8,
 }
 
+/// What one dispatch of a slot took.
+#[cfg(any(has_rmw, test))]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Took {
+    /// The callback ran.
+    Work,
+    /// There was nothing to take.
+    Nothing,
+    /// A message the callback never saw: the entry refused it.
+    Refused,
+}
+
+#[cfg(any(has_rmw, test))]
+impl Took {
+    /// From what the entry's `try_process` answered.
+    pub(crate) fn of<E>(processed: &Result<bool, E>) -> Self {
+        match processed {
+            Ok(true) => Self::Work,
+            Ok(false) => Self::Nothing,
+            Err(_) => Self::Refused,
+        }
+    }
+}
+
 #[cfg(any(has_rmw, test))]
 impl SlotTag {
     /// No callback group: an occupant registered without a node.
@@ -1294,6 +1318,12 @@ impl SlotTag {
     /// phase-509 P9b item 2 -- likewise a timer reset. The later of a pending
     /// cancel and reset wins: each clears the other.
     pub(crate) const RESET_PENDING: u8 = 8;
+    /// How many dispatches in a row ended on a message the entry refused, in
+    /// the four high bits ([`count_refusal`](Self::count_refusal)).
+    #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+    const REFUSALS: u8 = 0xf0;
+    #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+    const ONE_REFUSAL: u8 = 0x10;
     /// A dispatch of this entry is not finished.
     pub(crate) const IN_FLIGHT: u8 = Self::IN_DISPATCH;
 
@@ -1333,6 +1363,26 @@ impl SlotTag {
     pub(crate) fn clear(&self, bits: u8) -> u8 {
         self.flags
             .fetch_and(!bits, portable_atomic::Ordering::AcqRel)
+    }
+
+    // GitHub #7448.
+    /// A dispatch ended on a refused message: count it. `false` once 15 have
+    /// come with none taken and the queue never empty between them.
+    #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+    pub(crate) fn count_refusal(&self) -> bool {
+        self.flags
+            .fetch_update(
+                portable_atomic::Ordering::AcqRel,
+                portable_atomic::Ordering::Acquire,
+                |f| (f & Self::REFUSALS != Self::REFUSALS).then(|| f + Self::ONE_REFUSAL),
+            )
+            .is_ok()
+    }
+
+    /// A message was taken, or none is left: the next refusal is the first.
+    #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+    pub(crate) fn forget_refusals(&self) {
+        self.clear(Self::REFUSALS);
     }
 
     /// Clear every bit, for a slot getting a new occupant or none.

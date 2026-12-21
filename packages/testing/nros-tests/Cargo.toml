@@ -194,6 +194,13 @@ trigger-test = [
     # harness and uses std freely; what it stops doing is imposing that on
     # `nros-node`.
 ]
+# GitHub #7448 — a burst on every subscription road over zenoh, the ones that
+# receive E2E frames among them.
+subscription-backlog-test = [
+    "trigger-test",
+    "nros-node/safety-e2e",
+    "nros-rmw-zenoh/safety-e2e",
+]
 # issue 0612 — the POSIX signalfd wake path. `signal-fd-wake` needs `alloc`
 # and `rmw-cffi` on `nros-node` (its `compile_error!`s say so); `rmw-cffi`
 # arrives with `trigger-test`, `alloc` with this crate's own `nros-node`
@@ -354,6 +361,11 @@ required-features = ["trigger-test"]
 name = "entity_wake"
 path = "tests/entity_wake.rs"
 required-features = ["trigger-test"]
+
+[[test]]
+name = "subscription_backlog"
+path = "tests/subscription_backlog.rs"
+required-features = ["subscription-backlog-test"]
 
 # phase-521 W3 (RFC-0113 D3/D4) — a sched task parks on a session's WAITABLE handle
 # and is woken by data with no wake callback installed.

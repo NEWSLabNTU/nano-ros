@@ -49,7 +49,7 @@ use super::{
         ExecutorSemantics, GuardCondition, HandleId, InvocationMode, NodeError,
         RawMessageDeserializeFn, RawResponseCallback, RawServiceCallback,
         RawServiceRequestIdCallback, RawSubscriptionCallback, RawSubscriptionInfoCallback,
-        ReadinessSnapshot, SpinOnceResult, SpinOptions, SpinPeriodPollingResult, Trigger,
+        ReadinessSnapshot, SpinOnceResult, SpinOptions, SpinPeriodPollingResult, Took, Trigger,
         TypedSubscriptionCallback,
     },
 };
@@ -10234,43 +10234,55 @@ impl<'s> Executor<'s> {
         false
     }
 
-    // GitHub #6860.
-    /// `slot` was served. One dispatch takes one request (or reply, or goal),
-    /// and what arrived with it has spent its wake: wake the slot's level for
-    /// another pass when there is more. A subscription's dispatch takes all it
-    /// has.
-    fn ask_for_the_rest(&mut self, slot: usize) {
+    // GitHub #6860, #7448.
+    /// `slot`'s dispatch is over. How much one takes is the entry's business
+    /// (one request, one message with its info, at most a ring's worth), and
+    /// what is left has spent its wake: wake the slot's level for another pass
+    /// when there is more. This is asked of every kind but a timer, whose
+    /// deadline bounds the park.
+    ///
+    /// A refused message (too big for its buffer, or undecodable) is gone, and
+    /// what waits behind it is asked for too. An error that takes nothing would
+    /// have the level pass for ever, so a run of refusals ends the asking; it
+    /// resumes with the first message taken.
+    #[cfg_attr(not(all(feature = "alloc", feature = "rmw-cffi")), allow(unused))]
+    fn ask_for_the_rest(&mut self, slot: usize, took: Took) {
         #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
         {
             // A callback may have released its own entry.
-            let Some(meta) = self.entries.get(slot).and_then(|e| e.as_ref()) else {
+            let (Some(meta), Some(tag)) = (
+                self.entries.get(slot).and_then(|e| e.as_ref()),
+                self.slot_tags.get(slot),
+            ) else {
                 return;
             };
-            if !matches!(
-                meta.kind,
-                EntryKind::Service
-                    | EntryKind::ServiceClient
-                    | EntryKind::ActionServer
-                    | EntryKind::ActionClient
-            ) {
+            if matches!(meta.kind, EntryKind::Timer) {
                 return;
             }
             // SAFETY: as the readiness scan: this live entry's arena slot, and
             // `has_data` only reads it. An entry that cannot say answers yes,
             // and the pass that finds nothing asks for no other.
-            let more =
-                unsafe { (meta.has_data)((self.arena.as_ptr() as *const u8).add(meta.offset)) };
-            if more && let Some(ctx) = self.wake_ctx.as_ref() {
+            let more = !matches!(took, Took::Nothing)
+                && unsafe { (meta.has_data)((self.arena.as_ptr() as *const u8).add(meta.offset)) };
+            let ask = match took {
+                Took::Refused if more => tag.count_refusal(),
+                _ => {
+                    tag.forget_refusals();
+                    more
+                }
+            };
+            if ask && let Some(ctx) = self.wake_ctx.as_ref() {
                 ctx.mark_ready(slot);
             }
         }
-        #[cfg(not(all(feature = "alloc", feature = "rmw-cffi")))]
-        let _ = slot;
     }
 
     /// Issue 1667 — `slot`'s callback has returned. Complete a release it
     /// requested while running.
-    pub(super) fn finish_dispatch(&mut self, slot: usize) {
+    ///
+    /// `took` is what the dispatch did, and what the slot still holds is asked
+    /// for here, so no road that runs a callback can leave it behind.
+    pub(super) fn finish_dispatch(&mut self, slot: usize, took: Took) {
         let Some(tag) = self.slot_tags.get(slot) else {
             return;
         };
@@ -10289,6 +10301,7 @@ impl<'s> Executor<'s> {
         if was & super::types::SlotTag::RELEASE_PENDING != 0 {
             self.complete_deferred_release(slot);
         }
+        self.ask_for_the_rest(slot, took);
     }
 
     /// Issue 1667 / 1705 — finish a release that was deferred while a dispatch
@@ -15111,7 +15124,7 @@ impl<'s> Executor<'s> {
                             },
                         );
                     }
-                    s.finish_dispatch(i);
+                    s.finish_dispatch(i, Took::Nothing);
                 }
             }
 
@@ -15491,7 +15504,7 @@ impl<'s> Executor<'s> {
             #[cfg(feature = "profile-mode")]
             super::profile::dispatch_end(matches!(processed, Ok(true)));
             // #6328 -- whether the callback did work: a job for its counters.
-            let did_work = matches!(processed, Ok(true));
+            let took = Took::of(&processed);
             match processed {
                 Ok(true) => match meta.kind {
                     EntryKind::Subscription => result.subscriptions_processed += 1,
@@ -15520,7 +15533,7 @@ impl<'s> Executor<'s> {
                     }
                 }
             }
-            did_work
+            took
         };
 
         // Phase 110.E.b follow-up — per-callback runtime accounting
@@ -15731,7 +15744,8 @@ impl<'s> Executor<'s> {
                 let link = window_lock.map(|_| unsafe { Self::link_window(this, &mut rec) });
                 let window = window_lock.map(super::exec_lock::Window::open);
                 let timer_pre = Self::timer_steady_state(&meta, arena_ptr);
-                let did_work = dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
+                let took = dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
+                let did_work = matches!(took, Took::Work);
                 let end_us = start_us.map(|_| read_us());
                 drop(window);
                 drop(link);
@@ -15806,10 +15820,7 @@ impl<'s> Executor<'s> {
                     &mut deadline_misses,
                     &mut skipped_scs,
                 );
-                s.finish_dispatch(i);
-                if did_work {
-                    s.ask_for_the_rest(i);
-                }
+                s.finish_dispatch(i, took);
             }
             if repick {
                 s.merge_mid_pass(&mut fifo, &mut edf, &mut settled, arena_ptr, band_mask);

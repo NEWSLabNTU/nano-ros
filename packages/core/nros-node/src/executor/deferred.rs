@@ -37,7 +37,7 @@ use super::{
     arena::EntryKind,
     slot_mask::SlotMask,
     spin::Executor,
-    types::{DeferNotify, HandleId, SpinOnceResult},
+    types::{DeferNotify, HandleId, SpinOnceResult, Took},
 };
 
 impl<'s> Executor<'s> {
@@ -218,7 +218,7 @@ impl<'s> Executor<'s> {
         for v in misses {
             self.violations.record(v);
         }
-        self.finish_dispatch(slot);
+        self.finish_dispatch(slot, Took::of(&processed));
         // One dispatch takes what one call takes; an attributed slot is asked
         // `has_data` again next spin, exactly as the inline drain arranges.
         #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
