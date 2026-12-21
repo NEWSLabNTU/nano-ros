@@ -192,12 +192,15 @@ claim_crates() {
 }
 
 # --- sources ------------------------------------------------------------------
-# The pinned rosidl source clone (`python-entry-provenance`). Needs a CLI, so it
-# runs after `cli` ([provision] order).
+# The pinned rosidl source clone (`python-entry-provenance`), and the ported
+# library repositories (`ported-store-identity`, `cmake-ament-surface`,
+# `eigen-embedded`), which every `find_package(tf2)`-style module prefers over
+# the in-tree copy. Needs a CLI, so it runs after `cli` ([provision] order).
+# `ported-store-identity` refuses a port repository missing from this line.
 claim_sources() {
     # shellcheck disable=SC1091
     source ./activate.sh
-    nros setup --source rosidl
+    nros setup --source rosidl --source geometry2 --source angles --source cpp_polyfills
 }
 
 # --- arm-gcc ------------------------------------------------------------------
