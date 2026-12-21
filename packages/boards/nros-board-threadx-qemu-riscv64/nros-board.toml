@@ -100,8 +100,10 @@ emulator = "qemu:rv-virt"
 # The cores one image's kernel schedules (RFC-0012), not the chip's total.
 # The machine: QEMU's `virt`, started with no `-smp`, so one hart. The kernel:
 # ThreadX's single-core sources (`common`, not `common_smp`).
+# Its `TX_MAX_PRIORITIES`: a sched task priority past it stops the build.
 [board.sched]
 cores = 1
+priorities = 32
 
 [board.capabilities]
 heap = true

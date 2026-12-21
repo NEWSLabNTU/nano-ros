@@ -79,8 +79,10 @@ ram = 4194304
 # The chip: two RTUs of four Cortex-R52 each (Zephyr's `s32z2xxdc2` board
 # page); an image runs on one core of RTU0. The kernel:
 # `configNUMBER_OF_CORES` is not set, and FreeRTOS defaults it to 1.
+# Its `configMAX_PRIORITIES`: a sched task priority past it stops the build.
 [board.sched]
 cores = 1
+priorities = 8
 
 [board.capabilities]
 heap = true
@@ -161,6 +163,9 @@ baud = 115200
 # `[board.sched] cores` is not stated: `config-rtd/FreeRTOSConfig.h` sets no
 # `configNUMBER_OF_CORES`, and the kernel is NXP's, licensed and not in the
 # tree, so its default has not been read.
+# The kernel's `configMAX_PRIORITIES`: a sched task priority past it stops the build.
+[board.sched]
+priorities = 8
 
 [board.capabilities]
 heap = true

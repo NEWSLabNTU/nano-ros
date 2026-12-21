@@ -99,6 +99,19 @@ impl Band {
     }
 }
 
+/// What [`PriorityPlan::judge`] says of an authored priority. `top` is the
+/// highest number the kernel is taken to have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// The kernel has it, or its range is not judged here.
+    Fits,
+    /// The kernel does not have it.
+    OutOfRange { top: i64 },
+    /// It is past what nano-ros's own boards configure, on a board that does
+    /// not state its kernel's count.
+    PastTheAssumed { top: i64 },
+}
+
 /// One board's priority address plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PriorityPlan {
@@ -369,43 +382,30 @@ impl PriorityPlan {
     }
 
     // GitHub #7058.
-    /// Why a kernel of this sched task key cannot run a task at `priority`,
-    /// or `None` when it can.
+    /// Judge an authored priority against the kernel it will run on. `board`
+    /// is the count the image's board states (`[board.sched] priorities`).
     ///
-    /// Judged only where every image of the key runs the same range. Zephyr's
-    /// is each image's Kconfig, and its cooperative priorities are negative;
-    /// a key with no plan has no range to judge against. A priority below
-    /// `range` and not negative is the idle band, which is legal.
-    pub fn out_of_range(target: &str, priority: i64) -> Option<String> {
-        if !matches!(
-            target,
-            "freertos" | "threadx" | "nuttx" | "posix" | "native"
-        ) {
-            return None;
+    /// FreeRTOS and ThreadX let the kernel's own configuration set the count,
+    /// and a board on a vendor's kernel brings its own, so an unstated count
+    /// is an assumption and never a refusal. NuttX's and Linux's are fixed.
+    /// Zephyr's is each image's Kconfig, whose cooperative priorities are
+    /// negative, and a key with no plan has no range: neither is judged. A
+    /// priority below the plan's `range` and not negative is the idle band,
+    /// which is legal.
+    pub fn judge(target: &str, priority: i64, board: Option<u16>) -> Priority {
+        let configured = matches!(target, "freertos" | "threadx");
+        if !configured && !matches!(target, "nuttx" | "posix" | "native") {
+            return Priority::Fits;
         }
-        let plan = Self::for_target(target);
-        if (0..=plan.range.hi).contains(&priority) {
-            return None;
+        let stated = board.filter(|_| configured);
+        let top = stated.map_or(Self::for_target(target).range.hi, |n| i64::from(n) - 1);
+        if (0..=top).contains(&priority) {
+            Priority::Fits
+        } else if priority < 0 || stated.is_some() || !configured {
+            Priority::OutOfRange { top }
+        } else {
+            Priority::PastTheAssumed { top }
         }
-        let count = crate::rtos_realizer::sched_caps_for(target).n_priorities;
-        let mut why = format!(
-            "the {target} kernel has {count} priorities, and the highest number is {}",
-            plan.range.hi
-        );
-        if let Some(t) = plan.reserved.get("transport") {
-            why.push_str(&format!(
-                ". The transport runs at {}, and an application task that must not \
-                 preempt it goes in {} to {}",
-                if t.lo == t.hi {
-                    t.lo.to_string()
-                } else {
-                    format!("{} to {}", t.lo, t.hi)
-                },
-                plan.app.lo,
-                plan.app.hi
-            ));
-        }
-        Some(why)
     }
 
     /// The older plan: the whole of a board's priority range, nothing

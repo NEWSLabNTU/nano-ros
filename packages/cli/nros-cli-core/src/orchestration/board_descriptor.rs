@@ -592,6 +592,13 @@ pub struct BoardSched {
     /// configuration may use fewer, and wins when it does; one stating more
     /// is a finding. Absent: not stated, and the derivation places nothing.
     pub cores: Option<std::num::NonZeroU16>,
+    // GitHub #7058.
+    /// How many priorities the board's kernel has: `configMAX_PRIORITIES` on
+    /// FreeRTOS, `TX_MAX_PRIORITIES` on ThreadX. A sched task priority past
+    /// it stops the build. Absent: not stated, and one past the count
+    /// nano-ros's own boards configure is a warning. The other kernels do not
+    /// take their count from the board, so they ignore it.
+    pub priorities: Option<std::num::NonZeroU16>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -3107,6 +3114,36 @@ mod tests {
                 "s32z270-freertos-rtd"
             ]
         );
+    }
+
+    // GitHub #7058.
+    /// Every FreeRTOS and ThreadX board in the tree states its kernel's
+    /// priority count, so none of their images is built on an assumption, and
+    /// it is the count the priority plan describes (which
+    /// `check-sched-task-priority-plan` holds to the kernel headers).
+    #[test]
+    fn every_board_that_configures_its_kernels_priorities_states_them() {
+        let cat = BoardCatalog::load(&repo_root_for_tests()).expect("load catalog");
+        let mut seen = 0;
+        for d in cat.descriptors() {
+            let key = d.platform.sched_task_rtos_key();
+            if !matches!(key, "freertos" | "threadx") {
+                continue;
+            }
+            seen += 1;
+            let top = nros_orchestration_ir::priority_plan::PriorityPlan::for_target(key)
+                .range
+                .hi;
+            assert_eq!(
+                d.sched
+                    .and_then(|s| s.priorities)
+                    .map(|n| i64::from(n.get())),
+                Some(top + 1),
+                "{:?}",
+                d.names
+            );
+        }
+        assert!(seen >= 7, "only {seen} FreeRTOS and ThreadX boards");
     }
 
     /// An emulator's core count is never a source of the scheduling count,

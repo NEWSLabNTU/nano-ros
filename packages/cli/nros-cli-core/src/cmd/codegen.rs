@@ -814,6 +814,26 @@ fn run_entry(args: EntryArgs) -> Result<()> {
         )?;
         rt.clear_unwritten()
             .map_err(|e| eyre!("codegen entry: {e}"))?;
+        // GitHub #7058 -- a priority the board's kernel does not have.
+        if let Some(table) = &plan.resolved_sched_tasks {
+            let board = match (&system, &args.bringup_dir) {
+                (Some(sys), Some(dir)) => {
+                    crate::orchestration::image_facts::board_priorities_for_image(
+                        sys,
+                        args.image.as_deref(),
+                        dir,
+                        crate::orchestration::nano_ros_root::resolve(None, dir).as_deref(),
+                    )
+                }
+                _ => None,
+            };
+            for warning in
+                nros_orchestration_ir::check_sched_task_priorities(table, sched_key, board)
+                    .map_err(|e| eyre!("codegen entry: {e}"))?
+            {
+                eprintln!("codegen entry: warning: {warning}");
+            }
+        }
         let image_plan_direction;
         // RFC-0079 section 5 - the plan and the priorities this entry runs at,
         // recorded beside the TU (JSON + a C header) and printed, so the image

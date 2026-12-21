@@ -447,6 +447,10 @@ pub struct DescriptorBoot {
     /// what decides the board's RTOS family, for an in-tree board and an
     /// out-of-tree one alike, never the in-tree key list.
     pub platform: Option<String>,
+    // GitHub #7058.
+    /// `[board.sched] priorities`: how many priorities the board's kernel
+    /// has, when the descriptor states it.
+    pub priorities: Option<u16>,
 }
 
 /// The environment variable naming an image's board descriptor file on the
@@ -493,6 +497,14 @@ impl DescriptorBoot {
         }
         if let Some(v) = board.get("platform") {
             out.platform = Some(v.as_str().ok_or("`platform` is not a string")?.to_string());
+        }
+        if let Some(v) = board.get("sched").and_then(|s| s.get("priorities")) {
+            out.priorities = Some(
+                v.as_integer()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .filter(|n| *n > 0)
+                    .ok_or("`[board.sched] priorities` is not a positive count")?,
+            );
         }
         Ok(Some(out))
     }
@@ -1349,24 +1361,6 @@ pub enum SchedTaskResolveError {
          on. Sched tasks need a board whose platform is an RTOS or the host."
     )]
     NoRtosFamily { sched_task: String },
-    // GitHub #7058 -- FreeRTOS clamped it to its top priority, and said so only
-    // in the boot log.
-    /// An authored priority the target kernel does not have.
-    #[error(
-        "sched task `{sched_task}` states priority {priority} for {rtos}, which the kernel does \
-         not have: {why}. This image runs {tasks} sched tasks; tasks that need not preempt one \
-         another may share a priority."
-    )]
-    PriorityOutOfRange {
-        sched_task: String,
-        rtos: String,
-        priority: i64,
-        /// The kernel's count and range, from
-        /// [`priority_plan::PriorityPlan::out_of_range`].
-        why: String,
-        /// How many sched tasks this image runs.
-        tasks: usize,
-    },
     #[error("`[[node_overrides]]` targets node `{node}` which is not a component in the system")]
     UnknownOverrideNode { node: String },
 }
@@ -1444,8 +1438,7 @@ pub fn resolve_sched_tasks(
         });
     }
 
-    let tasks = members_by_sched_task.len();
-    let mut out = Vec::with_capacity(tasks);
+    let mut out = Vec::with_capacity(members_by_sched_task.len());
     for (name, mut members) in members_by_sched_task {
         members.sort();
         if name == DEFAULT_SCHED_TASK && !sched_tasks.contains_key(DEFAULT_SCHED_TASK) {
@@ -1475,15 +1468,6 @@ pub fn resolve_sched_tasks(
                 }
             }
         })?;
-        if let Some(why) = priority_plan::PriorityPlan::out_of_range(target_rtos, spec.priority) {
-            return Err(SchedTaskResolveError::PriorityOutOfRange {
-                sched_task: name,
-                rtos: target_rtos.to_string(),
-                priority: spec.priority,
-                why,
-                tasks,
-            });
-        }
         out.push(ResolvedSchedTask {
             name,
             priority: spec.priority,
@@ -1718,6 +1702,52 @@ pub fn derive_level_stacks_for(
         }
     }
     Ok(derived)
+}
+
+// GitHub #7058 -- FreeRTOS clamped such a task to its top priority, and said
+// so only in the boot log.
+/// Refuse a sched task whose priority the target kernel does not have.
+/// `board` is the count the image's board states (`[board.sched]
+/// priorities`). `Ok` carries what to warn: a priority past the count nano-ros
+/// assumes, on a board that states none.
+///
+/// # Errors
+/// The first task whose priority the kernel does not have.
+pub fn check_sched_task_priorities(
+    table: &ResolvedSchedTaskTable,
+    target_rtos: &str,
+    board: Option<u16>,
+) -> Result<Vec<String>, String> {
+    use priority_plan::{Priority, PriorityPlan};
+    let mut warnings = Vec::new();
+    for t in &table.sched_tasks {
+        let (name, p) = (&t.name, t.priority);
+        match PriorityPlan::judge(target_rtos, p, board) {
+            Priority::Fits => {}
+            Priority::OutOfRange { top } => {
+                let whose = match (target_rtos, board) {
+                    ("freertos" | "threadx", Some(n)) => format!(
+                        "this board's {target_rtos} kernel has {n} priorities (`[board.sched] \
+                         priorities` in its nros-board.toml)"
+                    ),
+                    _ => format!("the {target_rtos} kernel's priorities end there"),
+                };
+                return Err(format!(
+                    "sched task `{name}` states priority {p}, which is not one of 0 to {top}: \
+                     {whose}. This image runs {} sched tasks; tasks that need not preempt one \
+                     another may share a priority",
+                    table.sched_tasks.len()
+                ));
+            }
+            Priority::PastTheAssumed { top } => warnings.push(format!(
+                "sched task `{name}` states priority {p}. A {target_rtos} kernel as nano-ros's \
+                 own boards configure it ends at {top}, and this board does not state how many \
+                 its kernel has, so the build assumes it has priority {p}. State the count in the \
+                 board's nros-board.toml: `[board.sched] priorities = <count>`"
+            )),
+        }
+    }
+    Ok(warnings)
 }
 
 /// Reject sched task knobs the SELECTED target cannot honor — a bake-time error,
@@ -2529,60 +2559,67 @@ mod tests {
     }
 
     // GitHub #7058.
-    /// Six partitions with a priority each do not fit a FreeRTOS kernel of 8:
-    /// the first one past its top is refused, naming the count.
+    /// Six partitions with a priority each do not fit a kernel of 8: the first
+    /// one past its top is refused, naming the count. The same priorities on a
+    /// vendor kernel of 32 build, and on a board that states no count they
+    /// build with a warning naming the assumption.
     #[test]
-    fn a_priority_the_kernel_does_not_have_is_refused() {
-        let resolve = |rtos: &str, priorities: &[i64]| {
-            let mut sched_tasks = BTreeMap::new();
-            let mut groups = BTreeMap::new();
-            let nodes: Vec<String> = (0..priorities.len()).map(|i| format!("n{i}")).collect();
-            for (node, &p) in nodes.iter().zip(priorities) {
-                let task = format!("t{p}");
-                let table: SchedTaskDef =
-                    toml::from_str(&format!("[{rtos}]\npriority = {p}")).unwrap();
-                sched_tasks.insert(task.clone(), table);
-                groups.insert(node.clone(), vec![cbg("g", &task)]);
-            }
-            let names = nodes.iter().map(String::as_str).collect();
-            resolve_sched_tasks(&sched_tasks, &[], &names, &groups, rtos)
+    fn a_priority_is_judged_by_the_count_the_board_states() {
+        let table = |priorities: &[i64]| ResolvedSchedTaskTable {
+            sched_tasks: priorities
+                .iter()
+                .map(|&p| ResolvedSchedTask {
+                    name: format!("t{p}"),
+                    priority: p,
+                    ..default_sched_task(Vec::new())
+                })
+                .collect(),
         };
-        let err = resolve("freertos", &[3, 4, 5, 6, 7, 8]).unwrap_err();
-        assert!(
-            matches!(
-                &err,
-                SchedTaskResolveError::PriorityOutOfRange {
-                    priority: 8,
-                    tasks: 6,
-                    ..
-                }
-            ),
-            "{err}"
-        );
-        let said = err.to_string();
+        let judge = |rtos, priorities: &[i64], board| {
+            check_sched_task_priorities(&table(priorities), rtos, board)
+        };
+        let six = [10, 8, 6, 5, 4, 3];
+        let said = judge("freertos", &six, Some(8)).unwrap_err();
         for part in [
-            "`t8`",
-            "priority 8",
+            "`t10`",
+            "priority 10",
             "8 priorities",
-            "1 to 3",
-            "6 sched tasks",
+            "0 to 7",
+            "[board.sched]",
+            "6 sched",
         ] {
             assert!(said.contains(part), "no {part:?} in: {said}");
         }
-        // Everything the kernel does have resolves, at both ends.
+        assert_eq!(
+            judge("freertos", &six, Some(32)),
+            Ok(vec![]),
+            "a vendor kernel of 32"
+        );
+        let warned = judge("freertos", &six, None).unwrap();
+        assert_eq!(warned.len(), 2, "{warned:?}");
+        for part in ["`t10`", "priority 10", "assume", "[board.sched] priorities"] {
+            assert!(warned[0].contains(part), "no {part:?} in: {warned:?}");
+        }
+        // A board with fewer is held to its own count too.
+        assert!(judge("freertos", &[5], Some(5)).is_err());
+        // Both ends of each default range fit, and a negative one never does.
         for (rtos, top) in [
             ("freertos", 7),
             ("threadx", 31),
             ("nuttx", 255),
             ("posix", 99),
         ] {
-            resolve(rtos, &[0, 1, top]).unwrap();
-            for p in [top + 1, -1] {
-                assert!(resolve(rtos, &[p]).is_err(), "{rtos} has no priority {p}");
-            }
+            assert_eq!(judge(rtos, &[top, 1, 0], None), Ok(vec![]), "{rtos}");
+            assert!(
+                judge(rtos, &[-1], None).is_err(),
+                "{rtos} has no priority -1"
+            );
         }
+        // NuttX's and Linux's counts are the kernel's own, whatever a board says.
+        assert!(judge("nuttx", &[256], Some(300)).is_err());
+        assert!(judge("posix", &[100], None).is_err());
         // Zephyr's range is the image's own, and negative ones are cooperative.
-        resolve("zephyr", &[-1, 40]).unwrap();
+        assert_eq!(judge("zephyr", &[40, -1], None), Ok(vec![]));
     }
 
     /// Phase 273 W4 (RFC-0047): a single node is now ALLOWED to have callback

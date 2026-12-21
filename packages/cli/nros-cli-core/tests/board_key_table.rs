@@ -543,8 +543,12 @@ fn the_framework_agrees_with_the_descriptors_entry_kind() {
                 )
             });
         assert_eq!(
-            (&boot.frameworks, &boot.entry_types),
-            (&d.frameworks, &d.entry_types),
+            (&boot.frameworks, &boot.entry_types, boot.priorities),
+            (
+                &d.frameworks,
+                &d.entry_types,
+                d.sched.and_then(|s| s.priorities).map(|n| n.get()),
+            ),
             "`{key}`: the macro's descriptor reader and the CLI's disagree about {}",
             src.display()
         );

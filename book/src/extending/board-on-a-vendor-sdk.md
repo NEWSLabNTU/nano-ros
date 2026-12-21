@@ -81,6 +81,20 @@ uses the compiler and archiver your board's CMake toolchain file sets, so
 an SDK compiler such as TI Arm Clang builds the whole image and the board
 does not restate it.
 
+## State how many priorities the kernel has
+
+The SDK's `FreeRTOSConfig.h` sets `configMAX_PRIORITIES`, and only the board
+package knows the value. State it, so a task priority the kernel does not have
+stops the build:
+
+```toml
+[board.sched]
+priorities = 32
+```
+
+On ThreadX it is `TX_MAX_PRIORITIES`. Without it, a priority past the count
+nano-ros's own boards use builds with a warning.
+
 ## Build a vendor kernel older than V11
 
 On FreeRTOS, the board's CMake module (`cmake/nano-ros-board-my-board.cmake`)
