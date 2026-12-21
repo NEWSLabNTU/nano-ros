@@ -1,0 +1,5 @@
+{
+  "key": "cpp:SharedPublisher::use_count",
+  "verdict": "extension",
+  "why": "`shared_ptr::use_count`: how many handles share this publisher, 0 when empty. Read atomically; a snapshot when other threads hold copies, as upstream's is."
+}

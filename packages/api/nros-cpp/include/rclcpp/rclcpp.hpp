@@ -634,8 +634,10 @@ enum class FutureReturnCode {
 // `auto pub = node->create_publisher<M>("chatter", 10);` compiles on every
 // target now, including `-ffreestanding -nostdinc++` against Zephyr's and
 // ThreadX's minimal libcpp. It returns `Publisher<M>::SharedPtr`, which is
-// `rclcpp::Owned<Publisher<M>>` — the publisher by value, `operator->` for
-// `pub->publish(m)`, no allocator, no control block, no `<memory>`.
+// `rclcpp::SharedPublisher<Publisher<M>>`: a copyable handle with an atomic
+// count, `operator->` for `pub->publish(m)`, no `<memory>`. The publisher is in
+// a block from a static pool sized from the declared publisher count (the heap
+// on the native host).
 //
 // WHAT THE NODE STOPPED DOING, stated because it is a behaviour change.
 // The hosted body used to `make_shared` the publisher and push a second
@@ -662,7 +664,14 @@ inline typename Publisher<M>::SharedPtr Node::create_publisher(const char* topic
     Publisher<M> p;
     ::rclcpp::detail::require_created(this->create_publisher<M>(p, topic, qos), "create_publisher",
                                       topic);
-    return typename Publisher<M>::SharedPtr(::rclcpp::tr::forward_rvalue(p));
+    typename Publisher<M>::SharedPtr out(::rclcpp::tr::forward_rvalue(p));
+    if (!out) {
+        // Every block of the static pool is in use (the runtime said which
+        // setting to raise); a failed creation, like any other.
+        ::rclcpp::detail::abort_failed_create("create_publisher", topic,
+                                              static_cast<int32_t>(::rclcpp::ErrorCode::Full));
+    }
+    return out;
 }
 
 template <typename M>

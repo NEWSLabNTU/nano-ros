@@ -2316,6 +2316,22 @@ build and is refused at run time, with the size it asked for.
 '''
 
 [[knob]]
+key = "pubsub.max_publisher_blocks"
+unit = "count"
+scope = "image"
+class = "carrier"
+carries = "ENTITY_MAX_PUBLISHERS"
+help = '''
+How many shared publisher blocks the C++ API's static pool holds: one per
+publisher, holding the publisher and the count of its copyable
+`Publisher<M>::SharedPtr` handles. Not a setting: it is derived from the
+demand, entity.max_publishers, floored at 1 because it sizes a fixed array
+(the floor is applied by the consumer, never in the shared derivation). The
+native host allocates blocks from the heap instead.
+State `[image.<id>.knobs.entity] max_publishers` instead.
+'''
+
+[[knob]]
 key = "pubsub.qos_depth"
 unit = "count"
 scope = "image"

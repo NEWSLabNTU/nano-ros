@@ -346,6 +346,7 @@ autoware_external_cmd_selector
 autoware_sentinel
 autoware_utils
 autoware_utils::InterProcessPollingSubscriber
+autoware_utils_debug::TimeKeeper
 declare_or_get_parameter
 ivc_init_channels_ccplex
 nav2_util

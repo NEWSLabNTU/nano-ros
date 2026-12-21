@@ -1,0 +1,5 @@
+{
+  "key": "cpp:SharedPublisher",
+  "verdict": "extension",
+  "why": "What a publisher's `X::SharedPtr` is (GitHub #7083, user ruling): upstream's `std::shared_ptr<rclcpp::Publisher<M>>`, which a freestanding target cannot have, so ours is a copyable handle of our own over a BLOCK the runtime hands out: a slot of a static pool sized from the image's declared publisher count (`entity.max_publishers`, carried as `pubsub.max_publisher_blocks`, floored at 1), or a heap allocation on the native host. Copies share one publisher; the count is atomic (`portable_atomic`); the last handle destroys the publisher. No `weak_ptr`, aliasing constructor or custom deleter, and it holds only publishers. A full pool makes the handle empty, and `Node::create_publisher` turns that into its usual failed-creation stop. Ours-only because upstream has no named type here: it is `std::shared_ptr`."
+}

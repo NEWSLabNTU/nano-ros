@@ -27,40 +27,26 @@ namespace rclcpp {
 /// `nros_cpp_subscription_create` above. The arena owns the subscriber."
 ///
 /// `Owned<T>` is for the entities with NO dispatch, where no arena slot exists
-/// and the C++ object genuinely is the entity: **publishers**, and the
-/// poll-style forms of the others. It is one kind and a fallback, not the
-/// shape of the API.
+/// and the C++ object genuinely is the entity: the poll-style forms of the
+/// dispatch kinds, and the generic publisher. It is one kind and a fallback,
+/// not the shape of the API.
 ///
-/// FOR A PUBLISHER IT IS A DECISION, NOT A FALLBACK
+/// PUBLISHERS LEFT THIS TYPE, AND STILL HAVE NO ARENA SLOT
 ///
-/// The phase asked whether a publisher should get an arena slot anyway, for
-/// uniformity. It should not, and the reason is not that the slot would be
-/// redundant — it is that the slot would be WRONG.
+/// A publisher's `SharedPtr` was `Owned<Publisher<M>>`, move-only. Ported code
+/// copies it (Autoware's `TimeKeeper` keeps a copy and publishes through it),
+/// so by the user's ruling it is now `rclcpp::SharedPublisher`
+/// (`shared_publisher.hpp`): a reference-counted handle with an atomic count,
+/// to a publisher kept in a block from a static pool sized from the image's
+/// declared publisher count (a heap allocation on the native host).
 ///
-/// When this was written the arena was a bump allocator with no removal path,
-/// and that was the first reason given here: an arena publisher would have
-/// turned `~Publisher()` and `reset()` into no-ops over a live RMW publisher.
-/// `9768795b1d` retired that reason — the arena can release an
-/// entry now, so the release could be wired. The decision does NOT rest on it.
-/// `~Publisher()` calls `nros_cpp_publisher_destroy` and `reset()` below
-/// destroys NOW, matching upstream rclcpp, where the last reference destroys,
-/// and our own Rust API, where `EmbeddedPublisher<M>` is returned BY VALUE from
-/// `Node::create_publisher_with_qos` and has a `Drop`.
-///
-/// That last point is the whole argument in one line. This phase's principle is
-/// that entity lifetime is defined by a Rust data structure; for a publisher
-/// that structure is `EmbeddedPublisher<M>`, a caller-owned value. `Owned<T>`
-/// mirrors it exactly. An arena slot would make C++ DIVERGE from Rust here,
-/// which is the opposite of what the phase is for.
-///
-/// Measured, for anyone re-opening it: `sizeof(Publisher<M>)` is
-/// 872 bytes and INDEPENDENT of `M` — 608 handle + 256 topic-name cache + a
-/// `bool` — so no part of it is a type-derived buffer, and moving it to the
-/// arena would relocate those bytes rather than remove them. And the ported
-/// corpus calls `publish` on it 41 times, where W2 measured that it calls
-/// NOTHING on a subscription: a publisher handle must dereference to the
-/// entity, which is what `operator->` below does and what a two-word arena
-/// handle deliberately cannot.
+/// It is still NOT an arena slot, and that decision stands: the executor
+/// dispatches nothing to a publisher, and Rust's own publisher,
+/// `EmbeddedPublisher<M>`, is a caller-owned value with a `Drop`. The block is
+/// where that value lives while C++ shares it; the last handle destroys it, as
+/// upstream's last `shared_ptr` does. Measured when this was first argued:
+/// `sizeof(Publisher<M>)` is independent of `M`, so a block of one size serves
+/// every message type.
 ///
 /// WHY THAT DISTINCTION IS THE DESIGN AND NOT AN IMPLEMENTATION DETAIL
 ///
@@ -76,8 +62,8 @@ namespace rclcpp {
 ///
 /// `X::SharedPtr` is the name a ported file writes for an entity it keeps as a
 /// member. Upstream's is a `std::shared_ptr`, which needs an allocator and a
-/// control block. For a publisher there is no arena slot to point at, so the
-/// entity has to live somewhere C++ can name — and it can live in the member
+/// control block. For a poll-style entity there is no arena slot to point
+/// at, so the entity has to live somewhere C++ can name — and it can live in the member
 /// the ported file already declares, because the RMW handle RELOCATES. Every
 /// caller-storage entity has a `relocate` entry point, and the ABI states the
 /// contract:
@@ -86,14 +72,9 @@ namespace rclcpp {
 ///     externally that references the storage address -- relocation is a
 ///     straight `ptr::read` + `ptr::write`.
 ///
-/// ```cpp
-/// class MinimalPublisher : public rclcpp::Node {
-///     rclcpp::Publisher<Msg>::SharedPtr pub_;   // no dispatch, so the entity IS here
-///   public:
-///     MinimalPublisher() { pub_ = this->create_publisher<Msg>("chatter", 10); }
-///     void tick() { pub_->publish(msg); }
-/// };
-/// ```
+/// So the ported member pattern, `X::SharedPtr member_;` assigned once from the
+/// node's `create_*` verb, keeps the entity in the member itself, with no
+/// allocator.
 ///
 /// THE LIMIT, AND WHY IT IS NOT A GAP
 ///
@@ -126,11 +107,9 @@ namespace rclcpp {
 ///
 /// HOW IT DIFFERS FROM `std::shared_ptr`, STATED
 ///
-/// It is MOVE-ONLY, because a publisher is. Upstream's handle copies. The W0
-/// census found no entity handle copied anywhere in this tree or the porting
-/// corpus, so this costs nothing measured — and it applies only to the kinds
-/// listed above, because a dispatch entity's handle is `rclcpp::Handle`, which
-/// copies.
+/// It is MOVE-ONLY. Upstream's handle copies. It applies only to the kinds
+/// listed above: a dispatch entity's handle is `rclcpp::Handle` and a
+/// publisher's is `rclcpp::SharedPublisher`, and both copy.
 ///
 /// There is also no `use_count()`, no `weak_ptr`, and no custom deleter. The
 /// entity's destructor runs when the holder does, which for the ported pattern

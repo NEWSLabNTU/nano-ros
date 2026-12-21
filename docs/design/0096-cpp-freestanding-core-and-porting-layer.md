@@ -407,6 +407,20 @@ an edit, and every one is a compile error naming the exact site:
 
    Done 2026-10-07 ([phase-482](../roadmap/archived/phase-482-rclcpp-drop-in-residue.md)
    W2): `Node::SharedPtr` is `nros::Handle<Node>` on every target.
+
+   Done 2026-12 (GitHub #7083, user ruling): a publisher handle COPIES too.
+   Autoware's `TimeKeeper` takes a `Publisher<M>::SharedPtr` by value and keeps
+   it, which the W0 census had not seen. `Publisher<M>::SharedPtr` (and the
+   lifecycle publisher's) is now `rclcpp::SharedPublisher`: a reference-counted
+   handle to a publisher kept in a BLOCK, with an atomic count
+   (`portable_atomic`, so a target without compare-and-swap gets its image's
+   backend or a build refusal). On the native host a block is a heap
+   allocation; on every other target it is a slot of a static pool sized from
+   the image's declared publisher count (`entity.max_publishers`, carried as
+   `pubsub.max_publisher_blocks`, floored at 1 by its consumer), so there is no
+   heap, the pool is visible to `mem-report`, and creating one publisher more
+   than declared fails like any other failed creation. Item 4 is no longer a
+   difference.
 5. **`Node::SharedPtr x = std::make_shared<MyNode>(…)`** (phase-482 W2). The
    handle observes and does not own, so binding it to a temporary
    `std::shared_ptr` would dangle the moment the statement ends. On a hosted
@@ -727,10 +741,14 @@ capture is the same allocation with a larger tail and `InplaceFn`'s invoker
 becomes the `callback` field. That is the only Rust-side work this design needs.
 
 **What `nros::Owned<T>` is for, then.** The entities with NO dispatch, where no
-arena slot exists and the C++ object genuinely is the entity: publishers, and
-the poll-style forms. It is a fallback for one kind, not the shape of the API,
-and `rclcpp/owned.hpp` says so at the top. Whether publishers should get an arena
-slot too, for uniformity, is open and small.
+arena slot exists and the C++ object genuinely is the entity: the poll-style
+forms and the generic publisher. It is a fallback for one kind, not the shape of
+the API, and `rclcpp/owned.hpp` says so at the top.
+
+Publishers were in this list until GitHub #7083 (2026-12). They still have no
+arena slot, for the reason `owned.hpp` gives, but their handle copies now: it is
+`rclcpp::SharedPublisher`, over a block from a static pool (a heap allocation on
+the native host), as item 4 of the porting differences records.
 
 **What remains per entity kind.** `nros_cpp_service_server_register` already
 returns a handle id, so the slot exists — but it is handed `&out`, the C++
