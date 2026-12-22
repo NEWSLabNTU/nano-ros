@@ -487,6 +487,13 @@ pub(crate) struct ActionClientRawArenaEntry<
 #[repr(C)]
 pub struct ServiceClientRawArenaEntry<const REPLY_BUF: usize> {
     pub handle: session::RmwServiceClient,
+    /// #7437 -- when the call in flight stops waiting for its reply, in
+    /// microseconds on the executor's clock (`clock_us_fn`); 0 when no call is
+    /// waiting on a deadline. The executor's park ends there, so a component
+    /// that does not tick still hears its timeout on time. Second in every
+    /// service-client entry, right after `handle`, so [`ClientDueHeader`]
+    /// reads it without knowing `REPLY_BUF`.
+    pub call_due_us: u64,
     pub reply_buffer: [u8; REPLY_BUF],
     pub pending: bool,
     /// Set by the transport waker when a reply arrives for this slot.
@@ -3860,6 +3867,7 @@ pub(crate) unsafe fn service_client_raw_try_process<const REPLY_BUF: usize>(
     match take_client_reply(handle, reply_buffer, sequences) {
         Ok(Some((len, seq))) => {
             entry.pending = false;
+            entry.call_due_us = 0;
             // Issue 2136 — the request-id shape, when registered, in place of
             // the plain one. The id is read before anything else takes on
             // this handle, so it describes this reply.
@@ -3899,6 +3907,13 @@ pub(crate) unsafe fn service_client_raw_try_process<const REPLY_BUF: usize>(
 #[repr(C)]
 pub struct ServiceClientSendHeader<const REPLY_BUF: usize> {
     pub handle: session::RmwServiceClient,
+    /// #7437 -- when the call in flight stops waiting for its reply, in
+    /// microseconds on the executor's clock (`clock_us_fn`); 0 when no call is
+    /// waiting on a deadline. The executor's park ends there, so a component
+    /// that does not tick still hears its timeout on time. Second in every
+    /// service-client entry, right after `handle`, so [`ClientDueHeader`]
+    /// reads it without knowing `REPLY_BUF`.
+    pub call_due_us: u64,
     pub reply_buffer: [u8; REPLY_BUF],
     pub pending: bool,
     /// Set by the transport waker when a reply arrives (mirrors the raw entry).
@@ -3906,6 +3921,24 @@ pub struct ServiceClientSendHeader<const REPLY_BUF: usize> {
     /// The id of the call in flight (mirrors the raw entry).
     pub sequences: ClientSequences,
 }
+
+/// #7437 -- the leading members every service-client entry shares, whatever
+/// its reply buffer and callback: the executor reads a call's deadline through
+/// it while bounding a park.
+#[repr(C)]
+pub(crate) struct ClientDueHeader {
+    pub(crate) handle: session::RmwServiceClient,
+    pub(crate) call_due_us: u64,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    let due = offset_of!(ClientDueHeader, call_due_us);
+    assert!(offset_of!(ServiceClientRawArenaEntry<1>, call_due_us) == due);
+    assert!(offset_of!(ServiceClientRawArenaEntry<4096>, call_due_us) == due);
+    assert!(offset_of!(ServiceClientSendHeader<1>, call_due_us) == due);
+    assert!(offset_of!(ServiceClientSendHeader<4096>, call_due_us) == due);
+};
 
 /// Typed service-client callback entry (RFC-0041, Phase 239.1). The executor
 /// eager-drains the reply at `spin_once` and dispatches it as a deserialized
@@ -3988,6 +4021,7 @@ where
     match take_client_reply(handle, reply_buffer, sequences) {
         Ok(Some((len, _seq))) => {
             entry.hdr.pending = false;
+            entry.hdr.call_due_us = 0;
             let mut reader = CdrReader::new_with_header(&entry.hdr.reply_buffer[..len])
                 .map_err(|_| TransportError::DeserializationError)?;
             // Fully-qualify the `Deserialize` trait (mirrors the
