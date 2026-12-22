@@ -61,24 +61,14 @@
  * that pulls this in (the cross-include syntax check does) sees nothing and
  * keeps `<rclcpp/detail/declared_qos.hpp>`. */
 #include "rclc/detail/declared_qos.h"
+#include "rclc/detail/cpp_node_bind.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/**
- * Opaque handle of the node the generated entry created. Only the component
- * seam below sees it; a component never does.
- */
-typedef struct nros_cpp_node_t nros_cpp_node_t;
-
-/**
- * Fill `node_out` (an `rcl_node_t *`) with the C handle of
- * `node` and set `*executor_out` to the host's executor as an
- * `rclc_executor_t *`. Defined by the runtime (`nros-cpp`); called only by
- * `RCLC_C_COMPONENT`'s generated `configure`. Returns 0 on success.
- */
-int32_t nros_cpp_node_bind_c(const nros_cpp_node_t* node, void* node_out, void** executor_out);
+/* `nros_cpp_node_t` and `nros_cpp_node_bind_c`, the component seam below, are
+ * declared once, in `<rclc/detail/cpp_node_bind.h>`. */
 
 /* --- Factory / configure export macro ----------------------------------- */
 

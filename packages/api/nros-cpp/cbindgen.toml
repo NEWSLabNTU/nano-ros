@@ -32,6 +32,14 @@ usize_is_size_t = true
 # width (the Rust const is an `if` cbindgen cannot spell, so it is excluded
 # below and stated here with the same arithmetic).
 after_includes = """
+/*
+ * The runtime's entry points nros-c's headers name (the native runners and the
+ * C component seam) are declared ONCE, in these; this header must not declare
+ * them a second time (they are excluded below).
+ */
+#include "rclc/detail/cpp_node_bind.h"
+#include "rclc/detail/cpp_runtime.h"
+
 /**
  * Bytes of caller storage ONE publisher row needs: its `PubMonitorCell` plus
  * its `MonitorSpec`, with the alignment step between the two regions. A
@@ -86,6 +94,15 @@ after_includes = """
 # match the actual ABI. Excluded here to avoid signature conflict
 # at the consolidation boundary.
 exclude = [
+    # Declared once in nros-c's <rclc/detail/cpp_runtime.h> / cpp_node_bind.h,
+    # included above:
+    # a second declaration here disagreed with nros-c's on 32-bit targets.
+    "nros_board_native_run_components",
+    "nros_board_native_run_components_named",
+    "nros_board_native_run_components_named_ns",
+    "nros_board_native_run_components_named_in",
+    "nros_board_native_run_components_stated_in",
+    "nros_cpp_node_bind_c",
     # phase10-B3 -- stated in `after_includes` (pointer-width dependent).
     "NROS_CPP_MONITOR_ROW_STORAGE",
     # #6636 -- the age row's bound became pointer-width dependent too.

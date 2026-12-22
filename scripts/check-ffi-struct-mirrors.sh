@@ -2,7 +2,7 @@
 #
 # Issue 0160 — drift gate for hand-mirrored FFI structs.
 #
-# TWO families, one class of bug.
+# Several families, one class of bug: a hand copy of an FFI declaration.
 #
 # 1. A header re-declares `nros_cpp_ffi.h` structs behind `#ifndef
 #    NROS_CPP_FFI_H` so it stays usable without the (cbindgen-generated) C++
@@ -531,7 +531,111 @@ for tpl in sorted(glob.glob(f"{ENTRY_PACKS}/c/*.jinja")):
             if unknown:
                 fail(f"{tpl} ({tag}) names fields the header lacks: {unknown}")
 
+# ---------------------------------------------------------------------------
+# Family 6 — one C FUNCTION declared in two public headers (GitHub #7531).
+#
+# The function half of this class. `rclc/component.h` declared
+# `int32_t nros_cpp_node_bind_c(...)` while nros-cpp's generated header declared
+# it returning `nros_cpp_ret_t` (`int`): the same on a 64-bit Linux host, a hard
+# "conflicting declaration" on every 32-bit board compiler, where newlib's
+# `int32_t` is `long`. No host compile can see that, so the check is textual,
+# and `int` and `int32_t` are DIFFERENT types here, whatever the host says.
+# The fix shape is one declaration both headers include
+# (`<rclc/detail/cpp_node_bind.h>`); a deliberate hand copy that stays (a header
+# avoiding a heavy include) must spell the same signature.
+
+# Header-local typedefs resolved before comparing: only aliases whose meaning
+# is target-independent. `int32_t` stays `int32_t`.
+FN_ALIASES = {
+    "nros_cpp_ret_t": "int",
+    "nros_c_entry_setup_fn": "int32_t (*)(void *)",
+}
+FN_DECL = re.compile(
+    r"(?:^|[;}{\n])\s*(?:extern\s+\"C\"\s+)?([A-Za-z_][\w\s\*]*?)\b"
+    r"((?:nros|rcl|rclc|rcutils|rmw)_\w*)\s*\(((?:[^;{}()]|\([^()]*\))*)\)\s*;",
+    re.M,
+)
+
+
+def fn_type(t):
+    t = re.sub(r"\b(NROS_PUBLIC|extern|struct|enum|static|inline)\b", " ", t)
+    t = re.sub(r"\s*\*\s*", " *", " ".join(t.split())).strip()
+    return FN_ALIASES.get(t, t)
+
+
+def fn_param(p):
+    p = fn_type(p)
+    # A function-pointer parameter: drop its name and its parameter names.
+    m = re.match(r"(.*)\(\s*\*\s*\w*\s*\)\s*\((.*)\)$", p)
+    if m:
+        inner = ", ".join(fn_param(x) for x in m.group(2).split(",")) if m.group(2).strip() else "void"
+        return f"{fn_type(m.group(1))} (*)({inner})"
+    words = p.split(" ")
+    if len(words) > 1 and re.fullmatch(r"\*?[A-Za-z_]\w*", words[-1]) and words[-1].lstrip("*") not in (
+        "int", "char", "void", "long", "short", "unsigned", "signed", "float", "double", "bool",
+    ) and not re.fullmatch(r"\w+_t", words[-1].lstrip("*")):
+        last = words[-1]
+        words = words[:-1] + (["*"] if last.startswith("*") else [])
+        p = " ".join(words).replace(" *", " *")
+    return FN_ALIASES.get(p.strip(), p.strip())
+
+
+def fn_signatures(text):
+    text = strip_comments(text)
+    text = re.sub(r"^\s*#.*$", "", text, flags=re.M)
+    out = {}
+    for m in FN_DECL.finditer(text):
+        ret = fn_type(m.group(1))
+        if not ret or ret.split()[-1] in ("return", "else", "typedef", "new", "delete", "case"):
+            continue
+        args = m.group(3).strip()
+        params = tuple(fn_param(x) for x in args.split(",")) if args and args != "void" else ("void",)
+        out.setdefault(m.group(2), set()).add((ret, params))
+    return out
+
+
+def fn_compare(sources):
+    """{name: [(path, signature)]} for every name whose declarations disagree."""
+    seen = {}
+    for path, text in sources:
+        for name, sigs in fn_signatures(text).items():
+            for sig in sigs:
+                seen.setdefault(name, []).append((path, sig))
+    return {n: v for n, v in seen.items() if len({sig for _, sig in v}) > 1}
+
+
+# Negative control, on every run: the reported defect, and its fix.
+_bad = fn_compare([
+    ("a.h", "int32_t nros_cpp_node_bind_c(const nros_cpp_node_t* node, void* a, void** b);"),
+    ("b.h", "nros_cpp_ret_t nros_cpp_node_bind_c(const struct nros_cpp_node_t *node,\n void *a, void **b);"),
+])
+_good = fn_compare([
+    ("a.h", "NROS_PUBLIC int nros_cpp_node_bind_c(const nros_cpp_node_t* node, void* a, void** b);"),
+    ("b.h", "nros_cpp_ret_t nros_cpp_node_bind_c(const struct nros_cpp_node_t *n, void *x, void **y);"),
+    ("c.h", "int32_t nros_x_run(nros_c_entry_setup_fn setup);"),
+    ("d.h", "int32_t nros_x_run(int32_t (*setup)(void *executor));"),
+])
+if "nros_cpp_node_bind_c" not in _bad or _good:
+    fail(f"Family 6 self-test failed: int32_t-vs-int not caught ({_bad}) or a true match refused ({_good})")
+
+FN_HEADERS = sorted(
+    p for p in glob.glob("packages/api/nros-c/include/**/*.h", recursive=True)
+    + glob.glob("packages/api/nros-cpp/include/**/*.h", recursive=True)
+    + glob.glob("packages/api/nros-cpp/include/**/*.hpp", recursive=True)
+)
+if len(FN_HEADERS) < 50:
+    fail(f"Family 6 read only {len(FN_HEADERS)} public headers; the glob no longer reaches them")
+for name, decls_ in sorted(fn_compare([(p, read(p)) for p in FN_HEADERS]).items()):
+    fail(f"{name} is declared in more than one public header, differently:")
+    for path, (ret, params) in decls_:
+        print(f"  {path}: {ret} {name}({', '.join(params)})", file=sys.stderr)
+    print(
+        "  Declare it ONCE in a header both include (see <rclc/detail/cpp_node_bind.h>).\n"
+        "  int and int32_t are different types on a 32-bit board (GitHub #7531).",
+        file=sys.stderr,
+    )
+
 sys.exit(1 if failed else 0)
 PY
 
-echo "FFI struct mirrors in sync (qos.hpp + nros_native_sched_task_spec_t ×8 + the session spec ×3 + the entry templates' tables)."
+echo "FFI struct mirrors in sync (qos.hpp + nros_native_sched_task_spec_t ×8 + the session spec ×3 + the entry templates' tables), and no C function is declared differently in two public headers."
