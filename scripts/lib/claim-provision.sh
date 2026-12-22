@@ -193,13 +193,14 @@ claim_crates() {
 
 # --- sources ------------------------------------------------------------------
 # The pinned source clones the gates read: rosidl (`python-entry-provenance`),
-# magic_enum (`magic-enum`, GitHub #7467) and OSQP with its qdldl (`osqp`,
-# GitHub #7472). Needs a CLI, so it runs after
+# magic_enum (`magic-enum`, GitHub #7467), OSQP with its qdldl (`osqp`,
+# GitHub #7472) and message_filters (`message-filters`, GitHub #7477). Needs a
+# CLI, so it runs after
 # `cli` ([provision] order).
 claim_sources() {
     # shellcheck disable=SC1091
     source ./activate.sh
-    nros setup --source rosidl --source magic-enum --source osqp --source qdldl
+    nros setup --source rosidl --source magic-enum --source osqp --source qdldl --source message-filters
 }
 
 # --- arm-gcc ------------------------------------------------------------------

@@ -2118,6 +2118,18 @@ git = "https://github.com/osqp/qdldl"
 ref = "7d16b70a10a152682204d745d814b6eb63dc5cd2"
 location = "store"
 
+# GitHub #7477 (RFC-0159 D1) -- message_filters for ported C++ packages (Autoware's
+# perception and sensing synchronizers). An UNCHANGED upstream library, so it
+# comes from the store and is never copied into the tree;
+# `cmake/find/Findmessage_filters.cmake` compiles its one source file and reaches
+# the tree through `nros_locate_source`. 4.3.20 is ROS Humble's version: its
+# headers are identical to /opt/ros/humble/include/message_filters.
+[source.message-filters]
+version = "4.3.20"
+git = "https://github.com/ros2/message_filters"
+ref = "14ffd199d23cdfcd7ed102de8328081a5ec8f5e6"
+location = "store"
+
 # --- OS packages (phase-327 W1, RFC-0062) -----------------------------------
 #
 # Abstract keys mapped per package manager. `nros setup --system` composes the

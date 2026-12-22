@@ -2,11 +2,10 @@
  * @file rcutils_compat.h
  * @brief rcutils' logging and allocator spellings, mapped onto nano-ros logging.
  *
- * Reached through `<rcutils/logging.h>` and `<rcutils/allocator.h>`, so a
- * ported file's rcutils calls compile unchanged. What is here is the part of
- * rcutils a ported package calls to filter and emit by logger NAME; the rest of
- * rcutils (strings, filesystem, environment, time, the error-state machinery,
- * output handlers) is not.
+ * Reached through `<rcutils/logging.h>`, `<rcutils/logging_macros.h>` and
+ * `<rcutils/allocator.h>`, so a ported file's rcutils calls compile unchanged. What is here is the
+ * part of rcutils a ported package calls to filter and emit by logger NAME; the rest of rcutils
+ * (strings, filesystem, environment, time, the error-state machinery, output handlers) is not.
  *
  * Every function is `static inline` over the nano-ros C logging API
  * (`<rclc/log.h>`), so this header adds no symbol to the link. Values follow
@@ -24,6 +23,14 @@
  *   and line; nano-ros records carry no function name, so `function_name` is
  *   accepted and not used. A record below the logger's level is dropped there.
  * - `RCUTILS_LOGGING_AUTOINIT` is `rclc_log_init()`, which is idempotent.
+ * - The level macros (`RCUTILS_LOG_WARN(...)`, `RCUTILS_LOG_WARN_NAMED(name,
+ *   ...)`, `RCUTILS_LOG_WARN_ONCE(...)`, `RCUTILS_LOG_WARN_ONCE_NAMED(name,
+ *   ...)`, at DEBUG, INFO, WARN, ERROR and FATAL) emit as `rcutils_log` does,
+ *   with the call site's file and line. The unnamed forms use the default
+ *   logger. A `_ONCE` form emits at most once per call site; its state is a
+ *   function-local `static`. Upstream's conditional, skip-first and throttled
+ *   variants (on an expression, a function, the first call or a period) are not
+ *   here.
  *
  * ## Envelope
  *
@@ -45,7 +52,7 @@
  * holds both instead of taking whichever won the include race. One-way only:
  * C cannot detect the real header included AFTER this one. */
 #if defined(RCUTILS__LOGGING_H_) || defined(RCUTILS__ALLOCATOR_H_) ||                              \
-    defined(RCUTILS__TYPES__RCUTILS_RET_H_)
+    defined(RCUTILS__TYPES__RCUTILS_RET_H_) || defined(RCUTILS__LOGGING_MACROS_H_)
 #error "nano-ros's <rcutils/...> collides with the real rcutils headers: both define \
 the rcutils logging and allocator names. Include one. If you are building against \
 a real ROS 2 rcutils, drop nano-ros's include directory from this target."
@@ -224,6 +231,58 @@ static inline bool rcutils_logging_logger_is_enabled_for(const char* name, int s
 #define rcutils_log(location, severity, name, ...)                                                 \
     rclc_log_emit_fmt_at(rclc_rcutils_logger_(name), (rcl_log_severity_t)(severity),               \
                          rclc_rcutils_file_(location), rclc_rcutils_line_(location), __VA_ARGS__)
+
+/* The level macros of `<rcutils/logging_macros.h>`. */
+#define RCLC_RCUTILS_LOG_NAMED_(severity, name, ...)                                               \
+    rclc_log_emit_fmt_at(rclc_rcutils_logger_(name), (rcl_log_severity_t)(severity), __FILE__,     \
+                         (uint32_t)__LINE__, __VA_ARGS__)
+#define RCLC_RCUTILS_LOG_ONCE_NAMED_(severity, name, ...)                                          \
+    do {                                                                                           \
+        static bool rclc_rcutils_once_ = false;                                                    \
+        if (!rclc_rcutils_once_) {                                                                 \
+            rclc_rcutils_once_ = true;                                                             \
+            RCLC_RCUTILS_LOG_NAMED_((severity), (name), __VA_ARGS__);                              \
+        }                                                                                          \
+    } while (0)
+
+#define RCUTILS_LOG_DEBUG(...)                                                                     \
+    RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_DEBUG, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_INFO(...) RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_INFO, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_WARN(...) RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_WARN, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_ERROR(...)                                                                     \
+    RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_ERROR, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_FATAL(...)                                                                     \
+    RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_FATAL, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_DEBUG_NAMED(name, ...)                                                         \
+    RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_DEBUG, (name), __VA_ARGS__)
+#define RCUTILS_LOG_INFO_NAMED(name, ...)                                                          \
+    RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_INFO, (name), __VA_ARGS__)
+#define RCUTILS_LOG_WARN_NAMED(name, ...)                                                          \
+    RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_WARN, (name), __VA_ARGS__)
+#define RCUTILS_LOG_ERROR_NAMED(name, ...)                                                         \
+    RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_ERROR, (name), __VA_ARGS__)
+#define RCUTILS_LOG_FATAL_NAMED(name, ...)                                                         \
+    RCLC_RCUTILS_LOG_NAMED_(RCUTILS_LOG_SEVERITY_FATAL, (name), __VA_ARGS__)
+#define RCUTILS_LOG_DEBUG_ONCE(...)                                                                \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_DEBUG, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_INFO_ONCE(...)                                                                 \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_INFO, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_WARN_ONCE(...)                                                                 \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_WARN, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_ERROR_ONCE(...)                                                                \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_ERROR, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_FATAL_ONCE(...)                                                                \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_FATAL, NULL, __VA_ARGS__)
+#define RCUTILS_LOG_DEBUG_ONCE_NAMED(name, ...)                                                    \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_DEBUG, (name), __VA_ARGS__)
+#define RCUTILS_LOG_INFO_ONCE_NAMED(name, ...)                                                     \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_INFO, (name), __VA_ARGS__)
+#define RCUTILS_LOG_WARN_ONCE_NAMED(name, ...)                                                     \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_WARN, (name), __VA_ARGS__)
+#define RCUTILS_LOG_ERROR_ONCE_NAMED(name, ...)                                                    \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_ERROR, (name), __VA_ARGS__)
+#define RCUTILS_LOG_FATAL_ONCE_NAMED(name, ...)                                                    \
+    RCLC_RCUTILS_LOG_ONCE_NAMED_(RCUTILS_LOG_SEVERITY_FATAL, (name), __VA_ARGS__)
 
 #ifdef __cplusplus
 }
