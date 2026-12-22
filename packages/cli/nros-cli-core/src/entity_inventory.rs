@@ -2054,6 +2054,31 @@ impl ImageFrame {
 /// dropped every contract row (and its authored QoS) whenever the code created
 /// one more endpoint of a kind than the contract described, and handed a TIE
 /// to the declaration -- rows that carry no QoS at all.
+/// GitHub #7437 -- a contract row says nothing about the code that created
+/// the endpoint, so it carries no [`ProbeFacts`]; the probe row for the same
+/// endpoint (same type, same name) does. Without them a service client cannot
+/// say whether it was declared with a reply callback, and the async-client
+/// count refuses even though the probe saw every client. Each contract row
+/// with none takes the facts of the one probe row it matches. A row that
+/// matches none (or several) keeps none, and the count refuses as before;
+/// a runtime-created probe row is never adopted, since that flag drops a row
+/// from the code's own entities.
+fn adopt_probe_facts(rows: &mut [EntityDecl], declared: &[EntityDecl]) {
+    for row in rows.iter_mut().filter(|r| r.probe.is_none()) {
+        let Some(topic) = row.topic() else {
+            continue;
+        };
+        let mut hits = declared.iter().filter(|d| {
+            d.type_name == row.type_name
+                && d.topic() == Some(topic)
+                && d.probe.is_some_and(|p| !p.runtime_created)
+        });
+        if let (Some(d), None) = (hits.next(), hits.next()) {
+            row.probe = d.probe;
+        }
+    }
+}
+
 fn floor_by_declaration(model: &[EntityDecl], declared: &[EntityDecl]) -> Vec<EntityDecl> {
     let mut out: Vec<EntityDecl> = model.to_vec();
     // GitHub #7030 -- the count is of ENDPOINTS, and a contract row stated
@@ -5710,7 +5735,11 @@ impl EntityInventory {
             for k in kinds {
                 let d = decl_kinds.get(&k).map(Vec::as_slice).unwrap_or(&[]);
                 let m = model_kinds.get(&k).map(Vec::as_slice).unwrap_or(&[]);
-                merged.extend(floor_by_declaration(m, d));
+                let mut rows = floor_by_declaration(m, d);
+                if k == EntityKind::ServiceClient {
+                    adopt_probe_facts(&mut rows, d);
+                }
+                merged.extend(rows);
             }
 
             out.insert(ComponentEntities {
