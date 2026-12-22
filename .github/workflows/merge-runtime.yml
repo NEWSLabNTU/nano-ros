@@ -184,6 +184,7 @@ jobs:
       # carry no `ros-humble-rmw-zenoh-cpp` (issue 1038). Same step as nightly.
       # phase-413 W3.
       - name: Provision the declared system closure
+        id: closure
         run: |
           source ./activate.sh
           nros setup --system --sudo
@@ -212,6 +213,7 @@ jobs:
 
       # The dispatcher spelling, so `_setup-common` runs (nightly.yml says why).
       - name: just setup ${{ matrix.board }}
+        id: setup
         run: |
           source ./activate.sh
           if [ "${{ matrix.board }}" = zephyr ]; then
@@ -258,6 +260,7 @@ jobs:
 
       # The lane's build half, narrowed to this shard by NROS_LANE_MODULE.
       - name: just build ${{ inputs.lane || 'merge' }} (${{ matrix.board }} shard)
+        id: build
         env:
           # Skip `check fast` when a green `gate` run already checked this
           # commit, naming that run (`_check-fast-unless-green-gate`).
@@ -288,12 +291,17 @@ jobs:
         run: scripts/ci/evict-build-stage-only.sh evict
 
       - name: just ci ${{ inputs.lane || 'merge' }} (${{ matrix.board }} shard)
+        id: cells
         env:
           # Under the disk balloon too: the run compiles the test binaries,
           # and the zephyr tier-1 shard entered it with 6.4 GB free and lost
           # every log of the job (run 43582883501).
           NROS_DISK_BALLOON_DIR: tmp/disk-watch
+          # GitHub #7559 -- the runner's markers, for the stage reporter below:
+          # both lanes run `_lane-gate` and other preflights before any cell.
+          NROS_LANE_STEP_RECORD: ${{ runner.temp }}/lane-steps-merge
         run: |
+          rm -f "$NROS_LANE_STEP_RECORD"
           source ./activate.sh
           # One command per line, not a `case` arm: check-tier-has-ci-owner
           # reads statements, and owns `ci merge` through this one.
@@ -307,6 +315,22 @@ jobs:
       - name: Verify the run stage left the evicted dirs alone (${{ matrix.board }} shard)
         if: always() && matrix.board == 'zephyr'
         run: scripts/ci/evict-build-stage-only.sh verify
+
+      # GitHub #7559 -- the stage this leg reached. A matrix job has one output
+      # for all its legs, so each leg reports in its own annotation and step
+      # summary rather than in a coverage job's name.
+      - name: Which stage did this lane reach?
+        id: stage
+        if: always()
+        uses: ./.github/actions/report-lane-stage
+        with:
+          lane: "merge-runtime ${{ inputs.lane || 'merge' }} (${{ matrix.board }})"
+          steps: >-
+            [{"name": "Provision the declared system closure", "conclusion": "${{ steps.closure.outcome }}"},
+             {"name": "just setup ${{ matrix.board }}", "conclusion": "${{ steps.setup.outcome }}"},
+             {"name": "just build ${{ inputs.lane || 'merge' }} (${{ matrix.board }} shard)", "conclusion": "${{ steps.build.outcome }}"},
+             {"name": "just ci ${{ inputs.lane || 'merge' }} (${{ matrix.board }} shard)", "conclusion": "${{ steps.cells.outcome }}"}]
+          step-record: ${{ runner.temp }}/lane-steps-merge
 
       - name: Upload nextest JUnit (${{ matrix.board }})
         if: always()
@@ -381,6 +405,11 @@ jobs:
       run:
         shell: bash
         working-directory: ${{ github.workspace }}/../nros-fixture-tree
+    # GitHub #7559 -- consumed by `coverage-merge-zephyr`, which names itself
+    # with it.
+    outputs:
+      stage_label: ${{ steps.stage.outputs.label }}
+      reached_cells: ${{ steps.stage.outputs.reached_cells }}
     steps:
       # #5203 -- a self-hosted job starts in an EMPTY workspace: `_work` is the
       # runner container's own volume. The first step, always
@@ -403,17 +432,21 @@ jobs:
         with:
           submodules: false
       - name: Check out the persistent fixture tree at this commit
+        id: tree
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fixture-tree.sh sync
       # phase-596 W4 (#5201): refuse in seconds when the clean workspace is
       # short. `merge` has no measured need yet, so this checks the floor alone.
       - name: Check free disk against this lane's measured need
+        id: room
         run: scripts/ci/lane-disk-need.sh merge
       - name: just setup zephyr
+        id: setup
         run: |
           source ./activate.sh
           just setup zephyr
       - name: Verify this runner's labels are true
+        id: doctor
         run: ./scripts/ci/runner-doctor.sh nros-qemu,nros-sdk-zephyr,nros-big
       - name: The Zephyr workspace belongs to this checkout
         run: ./scripts/check-zephyr-workspace-checkout.sh
@@ -424,12 +457,18 @@ jobs:
       - name: Fetch submodule history for check-submodule-pins
         run: bash scripts/ci/pin-baseline.sh deepen
       - name: just build merge (zephyr shard)
+        id: build
         run: |
           source ./activate.sh
           just build merge
           scripts/ci/disk-report.sh "after just build merge"
       - name: just ci merge (zephyr shard)
+        id: cells
+        env:
+          # GitHub #7559 -- the runner's markers, for the stage reporter below.
+          NROS_LANE_STEP_RECORD: ${{ runner.temp }}/lane-steps-merge-zephyr
         run: |
+          rm -f "$NROS_LANE_STEP_RECORD"
           source ./activate.sh
           just ci merge
       - name: Collect this run's junit and logs
@@ -443,6 +482,21 @@ jobs:
           path: ${{ runner.temp }}/nros-run-reports/
           if-no-files-found: ignore
           retention-days: 7
+      # GitHub #7559 -- `coverage-merge-zephyr` carries this in its NAME.
+      - name: Which stage did this lane reach?
+        id: stage
+        if: always()
+        uses: ./.github/actions/report-lane-stage
+        with:
+          lane: "merge-runtime merge (zephyr)"
+          steps: >-
+            [{"name": "Check out the persistent fixture tree at this commit", "conclusion": "${{ steps.tree.outcome }}"},
+             {"name": "Check free disk against this lane's measured need", "conclusion": "${{ steps.room.outcome }}"},
+             {"name": "just setup zephyr", "conclusion": "${{ steps.setup.outcome }}"},
+             {"name": "Verify this runner's labels are true", "conclusion": "${{ steps.doctor.outcome }}"},
+             {"name": "just build merge (zephyr shard)", "conclusion": "${{ steps.build.outcome }}"},
+             {"name": "just ci merge (zephyr shard)", "conclusion": "${{ steps.cells.outcome }}"}]
+          step-record: ${{ runner.temp }}/lane-steps-merge-zephyr
       - name: Sweep orphans and disk
         if: always()
         run: ./scripts/ci/runner-sweep.sh --provision || true
@@ -459,7 +513,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    name: "merge (zephyr) — ${{ (inputs.lane == 'tier1' && 'not in the tier1 lane') || (needs.merge-runtime-self-hosted.result == 'skipped' && 'DID NOT START') || needs.merge-runtime-self-hosted.result }}"
+    name: "merge (zephyr) — ${{ (inputs.lane == 'tier1' && 'not in the tier1 lane') || needs.merge-runtime-self-hosted.outputs.stage_label || (needs.merge-runtime-self-hosted.result == 'skipped' && 'DID NOT START') || 'NO VERDICT: the job ended before it reported' }}"
     needs: [merge-runtime-self-hosted]
     if: always()
     runs-on: ubuntu-22.04
@@ -474,5 +528,5 @@ jobs:
         if: inputs.lane != 'tier1'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/ci/report-interlock-coverage.sh "merge-runtime merge (zephyr)" "${{ needs.merge-runtime-self-hosted.result }}" "${{ vars.NROS_SELF_HOSTED_READY }}" ""
+        run: ./scripts/ci/report-interlock-coverage.sh "merge-runtime merge (zephyr)" "${{ needs.merge-runtime-self-hosted.result }}" "${{ vars.NROS_SELF_HOSTED_READY }}" "${{ needs.merge-runtime-self-hosted.outputs.stage_label }}"
 

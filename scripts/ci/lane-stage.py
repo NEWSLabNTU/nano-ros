@@ -182,7 +182,10 @@ LABELS = {
 
 def stage_of(step_name):
     """The stage a step belongs to, or None if it belongs to no stage."""
-    low = (step_name or "").lower()
+    # GitHub #7559: a `${{ ... }}` expression is not the step's words. The
+    # merge lane's steps read `just build merge (${{ matrix.board }} shard)`,
+    # and `matrix` is a CELLS marker, so the build step classified as cells.
+    low = re.sub(r"\$\{\{.*?\}\}", " ", (step_name or "")).lower()
     if any(marker in low for marker in NOT_A_STAGE):
         return None
     for stage, markers in STAGE_MARKERS:
@@ -703,6 +706,38 @@ LANES = (
         "just build tier1": BUILD,
         "just ci tier1 run": CELLS,
     }),
+    # GitHub #7559 — the pairwise cover. Same runner, same preflights as tier
+    # 2, and until the derived check below it had no row, so no reporter.
+    LaneSpec("run-matrix.yml", "matrix-nightly", "coverage-matrix-nightly", {
+        "Check out the persistent fixture tree at this commit": PROVISIONING,
+        "Check free disk against this lane's measured need": PROVISIONING,
+        "just setup tier2-nightly": PROVISIONING,
+        "Verify this runner's labels are true": PROVISIONING,
+        "just build tier2-nightly": BUILD,
+        "just ci matrix-nightly": CELLS,
+    }),
+    # GitHub #7559 — `just ci merge` (and, dispatched with lane=tier1, `just ci
+    # tier1 run`): the hosted MATRIX of shards. No report job: see
+    # `_one_lane_consistency` on matrix jobs.
+    # `Provision the sources the test workspace loads` is not reported: `test`
+    # is a CELLS marker, and a failure there still reads as provisioning
+    # (the last reported stage that succeeded).
+    LaneSpec("merge-runtime.yml", "merge-runtime", None, {
+        "Provision the declared system closure": PROVISIONING,
+        "just setup ${{ matrix.board }}": PROVISIONING,
+        "just build ${{ inputs.lane || 'merge' }} (${{ matrix.board }} shard)": BUILD,
+        "just ci ${{ inputs.lane || 'merge' }} (${{ matrix.board }} shard)": CELLS,
+    }),
+    # GitHub #7559 — the merge lane's zephyr shard, on the self-hosted runner.
+    LaneSpec("merge-runtime.yml", "merge-runtime-self-hosted",
+             "coverage-merge-zephyr", {
+        "Check out the persistent fixture tree at this commit": PROVISIONING,
+        "Check free disk against this lane's measured need": PROVISIONING,
+        "just setup zephyr": PROVISIONING,
+        "Verify this runner's labels are true": PROVISIONING,
+        "just build merge (zephyr shard)": BUILD,
+        "just ci merge (zephyr shard)": CELLS,
+    }),
     # phase-433 W5. This lane already told "the run did not happen" from "a cell
     # regressed" — but only INSIDE the cell loop, by exit code. Everything above
     # the loop was a flat `failure`, which is the same ambiguity one step
@@ -747,6 +782,193 @@ LANES = (
         "Run the board cells with a recorded PASS": CELLS,
     }),
 )
+
+# GitHub #7559 — WHICH JOBS ARE STAGED LANES is DERIVED, never authored.
+#
+# LANES above names the jobs whose wiring is checked, and for a year it was the
+# only list: `matrix-nightly` (run-matrix.yml) and both `merge-runtime.yml`
+# jobs run `just ci <lane>` through the same step runner as tier 2, with a
+# preflight ahead of their cells, and none had a row — so none had a step
+# record or a stage reporter, and every one of their reds read as "cells ran".
+# A table can only be as complete as whoever wrote it; this asks the tree.
+#
+# A STAGED LANE is a `just/ci.just` recipe that runs `run-lane-steps.sh` with a
+# cell step (`lane_step_markers.CELL_STEPS`) in its `steps=(...)`, directly or
+# through a `just ci::<recipe>` it calls. A STAGED JOB is a workflow job with a
+# step whose `run` says `just ci <staged lane>`. Every staged job needs a LaneSpec
+# row, and every LaneSpec row must name a job that exists.
+
+# `name params...: deps`. Params may carry defaults (`depth="run"`), so only
+# `:=` (an assignment) is excluded, not every `=`.
+_RECIPE_HEAD = re.compile(r"^([A-Za-z_][\w-]*)(?:\s[^:]*)?:(?!=)")
+_CALLS = re.compile(r"\bjust\s+ci::([A-Za-z_][\w-]*)")
+_STEPS = re.compile(r"\bsteps=\(([^)]*)\)")
+# In COMMAND position only: a line's first word, after `;`/`&&`/`||`/`then`,
+# or after a wrapper's `--` (`disk-balloon.sh run -- just ci merge`). A
+# `just ci tier1 run` quoted inside a string is prose, not a lane run
+# (nightly.yml's `lane-coverage` table has one).
+_JUST_CI = re.compile(
+    r"(?:^|[;&|]\s*|\bthen\s+|\s--\s+)just\s+ci\s+([A-Za-z0-9][\w-]*)",
+    re.MULTILINE)
+
+
+def _ci_recipes(text):
+    """{recipe name: body text} for a justfile module's top-level recipes."""
+    recipes, name, body = {}, None, []
+    for line in text.splitlines():
+        m = _RECIPE_HEAD.match(line)
+        if m and not line.startswith((" ", "\t")):
+            if name:
+                recipes[name] = "\n".join(body)
+            name, body = m.group(1), []
+            continue
+        if name and (line.startswith((" ", "\t")) or not line.strip()):
+            body.append(line)
+        elif name:
+            recipes[name] = "\n".join(body)
+            name, body = None, []
+    if name:
+        recipes[name] = "\n".join(body)
+    return recipes
+
+
+def staged_ci_lanes(ci_just_text):
+    """The `just ci <lane>` names whose run reaches a cell step through the
+    step runner (see the block comment above)."""
+    recipes = _ci_recipes(ci_just_text)
+
+    def direct(body):
+        if "run-lane-steps.sh" not in body:
+            return False
+        return any(set(m.group(1).split()) & lane_step_markers.CELL_STEPS
+                   for m in _STEPS.finditer(body))
+
+    staged = {n for n, b in recipes.items() if direct(b)}
+    grew = True
+    while grew:
+        grew = False
+        for n, b in recipes.items():
+            if n not in staged and any(c in staged for c in _CALLS.findall(b)):
+                staged.add(n)
+                grew = True
+    return {n for n in staged if not n.startswith("_")}
+
+
+def staged_jobs(workflows, lanes):
+    """{(workflow basename, job id)} whose steps run `just ci <staged lane>`.
+
+    `workflows` is {basename: parsed YAML}."""
+    out = set()
+    for fn, doc in workflows.items():
+        for job_id, job in ((doc or {}).get("jobs") or {}).items():
+            for step in (job or {}).get("steps") or []:
+                run = "\n".join(l.strip()
+                                for l in str(step.get("run", "")).splitlines())
+                if any(lane in lanes for lane in _JUST_CI.findall(run)):
+                    out.add((fn, job_id))
+                    break
+    return out
+
+
+def _derived_lane_coverage(chk, lanes_table=None, ci_text=None, workflows=None):
+    """Every staged job has a LaneSpec row; every row's job exists.
+
+    The arguments are for the self-test's synthetic tree; unset reads the repo.
+    """
+    lanes_table = LANES if lanes_table is None else lanes_table
+    if ci_text is None:
+        try:
+            with open(os.path.join(REPO_ROOT, "just", "ci.just"),
+                      encoding="utf-8") as fh:
+                ci_text = fh.read()
+        except OSError:
+            return ["[skip] lane-stage: just/ci.just unreadable — the derived "
+                    "lane coverage arm did NOT run"]
+    if workflows is None:
+        try:
+            import yaml
+        except ModuleNotFoundError:
+            return ["[skip] lane-stage: PyYAML missing — the derived lane "
+                    "coverage arm did NOT run"]
+        wf_dir = os.path.join(REPO_ROOT, ".github", "workflows")
+        workflows = {}
+        for fn in sorted(os.listdir(wf_dir)):
+            if fn.endswith((".yml", ".yaml")):
+                with open(os.path.join(wf_dir, fn), encoding="utf-8") as fh:
+                    workflows[fn] = yaml.safe_load(fh)
+    lanes = staged_ci_lanes(ci_text)
+    chk("just/ci.just has staged lanes to derive from (a parser that finds "
+        "none checks nothing)", bool(lanes))
+    jobs = staged_jobs(workflows, lanes)
+    rows = {(l.workflow, l.job) for l in lanes_table}
+    for fn, job in sorted(jobs - rows):
+        chk(f"{fn}: job `{job}` runs a staged `just ci` lane, so it needs a "
+            "LaneSpec row (step record, stage reporter, stage in a job name)",
+            False)
+    chk(f"every job that runs a staged lane ({len(jobs)}) has a LaneSpec row",
+        jobs <= rows)
+    for fn, job in sorted(rows):
+        doc = workflows.get(fn) or {}
+        chk(f"LaneSpec `{fn}`/`{job}` names a job that exists",
+            job in (doc.get("jobs") or {}))
+    return []
+
+
+_SYNTHETIC_CI_JUST = """\
+lane-a:
+    #!/usr/bin/env bash
+    just ci::_lane-a-run
+_lane-a-run:
+    steps=(check::default test-all)
+    bash scripts/ci/run-lane-steps.sh a "${steps[@]}"
+gate:
+    steps=(check::fast)
+    bash scripts/ci/run-lane-steps.sh gate "${steps[@]}"
+_helper := "not a recipe"
+lane-x depth="run":
+    steps=(check::cli-fresh test-ignored)
+    bash scripts/ci/run-lane-steps.sh x "${steps[@]}"
+"""
+
+_SYNTHETIC_WORKFLOWS = {
+    "w.yml": {"jobs": {
+        "a": {"steps": [{"run": "source ./activate.sh\njust ci lane-a"}]},
+        "g": {"steps": [{"run": "just ci gate"}]},
+        "prose": {"steps": [{"run": 'echo "lane a is just ci lane-a"'}]},
+        "x": {"steps": [{"run": "if true; then\n  wrap.sh run -- just ci lane-x\nfi"}]},
+    }},
+}
+
+
+def _derived_lane_selftest(chk):
+    lanes = staged_ci_lanes(_SYNTHETIC_CI_JUST)
+    chk("derived lanes: a lane reached through `just ci::` and one with a "
+        "defaulted param are staged; a runner with no cell step is not",
+        lanes == {"lane-a", "lane-x"})
+    jobs = staged_jobs(_SYNTHETIC_WORKFLOWS, lanes)
+    chk("derived jobs: command position only, through a wrapper's `--` too; "
+        "a quoted mention is not a run",
+        jobs == {("w.yml", "a"), ("w.yml", "x")})
+    verdicts = []
+
+    def collect(desc, cond):
+        verdicts.append((desc, cond))
+
+    one_row = (LaneSpec("w.yml", "a", "report-a", {}),)
+    _derived_lane_coverage(collect, one_row, _SYNTHETIC_CI_JUST,
+                           _SYNTHETIC_WORKFLOWS)
+    missing = [d for d, c in verdicts if not c]
+    chk("negative control: a staged job with no LaneSpec row is refused, "
+        "by name", any("job `x`" in d for d in missing))
+    verdicts.clear()
+    rows = one_row + (LaneSpec("w.yml", "x", "report-x", {}),
+                      LaneSpec("w.yml", "gone", "report-gone", {}))
+    _derived_lane_coverage(collect, rows, _SYNTHETIC_CI_JUST,
+                           _SYNTHETIC_WORKFLOWS)
+    missing = [d for d, c in verdicts if not c]
+    chk("negative control: a LaneSpec row naming a job that is gone is refused",
+        missing == ["LaneSpec `w.yml`/`gone` names a job that exists"])
+
 
 # Kept for `--history`'s default and for anything importing the old name.
 WORKFLOW = _workflow_path("run-matrix.yml")
@@ -871,8 +1093,11 @@ def _one_lane_consistency(chk, lane, doc):
     if not reporter:
         return []
 
+    # Only a CONCLUSION's expression is replaced: a step NAME may carry one
+    # (`just ci ${{ inputs.lane || 'merge' }} (${{ matrix.board }} shard)`,
+    # GitHub #7559), and it must match the workflow's `- name:` verbatim.
     declared = json.loads(
-        re.sub(r"\$\{\{[^}]*\}\}", "success",
+        re.sub(r'("conclusion":\s*")\$\{\{[^}]*\}\}', r"\1success",
                _reporter_field(reporter[0], "NROS_LANE_STEPS") or "[]"))
     declared_names = [d["name"] for d in declared]
 
@@ -899,6 +1124,14 @@ def _one_lane_consistency(chk, lane, doc):
     chk(f"{w}: the reporter runs `if: always()` — a stage report that is "
         "skipped when the lane dies is no report",
         "always()" in str(reporter[0].get("if", "")))
+    if lane.report_job is None:
+        # A MATRIX job (GitHub #7559, `merge-runtime`): one output per job, so
+        # no single label can name every leg. Each leg's reporter still writes
+        # its annotation and step summary; the row says so by having no
+        # report job, rather than by pointing at one that reports nothing.
+        chk(f"{w}: `{lane.job}` has no report job only because it is a "
+            "matrix job", bool((job.get("strategy") or {}).get("matrix")))
+        return []
     chk(f"{w}: `{lane.job}` exports the stage label for the report job's name",
         "stage.outputs.label" in
         str(job.get("outputs", {}).get("stage_label", "")))
@@ -1387,6 +1620,13 @@ def selftest(verbose=False):
     #    would be wrong in the safe-looking direction. Same shape as the RMW
     #    parity map reading `gap` for slots that had landed.
     for line in _workflow_consistency(chk):
+        print(line, file=sys.stderr)
+
+    # 10. GitHub #7559 — the staged jobs are DERIVED. First a synthetic tree
+    #     whose answers are known (the negative control: a staged job with no
+    #     row must be refused), then the real one.
+    _derived_lane_selftest(chk)
+    for line in _derived_lane_coverage(chk):
         print(line, file=sys.stderr)
 
     if verbose:
