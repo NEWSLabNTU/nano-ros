@@ -2281,14 +2281,16 @@ message-filters:
         exit 1
     fi
     if ! cmp -s "$out/upstream-pairs.txt" "$out/board-pairs.txt"; then
-        diff "$out/upstream-pairs.txt" "$out/board-pairs.txt" | head -40 >&2
+        diff "$out/upstream-pairs.txt" "$out/board-pairs.txt" | head -40 >&2 || true
         echo "ERROR: the board synchronizers paired differently from upstream's (first differences above)." >&2
         exit 1
     fi
-    sed -E 's/\[[0-9.]+\] //' "$out/upstream-warnings.txt" > "$out/upstream-warnings.norm"
-    grep -v '^board: ' "$out/board-warnings.txt" | sed -E 's/\[[0-9.]+\] //' > "$out/board-warnings.norm"
+    # The log's timestamp is `[ 502.8396]` or `[1600630.1989]`: padded to a
+    # width, so the pattern takes the spaces too.
+    sed -E 's/\[ *[0-9.]+\] //' "$out/upstream-warnings.txt" > "$out/upstream-warnings.norm"
+    grep -v '^board: ' "$out/board-warnings.txt" | sed -E 's/\[ *[0-9.]+\] //' > "$out/board-warnings.norm"
     if ! cmp -s "$out/upstream-warnings.norm" "$out/board-warnings.norm"; then
-        diff "$out/upstream-warnings.norm" "$out/board-warnings.norm" >&2
+        diff "$out/upstream-warnings.norm" "$out/board-warnings.norm" >&2 || true
         echo "ERROR: the board synchronizers' warnings differ from upstream's (above)." >&2
         exit 1
     fi
