@@ -4003,6 +4003,12 @@ impl OwnLevel {
     /// no more than its own releases allow ([`Member::within`]). More urgent
     /// levels are counted from the start of their busy period, in which this
     /// level does not run, as [`busy_period_jobs`] counts them.
+    ///
+    /// The q + 1 passes are not proved (GitHub #7475). They are counted from
+    /// the start of the busy period, and before job q's release a member can
+    /// start once in every pass, which they leave out. rlm proves the larger
+    /// count: once more than the competing jobs released in the busy period.
+    /// No simulated response has exceeded this bound yet.
     fn waiting_jobs(
         &self,
         me: Arrival,
