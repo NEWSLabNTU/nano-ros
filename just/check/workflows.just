@@ -593,7 +593,10 @@ support-status:
 # association, AUTO_MERGE_AUTHORS both ways, a member's fork), the opt-outs (a
 # draft, `no-auto-merge`, a merge-queue removal since the last push or
 # ready-for-review), the enqueue condition (CLEAN only, pinned to the judged
-# commit) and the GraphQL parsing. Buildless, offline, ~0.1 s.
+# commit), the full-gate hold (GitHub #7496: a pull request that needs a
+# record and has no green one is not armed, and an armed one is disarmed;
+# unreadable records hold it) and the GraphQL parsing. Buildless, offline,
+# ~0.1 s.
 #
 # Rule `full-gate-record` (GitHub #7494):
 # the full-gate record a gate host writes on a pull request, which the queue

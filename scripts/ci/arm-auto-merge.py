@@ -34,7 +34,14 @@ For each pull request, in this order:
          commit merged, so it is a history, not a permission. An unknown
          association fails closed.
      Otherwise it is armed, with the queue App's token.
-  4. Armed (now or before), not queued, and `mergeStateStatus` CLEAN:
+  4. GitHub #7496 (tracking #7493, user ruling 2026-12-22): a pull request
+     that needs a full-gate record (`full_gate_record.needs_record`: every diff
+     that is not docs-only) and has no counted green one for its head is not
+     armed. One already armed is DISARMED, because GitHub enqueues an armed
+     pull request by itself once it is CLEAN, so not enqueueing it would not
+     hold it. A gate host's record arms it at the next sweep. If the records
+     cannot be read, it is held: the rule fails closed.
+  5. Armed (now or before), not queued, and `mergeStateStatus` CLEAN:
      enqueued, pinned to the head it read (`expectedHeadOid`).
 
 Every decision prints why, so "why was my pull request not armed?" has an
@@ -61,7 +68,14 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import full_gate_record
+
+# What a pull request that needs no record carries (and the self-test's default).
+NO_RECORD_NEEDED = {"needed": False, "verdict": "none", "why": "", "lines": []}
 
 # The three values that mean access to THIS repository. Anything else,
 # including an absent value, is not armed: the rule fails closed.
@@ -128,8 +142,9 @@ def trust(pr: dict[str, Any], allowlist: str) -> tuple[bool, list[str]]:
 
 
 def plan(pr: dict[str, Any], allowlist: str = "", head_sha: str = "") -> dict[str, Any]:
-    """What to do for one pull request: {"arm": bool, "enqueue": bool, "lines": [...]}."""
-    out: dict[str, Any] = {"arm": False, "enqueue": False, "lines": []}
+    """What to do for one pull request:
+    {"arm": bool, "enqueue": bool, "disarm": bool, "lines": [...]}."""
+    out: dict[str, Any] = {"arm": False, "enqueue": False, "disarm": False, "lines": []}
     say = out["lines"].append
     if pr["draft"]:
         say("nothing to do — a draft")
@@ -144,6 +159,19 @@ def plan(pr: dict[str, Any], allowlist: str = "", head_sha: str = "") -> dict[st
         )
         return out
     armed = pr["armed"]
+    # GitHub #7496 -- before arming, and before an armed one can be enqueued.
+    gate = pr.get("gate") or NO_RECORD_NEEDED
+    for line in gate.get("lines", []):
+        say(line)
+    if gate["needed"] and gate["verdict"] != "green":
+        if armed:
+            say(f"disarming — {gate['why']}; a gate host's full-gate record re-arms it")
+            out["disarm"] = True
+        else:
+            say(f"not arming — {gate['why']}; a gate host's full-gate record arms it")
+        return out
+    if gate["needed"]:
+        say(f"full gate recorded — {gate['why']}")
     if not armed:
         if OPT_OUT_LABEL in pr["labels"]:
             say(f"not arming — labelled `{OPT_OUT_LABEL}`")
@@ -232,6 +260,157 @@ def fetch_settled(repo: str, n: int) -> dict[str, Any]:
     return pr
 
 
+# One review or comment, as `full_gate_record.counted` reads it.
+POST_FIELDS = (
+    '.[] | {body: (.body // ""), assoc: .author_association, '
+    "login: .user.login, at: (.submitted_at // .created_at)}"
+)
+
+
+def disarm_comment(why: str) -> str:
+    """The one comment posted when a pull request is disarmed: why, and the
+    record that clears it (GitHub #7496)."""
+    return (
+        "Auto-merge was turned off on this pull request: it changes more than "
+        "documentation, so it needs a gate host's full-gate record before it is "
+        f"queued. What the queue automation found: {why}.\n\n"
+        "A gate host clears it by posting its verdict with this block (the format "
+        "is on #7494), for the current head or a clean rebase of it. The next "
+        "sweep arms it again within 10 minutes:\n\n"
+        "```\n<!-- nros-full-gate v1\nverdict: green\nhead: <sha>\nbase: <main sha>\n"
+        "tree: <merge tree sha>\npatch-id: <git patch-id --stable>\nscope: full\n"
+        "host: <gate host>\nsession: <gate session URL>\nran: <UTC, ...Z>\n-->\n```\n\n"
+        "A record from the session that wrote this pull request does not count. "
+        "Tracking: #7493."
+    )
+
+
+def json_lines(text: str) -> list[dict[str, Any]]:
+    """`gh api --paginate --jq '.[] | {...}'` output: one JSON object a line."""
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+class GateFacts:
+    """What `full_gate_record` needs from GitHub, per run: the current main,
+    and each record base's distance from it, read once."""
+
+    def __init__(self, repo: str, allowlist: str):
+        self.repo = repo
+        self.allowlist = allowlist
+        self._main: str | None = None
+        self._window: dict[str, bool] = {}
+        self._tier = full_gate_record._gate_tier()
+        self._included = self._tier.included_markdown()
+
+    def main(self) -> str:
+        if self._main is None:
+            self._main = gh(
+                ["api", f"repos/{self.repo}/commits/main", "--jq", ".sha"]
+            ).stdout.strip()
+        return self._main
+
+    def base_in_window(self, base: str) -> bool:
+        if base not in self._window:
+            ok = False
+            r = gh(
+                [
+                    "api",
+                    f"repos/{self.repo}/compare/{base}...{self.main()}",
+                    "--jq",
+                    "[.status, .ahead_by, .base_commit.commit.committer.date] | @tsv",
+                ],
+                check=False,
+            )
+            if r.returncode == 0:
+                status, ahead, date = r.stdout.strip().split("\t")
+                when = datetime.fromisoformat(date.replace("Z", "+00:00"))
+                age = datetime.now(timezone.utc) - when
+                ok = (
+                    status in ("ahead", "identical")
+                    and int(ahead) <= full_gate_record.WINDOW_COMMITS
+                    and age <= timedelta(hours=full_gate_record.WINDOW_HOURS)
+                )
+            self._window[base] = ok
+        return self._window[base]
+
+    def _url(self, kind: str, n: int) -> str:
+        return (
+            f"repos/{self.repo}/"
+            + ("pulls" if kind == "reviews" else "issues")
+            + f"/{n}/{kind}"
+        )
+
+    def of(self, pr: dict[str, Any]) -> dict[str, Any]:
+        """The pull request's gate: whether it needs a record, and what the
+        counted records say for its head. Any read that fails holds it."""
+        n = pr["number"]
+        try:
+            paths = self._tier.pull_request_paths(self.repo, str(n))
+            needed, why = full_gate_record.needs_record(paths, self._included)
+            if not needed:
+                return {"needed": False, "verdict": "none", "why": why, "lines": [why]}
+            posts = [
+                {
+                    "body": x["body"],
+                    "association": x["assoc"],
+                    "author": x["login"],
+                    "at": x["at"],
+                }
+                for kind in ("reviews", "comments")
+                for x in json_lines(
+                    gh(
+                        ["api", "--paginate", self._url(kind, n), "--jq", POST_FIELDS]
+                    ).stdout
+                )
+            ]
+            posts.sort(key=lambda x: x["at"] or "")
+            messages = [
+                x["m"]
+                for x in json_lines(
+                    gh(
+                        [
+                            "api",
+                            "--paginate",
+                            f"repos/{self.repo}/pulls/{n}/commits",
+                            "--jq",
+                            ".[] | {m: .commit.message}",
+                        ]
+                    ).stdout
+                )
+            ]
+            diff = gh(
+                [
+                    "api",
+                    f"repos/{self.repo}/pulls/{n}",
+                    "-H",
+                    "Accept: application/vnd.github.diff",
+                ]
+            ).stdout
+            pid = subprocess.run(
+                ["git", "patch-id", "--stable"],
+                input=diff,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.split()
+        except (RuntimeError, subprocess.CalledProcessError, KeyError, ValueError) as e:
+            return {
+                "needed": True,
+                "verdict": "none",
+                "why": f"its full-gate records could not be read ({e})",
+                "lines": [],
+            }
+        records, lines = full_gate_record.counted(
+            posts,
+            lambda post: trust(post, self.allowlist)[0],
+            full_gate_record.trailers(messages),
+        )
+        verdict, why = full_gate_record.decide(
+            records, pr["head"], pid[0] if pid else "", self.base_in_window
+        )
+        return {"needed": True, "verdict": verdict, "why": why, "lines": lines}
+
+
 def permission_refused(text: str) -> bool:
     return "Resource not accessible by integration" in text
 
@@ -276,6 +455,7 @@ def run(repo: str, allowlist: str, head_sha: str, dry_run: bool = False) -> int:
     if not numbers:
         print("no open pull request to look at")
         return 0
+    facts = GateFacts(repo, allowlist)
     for n in numbers:
         try:
             pr = fetch_settled(repo, n)
@@ -289,12 +469,53 @@ def run(repo: str, allowlist: str, head_sha: str, dry_run: bool = False) -> int:
             f"draft={str(pr['draft']).lower()} head={pr['head']}"
         )
         p = plan(pr, allowlist, head_sha)
+        # GitHub #7496 -- the gate facts cost about six API calls, so they are
+        # read only for a pull request this run would arm or enqueue, or one
+        # already armed (GitHub enqueues it by itself once it is CLEAN).
+        if (
+            p["arm"]
+            or p["enqueue"]
+            or (pr["armed"] and not pr["draft"] and not pr["queued"])
+        ):
+            pr["gate"] = facts.of(pr)
+            p = plan(pr, allowlist, head_sha)
         for line in p["lines"]:
             print(f"  {line}")
         if dry_run:
-            if p["arm"] or p["enqueue"]:
+            if p["arm"] or p["enqueue"] or p["disarm"]:
+                acts = ("disarm", "arm", "enqueue")
+                print(f"  dry run: would {' and '.join(k for k in acts if p[k])}")
+            continue
+        if p["disarm"]:
+            r = gh(
+                ["pr", "merge", str(n), "--repo", repo, "--disable-auto"], check=False
+            )
+            indent(r.stdout + r.stderr)
+            if r.returncode == 0:
+                print(f"  disarmed #{n}")
+                c = gh(
+                    [
+                        "pr",
+                        "comment",
+                        str(n),
+                        "--repo",
+                        repo,
+                        "--body",
+                        disarm_comment(pr["gate"]["why"]),
+                    ],
+                    check=False,
+                )
+                if c.returncode != 0:
+                    print(f"::warning::disarmed #{n} but could not say why on it")
+            elif permission_refused(r.stdout + r.stderr):
                 print(
-                    f"  dry run: would {' and '.join(k for k in ('arm', 'enqueue') if p[k])}"
+                    f"::error::the queue App lacks the permission to disarm #{n} "
+                    "(it needs Contents and Pull requests: write; issue 1338)"
+                )
+                return 1
+            else:
+                print(
+                    f"::warning::could not disarm #{n}; GitHub may enqueue it ungated"
                 )
             continue
         if p["arm"]:
@@ -570,6 +791,69 @@ def self_test(quiet: bool = False) -> int:
         ),
     )
     chk("the enqueue pins the head it read", "expectedHeadOid" in ENQUEUE)
+
+    # GitHub #7496 -- a pull request that needs a full-gate record.
+    def gated(verdict: str, needed: bool = True, why: str = "why") -> dict[str, Any]:
+        return {"needed": needed, "verdict": verdict, "why": why, "lines": []}
+
+    for v in ("none", "red"):
+        p = plan(pr(gate=gated(v)))
+        chk(
+            f"{v}: an unarmed pull request is neither armed nor enqueued",
+            acts(p) == (False, False),
+        )
+        chk(f"{v}: it says why, and what arms it", "not arming — why" in p["lines"][-1])
+        p = plan(pr(gate=gated(v), armed=True))
+        chk(
+            f"{v}: an armed pull request is disarmed, not enqueued",
+            p["disarm"] and not p["enqueue"],
+        )
+    p = plan(pr(gate=gated("green", why="green full gate by 175")))
+    chk("a green record arms and enqueues", acts(p) == (True, True) and not p["disarm"])
+    chk("it says the gate it found", any("full gate recorded" in x for x in p["lines"]))
+    p = plan(pr(gate=gated("green"), armed=True))
+    chk(
+        "an armed pull request with a green record is enqueued",
+        p["enqueue"] and not p["disarm"],
+    )
+    chk(
+        "no record needed: as before",
+        acts(plan(pr(gate=gated("none", needed=False)))) == (True, True),
+    )
+    chk("no gate key: as before", acts(plan(pr())) == (True, True))
+    p = plan(pr(gate=gated("green"), association="CONTRIBUTOR"))
+    chk("a green record does not override the trust rule", not p["arm"])
+    p = plan(pr(gate=gated("none"), draft=True))
+    chk("a draft is still nothing to do", acts(p) == (False, False) and not p["disarm"])
+    p = plan(pr(gate=gated("none"), armed=True, queued=True))
+    chk(
+        "an entry already in the merge queue is never touched",
+        acts(p) == (False, False) and not p["disarm"],
+    )
+    p = plan(pr(gate=gated("green", why="green full gate by 243"), armed=True))
+    chk(
+        "a pull request armed by hand on a recorded verdict is kept and enqueued",
+        p["enqueue"] and not p["disarm"] and not p["arm"],
+    )
+    c = disarm_comment("no full-gate record")
+    chk(
+        "the disarm comment says why and shows the clearing record",
+        "no full-gate record" in c and "<!-- nros-full-gate v1" in c and "#7494" in c,
+    )
+    p = plan(
+        pr(
+            gate={
+                "needed": True,
+                "verdict": "none",
+                "why": "could not be read",
+                "lines": ["x"],
+            }
+        )
+    )
+    chk(
+        "unreadable records hold it, and their lines are printed",
+        not p["arm"] and p["lines"][0] == "x",
+    )
 
     if fails:
         for f in fails:

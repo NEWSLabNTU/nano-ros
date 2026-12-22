@@ -52,6 +52,10 @@ queue twice. It does not stop a session that misreports.
                                     --merge may be a batch's chain of merges
   Run it from a checkout's scripts/ci, or extract scripts/ whole first
   (`git archive origin/main scripts | tar -x`): it loads gate-tier.py and scripts/lib.
+  full_gate_record.py --census --repo OWNER/NAME --since 2026-12-22T10:29:00Z
+                                    how many records the gate hosts posted since a
+                                    time, per host, and how many blocks did not
+                                    parse: whether the hosts are ready for #7496
   full_gate_record.py --self-test   the cases alone
   full_gate_record.py --gate        rule `full-gate-record` of `just check workflow-lint`
 """
@@ -363,6 +367,80 @@ def refuse_self_gated(verdict: str, session: str, messages: list[str]) -> str | 
     return None
 
 
+# GitHub #7496 -- are the hosts writing records?
+
+
+def census(posts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Over `posts` (`{"body", "pr"}`): the records that parse, per host and
+    verdict, the pull requests they name, and the blocks that do not parse.
+    A verdict posted with no block at all cannot be told from any other
+    comment, so it is not counted; the hosts' own logs answer that."""
+    hosts: dict[str, dict[str, int]] = {}
+    prs: set[int] = set()
+    bad: list[str] = []
+    for post in posts:
+        records, problems = parse(post.get("body") or "")
+        for r in records:
+            per = hosts.setdefault(r.host, {})
+            per[r.verdict] = per.get(r.verdict, 0) + 1
+            prs.add(post["pr"])
+        bad.extend(f"#{post['pr']}: {p}" for p in problems)
+    return {"hosts": hosts, "prs": sorted(prs), "malformed": bad}
+
+
+def fetch_posts_since(repo: str, since: str) -> list[dict[str, Any]]:
+    """Every review and issue comment on a pull request since `since`."""
+    import json
+    import subprocess
+
+    def gh(args: list[str]) -> str:
+        return subprocess.run(
+            ["gh", *args], capture_output=True, text=True, check=True
+        ).stdout
+
+    out: list[dict[str, Any]] = []
+    for line in gh(
+        [
+            "api",
+            "--paginate",
+            f"repos/{repo}/issues/comments?since={since}&per_page=100",
+            "--jq",
+            '.[] | select(.html_url | test("/pull/")) | {pr: (.issue_url | split("/") | last | tonumber), body}',
+        ]
+    ).splitlines():
+        out.append(json.loads(line))
+    numbers = gh(
+        [
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "all",
+            "--limit",
+            "300",
+            "--search",
+            f"updated:>={since[:10]}",
+            "--json",
+            "number",
+            "--jq",
+            ".[].number",
+        ]
+    ).split()
+    for n in numbers:
+        for line in gh(
+            [
+                "api",
+                "--paginate",
+                f"repos/{repo}/pulls/{n}/reviews",
+                "--jq",
+                f'.[] | select(.submitted_at >= "{since}") | {{pr: {n}, body}}',
+            ]
+        ).splitlines():
+            out.append(json.loads(line))
+    return out
+
+
 # GitHub #7495 -- which pull requests need a record at all.
 
 
@@ -564,6 +642,24 @@ def self_test(quiet: bool = False) -> int:
         "an emitted block reads back as the record",
         len(recs) == 1 and not probs and recs[0].batch,
     )
+    c = census(
+        [
+            {"pr": 1, "body": block()},
+            {"pr": 2, "body": block(host="142", verdict="red") + block(host="142")},
+            {"pr": 3, "body": block(head="nope")},
+            {"pr": 4, "body": "GREEN, no block"},
+        ]
+    )
+    chk(
+        "the census counts records per host and verdict",
+        c["hosts"] == {"175": {"green": 1}, "142": {"red": 1, "green": 1}},
+    )
+    chk("it names the pull requests with a record", c["prs"] == [1, 2])
+    chk(
+        "it lists the blocks that do not parse",
+        len(c["malformed"]) == 1 and c["malformed"][0].startswith("#3:"),
+    )
+
     mine = [f"fix\n\nClaude-Session: {gate}\n"]
     chk(
         "a green from the change's own session is refused",
@@ -599,6 +695,9 @@ def main(argv: list[str]) -> int:
     g.add_argument("--self-test", action="store_true")
     g.add_argument("--gate", action="store_true")
     g.add_argument("--emit", action="store_true")
+    g.add_argument("--census", action="store_true")
+    p.add_argument("--repo")
+    p.add_argument("--since", help="with --census: UTC, ...Z")
     p.add_argument(
         "--merge", help="the commit the gate ran (the merge onto main, or the head)"
     )
@@ -615,6 +714,23 @@ def main(argv: list[str]) -> int:
         return self_test()
     if self_test(quiet=True):
         return 1
+    if a.census:
+        if not (a.repo and a.since):
+            p.error("--census needs --repo and --since")
+        c = census(fetch_posts_since(a.repo, a.since))
+        total = sum(sum(v.values()) for v in c["hosts"].values())
+        print(
+            f"since {a.since}: {total} record(s) that parse, on {len(c['prs'])} pull request(s)"
+        )
+        for host, verdicts in sorted(c["hosts"].items()):
+            print(
+                f"  host {host}: "
+                + ", ".join(f"{n} {v}" for v, n in sorted(verdicts.items()))
+            )
+        print(f"  {len(c['malformed'])} block(s) that do not parse")
+        for line in c["malformed"]:
+            print(f"    {line}")
+        return 0
     if a.emit:
         from datetime import datetime, timezone
 
