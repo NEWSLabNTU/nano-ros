@@ -39,8 +39,8 @@ nros build
 # 3. Verify the workspace copy was linked (not AMENT's) — the two symbols
 #    `tests/workspace_shadowing.rs` asserts. A field name such as
 #    `shadowed_marker` leaves no symbol of its own, so grep for the type.
-nm -C build/consumer/cmake/pkg/consumer/consumer | grep -E 'nros_cpp_serialize_std_msgs_msg_marker|std_msgs::msg::Marker'
-# >>> ... T nros_cpp_serialize_std_msgs_msg_marker
+nm -C build/consumer/cmake/pkg/consumer/consumer | grep -E 'nros_cpp_publish_std_msgs_msg_marker|std_msgs::msg::Marker'
+# >>> ... T nros_cpp_publish_std_msgs_msg_marker
 # >>> ... std_msgs::msg::Marker ...
 ```
 
