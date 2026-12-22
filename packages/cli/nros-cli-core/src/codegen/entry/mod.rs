@@ -1491,7 +1491,7 @@ fn resolve_plan_sched_deriving(
             say_no_groups(plan, target_rtos, rt)?;
         }
         // phase-509 P8 -- a single-executor image is one level.
-        check_blocking_calls(plan, None, target_rtos)?;
+        check_blocking_calls(plan, None, target_rtos, &rt.options)?;
         return Ok(None);
     }
 
@@ -1552,7 +1552,7 @@ fn resolve_plan_sched_deriving(
     // RFC-0079's table - each sched task's spin period from its members' releases.
     derive_sched_task_spin_periods(plan, &mut table)?;
     // phase-509 P8 (RFC-0108 D8.3) -- until P9 a level is a sched task.
-    check_blocking_calls(plan, Some(&table), target_rtos)?;
+    check_blocking_calls(plan, Some(&table), target_rtos, &rt.options)?;
 
     // Stamp PlanNode.sched_context with the 0-based index into the ordered sched task list
     // (highest-priority-first). Nodes not assigned to any sched task keep `sched_context = None`.
@@ -1597,11 +1597,12 @@ fn derive_sched_task_spin_periods(plan: &Plan, table: &mut ResolvedSchedTaskTabl
     Ok(())
 }
 
-/// phase-509 P8 (RFC-0108 D8.3): refuse a `call: blocking` whose server runs
-/// at the client's own level or one that cannot preempt it, and report each
-/// client that states no `call:` to such a server
-/// ([`nros_orchestration_ir::blocking_calls`]). Until P9 a level is a sched task
-/// of `table`; `None` is a single-executor image, one level.
+/// phase-509 P8 (RFC-0108 D8.3): the driver's call checks over this image's
+/// levels ([`nros_rt_driver::check_calls`]): a `call: blocking` whose server
+/// cannot run before the client stops the build, an async client with no
+/// `timeout` warns (and stops a safety image), and a call the rule cannot judge
+/// warns. Until P9 a level is a sched task of `table`; `None` is a
+/// single-executor image, one level.
 ///
 /// Like [`derive_sched_task_spin_periods`], a plan with no model (`bringup` other
 /// than `system-model`) names no clients and is not checked.
@@ -1609,10 +1610,9 @@ fn check_blocking_calls(
     plan: &Plan,
     table: Option<&ResolvedSchedTaskTable>,
     target_rtos: &str,
+    opts: &nros_rt_driver::Options,
 ) -> Result<()> {
-    use nros_orchestration_ir::blocking_calls::{
-        ImageLevels, check_model, refuse_if_supervised, unbounded_calls,
-    };
+    use nros_orchestration_ir::blocking_calls::ImageLevels;
     if plan.bringup != "system-model" {
         return Ok(());
     }
@@ -1631,15 +1631,10 @@ fn check_blocking_calls(
         ),
         None => ImageLevels::one_level(members),
     };
-    for f in check_model(&model, &levels).map_err(|e| eyre::eyre!("codegen entry: {e}"))? {
-        eprintln!("codegen entry: {}", f.render());
-    }
-    // GitHub #7091 -- an async client whose request nothing bounds.
-    let unbounded = unbounded_calls(&model, &levels);
-    refuse_if_supervised(&model, &unbounded).map_err(|e| eyre::eyre!("codegen entry: {e}"))?;
-    for f in &unbounded {
-        eprintln!("codegen entry: warning: {}", f.render());
-    }
+    nros_rt_driver::check_calls(&model, &levels, opts)
+        .report("codegen entry")
+        .print()
+        .map_err(|e| eyre::eyre!(e))?;
     // Issue 2174 -- a server's `stale_after` on a backend that states it
     // carries no request source timestamp. This road knows the backend only
     // from the model's `execution.deploy.<fqn>.rmw` (the baked session's).
@@ -1890,12 +1885,12 @@ mod tests {
         let plan = plan_from_model(&write(false, ""), Some("linux".into()), None).expect("a plan");
         let bake = |supervised: bool, timeout: &str| {
             write(supervised, timeout);
-            check_blocking_calls(&plan, None, "posix")
+            check_blocking_calls(&plan, None, "posix", &nros_rt_driver::Options::default())
         };
         bake(false, "").expect("a warning only");
         let msg = format!("{:#}", bake(true, "").expect_err("refused"));
         assert!(
-            msg.contains("`supervise:` on `/c`") && msg.contains("State `cli.add.timeout`"),
+            msg.contains("NROS-0055") && msg.contains("State `cli.add.timeout`"),
             "{msg}"
         );
         bake(true, "      timeout_ms: 500.0\n").expect("the timeout is stated");

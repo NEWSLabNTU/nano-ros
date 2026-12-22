@@ -62,6 +62,9 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0051](#NROS-0051) | a contract's fault reaction cannot be baked as stated |
 | [NROS-0052](#NROS-0052) | the contract states timing and no response time was analysed |
 | [NROS-0053](#NROS-0053) | an ASIL hazard is declared and no run-time deadline enforcement backs it |
+| [NROS-0054](#NROS-0054) | a blocking call waits for a server that cannot run before it |
+| [NROS-0055](#NROS-0055) | an async service client states no timeout |
+| [NROS-0056](#NROS-0056) | a call the blocking-call rule cannot judge |
 
 <a id="NROS-0001"></a>
 
@@ -1500,9 +1503,12 @@ so every callback runs on the default sched task and nothing ranks them. The
 build therefore analysed no response time.
 
 So nothing checked that the image meets the timing its contract states. The
-build goes on: this is a warning, on every image, including one that
-supervises a deadline. The image's real-time levels (`nros rt levels`) are
-empty.
+image's real-time levels (`nros rt levels`) are empty.
+
+On an image that supervises nothing this is a warning, and the build goes on.
+On a safety image, one with any `supervise:` path, it stops the build: a
+supervised deadline with no analysis behind it is not backed by anything the
+build checked.
 
 An image whose callback groups all run on sched tasks with hand-written
 priorities (`[tasks.<name>.<rtos>]`) does not get this warning: its
@@ -1522,7 +1528,8 @@ To acknowledge that this image is not analysed:
 rt-not-analysed = "allow"
 ```
 
-`deny` stops the build instead.
+On a safety image this is the only way to build it unanalysed, and it records
+that choice in the image's own `system.toml`. `deny` stops any image.
 
 The refusal's `help` line, unless the site gives a more specific one:
 
@@ -1573,5 +1580,117 @@ rt-hazard-unsupervised = "allow"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > supervise the node paths the hazard depends on (`supervise:` with a route deadline, a reaction and a mechanism), or accept it for the image with `[lints] rt-hazard-unsupervised = "allow"` and show by other means how a missed deadline is caught
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0054"></a>
+
+## NROS-0054: a blocking call waits for a server that cannot run before it
+
+A service or action client states `call: blocking`, and its server cannot run
+before the client gets its answer. Either the server runs on the client's own
+level, so it cannot start while the client holds that level's worker and the
+call deadlocks, or it runs on a level that cannot preempt the client's, so the
+call waits behind all the work in between: a priority inversion.
+
+This stops the build on every image, and no `[lints]` row lowers it: the call
+cannot be answered in time whatever the image accepts. The message names the
+client, the server and the level of each.
+
+### What to do
+
+Make the call asynchronous: send the request now, and take the response on a
+later release of the component.
+
+```yaml
+nodes:
+  planner:
+    cli:
+      ask:
+        call: async
+        timeout: 50ms
+```
+
+Or move the server to a level that preempts the client's, by giving its
+callback group a more urgent sched task.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> make the call `call: async` (send now, take the response on a later release), or run the server at a level that preempts the client's
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0055"></a>
+
+## NROS-0055: an async service client states no timeout
+
+A service client states `call: async` and no `timeout`. A request nobody
+answers then stays open until the RMW backend gives it up, and nothing bounds
+when the component learns that no reply came.
+
+On a plain image this is a warning. On a safety image (one with a `supervise:`
+path) the safety profile stops the build on it.
+
+### What to do
+
+State the time after which the component treats the request as unanswered:
+
+```yaml
+nodes:
+  planner:
+    cli:
+      ask:
+        call: async
+        timeout: 50ms
+```
+
+If the component handles a missing reply some other way, accept it for this
+image in `system.toml`:
+
+```toml
+[lints]
+rt-call-unbounded = "warn"
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state `cli.<endpoint>.timeout` on the client in the contract, or accept it for the image with `[lints] rt-call-unbounded = "warn"` and handle a missing reply in code
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0056"></a>
+
+## NROS-0056: a call the blocking-call rule cannot judge
+
+The blocking-call rule cannot judge a call. Either the client of a server it
+could not wait for (one on its own level, or one that cannot preempt it)
+states no `call:`, or one side of the call runs on no level of the image's
+sched task table.
+
+The build goes on: this is a warning. It names the client and the server.
+
+### What to do
+
+State how the client calls, so the build can check it:
+
+```yaml
+nodes:
+  planner:
+    cli:
+      ask:
+        call: async
+```
+
+and place both nodes' callback groups on the image's sched tasks. To silence
+the warning for this image:
+
+```toml
+[lints]
+rt-call-unjudged = "allow"
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state `call: async` or `call: blocking` on the client in the contract, and place both nodes' callback groups on the image's sched tasks
 
 [Back to the list of codes](#diagnostic-codes)

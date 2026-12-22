@@ -524,4 +524,43 @@ diagnostics! {
                  missed deadline is caught",
         lint: ("rt-hazard-unsupervised", Warn),
     }
+
+    // GitHub #6326, RFC-0108 D8.3: the blocking-call rule, coded (M1).
+    /// A service or action client states `call: blocking` and its server
+    /// runs on the client's own level, which deadlocks, or on one that cannot
+    /// preempt it, a priority inversion bounded by all the work between. No
+    /// table lowers it: the call cannot be answered in time on any image.
+    0054 RtCallUnanswerable {
+        title: "a blocking call waits for a server that cannot run before it",
+        surfaces: [Cli, BuildScript],
+        remedy: "make the call `call: async` (send now, take the response on a later \
+                 release), or run the server at a level that preempts the client's",
+    }
+
+    // GitHub #7091, #6326: an async client's missing timeout, as a lint
+    // (nros 142's ruling on #6326).
+    /// A service client states `call: async` and no `timeout`: a request
+    /// nobody answers stays open until the RMW backend gives it up, and
+    /// nothing bounds when the component learns it. A warning; the safety
+    /// profile denies it.
+    0055 RtCallUnbounded {
+        title: "an async service client states no timeout",
+        surfaces: [Cli, BuildScript],
+        remedy: "state `cli.<endpoint>.timeout` on the client in the contract, or accept it \
+                 for the image with `[lints] rt-call-unbounded = \"warn\"` and handle a \
+                 missing reply in code",
+        lint: ("rt-call-unbounded", Warn),
+    }
+
+    // GitHub #6326, RFC-0108 D8.3.
+    /// A client of a server that cannot preempt it states no `call:`, or one
+    /// side of a call runs on no level of the image, so the blocking-call
+    /// rule cannot judge the call.
+    0056 RtCallUnjudged {
+        title: "a call the blocking-call rule cannot judge",
+        surfaces: [Cli, BuildScript],
+        remedy: "state `call: async` or `call: blocking` on the client in the contract, and \
+                 place both nodes' callback groups on the image's sched tasks",
+        lint: ("rt-call-unjudged", Warn),
+    }
 }

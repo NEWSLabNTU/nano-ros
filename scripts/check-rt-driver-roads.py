@@ -10,8 +10,10 @@ The same holds for the contract-level checks the roads make first (the
 contract's QoS, each hazard's FTTI, the S1 stop, the fault reaction): every
 road calls `nros_rt_driver::check_contract`, which runs all four in one order
 and codes their refusals, so a road neither picks which it runs nor prints an
-uncoded refusal (GitHub #6326). A road that names one of their
-`check_model` functions, by a call or by an import, is refused.
+uncoded refusal (GitHub #6326). The blocking-call rule's checks, once the
+road knows its levels, go through `nros_rt_driver::check_calls` the same way.
+A road that names one of their `check_model` functions, or
+`blocking_calls::unbounded_calls`, by a call or by an import, is refused.
 
 Scope: the roads' source, `packages/cli/**/src/` and
 `packages/core/nros-macros/src/`. Test code (`tests/` directories, and a
@@ -29,10 +31,14 @@ import subprocess
 import sys
 
 CALL = re.compile(r"\bderive_sched_tasks_\w+\s*\(")
-L1_CHECKS = r"(?:qos_agreement|ftti_budget|callback_record|violation_agreement)"
+# GitHub #6326: the blocking-call rule's two checks go through the driver's
+# `check_calls` since M1's third PR, as the contract checks go through
+# `check_contract`.
+L1_CHECKS = r"(?:qos_agreement|ftti_budget|callback_record|violation_agreement|blocking_calls)"
+CHECKED = r"(?:check_model|unbounded_calls)"
 CHECK = re.compile(
-    r"\b" + L1_CHECKS + r"::check_model\s*\("
-    r"|\buse\s+[\w:]*\b" + L1_CHECKS + r"::\{?[^;]*\bcheck_model\b"
+    r"\b" + L1_CHECKS + r"::" + CHECKED + r"\s*\("
+    r"|\buse\s+[\w:]*\b" + L1_CHECKS + r"::\{?[^;]*\b" + CHECKED + r"\b"
 )
 # A verb that sizes, not a build road: `nros dev image entity-inventory --model`
 # checks the contract's QoS before it sizes from it, and bakes nothing.
@@ -100,11 +106,16 @@ def self_test() -> None:
         "fn f() { nros_orchestration_ir::qos_agreement::check_model(&m)?; }\n",
         "fn f() { callback_record::check_model(&m, follows)?; }\n",
         "use nros_orchestration_ir::callback_record::{FixedPointFollows, check_model};\n",
+        "fn f() { nros_orchestration_ir::blocking_calls::check_model(m, &levels)?; }\n",
+        "fn f() { let u = blocking_calls::unbounded_calls(m, &levels); }\n",
+        "use nros_orchestration_ir::blocking_calls::{ImageLevels, unbounded_calls};\n",
     ):
         assert offenders("x.rs", call), f"a direct contract check must be found: {call}"
     ok_checks = (
         "fn f() { let c = nros_rt_driver::check_contract(&m, follows, o); }\n"
         "use nros_orchestration_ir::callback_record::FixedPointFollows;\n"
+        "use nros_orchestration_ir::blocking_calls::ImageLevels;\n"
+        "fn h() { nros_rt_driver::check_calls(&m, &levels, &o).report(r); }\n"
         "fn g() { crate::cmd::entity_inventory::check_model(&m)?; }\n"
     )
     assert not offenders("x.rs", ok_checks), offenders("x.rs", ok_checks)
@@ -134,13 +145,15 @@ def main() -> int:
         print(
             "Call `nros_rt_driver::compile(&Inputs, &Target, &Options)` and render its\n"
             "`Compilation`, or `nros_rt_driver::check_contract(&model, follows, origin)`\n"
-            "and render its `Checked`, instead (RFC-0151 D6): one driver, so the roads\n"
+            "or `nros_rt_driver::check_calls(&model, &levels, &opts)` and render its\n"
+            "`Checked`, instead (RFC-0151 D6): one driver, so the roads\n"
             "cannot derive or check one image two ways."
         )
         return 1
     print(
         "check-rt-driver-roads: OK -- every road reaches the derivation through "
-        "nros_rt_driver::compile and the contract checks through check_contract"
+        "nros_rt_driver::compile, the contract checks through check_contract and the "
+        "call checks through check_calls"
     )
     return 0
 
