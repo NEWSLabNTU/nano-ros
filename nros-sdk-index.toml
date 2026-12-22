@@ -2077,6 +2077,38 @@ version_why = "OURS, not upstream's: a rosdep key carries no version, and empy 4
 from = "rosidl_parser/package.xml"
 pip = "lark"
 
+# --- ported ROS library repositories (RFC-0157 D4) --------------------------
+#
+# One row per port repository: a fork of the upstream repository whose
+# `nros/<distro>` patch branch carries the header-only ports at upstream's
+# package paths (`<pkg>/include/...`, `<pkg>/UPSTREAM.toml`). `version` is the
+# release tag (`<upstream-version>-nros.<n>`) and `ref` the commit it names.
+# No submodule: `nros setup --source <repo>` clones `git` at `ref` into the
+# store, keyed by `version`, so a pin bump moves both keys together.
+#
+# Read through `nros_locate_source(<out> <repo>)` by `_nros_ported_library`
+# (cmake/find/_NrosPortedLibrary.cmake), which falls back to the in-tree
+# `packages/api/nros-<pkg>/` copy while that copy exists.
+# `check ported-store-identity` holds every manifest-listed header of a store
+# copy byte-identical to the in-tree one.
+[source.geometry2]
+version = "0.25.24-nros.2"
+location = "store"
+git = "https://github.com/nano-ros-project/geometry2.git"
+ref = "edfe8fd3c293bbd90dd2faac4d238d93379e7181"
+
+[source.angles]
+version = "1.15.0-nros.1"
+location = "store"
+git = "https://github.com/nano-ros-project/angles.git"
+ref = "74e7d89389b732c2fdd64498575b4a1adb2cbf78"
+
+[source.cpp_polyfills]
+version = "1.3.2-nros.1"
+location = "store"
+git = "https://github.com/nano-ros-project/cpp_polyfills.git"
+ref = "62a08ac729da16c82ab811352cb9bfddd13418e6"
+
 # --- OS packages (phase-327 W1, RFC-0062) -----------------------------------
 #
 # Abstract keys mapped per package manager. `nros setup --system` composes the

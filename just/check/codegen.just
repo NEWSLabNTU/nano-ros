@@ -996,13 +996,15 @@ lane-arg-spelling:
 # declares the component, `ament_auto_add_library(... SHARED ...)` builds STATIC,
 # `ament_auto_add_*` take `include/` and the `package.xml` deps nano-ros answers
 # for, and an AMENT message package gets a Find stub
-# (tests/cmake-ament-surface-tests.sh).
+# (tests/cmake-ament-surface-tests.sh). Cases 6b-6e assert the ported
+# libraries come from the port repositories' store copies (`sources`).
 # `needs:submodules`: its find_package(Eigen3) case reads third-party/eigen/eigen,
 # the [[provision.submodule]] row whose `reads` names this gate. A lane that
 # provisions no submodules (the self-hosted runner's) leaves it to one that does.
 [private]
 [group('needs:cli')]
 [group('needs:cmake')]
+[group('needs:sources')]
 [group('needs:submodules')]
 [metadata("topic", "codegen")]
 cmake-ament-surface:

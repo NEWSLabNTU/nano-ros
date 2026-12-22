@@ -230,11 +230,13 @@ jobs:
       # `build-test-fixtures` refuses (`_require-build-sources`) until the
       # index's build-stage sources exist (micro-xrce-dds-client, micro-cdr,
       # px4-autopilot on the 2026-11-13 run). Two commands, the same split the
-      # gate jobs use.
+      # gate jobs use. The three port repositories are `claim_sources`'s too
+      # (scripts/lib/claim-provision.sh): `ported-store-identity` is NOT
+      # VERIFIED without them.
       - name: Provision the sources the test workspace loads
         run: |
           source ./activate.sh
-          nros setup --source px4-rs --source rosidl
+          nros setup --source px4-rs --source rosidl --source geometry2 --source angles --source cpp_polyfills
           nros setup --build-sources
 
       # Issue 1353's instruments, reused rather than re-spelled: the same two

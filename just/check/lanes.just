@@ -1931,11 +1931,15 @@ cpp-heap-free-image-link:
 #   - `nros_eigen_defaults(<target> OFF)` leaves that target stock (its
 #     assertions back: `__assert_func` linked);
 #   - NROS_EIGEN_EMBEDDED_DEFAULTS=OFF (Cortex-M3) turns every default off.
-# Prints each target's sizes.
+# Prints each target's sizes. The tf2_eigen leg compiles the `geometry2` port
+# repository's store copy (RFC-0157 D7), the one the find modules prefer; with
+# none provisioned it compiles the in-tree copy and reports NOT VERIFIED.
 [private]
 [metadata("tier", "build")]
 [group('needs:arm-gcc')]
+[group('needs:cli')]
 [group('needs:cmake')]
+[group('needs:sources')]
 [group('needs:submodules')]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]
@@ -1988,14 +1992,25 @@ eigen-embedded:
         echo "  - Eigen 3.4.0 on $name: text $text, data $data, bss $bss bytes; no malloc, no __assert_func; a target's own definition and opt-out both hold"
     done
     # GitHub #7070 -- tf2_eigen compiles for a Cortex-M3 with the embedded
-    # defaults, where Eigen does.
+    # defaults, where Eigen does: the geometry2 port repository's copy when
+    # it is provisioned (what `find_package(tf2_eigen)` takes), else in-tree.
+    if g2="$(nros_locate_source geometry2)" && [ -d "$g2/tf2_eigen/include" ]; then
+        tf2_inc=(-I"$g2/tf2/include" -I"$g2/tf2_eigen/include")
+        tf2_from="the geometry2 repository at $g2"
+    else
+        tf2_inc=(-Ipackages/api/nros-tf2/include -Ipackages/api/nros-tf2-eigen/include)
+        tf2_from="the in-tree copy"
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip eigen-embedded "the tf2_eigen leg compiled the in-tree copy -- the geometry2 port repository is not provisioned (nros setup --source geometry2)"
+    fi
     "$bin/arm-none-eabi-g++" -std=c++17 -Os -fno-exceptions -fno-rtti -mcpu=cortex-m3 -mthumb \
         -include packages/api/nros-eigen3/config/nros_eigen_embedded_defaults.h \
-        -Ipackages/api/nros-tf2/include -Ipackages/api/nros-tf2-eigen/include \
+        "${tf2_inc[@]}" \
         -Ipackages/api/nros-cpp/tests/compile/tf2-msgs -isystem third-party/eigen/eigen \
         -c -o "$out/tf2_eigen_m3.o" packages/api/nros-cpp/tests/compile/tf2_eigen_port_runtime.cpp \
-        || { echo "ERROR: tf2_eigen does not compile for Cortex-M3 with the embedded defaults." >&2; exit 1; }
-    echo "  - tf2_eigen compiles for Cortex-M3 with the embedded defaults (GitHub #7070)"
+        || { echo "ERROR: tf2_eigen ($tf2_from) does not compile for Cortex-M3 with the embedded defaults." >&2; exit 1; }
+    echo "  - tf2_eigen, from $tf2_from, compiles for Cortex-M3 with the embedded defaults (GitHub #7070)"
     build "$out/defaults-off" OFF "-mcpu=cortex-m3 -mthumb"
     has "$out/defaults-off/probe_default.elf" '__assert_func' || {
         echo "ERROR: NROS_EIGEN_EMBEDDED_DEFAULTS=OFF left the defaults on (no __assert_func linked)." >&2
