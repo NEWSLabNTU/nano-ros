@@ -263,6 +263,7 @@ static NATIVE_WORKSPACE_C_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// phase-263 Track C — cached paths to the per-host C multihost entries.
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT1_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_C_ENTRY_PLACED_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT2_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_SERVICE_SERVER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_SERVICE_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -3636,6 +3637,17 @@ pub fn build_native_workspace_c_safety_listener_entry() -> TestResult<&'static P
                 "safety",
                 "linux_c_safety_listener_entry",
             )
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #7513 -- the C image of `placement.launch.xml`, whose one governing
+/// `[host.*]` block places /talker and leaves /listener out (cached).
+/// Consumed by tests/multihost_partition_bake.rs.
+pub fn build_native_workspace_c_entry_placed() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_C_ENTRY_PLACED_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry("workspace-c-native-placed", "c", "linux_placed_entry")
         })
         .map(|p| p.as_path())
 }

@@ -1081,6 +1081,26 @@ codegen_out = "build-workspace-codegen/pubsub_bringup"
 # configure (`-cfg<hash>`), which builds the image only, never the components'
 # own executables. `matrix::Config::ClockBoard` cell; `tests/linux_board_clock.rs`
 # runs it.
+# GitHub #7513 -- PLACEMENT: `placement_bringup`'s one `[host.*]` block
+# lists only /talker, so the model holds both nodes and `execution.deploy`
+# names one. This is the only SystemModel shape in which a node is in the model
+# and not on the image: the multi-host rows (`workspace-*-native-robot1/2`)
+# split by a launch ARGUMENT, so each per-host model already holds only its own
+# nodes and placement excludes nothing (the bringup's system.toml says more).
+# The contract E2E-protects /chatter for the unplaced listener alone, so the build
+# itself is the first assertion: the C/C++ entry road refuses a protected topic
+# only for the nodes placed here. `multihost_partition_bake.rs` asserts the
+# image registers /talker and not /listener.
+[[workspace_fixture]]
+id = "workspace-c-native-placed"
+platform = "linux"
+lang = "c"
+rmw = "zenoh"
+dir = "examples/workspaces/c"
+bringup = "src/placement_bringup"
+image = "linux_placed"
+codegen_out = "build-workspace-codegen/placement_bringup"
+
 [[workspace_fixture]]
 id = "workspace-c-native-talker-clock-board"
 platform = "linux"

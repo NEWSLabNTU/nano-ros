@@ -1,0 +1,38 @@
+# GitHub #7513 -- PLACEMENT. One `[host.*]` block governs placement.launch.xml
+# and lists only /talker, so the resolved model holds /talker and /listener and
+# `execution.deploy` names /talker alone: every road builds the talker without
+# the listener.
+#
+# This is the only SystemModel shape in which a node is in the model and not on
+# the image, and nothing else in the tree reaches it:
+#   * demo_bringup's multi-host images split by a launch ARGUMENT
+#     (multihost.launch.xml with host:=robot1), so each per-host model already
+#     holds only its own nodes and placement has nothing to exclude;
+#   * with SEVERAL [host.*] blocks governing one launch file (demo_bringup's
+#     unscoped [host.native] beside a scoped one), an unlisted node is an
+#     error, not an exclusion.
+# Hence a bringup of its own, with no other host.
+
+include = ["../../shared/system-defaults.toml"]  # rmw, domain_id: shared by every bringup here
+
+[system]
+name = "c_placement"
+default_launch = "placement.launch.xml"
+
+[[component]]
+pkg = "talker_pkg"
+class = "talker_pkg::Talker"
+name = "talker"
+
+[[component]]
+pkg = "listener_pkg"
+class = "listener_pkg::Listener"
+name = "listener"
+
+[host.placed]
+launch = "placement.launch.xml"
+nodes = ["/talker"]
+
+[image.linux_placed]
+board = "linux"
+launch = "placement.launch.xml"
