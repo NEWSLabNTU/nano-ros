@@ -146,8 +146,12 @@ impl Trace {
     /// that waits sees them (GitHub #7475): `q`, how many of the callback's
     /// own jobs were made ready in its busy interval before job `k`, and the
     /// most jobs any one callback in `behind` started in that interval before
-    /// job `k` did. `waiting_jobs` charges `q + 1` of them. `None` when job
-    /// `k` did not finish.
+    /// job `k` did, and how many jobs of the callback or of one in `ahead`
+    /// were made ready in the interval by the time job `k` started. rlm
+    /// proves the starts are at most one more than that last count
+    /// (`RlmProofs.Rta.order_of_passes`), which `waiting_jobs` charges since
+    /// GitHub #7475; it charged `q + 1` before. `None` when job `k` did not
+    /// finish.
     ///
     /// The busy interval is the callback's own: it runs back from job `k`'s
     /// ready instant to the last instant at which every job of the callback
@@ -161,7 +165,7 @@ impl Trace {
         k: usize,
         ahead: &[&str],
         behind: &[&str],
-    ) -> Option<(u64, u64)> {
+    ) -> Option<(u64, u64, u64)> {
         let own = self.jobs.get(callback)?;
         let job = own.get(k)?;
         let urgent: Vec<&Job> = ahead
@@ -193,7 +197,11 @@ impl Trace {
             })
             .max()
             .unwrap_or(0);
-        Some((q, starts))
+        let competing = urgent
+            .iter()
+            .filter(|j| j.ready_us >= from && j.ready_us <= job.start_us)
+            .count() as u64;
+        Some((q, starts, competing))
     }
 }
 

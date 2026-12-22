@@ -237,7 +237,10 @@ fn a_timer_due_mid_pass_waits_for_the_rest_of_the_pass_and_its_bound_holds() {
     assert_eq!(bound(&c, "h"), 13);
     // GitHub #7475 -- the passes before `h`, as the trace reports them: none of
     // its own jobs before it, and each callback behind it started once.
-    assert_eq!(t.passes_before("h", 0, &[], &["a", "b", "c"]), Some((0, 1)));
+    assert_eq!(
+        t.passes_before("h", 0, &[], &["a", "b", "c"]),
+        Some((0, 1, 1))
+    );
     assert_eq!(t.jobs["h"][0].start_us, 12);
 }
 
@@ -1188,12 +1191,21 @@ mod waiting_level_search {
                 .filter(|&k| js[k].finish_us + 200 < HORIZON_US)
                 .collect()
         });
-        let excess = jobs
-            .into_iter()
-            .filter_map(|k| t.passes_before("a", k, &ahead, &behind))
-            .map(|(q, starts)| starts.saturating_sub(q + 1))
-            .max()
-            .unwrap_or(0);
+        let mut excess = 0;
+        for k in jobs {
+            let Some((q, starts, competing)) = t.passes_before("a", k, &ahead, &behind) else {
+                continue;
+            };
+            // rlm's count, which `waiting_jobs` charges: a finding if a run
+            // starts a callback behind more often than that.
+            if starts > competing + 1 {
+                return Err(format!(
+                    "job {k} of `a`: a callback behind started {starts} times, more than once \
+                     more than the {competing} competing jobs\ncore: {c:?}\nscenario: {s:?}"
+                ));
+            }
+            excess = excess.max(starts.saturating_sub(q + 1));
+        }
         let ratio_permille = t
             .max_response_us("a")
             .map_or(0, |r| r * 1000 / claimed.max(1));
@@ -1264,6 +1276,84 @@ mod waiting_level_search {
         );
         if let Some(case) = widest {
             println!("the case with the most passes before a job of `a`: {case:?}");
+        }
+    }
+
+    fn ch(phase_us: u64, delay_us: &[u64], exec_permille: &[u16]) -> Choices {
+        Choices {
+            phase_us,
+            delay_us: delay_us.to_vec(),
+            exec_permille: exec_permille.to_vec(),
+            sections: vec![],
+            nest: false,
+        }
+    }
+
+    // The case the search found with the most passes before a job of `a`
+    // (seed 99): three timers that wait ahead of it, at a utilisation of
+    // about 0.78 with `a`, keep its busy interval long, and the cheap
+    // callbacks behind it start once in every pass. A callback behind starts
+    // far more than the q + 1 times `waiting_jobs` used to charge, and within
+    // rlm's count, which it charges now; no response exceeds its bound.
+    #[test]
+    fn a_callback_behind_starts_more_than_q_plus_one_times_but_within_rlms_count() {
+        let cb = |n: &str, rank, c, t, j, waits| (n.to_string(), rank, c, t, j, waits);
+        let case = Case {
+            callbacks: vec![
+                cb("tm0", 0, 3, 6, 2, true),
+                cb("tm1", 1, 2, 12, 3, true),
+                cb("tm2", 2, 1, 13, 3, true),
+                cb("a", 3, 3, 85, 29, false),
+                cb("b0", 4, 1, 8, 0, false),
+                cb("b1", 5, 1, 7, 2, false),
+                cb("h0", 6, 6, 96, 0, false),
+                cb("h1", 7, 9, 137, 4, false),
+            ],
+            choices: vec![
+                ch(3, &[1], &[1000]),
+                ch(10, &[0, 3, 3, 2, 1], &[118]),
+                ch(7, &[3, 2], &[1000, 1000]),
+                ch(46, &[20, 27, 24, 14], &[528, 745]),
+                ch(1, &[0, 0, 0, 0], &[1000, 555]),
+                ch(2, &[1, 0, 0, 1], &[1000, 1000]),
+                ch(10, &[0, 0, 0, 0], &[1000, 1000]),
+                ch(55, &[0, 3, 1, 0], &[468]),
+            ],
+        };
+        let seen = run_case(&case)
+            .expect("no run above a bound, and within rlm's count")
+            .expect("`a` has a bound");
+        assert!(seen.ratio_permille <= 1000);
+        assert!(seen.excess > 0, "q + 1 is exceeded in this run");
+    }
+
+    // Found by the search (seed 20809): before the members' bounds are known,
+    // every other callback is behind `tm0` and charged once more than its
+    // releases, which fills the level exactly, plus a constant. Such a window
+    // never closes, and the analysis climbed to its one-hour horizon step by
+    // step, about 5 s in a release build, before the next round settled; it
+    // is refused at once now, and the verdicts are the same.
+    #[test]
+    fn a_level_filled_exactly_by_starts_behind_is_refused_at_once() {
+        let cb = |n: &str, rank, c, t, j, waits| (n.to_string(), rank, c, t, j, waits);
+        let case = Case {
+            callbacks: vec![
+                cb("tm0", 0, 1, 10, 0, true),
+                cb("tm1", 1, 3, 34, 2, true),
+                cb("tm2", 2, 2, 10, 2, true),
+                cb("a", 3, 3, 26, 22, false),
+                cb("b0", 4, 1, 3, 1, false),
+            ],
+            choices: vec![],
+        };
+        let v = rta::analyse(&core_of(&case));
+        let r = |n: &str| {
+            v.iter()
+                .find(|v| v.callback == n)
+                .map(|v| v.outcome.clone())
+        };
+        for (n, us) in [("tm0", 28), ("tm1", 32), ("tm2", 27), ("a", 42), ("b0", 17)] {
+            assert_eq!(r(n), Some(rta::Outcome::Meets { r_us: us }), "{n}");
         }
     }
 
