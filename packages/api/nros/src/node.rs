@@ -644,12 +644,14 @@ impl FrameSink for RecordSink<'_> {
         options: NodeOptions<'_>,
     ) -> NodeResult<nros_node::executor::NodeId> {
         self.recorder.create_node(id, options)?;
-        let node_id = executor
+        let mut builder = executor
             .node_builder(options.name)
-            .namespace(options.namespace)
-            .domain_id(options.domain_id)
-            .build()
-            .map_err(|_| NodeDeclError::Runtime)?;
+            .namespace(options.namespace);
+        // GitHub #7508 -- 0 is "unset", as in `Executor::create_node`.
+        if options.domain_id != 0 {
+            builder = builder.domain_id(options.domain_id);
+        }
+        let node_id = builder.build().map_err(|_| NodeDeclError::Runtime)?;
         // phase-566 W4 -- the launch values go on the component's launch
         // node, the first one it builds, before it declares anything, under
         // the board's rule exactly (`ExecutorSink::create_node`): only into a

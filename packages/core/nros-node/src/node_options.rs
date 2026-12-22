@@ -16,7 +16,15 @@ pub struct NodeOptions<'a> {
     pub name: &'a str,
     /// Source namespace. Defaults to `/`.
     pub namespace: &'a str,
-    /// ROS domain ID hint. Defaults to `0`.
+    /// ROS domain ID hint. `0` (the default) means unset: the node takes its
+    /// session's domain.
+    ///
+    /// A node that joins the executor's session is declared on that session's
+    /// domain whatever this says; a different non-zero value is logged as a
+    /// warning, not applied. Only a node that opens a session of its own uses
+    /// it for that session. Because `0` means unset, domain 0 itself cannot be
+    /// requested over a session on another domain. Nodes joining an extra
+    /// session are not compared. The census records this declared value.
     pub domain_id: u32,
 }
 
@@ -36,7 +44,7 @@ impl<'a> NodeOptions<'a> {
         self
     }
 
-    /// Set ROS domain ID hint.
+    /// Set the ROS domain ID hint (see [`NodeOptions::domain_id`](Self#structfield.domain_id)).
     pub const fn domain_id(mut self, domain_id: u32) -> Self {
         self.domain_id = domain_id;
         self

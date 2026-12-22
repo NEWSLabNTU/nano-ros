@@ -1919,12 +1919,13 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
         // otherwise fall back to what the Node declared in its `create_node` call.
         let name = self.node_identity.name.unwrap_or(options.name);
         let ns = self.node_identity.namespace.unwrap_or(options.namespace);
-        let node_id = executor
-            .node_builder(name)
-            .namespace(ns)
-            .domain_id(options.domain_id)
-            .build()
-            .map_err(decl_err_from_node)?;
+        let mut builder = executor.node_builder(name).namespace(ns);
+        // GitHub #7508 -- 0 is "unset" in `NodeOptions`, as in
+        // `Executor::create_node`: the node takes the session's domain.
+        if options.domain_id != 0 {
+            builder = builder.domain_id(options.domain_id);
+        }
+        let node_id = builder.build().map_err(decl_err_from_node)?;
         // Issue 1419 — open this node in the census recorder so the entities
         // `register()` declares next attribute to it (the RMW seam carries no
         // node). The namespace the node LANDED in, read back from the
