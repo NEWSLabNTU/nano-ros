@@ -1365,6 +1365,14 @@ pub enum TaskRefusal {
     /// A cost boundary that names both the callback and a path of its node,
     /// so the cost it states belongs to neither: the construct it names.
     AmbiguousCostBoundary(String),
+    // GitHub #7564.
+    /// A level where several arrival streams share one
+    /// dispatch slot that takes one message per dispatch: the callback whose
+    /// streams they are. The proved count of passes assumes a job behind a
+    /// waiting one starts only after that one's own task started in the pass,
+    /// and a slot serving a sibling's message breaks it, for every callback
+    /// of the level.
+    SharedSlotUnproved(String),
 }
 
 impl TaskRefusal {
@@ -1373,6 +1381,7 @@ impl TaskRefusal {
         match self {
             TaskRefusal::ClientResponseNotDerived => "S1.R7",
             TaskRefusal::AmbiguousCostBoundary(_) => "S1",
+            TaskRefusal::SharedSlotUnproved(_) => "S7.R1",
         }
     }
 
@@ -1388,9 +1397,24 @@ impl TaskRefusal {
                 construct: construct.clone(),
                 rule: "a cost boundary names one callback or one path",
             },
+            // GitHub #7564.
+            TaskRefusal::SharedSlotUnproved(slot) => Refusal {
+                construct: format!(
+                    "a level where the arrival streams of {} share its queue and it takes \
+                     one message per dispatch",
+                    shown_callback(slot)
+                ),
+                rule: SHARED_SLOT_RULE,
+            },
         }
     }
 }
+
+// GitHub #7564.
+/// The rule a level with a shared one-message slot is refused under.
+pub const SHARED_SLOT_RULE: &str = "a callback's arrival streams that share one queue are bounded only when one \
+     dispatch takes every message that waited; one message per dispatch makes each queued message \
+     ahead cost a whole pass, which the count of passes does not yet cover";
 
 /// The rule a service client's response is refused under.
 pub const CLIENT_RESPONSE_RULE: &str = "a service client's response arrivals are not derived yet: they follow its issuers' \
@@ -2408,6 +2432,7 @@ fn charge_reconnect(core: &mut Core, boot: usize, reconnect: Option<&SessionReco
 
 pub fn analyse(core: &Core) -> Vec<Verdict> {
     let core = &with_tick_jitter(core);
+    let core = &shared_slots_refused(core);
     let judge = |known: &Responses| -> Vec<Verdict> {
         core.tasks
             .iter()
@@ -2902,6 +2927,47 @@ fn longest_miss_run(miss: &[bool]) -> Option<usize> {
         longest = longest.max(run);
     }
     Some(longest)
+}
+
+// GitHub #7564.
+/// The slot `t` is dispatched from: its callback, for any of its streams.
+fn slot_of(t: &Task) -> &str {
+    t.name
+        .split_once(STREAM)
+        .map_or(&t.name, |(callback, _)| callback)
+}
+
+// GitHub #7564.
+/// Every callback of a level where two streams share a slot that takes one
+/// message per dispatch, refused: the count of passes is not proved there
+/// (a job behind can start in a pass where a sibling of the waiting one, not
+/// the waiting one, was served). A level whose slots each hold one stream,
+/// or whose shared slots burst, is unchanged.
+fn shared_slots_refused(core: &Core) -> Core {
+    let mut out = core.clone();
+    for t in &core.tasks {
+        let shared = core
+            .tasks
+            .iter()
+            .any(|o| o.name != t.name && o.level == t.level && slot_of(o) == slot_of(t));
+        if !shared
+            || core
+                .tasks
+                .iter()
+                .filter(|o| slot_of(o) == slot_of(t))
+                .all(|o| o.bursts)
+        {
+            continue;
+        }
+        for o in out
+            .tasks
+            .iter_mut()
+            .filter(|o| o.level == t.level && o.refused.is_none())
+        {
+            o.refused = Some(TaskRefusal::SharedSlotUnproved(slot_of(t).to_string()));
+        }
+    }
+    out
 }
 
 // GitHub #7449.
@@ -5016,12 +5082,17 @@ mod tests {
 
     // GitHub #6784 -- S3.R7 for a shared queue: `sub`'s KEEP_LAST queue is
     // filled by two publishers' streams, one copy of `sub` per stream (C 1,
-    // every 8 each), below `hi` (C 6, every 10). The backlog is the SUM of
+    // every 9 each), below `hi` (C 6, every 10). The backlog is the SUM of
     // the streams' arrivals over the worst response of the copies.
     fn shared_sub(depth: u32, streams: u32) -> Vec<Verdict> {
+        // A subscription's dispatch takes every message that waited, which
+        // is what its streams sharing one queue are proved for (GitHub #7564).
         let copy = |name: &str| {
-            let mut t = task(name, 1, 0, 1, 8, 100);
+            // Every 9: a dispatch taking both copies' messages is done before
+            // the next one arrives, which bounds the burst.
+            let mut t = task(name, 1, 0, 1, 9, 100);
             t.queue = Queue::Shared { depth, streams };
+            t.bursts = true;
             t
         };
         analyse(&core(vec![
@@ -5042,7 +5113,7 @@ mod tests {
             .filter_map(|x| super::response_bound(&x.outcome))
             .max()
             .unwrap_or_else(|| panic!("the copies are bounded: {v:?}"));
-        let each = r.div_ceil(8) as u32;
+        let each = r.div_ceil(9) as u32;
         assert!(each >= 1, "R = {r}");
         each
     }
@@ -5245,12 +5316,26 @@ mod tests {
                 .expect("`sub` is bounded")
         };
         let hi = || task("hi", 0, 0, 6, 20, 20);
+        // GitHub #7564 -- copies that take one message per dispatch from one
+        // slot are refused (the count of passes is not proved for them), so
+        // the interference is measured between two tasks of one rank, which
+        // is the same term.
         let alone = r(vec![hi(), copy("sub")]);
-        let together = r(vec![hi(), copy("sub"), copy(&format!("sub{STREAM}1"))]);
+        let together = r(vec![hi(), copy("sub"), copy("sub2")]);
         assert!(
             together > alone + 1,
             "the other copy counts as interference, not one blocking job: \
              {alone} µs alone, {together} µs with it"
+        );
+        let refused = analyse(&core(vec![
+            hi(),
+            copy("sub"),
+            copy(&format!("sub{STREAM}1")),
+        ]));
+        assert!(
+            refused.iter().all(|v| v.callback == "hi"
+                || matches!(&v.outcome, Outcome::Refused { rule, .. } if *rule == SHARED_SLOT_RULE)),
+            "{refused:?}"
         );
     }
 
@@ -6684,6 +6769,7 @@ mod tests {
         let v = analyse(&core(tasks.clone()));
         assert_eq!(r_of(&v, "h"), Outcome::Meets { r_us: 8 });
         // Two callbacks: one of them blocks.
+        tasks[2].name = "s2".into();
         for t in &mut tasks {
             t.bursts = false;
         }

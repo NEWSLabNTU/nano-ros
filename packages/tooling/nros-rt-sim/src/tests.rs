@@ -1448,3 +1448,79 @@ fn a_reopen_attempt_on_a_level_of_three_is_met_once_and_a_run_reaches_its_bound(
     }
     assert_eq!(worst, 650_000, "the worst simulated response is the bound");
 }
+// GitHub #7564 -- a service server shared by two clients: one request a
+// dispatch (it never bursts), the clients' requests on one FIFO queue. Client
+// B floods (a release jitter that queues six at once), client A sends one.
+// Each of B's queued requests ahead of A's costs A a whole pass (`x`, one
+// request, `y`), so A responds at 22. The analysis claimed 16 while it
+// treated the two streams as separate slots. The count of passes is not
+// proved for a slot shared that way, so the level is refused, every callback
+// on it, naming the slot; a level whose shared slot bursts is unchanged.
+#[test]
+fn a_shared_server_request_waits_a_pass_per_request_ahead_and_its_level_is_refused() {
+    let shared = |bursts: bool| {
+        let x = task("x", 0, 0, 2, 6, 60);
+        let y = task("y", 0, 2, 2, 6, 60);
+        let mut a = task("srv", 0, 1, 1, 400, 400);
+        a.bursts = bursts;
+        let mut b = task(&format!("srv{STREAM}1"), 0, 1, 1, 12, 400);
+        b.arrival = Some(Arrival {
+            period_us: 12,
+            jitter_us: 60,
+        });
+        b.bursts = bursts;
+        core(vec![x, y, a, b])
+    };
+    let c = shared(false);
+    let sc = Scenario {
+        horizon_us: 400,
+        choices: BTreeMap::from([
+            (
+                "srv".to_string(),
+                Choices {
+                    phase_us: 61,
+                    ..Choices::default()
+                },
+            ),
+            (
+                format!("srv{STREAM}1"),
+                Choices {
+                    delay_us: vec![60, 48, 36, 24, 12, 0],
+                    ..Choices::default()
+                },
+            ),
+        ]),
+    };
+    let t = simulate(&c, &sc).unwrap();
+    assert_eq!(
+        t.max_response_us("srv"),
+        Some(22),
+        "six passes behind B's requests"
+    );
+    let v = rta::analyse(&c);
+    assert!(oracle::soundness(&v, &t).is_empty(), "{v:?}");
+    for n in ["x", "y", "srv"] {
+        let x = v.iter().find(|v| v.callback == n).unwrap();
+        match &x.outcome {
+            rta::Outcome::Refused {
+                construct, rule, ..
+            } => {
+                assert!(construct.contains("`srv`"), "{n}: {construct}");
+                assert_eq!(*rule, rta::SHARED_SLOT_RULE, "{n}");
+            }
+            o => panic!("{n} must be refused: {o:?}"),
+        }
+    }
+    // The same streams, taken together by one dispatch: the proved case, and
+    // every callback keeps a bound (B spaced so its own burst rule holds).
+    let mut c = shared(true);
+    c.tasks[3].arrival = Some(Arrival {
+        period_us: 40,
+        jitter_us: 0,
+    });
+    let v = rta::analyse(&c);
+    for n in ["x", "y", "srv"] {
+        let x = v.iter().find(|v| v.callback == n).unwrap();
+        assert!(oracle::claimed_us(x).is_some(), "{n}: {x:?}");
+    }
+}

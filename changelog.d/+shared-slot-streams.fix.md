@@ -1,0 +1,1 @@
+The response-time analysis now charges a callback whose several arrival streams share one queue but take one message per dispatch, such as a service server with several clients, for every queued message ahead of it. It used to treat those streams as separate callbacks and could claim a bound a run exceeded.
