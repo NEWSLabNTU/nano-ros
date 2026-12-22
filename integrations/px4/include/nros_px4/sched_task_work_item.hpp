@@ -104,7 +104,11 @@ public:
 				return NROS_CPP_RET_INVALID_ARGUMENT;
 			}
 
-			const nros_cpp_ret_t rc = nros_cpp_executor_open_over_session(session, "sched_task_node", 0, storage);
+			// GitHub #7499 -- the boot executor's domain, not 0: every entity this
+			// sched task declares lands in that domain's key space.
+			const uint32_t domain_id = nros_cpp_executor_domain_id(::rclcpp::global_handle());
+			const nros_cpp_ret_t rc =
+				nros_cpp_executor_open_over_session(session, "sched_task_node", domain_id, storage);
 
 			if (rc != NROS_CPP_RET_OK) {
 				return rc;

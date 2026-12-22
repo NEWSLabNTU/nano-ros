@@ -466,6 +466,17 @@ impl<'a, 'cfg, 's> NodeBuilder<'a, 'cfg, 's> {
             None => self.resolve_session_slot()?,
         };
 
+        // GitHub #7499 -- on the primary session the node's entities are
+        // declared on the executor's domain, so a different `.domain_id(d)`
+        // would be ignored: refused, never silently dropped. (A node that opens
+        // a session of its own uses `d` for that session.)
+        if let (0, Some(requested)) = (session_idx, self.domain_id) {
+            let session = self.executor.domain_id;
+            if requested != session {
+                return Err(NodeError::DomainMismatch { requested, session });
+            }
+        }
+
         // Phase 272 (RFC-0047) — resolve default_sched with precedence:
         //   explicit .sched()  >  table lookup  >  SchedContextId(0)
         //

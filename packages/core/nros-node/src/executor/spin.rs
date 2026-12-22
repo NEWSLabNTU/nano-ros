@@ -1073,8 +1073,17 @@ impl core::ops::DerefMut for SessionStore {
 /// `nros-board-freertos`, …) name + move the handle without naming the session
 /// type. Obtain via [`Executor::session_handle`]; consume via
 /// [`Executor::open_with_session_handle`].
+///
+/// It also carries the owner's ROS domain, so an executor opened over it
+/// declares on the owner's domain rather than on 0. The domain does not cross
+/// [`into_raw`](Self::into_raw); a C/C++ caller states it again with
+/// [`with_domain_id`](Self::with_domain_id).
 #[cfg(any(has_rmw, test))]
-pub struct SessionHandle(*mut session::ConcreteSession);
+pub struct SessionHandle {
+    session: *mut session::ConcreteSession,
+    // GitHub #7499 -- a member executor declares on this domain.
+    domain_id: u32,
+}
 
 // SAFETY: the per-sched-task model deliberately shares one session across RTOS tasks;
 // concurrent access is serialized by the RMW backend's internal locks (the RTOS
@@ -1090,7 +1099,7 @@ impl SessionHandle {
     /// The returned pointer encodes the session address and is valid as long as
     /// the owning executor lives. Reconstruct via [`Self::from_raw`].
     pub fn into_raw(self) -> *mut core::ffi::c_void {
-        self.0 as *mut core::ffi::c_void
+        self.session as *mut core::ffi::c_void
     }
 
     /// Reconstruct a `SessionHandle` from an opaque pointer
@@ -1099,8 +1108,27 @@ impl SessionHandle {
     /// # Safety
     /// `ptr` must be a pointer obtained from `into_raw()` on a `SessionHandle`
     /// whose underlying session is still live and owned by its original executor.
+    ///
+    /// The domain does not travel in the pointer, so the handle reads domain 0
+    /// until [`with_domain_id`](Self::with_domain_id) states the owner's.
     pub unsafe fn from_raw(ptr: *mut core::ffi::c_void) -> Self {
-        Self(ptr as *mut session::ConcreteSession)
+        Self {
+            session: ptr as *mut session::ConcreteSession,
+            domain_id: 0,
+        }
+    }
+
+    /// The same session, on ROS domain `domain_id`: the domain an executor
+    /// opened over this handle declares on.
+    pub fn with_domain_id(mut self, domain_id: u32) -> Self {
+        self.domain_id = domain_id;
+        self
+    }
+
+    /// The ROS domain an executor opened over this handle declares on: the
+    /// owner's, for a handle from [`Executor::session_handle`].
+    pub fn domain_id(&self) -> u32 {
+        self.domain_id
     }
 }
 
@@ -3768,7 +3796,9 @@ impl<'s> Executor<'s> {
     /// owner) must outlive every executor built from the handle. `None` where
     /// `session_ptr` is.
     pub fn session_handle(&mut self) -> Option<SessionHandle> {
-        self.session_ptr().map(SessionHandle)
+        let domain_id = self.domain_id;
+        self.session_ptr()
+            .map(|session| SessionHandle { session, domain_id })
     }
 
     /// Open an [`Executor`] over the session a [`SessionHandle`] refers to (the
@@ -3780,7 +3810,10 @@ impl<'s> Executor<'s> {
     /// or dropped); access only through executor spin calls.
     #[cfg(feature = "alloc")]
     pub unsafe fn open_with_session_handle(handle: SessionHandle) -> Executor<'static> {
-        unsafe { Executor::<'static>::open_with_session(handle.0) }
+        let mut exec = unsafe { Executor::<'static>::open_with_session(handle.session) };
+        // GitHub #7499 -- the owner's domain, not the 0 floor.
+        exec.domain_id = handle.domain_id;
+        exec
     }
 
     /// phase-271 — sized counterpart to
@@ -3795,7 +3828,10 @@ impl<'s> Executor<'s> {
         backing: &'s mut [MaybeUninit<u64>],
         sizing: super::storage::ExecutorSizing,
     ) -> Self {
-        unsafe { Self::open_with_session_in(handle.0, backing, sizing) }
+        let mut exec = unsafe { Self::open_with_session_in(handle.session, backing, sizing) };
+        // GitHub #7499 -- as `open_with_session_handle`.
+        exec.domain_id = handle.domain_id;
+        exec
     }
 
     /// issue 1571 — a SPAWNED sched task's executor over its slot of the entry's
@@ -3834,7 +3870,10 @@ impl<'s> Executor<'s> {
         handle: SessionHandle,
         slot: &'s mut super::SchedTaskExecutorBackingSlot,
     ) -> Self {
-        unsafe { Self::open_with_session_slot(handle.0, slot) }
+        let mut exec = unsafe { Self::open_with_session_slot(handle.session, slot) };
+        // GitHub #7499 -- as `open_with_session_handle`.
+        exec.domain_id = handle.domain_id;
+        exec
     }
 
     /// Set this sched task executor's active callback-group filter. The
@@ -21431,6 +21470,48 @@ mod p274_w1_sched_task_executor_tests {
         assert!(primary.session_ptr().is_none());
         // The owner itself still works over its inline session.
         let _ = primary.spin_once(core::time::Duration::ZERO);
+    }
+
+    /// A member opened over its owner's handle declares on the owner's
+    /// domain: before, it stayed on 0 unless `set_domain_id` was called, and
+    /// every entity it declared was in another domain's key space.
+    // GitHub #7499.
+    #[test]
+    fn a_member_executor_takes_its_owners_domain() {
+        let mut owner = alloc::boxed::Box::new(Executor::from_session(MockSession::new()));
+        owner.set_domain_id(4);
+        let handle = owner.session_handle().expect("a heap session is shared");
+        assert_eq!(handle.domain_id(), 4);
+        // SAFETY: `owner` outlives `member` and is not moved (boxed).
+        let member = unsafe { Executor::open_with_session_handle(handle) };
+        assert_eq!(member.domain_id(), 4, "the member is on the owner's domain");
+        drop(member);
+
+        // Across the C ABI the pointer carries no domain: the caller states it.
+        let raw = owner.session_handle().expect("shared").into_raw();
+        // SAFETY: `raw` is the live owner's session.
+        let handle = unsafe { super::SessionHandle::from_raw(raw) }.with_domain_id(4);
+        // SAFETY: as above.
+        let member = unsafe { Executor::open_with_session_handle(handle) };
+        assert_eq!(member.domain_id(), 4);
+    }
+
+    /// A node on the primary session declares on the executor's domain, so a
+    /// node domain that differs is refused rather than silently dropped.
+    // GitHub #7499.
+    #[test]
+    fn a_node_domain_the_session_does_not_declare_on_is_refused() {
+        let mut exec = alloc::boxed::Box::new(Executor::from_session(MockSession::new()));
+        exec.set_domain_id(4);
+        assert_eq!(
+            exec.node_builder("other").domain_id(7).build(),
+            Err(crate::NodeError::DomainMismatch {
+                requested: 7,
+                session: 4
+            })
+        );
+        assert!(exec.node_builder("same").domain_id(4).build().is_ok());
+        assert!(exec.node_builder("unstated").build().is_ok());
     }
 
     #[test]

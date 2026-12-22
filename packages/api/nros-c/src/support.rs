@@ -73,6 +73,8 @@ pub(crate) fn node_error_to_ret(err: nros_node::NodeError) -> rcl_ret_t {
         E::RequestInFlight => RCLC_RET_TRY_AGAIN,
         E::ServiceRequestFailed | E::ServiceReplyFailed => RCLC_RET_SERVICE_FAILED,
         E::InvalidSchedContextBinding | E::BackendMismatch => RCL_RET_INVALID_ARGUMENT,
+        // GitHub #7499 -- a node domain the session does not declare on.
+        E::DomainMismatch { .. } => RCL_RET_INVALID_ARGUMENT,
         E::DeclaredDepthMismatch | E::DeclaredQosMismatch => RCLC_RET_REJECTED,
         E::Serialization | E::Deserialization | E::ActionCreationFailed => RCL_RET_ERROR,
         // RFC-0128 D1 -- the node already has a lifecycle state machine.
