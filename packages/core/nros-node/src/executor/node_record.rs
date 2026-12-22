@@ -242,7 +242,12 @@ impl<'a, 'cfg, 's> NodeBuilder<'a, 'cfg, 's> {
         self
     }
 
-    /// Override the domain id for this Node's session.
+    /// The domain id for this Node's session.
+    ///
+    /// Applied only when the Node opens a session of its own. A Node that
+    /// joins the executor's primary session is declared on that session's
+    /// domain; a different value here is logged as a warning, not applied.
+    /// A Node joining an extra session is not compared.
     pub fn domain_id(mut self, domain_id: u32) -> Self {
         self.domain_id = Some(domain_id);
         self
@@ -466,6 +471,22 @@ impl<'a, 'cfg, 's> NodeBuilder<'a, 'cfg, 's> {
             None => self.resolve_session_slot()?,
         };
 
+        // GitHub #7508 -- on the primary session the node's entities are
+        // declared on the executor's domain, so a different domain the node
+        // asked for is not applied. Say so; the node is still created.
+        if let Some((requested, session)) =
+            ignored_domain_request(session_idx, self.domain_id, self.executor.domain_id)
+        {
+            nros_log::log_warn!(
+                nros_log::get_logger("nros"),
+                "node `{}` asked for ROS domain {} but joins a session on domain {}: its entities are declared on domain {}",
+                self.name,
+                requested,
+                session,
+                session
+            );
+        }
+
         // Phase 272 (RFC-0047) — resolve default_sched with precedence:
         //   explicit .sched()  >  table lookup  >  SchedContextId(0)
         //
@@ -678,5 +699,47 @@ mod tests {
         let qos =
             apply_qos_override_codes(QoSProfile::default(), "/t", QoSOverrideRole::Publisher, &[]);
         assert_eq!(qos, QoSProfile::default());
+    }
+}
+
+/// The domain a node asked for that its session will not apply:
+/// `Some((requested, session))` when the node joins the executor's primary
+/// session (slot 0) with a stated domain that differs from the session's.
+///
+/// A node that opens a session of its own applies its domain to that
+/// session, and an extra session's domain is not recorded, so neither is
+/// compared.
+// GitHub #7508.
+pub(crate) fn ignored_domain_request(
+    session_idx: u8,
+    requested: Option<u32>,
+    session_domain: u32,
+) -> Option<(u32, u32)> {
+    match (session_idx, requested) {
+        (0, Some(d)) if d != session_domain => Some((d, session_domain)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod ignored_domain_tests {
+    use super::ignored_domain_request;
+
+    /// Only a stated, different domain on the primary session is reported.
+    // GitHub #7508.
+    #[test]
+    fn a_node_domain_the_primary_session_does_not_apply_is_reported() {
+        assert_eq!(ignored_domain_request(0, Some(7), 4), Some((7, 4)));
+        assert_eq!(
+            ignored_domain_request(0, Some(4), 4),
+            None,
+            "the same domain"
+        );
+        assert_eq!(ignored_domain_request(0, None, 4), None, "no domain stated");
+        assert_eq!(
+            ignored_domain_request(1, Some(7), 4),
+            None,
+            "an extra session is not compared"
+        );
     }
 }
