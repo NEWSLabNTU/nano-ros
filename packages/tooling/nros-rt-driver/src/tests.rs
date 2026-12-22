@@ -1265,11 +1265,36 @@ mod declined_derivation {
     }
 
     fn run(why: &nros_orchestration_ir::entry_groups::Declined) -> DeclineReport {
-        let (m, g, facts) = (model(), groups(), ImageFacts::default());
+        run_on(&model(), why)
+    }
+
+    /// [`model`] with `/control_node/loop` supervised: a safety image.
+    fn supervised() -> SystemModel {
+        let mut m = model();
+        m.contracts
+            .node_paths
+            .get_mut("/control_node/loop")
+            .unwrap()
+            .supervise = Some(
+            nros_orchestration_ir::ros_launch_manifest_model::SuperviseContract {
+                route_deadline_ms: 5.0,
+                reaction: "/control_node/cmd".to_string(),
+                mechanism:
+                    nros_orchestration_ir::ros_launch_manifest_model::SuperviseMechanism::Timer,
+            },
+        );
+        m
+    }
+
+    fn run_on(
+        m: &SystemModel,
+        why: &nros_orchestration_ir::entry_groups::Declined,
+    ) -> DeclineReport {
+        let (g, facts) = (groups(), ImageFacts::default());
         declined(
             "road",
             &Inputs {
-                model: &m,
+                model: m,
                 callback_groups: &g,
                 facts: &facts,
             },
@@ -1325,6 +1350,44 @@ mod declined_derivation {
             d.report.lines
         );
         assert!(d.report.error.is_none(), "{:?}", d.report);
+    }
+
+    /// GitHub #7058 ruling 1, on a safety image (a `supervise:` path): with
+    /// every priority written by hand it is analysed and never reported
+    /// unanalysed, so NROS-0052 cannot stop it; with no callback group the
+    /// same contract stops on NROS-0052, denied by the safety profile.
+    #[test]
+    fn a_safety_image_stops_unanalysed_only_without_a_callback_group() {
+        let m = supervised();
+        let why = nros_orchestration_ir::entry_groups::declined(&m, "zephyr", &groups())
+            .expect("every group's sched task is authored");
+        let d = run_on(&m, &why);
+        let c = d.analysed.expect("an authored safety image is analysed");
+        assert!(c.safety, "the `supervise:` path makes it a safety image");
+        assert!(
+            d.report.lines.iter().all(|l| !l.contains("NROS-0052")),
+            "{:?}",
+            d.report.lines
+        );
+        assert!(
+            d.report
+                .error
+                .as_deref()
+                .is_none_or(|e| !e.contains("NROS-0052")),
+            "{:?}",
+            d.report.error
+        );
+
+        let d = run_on(
+            &m,
+            &nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups,
+        );
+        assert!(d.analysed.is_none());
+        let why = d
+            .report
+            .error
+            .expect("a safety image with nothing analysed stops");
+        assert!(why.contains("NROS-0052"), "{why}");
     }
 
     /// No callback group: nothing is analysed, and the stated latencies are
