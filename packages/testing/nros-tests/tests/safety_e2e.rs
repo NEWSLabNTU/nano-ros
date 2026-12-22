@@ -6,10 +6,11 @@
 //! - Backward compatibility (safety publisher → standard listener)
 
 use nros_tests::fixtures::{
-    ManagedProcess, RequireFixture, Rmw, ZenohRouter, build_message_info_observer,
-    build_native_c_example_rmw, build_native_cpp_example_rmw,
-    build_native_declarative_safety_listener, build_native_e2e_fault_talker,
-    build_native_listener_safety, build_native_talker_safety, require_zenohd, zenohd_unique,
+    ManagedProcess, RequireFixture, Rmw, ZenohRouter, build_c_companion_listener,
+    build_cpp_companion_listener, build_message_info_observer, build_native_c_example_rmw,
+    build_native_cpp_example_rmw, build_native_declarative_safety_listener,
+    build_native_e2e_fault_talker, build_native_listener_safety, build_native_talker_safety,
+    require_zenohd, zenohd_unique,
 };
 use rstest::rstest;
 use std::time::Duration;
@@ -481,22 +482,60 @@ fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: Zeno
     require_zenohd();
     let listener_path =
         build_native_declarative_safety_listener().require("declarative-safety-listener");
-    let talker_path = build_native_e2e_fault_talker().require("e2e fault talker");
-    let locator = zenohd_unique.locator();
-
     let mut listener_cmd = Command::new(listener_path);
     listener_cmd
-        .env("NROS_LOCATOR", &locator)
         .env("NROS_COMPANION_DATA_ID", "257")
         .env("RUST_LOG", "info");
-    let mut listener = ManagedProcess::spawn_image(listener_cmd, "decl-companion-listener")
-        .expect("start the declarative listener");
+    refused_companion_frames_arrive_in_order(&zenohd_unique, listener_cmd, "declarative");
+}
+
+// GitHub #7385.
+/// The C and C++ companion tables and fault callbacks, against real frames:
+/// each listener lists `/chatter` (Data ID 0x0101) in its language's
+/// companion table and registers a fault callback, and its validated callback
+/// subscription must hand over the intact frames' messages and report the
+/// four broken frames to the fault callback, each with its reason and count,
+/// in their places among the messages for data 9 to 17.
+#[rstest]
+#[case::c("c")]
+#[case::cpp("cpp")]
+fn c_and_cpp_listeners_see_refused_companion_frames_in_order(
+    zenohd_unique: ZenohRouter,
+    #[case] lang: &str,
+) {
+    use std::process::Command;
+    require_zenohd();
+    let listener_path = match lang {
+        "c" => build_c_companion_listener().require("c companion listener"),
+        "cpp" => build_cpp_companion_listener().require("cpp companion listener"),
+        other => unreachable!("no {other} companion listener"),
+    };
+    refused_companion_frames_arrive_in_order(&zenohd_unique, Command::new(listener_path), lang);
+}
+
+/// Start `listener_cmd` and `e2e-fault-talker companion` on `router`, and
+/// assert the listener's callbacks for data 9 to 17: each intact frame's
+/// message, and each broken frame's refusal with its reason and count, in
+/// arrival order. Every listener prints the same two line shapes.
+fn refused_companion_frames_arrive_in_order(
+    router: &ZenohRouter,
+    mut listener_cmd: std::process::Command,
+    what: &str,
+) {
+    use std::process::Command;
+    let talker_path = build_native_e2e_fault_talker().require("e2e fault talker");
+    let locator = router.locator();
+
+    listener_cmd.env("NROS_LOCATOR", &locator);
+    let mut listener =
+        ManagedProcess::spawn_image(listener_cmd, &format!("{what}-companion-listener"))
+            .expect("start the companion listener");
     listener
         .wait_for_output_pattern(
             nros_tests::output::SAFETY_LISTENER_READY_MARKER,
             Duration::from_secs(10),
         )
-        .expect("declarative listener did not start");
+        .unwrap_or_else(|e| panic!("[{what}] companion listener did not start: {e:?}"));
     let mut talker_cmd = Command::new(talker_path);
     talker_cmd
         .arg("companion")
@@ -507,7 +546,7 @@ fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: Zeno
 
     let output = listener
         .wait_for_output_pattern("data=17 ", Duration::from_secs(30))
-        .expect("the listener did not receive data 17");
+        .unwrap_or_else(|e| panic!("[{what}] the listener did not receive data 17: {e:?}"));
     // The callbacks in order, each a message's data or a refusal's text.
     let events: Vec<String> = output
         .lines()
@@ -522,7 +561,7 @@ fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: Zeno
     let from = events
         .iter()
         .position(|e| e.starts_with("data=9 "))
-        .unwrap_or_else(|| panic!("no callback for data 9:\n{output}"));
+        .unwrap_or_else(|| panic!("[{what}] no callback for data 9:\n{output}"));
     let want = [
         "data=9 gap=0 dup=false crc=ok",
         "topic=/chatter reason=ShortHeader { received: 5 } refused=1",
@@ -541,7 +580,7 @@ fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: Zeno
         .collect();
     assert_eq!(
         got, want,
-        "the declarative callbacks for data 9 to 17, in order:\n{output}"
+        "[{what}] the callbacks for data 9 to 17, in order:\n{output}"
     );
 }
 

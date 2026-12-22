@@ -205,6 +205,8 @@ static C_ACTION_CLIENT_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// Cached path to the raw-goal wire probe (issue 0454 / phase-354 W3)
 static ACTION_RAW_GOAL_PROBE_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static C_COMPANION_LISTENER_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static CPP_COMPANION_LISTENER_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// Cached path to the c-xrce-talker binary
 static C_XRCE_TALKER_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -9464,6 +9466,37 @@ pub fn build_action_raw_goal_probe() -> TestResult<&'static Path> {
             build_cmake_leaf_rmw(
                 "packages/testing/nros-tests/bins/action-raw-goal-probe",
                 "action_raw_goal_probe",
+                Rmw::Zenoh,
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #7385 -- the C companion listener (cached): a callback subscription
+/// receiving /chatter as E2E companion frames through the C companion table,
+/// with every refused frame logged by the fault callback. A test probe under
+/// `packages/testing/nros-tests/bins/`, so it resolves through
+/// [`build_cmake_leaf_rmw`]. Consumed by tests/safety_e2e.rs.
+pub fn build_c_companion_listener() -> TestResult<&'static Path> {
+    C_COMPANION_LISTENER_BINARY
+        .get_or_try_init(|| {
+            build_cmake_leaf_rmw(
+                "packages/testing/nros-tests/bins/c-companion-listener",
+                "c_companion_listener",
+                Rmw::Zenoh,
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #7385 -- the C++ companion listener (cached), the C++ face of
+/// [`build_c_companion_listener`]. Consumed by tests/safety_e2e.rs.
+pub fn build_cpp_companion_listener() -> TestResult<&'static Path> {
+    CPP_COMPANION_LISTENER_BINARY
+        .get_or_try_init(|| {
+            build_cmake_leaf_rmw(
+                "packages/testing/nros-tests/bins/cpp-companion-listener",
+                "cpp_companion_listener",
                 Rmw::Zenoh,
             )
         })
