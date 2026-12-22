@@ -3324,6 +3324,7 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
                     .filter(|_| o.service == Service::Direct)
                     .map(|a| a.period_us),
                 response_us: known.get(&o.name).map(|r| r.us),
+                releases: load.arrival,
             });
         }
         if blocks {
@@ -4088,6 +4089,9 @@ pub(crate) struct Member {
     pub(crate) period_us: Option<u64>,
     /// Its own response bound, from its nominal release, when one is known.
     pub(crate) response_us: Option<u64>,
+    /// How its jobs are released, which bounds how many are released in a
+    /// window (GitHub #7475).
+    pub(crate) releases: Arrival,
 }
 
 impl Member {
@@ -4104,12 +4108,29 @@ impl Member {
     }
 
     /// The most of it that runs before a job of `me` starts, `t` after the
-    /// busy period does, when `me` waits for `passes` passes to end: once in
-    /// each, and once more in the pass that runs `me`.
-    fn ahead_of(&self, passes: u64, t: u64) -> u64 {
-        let runs = passes + u64::from(self.ahead);
-        let per_pass = runs.saturating_mul(self.c);
-        self.within(t).map_or(per_pass, |w| w.min(per_pass))
+    /// busy period does, when `competing` jobs that are not behind `me` are
+    /// released in those `t` (GitHub #7475).
+    ///
+    /// One of equal or more urgent rank is itself competing: the busy period
+    /// starts with none of its jobs waiting, so it runs no more than the jobs
+    /// it releases in the window. One behind `me` starts at most once in each
+    /// pass, and each pass after the first uses up a competing job released
+    /// in the window, so it starts at most once more than those: rlm's
+    /// `RlmProofs.Rta.order_of_passes`. Either way no more than its own
+    /// releases allow ([`Member::within`]).
+    fn ahead_of(&self, competing: u64, t: u64) -> u64 {
+        let jobs = if self.ahead {
+            self.releases.eta(t)
+        } else {
+            competing.saturating_add(1)
+        };
+        let most = jobs.saturating_mul(self.c);
+        self.within(t).map_or(most, |w| w.min(most))
+    }
+
+    /// How many of its jobs are released in a window of `t`.
+    fn released_in(&self, t: u64) -> u64 {
+        self.releases.eta(t)
     }
 }
 
@@ -4178,19 +4199,41 @@ impl OwnLevel {
     /// rest of a pass: R_q for every job q = 1..N of the longest run of its
     /// jobs in which each is released before the one ahead of it is done.
     ///
-    /// The first is released in a pass, runs in the next, and each later one
-    /// a pass after that. So before job q starts, q passes end that do not
-    /// serve it (each member and the tail once each), its own earlier jobs
-    /// run, and then the members ahead of it in its pass. A member also runs
-    /// no more than its own releases allow ([`Member::within`]). More urgent
-    /// levels are counted from the start of their busy period, in which this
-    /// level does not run, as [`busy_period_jobs`] counts them.
+    /// Before job q starts its own earlier jobs run, a pass's tail ends once
+    /// in each pass, which is at most once more than the competing jobs
+    /// released in the window, and the members run as
+    /// [`Member::ahead_of`] counts them: one of equal or more urgent rank its
+    /// releases in the window, one behind at most once more than the jobs
+    /// that compete with `me` released in the window (rlm's count,
+    /// `RlmProofs.Rta.order_of_passes`). More urgent levels are counted from
+    /// the start of their busy period, in which this level does not run, as
+    /// [`busy_period_jobs`] counts them.
     ///
-    /// The q + 1 passes are not proved (GitHub #7475). They are counted from
-    /// the start of the busy period, and before job q's release a member can
-    /// start once in every pass, which they leave out. rlm proves the larger
-    /// count: once more than the competing jobs released in the busy period.
-    /// No simulated response has exceeded this bound yet.
+    /// GitHub #7475: a member behind used to be charged q + 1 runs, a pass
+    /// for each of `me`'s own jobs. Counted from the start of the busy
+    /// period, that leaves out the passes before job q's release, which other
+    /// jobs of the level drive; nano-ros's simulator saw a member behind
+    /// start far more often.
+    /// How many jobs that compete with `me` are released in a window of `t`
+    /// from the start of the busy period: its own, the members' of equal or
+    /// more urgent rank, and the more urgent levels'.
+    fn competing(&self, me: Arrival, t: u64) -> u64 {
+        me.eta(t)
+            .saturating_add(
+                self.members
+                    .iter()
+                    .filter(|m| m.ahead)
+                    .map(|m| m.released_in(t))
+                    .fold(0, u64::saturating_add),
+            )
+            .saturating_add(
+                self.outside
+                    .iter()
+                    .map(|l| l.arrival.eta(t))
+                    .fold(0, u64::saturating_add),
+            )
+    }
+
     fn waiting_jobs(
         &self,
         me: Arrival,
@@ -4212,22 +4255,58 @@ impl OwnLevel {
         // (its run in the last pass, or the job its response lets run late),
         // which `carry_in` says is there: at full load that is what keeps
         // the count from closing.
-        let mut all = self.outside.clone();
+        //
+        // GitHub #7475: every competing release can end a pass, so it brings a
+        // tail; a member behind starts no faster than its own releases nor than
+        // the competing ones, and the shortest competing period stands for the
+        // second, which only ever undercounts it.
+        let shortest = self
+            .outside
+            .iter()
+            .map(|l| l.arrival.period_us)
+            .chain(
+                self.members
+                    .iter()
+                    .filter(|m| m.ahead)
+                    .map(|m| m.releases.period_us),
+            )
+            .fold(me.period_us, u64::min)
+            .max(1);
+        let mut all: Vec<Load> = self
+            .outside
+            .iter()
+            .map(|l| Load {
+                c: l.c.saturating_add(self.tail),
+                ..l.clone()
+            })
+            .collect();
         all.push(Load {
             c: each,
             arrival: me,
             carry_in: 0,
         });
-        all.extend(self.members.iter().map(|m| Load {
-            c: m.c,
-            arrival: Arrival {
-                period_us: match (m.period_us, m.response_us) {
-                    (Some(t), Some(_)) => t.max(me.period_us),
-                    _ => me.period_us,
-                },
-                jitter_us: 0,
-            },
-            carry_in: u64::from(m.ahead && m.response_us.is_none_or(|r| r > m.c)),
+        all.extend(self.members.iter().map(|m| {
+            if m.ahead {
+                Load {
+                    c: m.c.saturating_add(self.tail),
+                    arrival: m.releases,
+                    carry_in: 0,
+                }
+            } else {
+                Load {
+                    c: m.c,
+                    arrival: Arrival {
+                        period_us: m
+                            .period_us
+                            .filter(|_| m.response_us.is_some())
+                            .map_or(shortest, |t| t.max(shortest)),
+                        jitter_us: 0,
+                    },
+                    // The one start more than the competing releases: at
+                    // full load it is what keeps the window from closing.
+                    carry_in: m.c,
+                }
+            }
         }));
         if never_closes(self.blocking, &all) {
             return Err(never_lets_up());
@@ -4237,12 +4316,14 @@ impl OwnLevel {
         loop {
             fixed_point_step();
             let jobs = me.eta(len);
+            let competing = self.competing(me, len);
             let next = self.blocking
-                + jobs.saturating_mul(each)
+                + jobs.saturating_mul(c + own)
+                + (competing + 1).saturating_mul(self.tail)
                 + self
                     .members
                     .iter()
-                    .map(|m| m.ahead_of(jobs, len))
+                    .map(|m| m.ahead_of(competing, len))
                     .sum::<u64>()
                 + self.outside.iter().map(|l| l.in_window(len)).sum::<u64>();
             if next <= len {
@@ -4259,16 +4340,20 @@ impl OwnLevel {
         }
         let mut per_job = Vec::with_capacity(jobs as usize);
         for q in 0..jobs {
-            let ahead = self.blocking + q * (c + own) + (q + 1) * self.tail;
+            let ahead = self.blocking + q * (c + own);
             // Its start: the least time all of that and the rest is done by.
-            let mut s = ahead;
+            // A pass's tail ends at most once more than the competing jobs
+            // released by then, as a member behind starts.
+            let mut s = ahead + self.tail;
             loop {
                 fixed_point_step();
+                let competing = self.competing(me, s + 1);
                 let next = ahead
+                    + (competing + 1).saturating_mul(self.tail)
                     + self
                         .members
                         .iter()
-                        .map(|m| m.ahead_of(q + 1, s + 1))
+                        .map(|m| m.ahead_of(competing, s + 1))
                         .sum::<u64>()
                     + self.outside.iter().map(|l| l.released_by(s)).sum::<u64>();
                 if next <= s {
@@ -6989,13 +7074,24 @@ mod tests {
         // twice, for 4, before a member's own rate bounded it).
         let v = analyse(&core(vec![task("A", 0, 0, 1, 12, 12), b.clone()]));
         assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
-        // A less urgent member it would have run before now runs first.
+        // Less urgent members it would have run before now run first. Each
+        // starts at most once more than the jobs competing with B released
+        // before B starts (rlm's count, GitHub #7475): over the 15 µs that
+        // takes, B releases two, and C's and E's own period of 12 caps each
+        // at two jobs: R = 2·3 + 2·4 + 2 = 16. It counted one pass, for 9,
+        // before; that count was not proved.
         let v = analyse(&core(vec![
             b,
             task("C", 0, 2, 3, 12, 12),
             task("E", 0, 3, 4, 12, 12),
         ]));
-        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 9 });
+        assert_eq!(
+            r_of(&v, "B"),
+            Outcome::Misses {
+                r_us: Some(16),
+                why: "R = 16 µs exceeds D = 12 µs".into(),
+            }
+        );
     }
 
     // 133's review of #6211, item 1: the extra pass is preempted by more

@@ -680,11 +680,16 @@ fn the_fully_stated_image_bounds_its_chain() {
     //  - one request to each of the 11 built-in services, each a job with its
     //    overhead: 11 × (80 + 4 + 2 + 3) = 979
     //  - two more kernel ticks the longer window crosses: 2 × 3 = 6
-    // 1 780 + 41 + 341 + 979 + 6 = 3 147. The request spacing is 100 ms; any
-    // T above s gives the same bound (1 700 µs: 3 147), and T below it a
-    // second request per stream (1 600 µs: 4 470).
+    // 1 780 + 41 + 341 + 979 + 6 = 3 147 under the count before GitHub #7475.
+    //  - Since #7475, the pass's own work is charged once per pass, and the
+    //    passes before `on_sample` starts are at most one more than the jobs
+    //    competing with it released by then (rlm's count): 28 of them, its
+    //    own and the two timers' and the service streams', so 29 × 41 where
+    //    it was 41 once: + 28 × 41 = 1 148.
+    //  - The longer window crosses one more kernel tick: + 3.
+    // 3 147 + 1 148 + 3 = 4 298, s = 2 786.
     let response = response.expect("the response is known");
-    assert_eq!(response, 1_780 + 41 + 341 + 979 + 6, "{r:#}");
+    assert_eq!(response, 1_780 + 41 + 341 + 979 + 6 + 28 * 41 + 3, "{r:#}");
     assert_eq!(
         r["verdict"]["bound"]["us"].as_u64(),
         Some(21_000 + 51_000 + response),
@@ -772,10 +777,16 @@ fn bounded_response(model: &SystemModel) -> Option<u64> {
 }
 
 // GitHub #6820: on one non-preemptive level a request counts ahead of
-// `on_sample` when it is released by its start s = 1 635 µs, not over its
-// response. A release AT s counts (`released_by` is ⌊(s + J)/T⌋ + 1, the
-// closed interval [0, s]). So every request spacing above s gives one
-// request per service, and one below it a second.
+// `on_sample` when it is released by its start s = 2 786 µs (see
+// `the_fully_stated_image_bounds_its_chain`), not over its response. A
+// release AT s counts (`released_by` is ⌊(s + J)/T⌋ + 1, the closed interval
+// [0, s]). So a request spacing above s gives one request per service.
+//
+// GitHub #7475: below that, each request is also a competing job, and each
+// one adds a pass to every callback of the level, `on_tick` included, whose
+// bound then does not close: `tick_in`'s releases, which `on_tick` publishes,
+// have no bound, and nor does `on_sample`. Under the unproved count before
+// #7475 a spacing of 1.6 ms gave 4 470.
 #[test]
 fn a_request_counts_ahead_of_the_job_when_it_is_released_by_its_start() {
     let at = |n: &str| {
@@ -784,10 +795,8 @@ fn a_request_counts_ahead_of_the_job_when_it_is_released_by_its_start() {
         });
         bounded_response(&model)
     };
-    assert_eq!(at("1700us"), Some(3_147), "one request per service");
-    // A second request to each of 11: 11 × (80 + 9 of overhead + 31 of its
-    // wake's pass work), and one more tick of 3 µs.
-    assert_eq!(at("1600us"), Some(3_147 + 11 * (80 + 9 + 31) + 3));
+    assert_eq!(at("2900us"), Some(4_298), "one request per service");
+    assert_eq!(at("1700us"), None, "the level's bounds no longer close");
 }
 
 // GitHub #7161 -- the wake-source effect, by hand. The executor's caller
@@ -834,12 +843,15 @@ fn the_callers_budget_adds_one_pass_of_its_level_ahead_of_the_job() {
             trigger: None,
         }],
     };
+    // Since GitHub #7475 (see `the_fully_stated_image_bounds_its_chain`) the
+    // control is 4 298, and the caller budget's release is one more competing
+    // job, so one more pass's own work (41) beside its 40: 4 379.
     assert_eq!(
         route(Some(caller_budget)),
-        (Some(75_147 + 40), Some(3_147 + 40))
+        (Some(76_298 + 40 + 41), Some(4_298 + 40 + 41))
     );
     // The control: the same image with no wake source stated.
-    assert_eq!(route(None), (Some(75_147), Some(3_147)));
+    assert_eq!(route(None), (Some(76_298), Some(4_298)));
 }
 
 // GitHub #6820: a pass runs a built-in service's callback once per

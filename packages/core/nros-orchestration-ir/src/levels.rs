@@ -430,6 +430,10 @@ fn response_given(
                 // A served one's jobs do not follow its period.
                 period_us: (j.carry_in == 0 && j.run == j.c).then_some(j.t),
                 response_us: known.get(&k).copied(),
+                releases: crate::rta::Arrival {
+                    period_us: j.t,
+                    jitter_us: 0,
+                },
             }
         })
         .collect();
