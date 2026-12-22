@@ -748,6 +748,10 @@ pub struct ProbeFacts {
     /// refuse such a row for being missing from the contract. Recorded by
     /// the creator, never inferred from the name.
     pub runtime_created: bool,
+    /// GitHub #7437 -- a service client row the probe recorded with a reply
+    /// callback (sidecar `reply_callback`, schema v15). Such a client holds a
+    /// request buffer in the executor arena. `false` on every other kind.
+    pub reply_callback: bool,
 }
 
 /// The QoS one probe row recorded: what the CODE asked for, before any
@@ -2803,6 +2807,13 @@ pub struct DerivedEntityKnobs {
     /// `create_publisher` at boot (`Full`, code -3 on the C++ ABI). RFC-0100
     /// D6 is the rule this follows -- worst case when refused.
     pub tl_slots: usize,
+    /// GitHub #7437 -- the service clients declared with a reply callback, each
+    /// of which holds one receive buffer of request space in the executor
+    /// arena. `Refused` when a service-client row cannot say whether it has
+    /// one (no probe observed it): a consumer then counts every service client,
+    /// the worst case (RFC-0100 D6), and an under-count is the arena-oracle
+    /// class of failure (`BufferTooSmall` at registration).
+    pub async_service_clients: nros_sizing_descriptor::Fact<usize>,
     /// Per-kind counts across the image, in [`ALL_ENTITY_KINDS`] order.
     pub per_kind: BTreeMap<&'static str, usize>,
     /// Per-component `(pkg, component, entities, slots)`, so the output records
@@ -2876,6 +2887,18 @@ impl DerivedEntityKnobs {
                 (other, Fact::Absent) => other,
             };
         }
+        // GitHub #7437 -- the same reduction as `tl` above.
+        let mut async_clients: nros_sizing_descriptor::Fact<usize> =
+            nros_sizing_descriptor::Fact::Absent;
+        for k in per_image {
+            async_clients = match (async_clients, &k.async_service_clients) {
+                (Fact::Refused(r), _) => Fact::Refused(r),
+                (_, Fact::Refused(r)) => Fact::Refused(r.clone()),
+                (Fact::Stated(a), Fact::Stated(b)) => Fact::Stated(a.max(*b)),
+                (Fact::Absent, Fact::Stated(b)) => Fact::Stated(*b),
+                (other, Fact::Absent) => other,
+            };
+        }
         let mut per_kind: BTreeMap<&'static str, usize> = BTreeMap::new();
         let mut per_component: Vec<(String, String, usize, usize)> = Vec::new();
         for k in per_image {
@@ -2926,6 +2949,7 @@ impl DerivedEntityKnobs {
                 .fold(None, |acc, k| RxTaskBudget::larger(acc, k.rx_task_budget)),
             tl_publishers: tl,
             tl_slots: m(|k| k.tl_slots),
+            async_service_clients: async_clients,
             per_kind,
             per_component,
             // Issue 3025 -- per package, the most instances any image runs:
@@ -5930,6 +5954,10 @@ impl EntityInventory {
         // Collected rather than counted inline, because the rule is
         // `nros_sizing_descriptor`'s and this loop must not restate it.
         let mut tl_decls: Vec<EntityDecl> = Vec::new();
+        // GitHub #7437 -- service clients declared with a reply callback, or
+        // the first row that cannot say (refused: no probe observed it).
+        let mut async_clients = 0usize;
+        let mut async_unknown: Option<String> = None;
         for c in self.components() {
             let mut slots = 0usize;
             let mut count = 0usize;
@@ -5955,6 +5983,24 @@ impl EntityInventory {
                     *cell.entry(e.kind.tag()).or_insert(0) += k;
                 }
                 count += k;
+                if e.kind == EntityKind::ServiceClient {
+                    match e.probe {
+                        Some(p) if p.reply_callback => async_clients += k,
+                        Some(_) => {}
+                        None => {
+                            async_unknown.get_or_insert_with(|| {
+                                format!(
+                                    "service client `{}` of component `{}` was not observed by \
+                                     the metadata probe, so whether it has a reply callback (and \
+                                     a request buffer) is not known; every service client is \
+                                     counted",
+                                    e.name.as_deref().unwrap_or("?"),
+                                    c.component
+                                )
+                            });
+                        }
+                    }
+                }
                 tl_decls.extend(std::iter::repeat_n(e, k).cloned());
             }
             max_cell_entities = max_cell_entities.max(cell.values().copied().max().unwrap_or(0));
@@ -6234,6 +6280,10 @@ impl EntityInventory {
             rx_task_budget,
             tl_publishers,
             tl_slots: tl_queryables,
+            async_service_clients: match async_unknown {
+                Some(why) => nros_sizing_descriptor::Fact::Refused(why),
+                None => nros_sizing_descriptor::Fact::Stated(async_clients),
+            },
             per_kind,
             per_component,
             class_instances: self.class_instances.clone(),
@@ -14795,6 +14845,7 @@ mod shared_runtime_tests {
             rx_task_budget: None,
             tl_publishers: nros_sizing_descriptor::Fact::Stated(1),
             tl_slots: 1,
+            async_service_clients: nros_sizing_descriptor::Fact::Stated(0),
             per_kind: BTreeMap::new(),
             per_component: Vec::new(),
             class_instances: None,
@@ -15804,6 +15855,7 @@ mod declaration_disagreement_tests {
             language: None,
             qos: None,
             runtime_created: true,
+            reply_callback: false,
         });
         d.push(rosout);
         let mut inv = EntityInventory::new("probe");

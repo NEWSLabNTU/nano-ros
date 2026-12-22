@@ -453,6 +453,11 @@ pub struct SourceClient {
     /// phase-463 W1 (schema v2); `None` on a v1 sidecar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qos: Option<QosProfile>,
+    /// Schema v15 (GitHub #7437) -- the reply callback a SERVICE client was
+    /// declared with; absent for a client with none and for every action
+    /// client. Such a client holds a request buffer in the executor arena.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_callback: Option<String>,
     /// Schema v8 -- `runtime` when the RUNTIME created this endpoint for its
     /// own use (parameter services, `/rosout`, lifecycle services, an action's
     /// internal endpoints); absent when the application did. Declared here

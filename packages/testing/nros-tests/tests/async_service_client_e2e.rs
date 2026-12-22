@@ -9,7 +9,9 @@
 //!   * while a request to an absent server is outstanding, the client's 10 ms
 //!     timer keeps firing, and the callback reports the timeout at the time the
 //!     contract declares;
-//!   * a blocking `call` waits its own declared time, not the 2 s default.
+//!   * a blocking `call` waits its own declared time, not the 2 s default;
+//!   * a request sent from a timer callback, not from `tick`, is answered, and
+//!     one to the absent server times out at its declared time (GitHub #7437).
 //!
 //! Run with: `cargo nextest run -p nros-tests --test async_service_client_e2e`
 
@@ -18,7 +20,10 @@ use nros_tests::{
         ManagedProcess, RequireFixture, ZenohRouter, build_async_service_client, require_zenohd,
         zenohd_unique,
     },
-    output::{ASYNC_REPLY_PREFIX, ASYNC_TIMEOUT_PREFIX, BLOCKING_CALL_PREFIX},
+    output::{
+        ASYNC_REPLY_PREFIX, ASYNC_TIMEOUT_PREFIX, BLOCKING_CALL_PREFIX, CALLBACK_REPLY_PREFIX,
+        CALLBACK_TIMEOUT_PREFIX,
+    },
 };
 use rstest::rstest;
 use std::{process::Command, time::Duration};
@@ -56,9 +61,9 @@ fn a_client_keeps_its_period_and_times_out_as_its_contract_declares(zenohd_uniqu
         .env("NROS_LOCATOR", zenohd_unique.locator());
     let mut proc =
         ManagedProcess::spawn_image(cmd, "async-service-client").expect("spawn the image");
-    let out = proc.wait_for_output_pattern(BLOCKING_CALL_PREFIX, Duration::from_secs(30));
+    let out = proc.wait_for_output_pattern(CALLBACK_TIMEOUT_PREFIX, Duration::from_secs(30));
     proc.kill();
-    let out = out.expect("the image never finished its three calls");
+    let out = out.expect("the image never finished its five calls");
 
     assert_eq!(after(&out, ASYNC_REPLY_PREFIX), "5", "{out}");
 
@@ -82,4 +87,13 @@ fn a_client_keeps_its_period_and_times_out_as_its_contract_declares(zenohd_uniqu
         "the contract declares {MUTE_TIMEOUT_MS} ms and the blocking call took {ms} ms\n{out}"
     );
     assert!(blocking.ends_with("answered=false"), "{out}");
+
+    // Sent from the `beat` callback: answered, then timed out on time.
+    assert_eq!(after(&out, CALLBACK_REPLY_PREFIX), "5", "{out}");
+    let ms = number(after(&out, CALLBACK_TIMEOUT_PREFIX));
+    assert!(
+        (ABSENT_TIMEOUT_MS..DEFAULT_WAIT_MS).contains(&ms),
+        "the contract declares {ABSENT_TIMEOUT_MS} ms and the callback-sent request \
+         timed out at {ms} ms\n{out}"
+    );
 }

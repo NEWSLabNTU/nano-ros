@@ -9,6 +9,9 @@
 //!    timer fired meanwhile.
 //! 3. `/mute`, which is served and never answers, with a blocking `call`: it
 //!    returns after that client's declared timeout, not the 2 s default.
+//! 4. `/add_two_ints` again and then `/absent` again, each sent from the
+//!    `beat` timer's callback rather than from `tick` (GitHub #7437): the reply,
+//!    and then the timeout, arrive in `on_reply` as they did for steps 1 and 2.
 
 #![no_std]
 
@@ -42,6 +45,8 @@ enum Step {
     Sum,
     Absent,
     Blocking,
+    CallbackSum,
+    CallbackAbsent,
     Done,
 }
 
@@ -66,7 +71,29 @@ impl ExecutableNode for AsyncClient {
 
     fn on_callback(state: &mut Self::State, callback: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
         match callback.as_str() {
-            "beat" => state.beats += 1,
+            "beat" => {
+                state.beats += 1;
+                // Step 4: send from this callback, not from `tick`.
+                let service = match state.step {
+                    Step::CallbackSum => "/add_two_ints",
+                    Step::CallbackAbsent => "/absent",
+                    _ => return,
+                };
+                if state.sent.is_some() {
+                    return;
+                }
+                let request = AddTwoIntsRequest { a: 2, b: 3 };
+                match ctx.send_request_for_name::<AddTwoIntsRequest, 64>(service, &request) {
+                    Ok(()) => {
+                        state.beats = 0;
+                        state.sent = Some(nros::time::now());
+                    }
+                    Err(e) => {
+                        log::error!("async_client: callback send to {service} failed: {e:?}");
+                        state.step = Step::Done;
+                    }
+                }
+            }
             "on_reply" => {
                 let Some(sent) = state.sent.take() else {
                     log::error!("async_client: a reply callback with nothing outstanding");
@@ -86,10 +113,22 @@ impl ExecutableNode for AsyncClient {
                         log::info!("async timeout: ms={ms} beats={beats}");
                         state.step = Step::Blocking;
                     }
+                    Step::CallbackSum if !ctx.reply_timed_out() && !ctx.send_failed() => {
+                        match ctx.message::<AddTwoIntsResponse>() {
+                            Ok(r) => log::info!("callback reply: sum={}", r.sum),
+                            Err(e) => log::error!("callback reply: undecodable: {e:?}"),
+                        }
+                        state.step = Step::CallbackAbsent;
+                    }
+                    Step::CallbackAbsent if ctx.reply_timed_out() => {
+                        log::info!("callback timeout: ms={ms} beats={beats}");
+                        state.step = Step::Done;
+                    }
                     _ => {
                         log::error!(
-                            "async_client: wrong outcome, timed_out={}",
-                            ctx.reply_timed_out()
+                            "async_client: wrong outcome, timed_out={} send_failed={}",
+                            ctx.reply_timed_out(),
+                            ctx.send_failed()
                         );
                         state.step = Step::Done;
                     }
@@ -122,10 +161,11 @@ impl ExecutableNode for AsyncClient {
                 );
                 let ms = nros::time::now().saturating_sub(start).as_millis();
                 log::info!("blocking call: ms={ms} answered={}", answer.is_ok());
-                state.step = Step::Done;
+                state.step = Step::CallbackSum;
                 return;
             }
-            Step::Done => return,
+            // Step 4 sends from the `beat` callback.
+            Step::CallbackSum | Step::CallbackAbsent | Step::Done => return,
         };
         match ctx.send_request_for_name::<AddTwoIntsRequest, 64>(service, &request) {
             Ok(()) => {

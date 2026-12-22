@@ -229,6 +229,8 @@ ctx.send_request_for_name::<AddTwoIntsRequest, 64>("/add_two_ints", &req)?;
 // in `on_callback`, when `callback.as_str() == "on_sum"`
 if ctx.reply_timed_out() {
     // no reply in time; send again if it matters
+} else if ctx.send_failed() {
+    // a request sent from a callback could not be sent
 } else {
     let reply = ctx.message::<AddTwoIntsResponse>()?;
 }
@@ -237,6 +239,19 @@ if ctx.reply_timed_out() {
 The server may run on the client's own priority level, where a waiting call
 is refused. A client has one request in flight: sending again before its
 callback has run returns `NodeDeclError::Busy`.
+
+A component with no `tick` can send from any of its callbacks, with the same
+`ctx.send_request_for_name`. The request is copied and sent once the callback
+returns. Every request ends in the client's reply callback, exactly once, in
+one of three ways: the reply, `reply_timed_out()`, or `send_failed()`. The
+executor wakes for the client's `timeout` on its own, so a component with no
+tick and nothing else to do still hears the timeout on time.
+
+A client declared with a reply callback costs one receive buffer more of
+executor arena RAM, to hold a request sent from a callback. That buffer is
+the image's largest declared message (`DEFAULT_RX_BUF_SIZE`, 1024 bytes when
+no message bound is declared). A request type that can be larger is refused
+when the client is declared (`NodeDeclError::RequestTooLarge`).
 
 How long either kind of call waits is the client's `timeout` in the
 [contract](../reference/contract-format.md):
