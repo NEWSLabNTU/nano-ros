@@ -3,8 +3,8 @@
 //! The workspace `std_msgs` shadow (carrying `Marker.msg`) must win over the
 //! AMENT-installed `std_msgs` (which ships no `Marker.msg`). The proof is the
 //! linked consumer binary's symbol table: it carries the workspace-only
-//! `std_msgs::msg::Marker` C++ type symbols + the cbindgen FFI symbol
-//! `nros_cpp_serialize_std_msgs_msg_marker` — both only exist if the workspace
+//! `std_msgs::msg::Marker` C++ type symbols + the FFI symbol
+//! `nros_cpp_publish_std_msgs_msg_marker` — both only exist if the workspace
 //! copy supplied the type.
 //!
 //! The cmake configure + build run in the **build stage** — the `shadowing`
@@ -96,7 +96,11 @@ fn workspace_std_msgs_shadows_ament_in_consumer_binary() -> nros_tests::TestResu
     );
     let nm_out = String::from_utf8_lossy(&nm.stdout);
 
-    let ffi_marker_symbol = "nros_cpp_serialize_std_msgs_msg_marker";
+    // The FFI function the consumer's `Publisher<Marker>::publish` calls. A host
+    // image links with --gc-sections, so the asserted symbol must be one the
+    // program USES: an export nothing references (the per-type serialize, which
+    // publish no longer calls) is dropped whichever std_msgs was linked.
+    let ffi_marker_symbol = "nros_cpp_publish_std_msgs_msg_marker";
     assert!(
         nm_out.contains(ffi_marker_symbol),
         "nm did NOT find `{ffi_marker_symbol}` — the workspace std_msgs::Marker shadow was not \
