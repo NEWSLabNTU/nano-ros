@@ -121,7 +121,12 @@ where the caller can skip a cycle.
 
 **D4 — A failed lookup.** Where the build has exceptions, `lookupTransform` throws what
 upstream throws, with upstream's text. It never returns an identity or a stale transform.
-Where it has none: see Open questions.
+Where it has none, `lookupTransform` is a compile error, and the error names
+`canTransform` and nano-ros's `tryLookupTransform(…, out)`, which returns whether it
+succeeded and leaves `out` untouched when it did not. Upstream's signature returns a
+transform and has no way to report failure, and the two other answers (stopping the image,
+or returning a transform that may be wrong) must not happen in a braking function.
+(Ruled by the user on 2026-12-22, recorded on #7068.)
 
 **D5 — Bounded storage.** The buffer has a fixed number of frames, and a fixed number of
 transforms per moving frame in a ring; a static frame keeps one. An entry is 80 bytes, so
@@ -190,14 +195,12 @@ in-tree, so nano-ros can use it only after the switch that follows the nros13 re
 
 ## Open questions
 
-**`lookupTransform` without exceptions.** Upstream's signature returns a transform and
-has no way to report failure. *Recommended:* a compile error on such a target, naming
-`canTransform` and a nano-ros `tryLookupTransform(…, out)` that returns whether it
-succeeded. The alternatives are to stop the image, or to return a transform that may be
-wrong, which must not happen in a braking function.
+None open: the one this RFC raised, `lookupTransform` without exceptions, was ruled (D4).
 
 ## Changelog
 
 - 2026-12 — created. Scope from the two first ports; a taken subscription instead of a
   thread, measured on zenoh and XRCE; the
   buffer's size stated by board images; one open question.
+- 2026-12 — D4: `lookupTransform` without exceptions is a compile error naming
+  `canTransform` and `tryLookupTransform`, as the user ruled. No open questions remain.
