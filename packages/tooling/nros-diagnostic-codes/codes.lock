@@ -58,3 +58,7 @@ NROS-0057 RtHazardUnsupervised live
 NROS-0058 RtCallUnanswerable live
 NROS-0059 RtCallUnbounded live
 NROS-0060 RtCallUnjudged live
+NROS-0061 RtProfileInterrupts live
+NROS-0062 RtProfileSuspension live
+NROS-0063 RtProfileLockProtocol live
+NROS-0064 RtProfilePassLock live

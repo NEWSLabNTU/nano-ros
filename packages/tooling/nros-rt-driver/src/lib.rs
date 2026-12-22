@@ -85,23 +85,42 @@ pub fn lint_table(
         .filter(|e| e.is_live())
         .filter_map(|e| e.lint.map(|l| l.name))
         .collect();
-    raw.iter()
-        .map(|(name, level)| {
-            if !known.contains(&name.as_str()) {
-                return Err(format!(
-                    "{origin}: `[lints] {name}` names no lint; the lints are: {}",
-                    known.join(", ")
-                ));
+    let mut rows = Vec::new();
+    let mut groups = Vec::new();
+    for (name, level) in raw {
+        let l = Level::parse(level).ok_or_else(|| {
+            format!(
+                "{origin}: `[lints] {name} = \"{level}\"` is not a level; use \"allow\", \
+                 \"warn\", \"deny\" or \"forbid\""
+            )
+        })?;
+        // GitHub #6327 (RFC-0151 D15): a group's row sets each member that
+        // has no row of its own.
+        if let Some(g) = nros_diagnostic_codes::group(name) {
+            groups.push((g, l));
+        } else if known.contains(&name.as_str()) {
+            rows.push((name.clone(), l));
+        } else {
+            return Err(format!(
+                "{origin}: `[lints] {name}` names no lint or lint group; the groups are: {}; \
+                 the lints are: {}",
+                nros_diagnostic_codes::GROUPS
+                    .iter()
+                    .map(|g| g.name)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                known.join(", ")
+            ));
+        }
+    }
+    for (g, l) in groups {
+        for member in g.members {
+            if !rows.iter().any(|(n, _)| n == member) {
+                rows.push(((*member).to_string(), l));
             }
-            let l = Level::parse(level).ok_or_else(|| {
-                format!(
-                    "{origin}: `[lints] {name} = \"{level}\"` is not a level; use \"allow\", \
-                     \"warn\", \"deny\" or \"forbid\""
-                )
-            })?;
-            Ok((name.clone(), l))
-        })
-        .collect()
+        }
+    }
+    Ok(rows)
 }
 
 /// One finding, coded and at its level.
@@ -192,6 +211,12 @@ pub const SAFETY_DENY: &[&str] = &[
     // GitHub #6326, nros 142's ruling: an async client with no timeout; the
     // image's own `[lints]` may accept it.
     "rt-call-unbounded",
+    // GitHub #6327, RFC-0151 D15 and Q8: the `nros::analysable` group, every
+    // member (`nros_diagnostic_codes::ANALYSABLE`).
+    "rt-profile-interrupts",
+    "rt-profile-suspension",
+    "rt-profile-lock-protocol",
+    "rt-profile-pass-lock",
 ];
 
 pub use nros_rt_passes::{diag_for, help_for};

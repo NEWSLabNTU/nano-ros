@@ -628,6 +628,15 @@ ruling of 2026-12-16 lets a safety image build with "no timer or guard condition
 written into its evidence as unchecked. The diagnostic names the restriction broken and the
 analysis it invalidates, instead of a bare "unanalysable".
 
+**As built (#6327 M2-4).** `nros_diagnostic_codes::ANALYSABLE` holds the group. The four restrictions the analysis
+sees are its member lints, each its own code: `rt-profile-interrupts` (an unstated interrupt source),
+`rt-profile-suspension` (a path that states no `suspension`, or a pass tail the analysis refuses),
+`rt-profile-lock-protocol` (a shared lock with no protocol) and `rt-profile-pass-lock` (the executor's lock across a
+pass tail). They were `rt-premise` gaps before. Two restrictions hold by construction and are stated with what
+enforces them: a callback group binds one sched task, and no surface offers a multi-threaded executor. The one the
+build cannot see, an entity created after start, is listed with #6819. A `[lints] "nros::analysable"` row sets every
+member, and a member's own row outranks it.
+
 ### D16 — Modes
 
 The steady-state analysis holds for one configuration of the system. Real systems have modes: lifecycle states,

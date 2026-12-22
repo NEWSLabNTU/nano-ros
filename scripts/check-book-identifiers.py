@@ -56,6 +56,10 @@ BOOK = os.path.join(ROOT, "book", "src")
 
 # identifier -> why it is exempt
 EXEMPT = {
+    # GitHub #6327: a lint group's name, a `[lints]` key spelled like rustc's
+    # `clippy::all`, not a Rust path; it is the string
+    # `nros_diagnostic_codes::ANALYSABLE.name`.
+    "analysable": "diagnostic-codes.md names the lint group `nros::analysable`",
     # Historical names the book cites AS retired (prose about the past):
     "nano_ros_deploy": "configuration.md names it as the retired predecessor",
     # ROS package names (a `package.xml` <name>), not code identifiers:

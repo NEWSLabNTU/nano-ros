@@ -65,6 +65,10 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0058](#NROS-0058) | a blocking call waits for a server that cannot run before it |
 | [NROS-0059](#NROS-0059) | an async service client states no timeout |
 | [NROS-0060](#NROS-0060) | a call the blocking-call rule cannot judge |
+| [NROS-0061](#NROS-0061) | an interrupt source is not stated, so interference is incomplete |
+| [NROS-0062](#NROS-0062) | a callback may wait mid-run and no suspension is declared |
+| [NROS-0063](#NROS-0063) | a shared lock states no protocol, so its blocking has no bound |
+| [NROS-0064](#NROS-0064) | the executor's lock may be held for a whole pass |
 
 <a id="NROS-0001"></a>
 
@@ -1692,5 +1696,131 @@ rt-call-unjudged = "allow"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > state `call: async` or `call: blocking` on the client in the contract, and place both nodes' callback groups on the image's sched tasks
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0061"></a>
+
+## NROS-0061: an interrupt source is not stated, so interference is incomplete
+
+The board's timing profile states no interrupt sources. An interrupt preempts
+every callback, so without its handler time and its rate nothing bounds the
+interference it adds, and no response-time bound that the build reports
+includes it.
+
+This restriction belongs to the analysable profile, the lint group `nros::analysable`: the conditions under which the response-time analysis applies. A safety image (one with a `supervise:` path) denies every member of the group, so the build stops; on any other image it is a warning. One `[lints]` row sets the whole group, and a row naming this lint outranks it:
+
+```toml
+[lints]
+"nros::analysable" = "deny"
+rt-profile-interrupts = "warn"
+```
+
+### What to do
+
+State the board's interrupt sources in the timing profile the image selects,
+one row each, or say there are none:
+
+```toml
+[[timing.profiles.board.interrupts]]
+name = "eth"
+handler_us = 4
+min_interarrival_us = 100
+```
+
+or `interrupts = []` under `[timing.profiles.board]`.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state the board's interrupt sources in the timing profile the image selects, one `[[timing.profiles.<name>.interrupts]]` row each, or `interrupts = []` for a board with none
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0062"></a>
+
+## NROS-0062: a callback may wait mid-run and no suspension is declared
+
+A callback may wait in the middle of its run, a synchronous call or a blocking
+read, and nothing says whether it does. A path states no `suspension` beside
+its execution-time bound, or the work at the end of an executor pass waits in a
+way the analysis refuses to bound. A wait the bound does not include makes the
+bound wrong: while the callback waits, less urgent work runs, and the callback
+finishes later than its bound says.
+
+This restriction belongs to the analysable profile, the lint group `nros::analysable`: the conditions under which the response-time analysis applies. A safety image (one with a `supervise:` path) denies every member of the group, so the build stops; on any other image it is a warning. One `[lints]` row sets the whole group, and a row naming this lint outranks it:
+
+```toml
+[lints]
+rt-profile-suspension = "warn"
+```
+
+### What to do
+
+State `suspension` beside each path's execution-time bound: `none` for a
+callback that never waits, or the wait it makes. Make a call that waits an
+asynchronous one: send the request now and take the reply on a later release.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state `suspension` beside each path's execution-time bound (`none`, or the wait it makes), and make a call that waits an asynchronous one
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0063"></a>
+
+## NROS-0063: a shared lock states no protocol, so its blocking has no bound
+
+A lock that callbacks at different levels share states no protocol. Without
+priority inheritance or a ceiling, a less urgent holder can be preempted by
+middle-priority work while a more urgent callback waits for the lock, so the
+blocking that callback sees has no bound.
+
+This restriction belongs to the analysable profile, the lint group `nros::analysable`: the conditions under which the response-time analysis applies. A safety image (one with a `supervise:` path) denies every member of the group, so the build stops; on any other image it is a warning. One `[lints]` row sets the whole group, and a row naming this lint outranks it:
+
+```toml
+[lints]
+rt-profile-lock-protocol = "warn"
+```
+
+### What to do
+
+State the lock's protocol (`inheritance` or `ceiling`) and its longest
+hold, measured through the platform's mutex functions, in the RMW's
+descriptor. Or run the RMW executor-polled, so the lock is not shared across
+priorities.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state the lock's protocol (`inheritance` or `ceiling`) and its longest hold in the RMW's descriptor, or run the RMW executor-polled so the lock is not shared across priorities
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0064"></a>
+
+## NROS-0064: the executor's lock may be held for a whole pass
+
+The executor may hold its lock for the whole of the work at the end of a pass,
+not one callback at a time. Either the executor does not state how it holds
+the lock across that work, or the image is built for measurement
+(`executor.measure_whole_tail`) and holds it whole on purpose. While the lock
+is held, a more urgent callback cannot run, so the pass tail adds blocking
+that no bound includes.
+
+This restriction belongs to the analysable profile, the lint group `nros::analysable`: the conditions under which the response-time analysis applies. A safety image (one with a `supervise:` path) denies every member of the group, so the build stops; on any other image it is a warning. One `[lints]` row sets the whole group, and a row naming this lint outranks it:
+
+```toml
+[lints]
+rt-profile-pass-lock = "warn"
+```
+
+### What to do
+
+Build the image without `executor.measure_whole_tail` for anything but
+measurement, and run its work on one level per core. Until the executor states
+how it holds its lock across a pass tail, accept this lint for the image.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> run the image's work on one level per core, or build it without `executor.measure_whole_tail`; until the executor states how it holds its lock across a pass tail, accept it for the image
 
 [Back to the list of codes](#diagnostic-codes)

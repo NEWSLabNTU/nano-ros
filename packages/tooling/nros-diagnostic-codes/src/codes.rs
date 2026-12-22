@@ -563,4 +563,57 @@ diagnostics! {
                  place both nodes' callback groups on the image's sched tasks",
         lint: ("rt-call-unjudged", Warn),
     }
+
+    // GitHub #6327 (RFC-0151 D15): the analysable profile's restrictions, one
+    // lint each, in the group `nros::analysable` (`GROUPS`). A safety image
+    // denies the group (Q8); other images warn.
+    /// The analysable profile's restriction "every interrupt source stated"
+    /// (#6301) is broken: the board's timing profile states no interrupt
+    /// sources, so their interference is not in any response-time bound.
+    0061 RtProfileInterrupts {
+        title: "an interrupt source is not stated, so interference is incomplete",
+        surfaces: [Cli, BuildScript],
+        remedy: "state the board's interrupt sources in the timing profile the image selects, \
+                 one `[[timing.profiles.<name>.interrupts]]` row each, or `interrupts = []` for \
+                 a board with none",
+        lint: ("rt-profile-interrupts", Warn),
+    }
+
+    /// The analysable profile's restriction "no blocking call inside a
+    /// callback unless it is a declared suspension" (#6302) is not shown: a
+    /// path states no `suspension`, or the work at the end of a pass waits in a
+    /// way the analysis refuses, so a wait mid-callback is not in the bound.
+    0062 RtProfileSuspension {
+        title: "a callback may wait mid-run and no suspension is declared",
+        surfaces: [Cli, BuildScript],
+        remedy: "state `suspension` beside each path's execution-time bound (`none`, or the \
+                 wait it makes), and make a call that waits an asynchronous one",
+        lint: ("rt-profile-suspension", Warn),
+    }
+
+    /// The analysable profile's restriction "no resource with protocol
+    /// `None`" (D13) is broken: a lock taken at its level and at a less urgent
+    /// one states no protocol, so the blocking it causes has no bound.
+    0063 RtProfileLockProtocol {
+        title: "a shared lock states no protocol, so its blocking has no bound",
+        surfaces: [Cli, BuildScript],
+        remedy: "state the lock's protocol (`inheritance` or `ceiling`) and its longest hold in \
+                 the RMW's descriptor, or run the RMW executor-polled so the lock is not shared \
+                 across priorities",
+        lint: ("rt-profile-lock-protocol", Warn),
+    }
+
+    /// The analysable profile's restriction "the executor lock held per
+    /// callback, never per pass" (P-lock) is not shown: how the executor holds
+    /// its lock across the work at the end of a pass is not stated, or the image
+    /// is built for measurement and holds it whole, so the pass tail has no
+    /// bound.
+    0064 RtProfilePassLock {
+        title: "the executor's lock may be held for a whole pass",
+        surfaces: [Cli, BuildScript],
+        remedy: "run the image's work on one level per core, or build it without \
+                 `executor.measure_whole_tail`; until the executor states how it holds its lock \
+                 across a pass tail, accept it for the image",
+        lint: ("rt-profile-pass-lock", Warn),
+    }
 }
