@@ -584,29 +584,28 @@ pub fn run(args: Args) -> Result<()> {
         // Issue 2700 -- read for the image this bake is, so the service
         // families its type tables count are that image's.
         let model = crate::orchestration::model_ingest::load_model(model_path, target.as_deref())?;
-        // phase-462 W5 -- the model refusals the `nros codegen entry` road and
-        // `nros::main!` make before anything is baked, made here too: this is
-        // the Zephyr road (`nros_system_generate.cmake`), and it baked the
-        // monitor tables without asking either. A divergence between the
-        // contract and `qos_overrides.*`, and a hazard whose FTTI the image
-        // provably overruns, are properties of the model, not of the road.
-        nros_orchestration_ir::qos_agreement::check_model(&model)
-            .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
-        nros_orchestration_ir::ftti_budget::check_model(&model)
-            .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
         // issue 2432 - whether this bake derives the schedule, which runs the
         // real-time driver; asked once, here and below.
         let declined =
             nros_orchestration_ir::entry_groups::declined(&model, &target_rtos, &callback_groups);
-        // phase-509 P4 (RFC-0108 D1) -- an unanalysable callback on a safety
-        // image, the same refusal the entry road makes. GitHub #6812 -- a
-        // release derived later is left to the driver when this bake runs
-        // it: its fixed point bounds it, or the driver re-makes this refusal.
-        nros_orchestration_ir::callback_record::check_model(
+        // RFC-0151 D6 (GitHub #6326) -- the contract-level checks the entry
+        // road and `nros::main!` make before anything is baked, made here by
+        // the same driver call (phase-462 W5: this is the Zephyr road, and
+        // they are properties of the model, not of the road). GitHub #6812 --
+        // a release derived later is left to the driver when this bake runs
+        // it: its fixed point bounds it, or the driver re-makes the refusal.
+        let checked = nros_rt_driver::check_contract(
             &model,
             nros_orchestration_ir::callback_record::FixedPointFollows::when(declined.is_none()),
-        )
-        .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
+            &format!("model `{}`", model_path.display()),
+        );
+        let report = checked.report("codegen-system");
+        for line in &report.lines {
+            eprintln!("{line}");
+        }
+        if let Some(error) = report.error {
+            eyre::bail!("{error}");
+        }
         call_model = Some(model.model.clone());
         // GitHub #6791 -- the tick of the timing profile the image selects, so a
         // timer-produced rate's tolerance is the release the analysis charges.

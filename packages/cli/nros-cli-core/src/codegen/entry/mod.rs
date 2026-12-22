@@ -641,6 +641,29 @@ pub fn plan_from_model(
     )
 }
 
+// GitHub #6326 -- RFC-0151 D6: the driver makes the checks; this road prints.
+/// The real-time driver's contract-level checks on `model` (read from
+/// `model_path`): every finding printed, and the error when one refuses.
+fn contract_stop(
+    model: &ros_launch_manifest_model::SystemModel,
+    follows: nros_orchestration_ir::callback_record::FixedPointFollows,
+    model_path: &Path,
+) -> Result<()> {
+    let checked = nros_rt_driver::check_contract(
+        model,
+        follows,
+        &format!("model `{}`", model_path.display()),
+    );
+    let report = checked.report("codegen entry");
+    for line in &report.lines {
+        eprintln!("{line}");
+    }
+    match report.error {
+        Some(error) => bail!("{error}"),
+        None => Ok(()),
+    }
+}
+
 /// [`plan_from_model`], where `follows` says whether the caller's road runs
 /// the real-time driver on the image afterwards, or makes the safety stop
 /// itself when it does not ([`resolve_plan_sched_recorded`] does when it
@@ -657,40 +680,17 @@ pub fn plan_from_model_for(
     use crate::orchestration::model_ingest;
 
     let model = model_ingest::load_model(model_path, image)?;
-    // phase-454 W7 (RFC-0100 D8) -- before anything is baked, the contract and
-    // the `qos_overrides.*` parameters must state the same QoS.
-    //
-    // Checked on the BAKE road and not only where the contract is SIZED from,
-    // because these are the two producers and only this one is guaranteed to
-    // see an override: an image can bake `qos_overrides./t.subscription.depth =
-    // 64` without ever running `nros ws entity-inventory --model`, and that is
-    // issue 1190 exactly. The check is a property of the model, so it runs
-    // before the board slice -- a divergence is not something a board filter
-    // can make true.
-    nros_orchestration_ir::qos_agreement::check_model(&model)
-        .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
-    // phase-462 W3a -- every hazard's FTTI against what this image runs:
-    // detection by the monitor rows it bakes, plus the reaction path's
-    // latency and release. A provable overrun refuses here, before the bake,
-    // for the reason the QoS check above gives.
-    nros_orchestration_ir::ftti_budget::check_model(&model)
-        .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
-    // phase-509 P4 (RFC-0108 D1) -- an image that supervises a deadline
-    // refuses a callback with nothing that bounds its arrivals, for the
-    // reason the QoS check above gives. Elsewhere the derived schedule
-    // reports it (`unanalysable`).
-    // GitHub #6812 -- a release derived later only where the caller says the
-    // fixed point follows.
-    nros_orchestration_ir::callback_record::check_model(&model, follows)
-        .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
-    // phase-462 W2 -- the same ruling for `fault_reaction` (the model's
-    // `on_violation`): the contract's word
-    // and the sched task table's `deadline_policy` are two statements about one
-    // fact. The map is applied to the sched task defs below; the error is raised
-    // here, before anything is baked, for the reason the QoS check above
-    // gives.
-    nros_orchestration_ir::violation_agreement::check_model(&model)
-        .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
+    // RFC-0151 D6 (GitHub #6326) -- before anything is baked, the
+    // contract-level checks, made by the real-time driver and only rendered
+    // here: the contract's QoS against the `qos_overrides.*` parameters
+    // (phase-454 W7, issue 1190), every hazard's FTTI against the declared
+    // latencies (phase-462 W3a), the S1 stop on a safety image (phase-509
+    // P4; GitHub #6812 leaves a release derived later to the fixed point
+    // only where `follows` says one runs), and the contract's fault reaction
+    // against the sched task table (phase-462 W2). Each is a property of the
+    // model, so it runs before the board slice: a board filter cannot make a
+    // divergence true.
+    contract_stop(&model, follows, model_path)?;
     // ... and the rows the lowering produces, whose own refusals are about a
     // reaction the image could not run (an unknown reaction path, an
     // fault reaction with no `max_outage_ms` to detect it by).
@@ -1431,11 +1431,11 @@ pub fn resolve_plan_sched_recorded(
     // derived later: the stop is this road's.
     if derived.is_none() && plan.bringup == "system-model" {
         let model = crate::orchestration::model_ingest::load_model(&plan.launch_file, None)?;
-        nros_orchestration_ir::callback_record::check_model(
+        contract_stop(
             &model,
             nros_orchestration_ir::callback_record::FixedPointFollows::No,
-        )
-        .map_err(|e| eyre::eyre!("model `{}`: {e}", plan.launch_file.display()))?;
+            &plan.launch_file,
+        )?;
     }
     Ok(derived)
 }
@@ -1765,7 +1765,7 @@ mod tests {
             plan_from_model(&model, Some("zephyr".into()), None).expect_err("no driver follows");
         let msg = format!("{untyped:#}");
         assert!(
-            msg.contains("`/r/x`") && msg.contains("nodes.r.sub.x"),
+            msg.contains("error[NROS-0047]: /r/x: ") && msg.contains("nodes.r.sub.x"),
             "{msg}"
         );
         assert!(!msg.contains(DERIVED_LATER), "{msg}");
@@ -1778,7 +1778,7 @@ mod tests {
         let mut plan = typed();
         let declined = resolve_plan_sched(&mut plan, "zephyr").expect_err("stopped after all");
         let msg = format!("{declined:#}");
-        assert!(msg.contains("`/r/x`"), "{msg}");
+        assert!(msg.contains("error[NROS-0047]: /r/x: "), "{msg}");
         assert!(!msg.contains(DERIVED_LATER), "{msg}");
 
         // Derived: the driver's fixed point cannot bound it, and the driver

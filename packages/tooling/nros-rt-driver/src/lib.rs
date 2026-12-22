@@ -15,7 +15,9 @@
 
 // RFC-0151 M1 (#6326).
 
+mod contract;
 mod emit;
+pub use contract::{Checked, check_contract};
 pub use emit::{Emit, Emitted, LevelsTo, SCHEMA_VERSION, render_text};
 
 use std::collections::BTreeMap;
@@ -260,48 +262,55 @@ impl Compilation {
     /// `forbid` (a refusal of the derivation is `forbid`).
     #[must_use]
     pub fn report(&self, road: &str) -> Report {
-        let mut out = Report::default();
-        let mut errors = Vec::new();
-        for d in &self.diagnostics {
-            if d.level == Level::Allow {
-                continue;
-            }
-            out.lines.push(format!("{road}: {}", d.line()));
-            if d.level.is_error() {
-                let lint = d
-                    .diag
-                    .entry()
-                    .lint
-                    .filter(|l| l.default != Level::Forbid)
-                    .map(|l| {
-                        format!(
-                            "\n  or, if it cannot be stated yet, accept it for this image in \
-                             system.toml: `[lints] {} = \"warn\"`",
-                            l.name
-                        )
-                    })
-                    .unwrap_or_default();
-                errors.push(format!(
-                    "{}\n  help: {}{lint}",
-                    d.line(),
-                    d.help.unwrap_or(d.diag.entry().remedy)
-                ));
-            }
+        render(road, self.safety, &self.diagnostics)
+    }
+}
+
+/// What `road` prints for `diagnostics`: every one not at `allow`, one line
+/// each, prefixed with the road's name, and the error when any is at `deny`
+/// or `forbid`. `safety` says the image supervises a deadline.
+fn render(road: &str, safety: bool, diagnostics: &[Diagnostic]) -> Report {
+    let mut out = Report::default();
+    let mut errors = Vec::new();
+    for d in diagnostics {
+        if d.level == Level::Allow {
+            continue;
         }
-        if !errors.is_empty() {
-            let why = if self.safety {
-                "this image supervises a deadline, so "
-            } else {
-                ""
-            };
-            out.error = Some(format!(
-                "{road}: {why}{} finding(s) at `deny` or `forbid` stop the build:\n{}",
-                errors.len(),
-                errors.join("\n")
+        out.lines.push(format!("{road}: {}", d.line()));
+        if d.level.is_error() {
+            let lint = d
+                .diag
+                .entry()
+                .lint
+                .filter(|l| l.default != Level::Forbid)
+                .map(|l| {
+                    format!(
+                        "\n  or, if it cannot be stated yet, accept it for this image in \
+                         system.toml: `[lints] {} = \"warn\"`",
+                        l.name
+                    )
+                })
+                .unwrap_or_default();
+            errors.push(format!(
+                "{}\n  help: {}{lint}",
+                d.line(),
+                d.help.unwrap_or(d.diag.entry().remedy)
             ));
         }
-        out
     }
+    if !errors.is_empty() {
+        let why = if safety {
+            "this image supervises a deadline, so "
+        } else {
+            ""
+        };
+        out.error = Some(format!(
+            "{road}: {why}{} finding(s) at `deny` or `forbid` stop the build:\n{}",
+            errors.len(),
+            errors.join("\n")
+        ));
+    }
+    out
 }
 
 // GitHub #6326 -- RFC-0151 M1: no uncoded refusal reaches a user.

@@ -143,6 +143,33 @@ fn a_divergent_pair_is_refused_naming_both_sites() {
     }
 }
 
+// GitHub #6326 -- RFC-0151 D6.
+/// Every road reaches this check through the real-time driver, which codes
+/// the refusal: NROS-0049, a hard error no `[lints]` row lowers.
+#[test]
+fn a_divergent_pair_is_a_coded_refusal_on_every_road() {
+    use nros_orchestration_ir::callback_record::FixedPointFollows;
+    use nros_rt_driver::{Diag, Level, check_contract};
+    let m = resolve("diverges");
+    let checked = check_contract(&m, FixedPointFollows::Yes, "model `diverges`");
+    let qos: Vec<_> = checked
+        .diagnostics
+        .iter()
+        .filter(|d| d.diag == Diag::ContractQosDisagreement)
+        .collect();
+    assert_eq!(qos.len(), 1, "{:?}", checked.diagnostics);
+    assert_eq!(qos[0].level, Level::Forbid);
+    let error = checked
+        .report("road")
+        .error
+        .expect("a divergent pair stops the build");
+    assert!(
+        error.contains("error[NROS-0049]: model `diverges`: "),
+        "{error}"
+    );
+    assert!(!error.contains("[lints]"), "{error}");
+}
+
 /// ACCEPTANCE 3 -- a params-only policy fails, naming the contract line to add.
 #[test]
 fn a_params_only_policy_is_refused_naming_the_contract_line() {

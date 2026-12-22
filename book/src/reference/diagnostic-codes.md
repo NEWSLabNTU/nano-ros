@@ -57,6 +57,9 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0046](#NROS-0046) | a bound rests on a stated assumption about how soon the link drains |
 | [NROS-0047](#NROS-0047) | an image that supervises a deadline has a callback whose arrivals nothing bounds |
 | [NROS-0048](#NROS-0048) | a level a protected callback depends on is not realized as the analysis asked |
+| [NROS-0049](#NROS-0049) | the contract and a `qos_overrides` parameter disagree about an endpoint's QoS |
+| [NROS-0050](#NROS-0050) | a hazard's FTTI is overrun by the declared latencies, or cannot be checked |
+| [NROS-0051](#NROS-0051) | a contract's fault reaction cannot be baked as stated |
 
 <a id="NROS-0001"></a>
 
@@ -1400,5 +1403,84 @@ place the protected callbacks on a core whose levels are realized.
 The refusal's `help` line, unless the site gives a more specific one:
 
 > the reason names the level, the dimension and what the port did instead; choose a board or kernel configuration that realizes it, or move the protected callbacks to a core that does
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0049"></a>
+
+## NROS-0049: the contract and a `qos_overrides` parameter disagree about an endpoint's QoS
+
+An endpoint's QoS can be stated in two places: the contract
+(`contracts.*` in the launch file's contract YAML) and a `qos_overrides.*`
+parameter on the node. Both reach the build, which sizes buffers and bakes
+the endpoint from them.
+
+This error means the two disagree (a different depth, history, reliability,
+durability or deadline), or the build could not read the parameter. They are
+two statements about one fact, so the build refuses to pick one: picking
+either would make the other silently wrong.
+
+### What to do
+
+The message names the endpoint, both values and where each is stated. Make
+them agree, or delete the `qos_overrides.*` parameter so the contract alone
+states the QoS.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> make the two agree: change the contract's QoS or the `qos_overrides.*` parameter the message names, or delete the parameter so the contract alone states it
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0050"></a>
+
+## NROS-0050: a hazard's FTTI is overrun by the declared latencies, or cannot be checked
+
+A hazard in the contract has a fault-tolerant time interval (FTTI): the
+time within which the fault must be detected and the reaction must have run.
+The build adds up what the image declares for it: how long its monitors take
+to detect the fault, and the latency and release of the reaction path. It
+checks the sum against the interval, and against each degradation level's
+deadline, before anything is baked.
+
+This error means the declared latencies provably exceed the interval, or the
+hazard names a reaction, a mode or a degradation level the model does not
+have, so the sum cannot be formed.
+
+### What to do
+
+The message names the hazard and each term of the sum. Shorten the monitor
+window or the reaction path's latency, lengthen the interval if the hazard
+analysis allows it, or correct the name of the reaction, mode or level.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> the message names the hazard and each term: shorten the monitor window or the reaction path's latency, lengthen the interval if the hazard allows it, or fix the reaction, mode or level the hazard names
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0051"></a>
+
+## NROS-0051: a contract's fault reaction cannot be baked as stated
+
+A contract can state what happens when a deadline is missed
+(`on_violation`), and the sched task table can state it too
+(`deadline_policy`). The build bakes one reaction per sched task.
+
+This error means the two disagree, two nodes on one sched task ask for
+different reactions, or the reaction names a node path the model does not
+have. A sched task has one reaction, so the build cannot honour both
+statements.
+
+### What to do
+
+The message names the nodes, the sched task and both statements. Make the
+contract's `on_violation` and the sched task's `deadline_policy` agree, put
+nodes that need different reactions on their own sched tasks, or correct the
+node path.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> make the contract's `on_violation` and the sched task's `deadline_policy` agree, give nodes that need different reactions their own sched tasks, or name a node path that exists
 
 [Back to the list of codes](#diagnostic-codes)

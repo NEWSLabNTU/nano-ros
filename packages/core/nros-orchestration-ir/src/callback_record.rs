@@ -1188,8 +1188,10 @@ pub fn s1_degradations(m1: &M1) -> Vec<RuleDegradation> {
     out
 }
 
-/// What would fix one unanalysable callback, for its report and refusal.
-fn fix_for(t: &CallbackRecord) -> String {
+/// What would fix one unanalysable callback, for its report and refusal: in
+/// one line, naming the contract key to state.
+#[must_use]
+pub fn fix_for(t: &CallbackRecord) -> String {
     let ep = t
         .callback
         .rsplit_once('/')
