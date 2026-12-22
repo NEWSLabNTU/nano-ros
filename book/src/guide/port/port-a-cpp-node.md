@@ -281,7 +281,11 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
   `osqp_update_*` calls allocate nothing. With polishing on
   (`settings->polish = 1`, which autoware_osqp_interface defaults to), every
   solve allocates and frees again. On an RTOS or bare-metal image
-  `find_package(osqp)` is refused for now.
+  `find_package(osqp)` is refused for now. If your workspace has its own
+  `osqp_vendor` package, `find_package(osqp)` hands out that package's
+  `osqp::osqp` instead and builds no OSQP of its own; a package that calls
+  `find_package(osqp)` then needs `<depend>osqp_vendor</depend>`, so the
+  vendor package configures first, or the configure stops saying so.
 - **Out of scope:** `tf2`, `image_transport`, `pluginlib`, `class_loader` and
   `dlopen` composition, and generic publishers by type name alone (pass the
   type hash: `create_generic_publisher(topic, type, type_hash, qos)`).
