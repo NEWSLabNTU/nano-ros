@@ -69,7 +69,7 @@ pub fn after_build(p: &crate::cmd::build::ResolvedBuild) -> Result<()> {
     };
     let text = std::fs::read_to_string(&dotconfig).unwrap_or_default();
     let board = p.descriptor.as_ref().and_then(|d| {
-        let n = d.sched.and_then(|s| s.cores)?.get();
+        let n = d.sched.and_then(|s| s.cores)?.count()?;
         Some((n, d.source.clone().unwrap_or_else(|| p.board.clone())))
     });
     let build = build_cpus(&text).map(|k| (k, dotconfig.as_path()));

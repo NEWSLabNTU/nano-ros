@@ -181,8 +181,11 @@ fn the_bake_reports_the_derived_sched_tasks_and_binds_every_node() {
 
     // phase-509 P5: two levels (one per rank), not a sched task per node.
     assert_eq!(derived, 2, "`derived {derived} sched task(s)`");
-    assert!(
-        warnings.is_empty(),
+    // GitHub #6307: the fixture's board states no core count, which is the
+    // one finding.
+    assert_eq!(
+        warnings.iter().map(|w| w.dim.as_str()).collect::<Vec<_>>(),
+        ["core-count"],
         "no path declares a deadline or a budget, so the realizer weakens no \
          guarantee: {warnings:?}"
     );
@@ -524,7 +527,10 @@ fn a_groupless_node_is_a_persisted_verdict() {
         nodes, want,
         "one persisted `callback_groups` verdict per groupless node: {warnings:?}"
     );
-    for w in &warnings {
+    for w in warnings
+        .iter()
+        .filter(|w| w.dim == model_ingest::GROUPLESS_DIM)
+    {
         assert!(
             w.reason.contains("default sched task"),
             "the reason says where the callbacks run: {}",

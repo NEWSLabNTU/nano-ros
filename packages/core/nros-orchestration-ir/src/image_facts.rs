@@ -115,7 +115,7 @@ pub struct ImageFacts {
     /// board states none. The derivation takes it as the board's half of
     /// [`crate::cores::Cores`] when the priority plan has none, so the count
     /// reaches the analysis on every road, not only a Zephyr image's build.
-    pub board_cores: Option<u16>,
+    pub board_cores: Option<crate::cores::BoardCores>,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -204,8 +204,14 @@ impl ImageFactsFile {
             if f.measure_whole_tail {
                 out.push_str("measure_whole_tail = true\n");
             }
-            if let Some(n) = f.board_cores {
-                out.push_str(&format!("board_cores = {n}\n"));
+            match f.board_cores {
+                Some(crate::cores::BoardCores::Count(n)) => {
+                    out.push_str(&format!("board_cores = {n}\n"));
+                }
+                Some(crate::cores::BoardCores::Host) => {
+                    out.push_str("board_cores = \"host\"\n");
+                }
+                None => {}
             }
             // A stated empty list is not an absent one.
             if let Some(locks) = &f.rmw_locks {
@@ -348,17 +354,18 @@ impl ImageFactsFile {
             // GitHub #6307.
             let board_cores = match t.get("board_cores") {
                 None => None,
-                Some(v) => Some(
+                Some(v) if v.as_str() == Some("host") => Some(crate::cores::BoardCores::Host),
+                Some(v) => Some(crate::cores::BoardCores::Count(
                     v.as_integer()
                         .and_then(|n| u16::try_from(n).ok())
                         .filter(|n| *n > 0)
                         .ok_or_else(|| {
                             format!(
-                                "{}: `{at}.board_cores` is not a core count",
+                                "{}: `{at}.board_cores` is not a core count or \"host\"",
                                 origin.display()
                             )
                         })?,
-                ),
+                )),
             };
             let timing = match t.get("timing") {
                 None => None,
@@ -772,11 +779,18 @@ mod tests {
                 ..facts(None)
             },
         );
-        // GitHub #6307 -- the board's core count.
+        // GitHub #6307 -- the board's core count, and the host's word.
+        f.images.insert(
+            Some("host".into()),
+            ImageFacts {
+                board_cores: Some(crate::cores::BoardCores::Host),
+                ..facts(None)
+            },
+        );
         f.images.insert(
             Some("dual".into()),
             ImageFacts {
-                board_cores: Some(2),
+                board_cores: Some(crate::cores::BoardCores::Count(2)),
                 ..facts(None)
             },
         );

@@ -632,7 +632,10 @@ fn derive_sched_tasks_with_caps(
     // Resolved before the early return, so an image with nothing to rank
     // still records how many cores it has.
     let cores = crate::cores::Cores {
-        board: priority_plan.cores.board.or(facts.board_cores),
+        board: priority_plan
+            .cores
+            .board
+            .or(facts.board_cores.and_then(crate::cores::BoardCores::count)),
         build: priority_plan.cores.build,
     };
     if node_ranks.is_empty() {
@@ -873,6 +876,10 @@ fn derive_sched_tasks_with_caps(
     out.cores = cores.resolve();
     out.degradations
         .extend(crate::cores::core_findings(cores, &pinned_cores));
+    out.degradations.extend(crate::cores::unstated_count(
+        &out.cores,
+        facts.board_cores == Some(crate::cores::BoardCores::Host),
+    ));
     let (max_levels, cap_source) = match priority_plan.max_levels {
         Some(n) => (n, "image"),
         None => (
@@ -2180,7 +2187,7 @@ mod tests {
                 &g,
                 &plan,
                 &ImageFacts {
-                    board_cores: board,
+                    board_cores: board.map(crate::cores::BoardCores::Count),
                     ..ImageFacts::default()
                 },
             )

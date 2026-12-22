@@ -266,6 +266,7 @@ fn every_denied_dimension_has_help() {
         "interrupts",
         "lock-protocol",
         "pass-tail-lock",
+        "core-count",
         "tick",
         "queue-depth",
         "topic-rate",
@@ -1485,4 +1486,15 @@ mod analysable_group {
             assert!(issue.contains("GitHub #"), "{restriction}: {issue}");
         }
     }
+}
+
+// GitHub #6307 -- step 3, manager ruling 2026-12-23: the host board's note is
+// one no safety profile denies; an unstated count elsewhere is a premise.
+#[test]
+fn the_host_cores_note_is_never_denied_and_an_unstated_count_is() {
+    let lint = |dim: &str| diag_for(dim).and_then(|d| d.entry().lint).map(|l| l.name);
+    assert_eq!(lint("cores-host"), Some("rt-cores-host"));
+    assert!(!SAFETY_DENY.contains(&"rt-cores-host"));
+    assert!(help_for("cores-host").is_some());
+    assert!(SAFETY_DENY.contains(&lint("core-count").expect("a lint")));
 }

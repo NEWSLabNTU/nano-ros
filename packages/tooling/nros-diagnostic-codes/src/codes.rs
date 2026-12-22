@@ -616,4 +616,18 @@ diagnostics! {
                  across a pass tail, accept it for the image",
         lint: ("rt-profile-pass-lock", Warn),
     }
+
+    // GitHub #6307 (manager ruling 2026-12-23): the host board's core count
+    // is its machine's.
+    /// An image on the host board, whose machine decides how many cores
+    /// there are and what else runs on them: each core is analysed alone and
+    /// no response bound on the image is a guarantee. A note no safety
+    /// profile denies; a host build is not a real-time target.
+    0065 RtCoresHostDecided {
+        title: "the host decides the image's cores, so no response bound is a guarantee",
+        surfaces: [Cli, BuildScript],
+        remedy: "run the image on a board that states its cores for a bound that holds, or \
+                 accept the note with `[lints] rt-cores-host = \"allow\"`",
+        lint: ("rt-cores-host", Warn),
+    }
 }

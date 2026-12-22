@@ -590,8 +590,10 @@ pub struct BoardSched {
     /// chip's total. A lockstep pair is one core, and cores another image
     /// runs on (an AMP split) are not this image's. The image's own build
     /// configuration may use fewer, and wins when it does; one stating more
-    /// is a finding. Absent: not stated, and the derivation places nothing.
-    pub cores: Option<std::num::NonZeroU16>,
+    /// is a finding. Absent: not stated, and the analysis says the count is
+    /// assumed. `"host"`: the host board only (GitHub #6307), whose machine
+    /// decides the count, so no response bound on its images is a guarantee.
+    pub cores: Option<CoreCount>,
     // GitHub #7058.
     /// How many priorities the board's kernel has: `configMAX_PRIORITIES` on
     /// FreeRTOS, `TX_MAX_PRIORITIES` on ThreadX. A sched task priority past
@@ -599,6 +601,65 @@ pub struct BoardSched {
     /// nano-ros's own boards configure is a warning. The other kernels do not
     /// take their count from the board, so they ignore it.
     pub priorities: Option<std::num::NonZeroU16>,
+}
+
+// GitHub #6307.
+/// `[board.sched] cores`: a count, or `"host"` on the host board, whose
+/// machine decides it (manager ruling 2026-12-23: a host build is not a
+/// real-time target, so it gets one note, not the unstated-count gap).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreCount {
+    /// The cores one image's kernel schedules.
+    Count(std::num::NonZeroU16),
+    /// The machine the image runs on decides it.
+    Host,
+}
+
+impl CoreCount {
+    /// The count, when one is stated.
+    #[must_use]
+    pub fn count(self) -> Option<u16> {
+        match self {
+            Self::Count(n) => Some(n.get()),
+            Self::Host => None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for CoreCount {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Count(std::num::NonZeroU16),
+            Word(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::Count(n) => Ok(Self::Count(n)),
+            Raw::Word(w) if w == "host" => Ok(Self::Host),
+            Raw::Word(w) => Err(serde::de::Error::custom(format!(
+                "`cores = \"{w}\"` is neither a positive count nor \"host\""
+            ))),
+        }
+    }
+}
+
+/// The host board's name: the only board that may state `cores = "host"`.
+pub const HOST_BOARD: &str = "linux";
+
+// GitHub #6307 -- manager ruling 2026-12-23.
+/// Refuse `cores = "host"` on any board but the host board: only its machine
+/// decides its core count. Every loader calls this, so no road admits one.
+fn check_host_cores(b: &BoardDescriptor, descriptor: &Path) -> Result<(), BoardLoadError> {
+    if b.sched.and_then(|s| s.cores) == Some(CoreCount::Host)
+        && !b.names.iter().any(|n| n == HOST_BOARD)
+    {
+        return Err(BoardLoadError::HostCoresOffHost {
+            descriptor: descriptor.to_path_buf(),
+            board: b.names.first().cloned().unwrap_or_default(),
+        });
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2266,12 +2327,12 @@ impl BoardCatalog {
             // nano-ros artifacts do not drift per host, and a user's board is
             // not in one.
             let abs = descriptor_path.display().to_string();
-            self.descriptors
-                .extend(file.with_inferred_targets().into_iter().map(|mut b| {
-                    b.source = Some(abs.clone());
-                    b.root = Some("workspace".to_string());
-                    resolve_board_dir(b, dir, None)
-                }));
+            for mut b in file.with_inferred_targets() {
+                check_host_cores(&b, &descriptor_path)?;
+                b.source = Some(abs.clone());
+                b.root = Some("workspace".to_string());
+                self.descriptors.push(resolve_board_dir(b, dir, None));
+            }
         }
         Ok(())
     }
@@ -2446,11 +2507,12 @@ impl BoardCatalog {
                 Some(_) => "in-tree".to_string(),
                 None => root.display().to_string(),
             };
-            descriptors.extend(file.with_inferred_targets().into_iter().map(|mut b| {
+            for mut b in file.with_inferred_targets() {
+                check_host_cores(&b, &descriptor_path)?;
                 b.source = Some(rel.clone());
                 b.root = Some(found_in.clone());
-                resolve_board_dir(b, &dir, rel_base)
-            }));
+                descriptors.push(resolve_board_dir(b, &dir, rel_base));
+            }
         }
         Ok(())
     }
@@ -2862,6 +2924,12 @@ pub enum BoardLoadError {
         descriptor: std::path::PathBuf,
         package_xml: std::path::PathBuf,
     },
+    // GitHub #6307.
+    /// `cores = "host"` on a board other than the host board.
+    HostCoresOffHost {
+        descriptor: std::path::PathBuf,
+        board: String,
+    },
 }
 
 impl std::fmt::Display for BoardLoadError {
@@ -2869,6 +2937,13 @@ impl std::fmt::Display for BoardLoadError {
         match self {
             BoardLoadError::Io(path, e) => write!(f, "reading {}: {e}", path.display()),
             BoardLoadError::Parse(path, e) => write!(f, "parsing {}: {e}", path.display()),
+            BoardLoadError::HostCoresOffHost { descriptor, board } => write!(
+                f,
+                "{}: board `{board}` states `[board.sched] cores = \"host\"`, which only the \
+                 host board `{HOST_BOARD}` may: its machine decides the count. State the number \
+                 of cores one image's kernel schedules on `{board}`",
+                descriptor.display()
+            ),
             BoardLoadError::Unannounced {
                 descriptor,
                 package_xml,
@@ -3064,11 +3139,52 @@ mod tests {
         }
     }
 
+    // GitHub #6307 -- manager ruling 2026-12-23.
+    /// `cores = "host"` parses, and loads only on the host board's own
+    /// descriptor; any other board that states it is refused by name.
+    #[test]
+    fn only_the_host_board_may_leave_its_cores_to_the_host() {
+        let sched: BoardSched = toml::from_str("cores = \"host\"").expect("parse");
+        assert_eq!(sched.cores, Some(CoreCount::Host));
+        assert!(toml::from_str::<BoardSched>("cores = \"many\"").is_err());
+        let cat = BoardCatalog::load(&repo_root_for_tests()).expect("load catalog");
+        let host = cat
+            .resolve(HOST_BOARD, "x86_64-unknown-linux-gnu")
+            .expect("the host board");
+        assert_eq!(host.sched.and_then(|s| s.cores), Some(CoreCount::Host));
+
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("vendor-board");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("nros-board.toml"),
+            "[[board]]\nnames = [\"vendor-r5f\"]\nplatform = \"freertos\"\n\
+             toolchain = \"stable\"\nentry_kind = \"board-run\"\n\
+             supported_netstacks = []\n[board.sched]\ncores = \"host\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("package.xml"),
+            "<package format=\"3\"><name>vendor_board</name><version>0.1.0</version>\
+             <description>d</description><maintainer email=\"a@b.c\">a</maintainer>\
+             <license>Apache-2.0</license><export>\
+             <nano_ros_provides kind=\"board\" name=\"vendor-r5f\"/></export></package>",
+        )
+        .unwrap();
+        let why = BoardCatalog::load_with_packages(&repo_root_for_tests(), &[dir])
+            .expect_err("a vendor board cannot leave its cores to the host")
+            .to_string();
+        assert!(
+            why.contains("`vendor-r5f`") && why.contains("only the host board"),
+            "{why}"
+        );
+    }
+
     /// `[board.sched] cores` is a positive count; zero is refused at parse.
     #[test]
     fn a_board_states_its_scheduling_cores() {
         let sched: BoardSched = toml::from_str("cores = 2").expect("parse");
-        assert_eq!(sched.cores.map(|c| c.get()), Some(2));
+        assert_eq!(sched.cores.and_then(CoreCount::count), Some(2));
         assert!(toml::from_str::<BoardSched>("cores = 0").is_err());
         assert!(
             toml::from_str::<BoardSched>("core = 2").is_err(),
@@ -3079,7 +3195,7 @@ mod tests {
             .descriptors()
             .iter()
             .filter_map(|d| {
-                let n = d.sched.and_then(|s| s.cores)?.get();
+                let n = d.sched.and_then(|s| s.cores)?.count()?;
                 Some((d.names.first().cloned().unwrap_or_default(), n))
             })
             .collect();
@@ -3105,14 +3221,10 @@ mod tests {
             .filter_map(|d| d.names.first().map(String::as_str))
             .collect();
         unstated.sort_unstable();
+        // GitHub #6307: the host board states `cores = "host"`.
         assert_eq!(
             unstated,
-            [
-                "linux",
-                "linux-aarch64-musl",
-                "nuttx",
-                "s32z270-freertos-rtd"
-            ]
+            ["linux-aarch64-musl", "nuttx", "s32z270-freertos-rtd"]
         );
     }
 
@@ -3154,7 +3266,7 @@ mod tests {
     fn no_in_tree_emulator_offers_fewer_cores_than_its_board() {
         let cat = BoardCatalog::load(&repo_root_for_tests()).expect("load catalog");
         for d in cat.descriptors().iter() {
-            let board = d.sched.and_then(|s| s.cores).map(|c| c.get());
+            let board = d.sched.and_then(|s| s.cores).and_then(CoreCount::count);
             let emulator = d
                 .run
                 .as_ref()

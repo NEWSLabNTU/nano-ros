@@ -1357,7 +1357,7 @@ pub struct RtRequest {
     // GitHub #6307.
     /// How many cores the image's board says its kernel schedules
     /// (`[board.sched] cores`); `None` when nothing states it.
-    pub board_cores: Option<u16>,
+    pub board_cores: Option<nros_orchestration_ir::cores::BoardCores>,
 }
 
 impl RtRequest {

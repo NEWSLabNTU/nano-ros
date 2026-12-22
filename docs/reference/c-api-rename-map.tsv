@@ -149,6 +149,7 @@ NROS_DIAG_RT_CALL_UNJUDGED	NROS_DIAG_RT_CALL_UNJUDGED	build	a diagnostic code, g
 NROS_DIAG_RT_CHAIN_MISSES	NROS_DIAG_RT_CHAIN_MISSES	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_CHAIN_UNANALYSABLE	NROS_DIAG_RT_CHAIN_UNANALYSABLE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_CHAIN_UNBOUNDED	NROS_DIAG_RT_CHAIN_UNBOUNDED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_RT_CORES_HOST_DECIDED	NROS_DIAG_RT_CORES_HOST_DECIDED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_DEADLINE_INFEASIBLE	NROS_DIAG_RT_DEADLINE_INFEASIBLE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_EVIDENCE_WEAK	NROS_DIAG_RT_EVIDENCE_WEAK	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_FTTI_REALIZED	NROS_DIAG_RT_FTTI_REALIZED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
