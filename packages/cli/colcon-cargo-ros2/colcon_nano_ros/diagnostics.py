@@ -62,6 +62,7 @@ CODES = {
     "RtProfileSuspension": ("NROS-0062", "a callback may wait mid-run and no suspension is declared", "state `suspension` beside each path's execution-time bound (`none`, or the wait it makes), and make a call that waits an asynchronous one"),
     "RtProfileLockProtocol": ("NROS-0063", "a shared lock states no protocol, so its blocking has no bound", "state the lock's protocol (`inheritance` or `ceiling`) and its longest hold in the RMW's descriptor, or run the RMW executor-polled so the lock is not shared across priorities"),
     "RtProfilePassLock": ("NROS-0064", "the executor's lock may be held for a whole pass", "run the image's work on one level per core, or build it without `executor.measure_whole_tail`; until the executor states how it holds its lock across a pass tail, accept it for the image"),
+    "RtCoresHostDecided": ("NROS-0065", "the host decides the image's cores, so no response bound is a guarantee", "run the image on a board that states its cores for a bound that holds, or accept the note with `[lints] rt-cores-host = \"allow\"`"),
 }
 
 

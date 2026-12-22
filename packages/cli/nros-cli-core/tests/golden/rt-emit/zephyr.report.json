@@ -1,7 +1,16 @@
 {
   "report": {
     "assumptions": [],
-    "findings": [],
+    "findings": [
+      {
+        "code": "NROS-0027",
+        "help": "state how many cores one image's kernel schedules in the board descriptor, `[board.sched] cores = <n>` (on Zephyr the image's `CONFIG_MP_MAX_NUM_CPUS` states it too)",
+        "level": "warn",
+        "lint": "rt-premise",
+        "message": "[core-count] neither the board descriptor nor the image's build states how many cores the image has, so the analysis assumes one, and work another core runs is in no bound",
+        "subject": "[board.sched] cores"
+      }
+    ],
     "passes": [
       "chain-compose",
       "fixed-point",

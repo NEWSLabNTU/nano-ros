@@ -110,5 +110,7 @@
 #define NROS_DIAG_RT_PROFILE_LOCK_PROTOCOL "NROS-0063"
 /** the executor's lock may be held for a whole pass */
 #define NROS_DIAG_RT_PROFILE_PASS_LOCK "NROS-0064"
+/** the host decides the image's cores, so no response bound is a guarantee */
+#define NROS_DIAG_RT_CORES_HOST_DECIDED "NROS-0065"
 
 #endif /* NROS_DIAGNOSTICS_H */

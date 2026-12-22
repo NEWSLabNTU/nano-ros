@@ -2491,6 +2491,16 @@ mod tests {
                 system_road.transport.is_some(),
                 "{rmw}: the in-tree backends state a profile"
             );
+            // GitHub #6307 -- and the board's word on its cores (the host's).
+            system_road.board_cores = crate::orchestration::image_facts::board_cores_on(
+                &sys,
+                Some("linux"),
+                &crate::orchestration::board_descriptor::BoardCatalog::load(&sdk).unwrap(),
+            );
+            assert_eq!(
+                system_road.board_cores,
+                Some(nros_orchestration_ir::cores::BoardCores::Host)
+            );
             system_road.session_drive = crate::orchestration::image_facts::session_drive_on(
                 &idx,
                 &sys,

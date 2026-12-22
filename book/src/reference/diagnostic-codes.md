@@ -69,6 +69,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0062](#NROS-0062) | a callback may wait mid-run and no suspension is declared |
 | [NROS-0063](#NROS-0063) | a shared lock states no protocol, so its blocking has no bound |
 | [NROS-0064](#NROS-0064) | the executor's lock may be held for a whole pass |
+| [NROS-0065](#NROS-0065) | the host decides the image's cores, so no response bound is a guarantee |
 
 <a id="NROS-0001"></a>
 
@@ -1822,5 +1823,41 @@ how it holds its lock across a pass tail, accept this lint for the image.
 The refusal's `help` line, unless the site gives a more specific one:
 
 > run the image's work on one level per core, or build it without `executor.measure_whole_tail`; until the executor states how it holds its lock across a pass tail, accept it for the image
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0065"></a>
+
+## NROS-0065: the host decides the image's cores, so no response bound is a guarantee
+
+The image runs on the host board, and the host's machine decides how many
+cores there are and what else runs on them. The analysis looks at each core
+alone, so the response times it reports for this image are estimates, not
+guarantees: another process on the same machine can delay any callback.
+
+This is a warning, and no safety profile turns it into an error. A host build
+is not a real-time target, so it gets this one note rather than a stop on
+every build.
+
+### What to do
+
+For a bound that holds, run the image on a board whose descriptor states how
+many cores one image's kernel schedules:
+
+```toml
+[board.sched]
+cores = 2
+```
+
+To silence the note for a host image:
+
+```toml
+[lints]
+rt-cores-host = "allow"
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> run the image on a board that states its cores for a bound that holds, or accept the note with `[lints] rt-cores-host = "allow"`
 
 [Back to the list of codes](#diagnostic-codes)

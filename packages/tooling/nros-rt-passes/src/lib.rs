@@ -944,6 +944,16 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              descriptor; or run the RMW executor-polled so the lock is not shared across \
              priorities"
         }
+        "core-count" => {
+            "state how many cores one image's kernel schedules in the board descriptor, \
+             `[board.sched] cores = <n>` (on Zephyr the image's `CONFIG_MP_MAX_NUM_CPUS` states \
+             it too)"
+        }
+        "cores-host" => {
+            "a host image is not a real-time target: run the image on a board that states its \
+             cores for a bound that holds, or accept the note with `[lints] rt-cores-host = \
+             \"allow\"`"
+        }
         "rmw-lock-io" => {
             "this is configuration, not a fact to state: no hold time bounds a socket write. \
              Build the RMW in a mode whose lock facts no longer mark the lock as held across \
@@ -1072,7 +1082,11 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "message-burst" | "slot-rmw" | "floating-work" | "served-release" | "merge-release"
         | "topic-rate" | "rmw-locks" | "rmw-lock-io" | "queue-depth" | "level-order" | "tick"
         | "transport-delay" | "wake-granularity" | "monitor-check-cost" | "clock-offset"
-        | "startup" | "mode-change" | "wake-rate" | "session-reconnect" => Diag::RtPremiseUnstated,
+        | "startup" | "mode-change" | "wake-rate" | "session-reconnect" | "core-count" => {
+            Diag::RtPremiseUnstated
+        }
+        // GitHub #6307: the host board's count is its machine's.
+        "cores-host" => Diag::RtCoresHostDecided,
         // GitHub #6327 (RFC-0151 D15): the analysable profile's restrictions,
         // each its own lint in the group `nros::analysable`.
         "interrupts" => Diag::RtProfileInterrupts,

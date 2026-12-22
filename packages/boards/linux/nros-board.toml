@@ -60,7 +60,11 @@ host = true
 [board.console]
 kind = "stdio"
 
-# `[board.sched] cores` is not stated: the machine the image runs on decides it.
+# The machine the image runs on decides how many cores there are, so no
+# response-time bound on a host image is a guarantee (GitHub #6307; only this
+# board may say "host").
+[board.sched]
+cores = "host"
 
 [board.capabilities]
 heap = true

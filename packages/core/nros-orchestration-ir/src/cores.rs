@@ -29,6 +29,28 @@
 
 use crate::rtos_realizer::Degradation;
 
+// GitHub #6307.
+/// What an image's board states about its cores (`[board.sched] cores`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardCores {
+    /// The cores one image's kernel schedules.
+    Count(u16),
+    /// The host board: the machine the image runs on decides the count, so
+    /// no response bound on the image is a guarantee.
+    Host,
+}
+
+impl BoardCores {
+    /// The count, when one is stated.
+    #[must_use]
+    pub fn count(self) -> Option<u16> {
+        match self {
+            Self::Count(n) => Some(n),
+            Self::Host => None,
+        }
+    }
+}
+
 /// The two statements of an image's core count.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cores {
@@ -66,6 +88,37 @@ impl Cores {
             },
         }
     }
+}
+
+// GitHub #6307 -- step 3: an unstated count is named, never assumed in
+// silence (manager ruling 2026-12-23 for the host board).
+/// The finding for an image whose core count nothing states: dim
+/// `core-count` (a premise a safety image denies), or, on the host board,
+/// dim `cores-host`: one note that no response bound on the image is a
+/// guarantee, which no profile denies. Nothing when a count is stated.
+pub fn unstated_count(resolved: &ResolvedCores, host: bool) -> Option<Degradation> {
+    if resolved.n_cores.is_some() {
+        return None;
+    }
+    Some(if host {
+        Degradation {
+            node: "[board.sched] cores".into(),
+            dim: "cores-host",
+            reason: "the host board's machine decides how many cores there are and what else \
+                     runs on them, so each core is analysed alone and no response bound on \
+                     this image is a guarantee"
+                .into(),
+        }
+    } else {
+        Degradation {
+            node: "[board.sched] cores".into(),
+            dim: "core-count",
+            reason: "neither the board descriptor nor the image's build states how many cores \
+                     the image has, so the analysis assumes one, and work another core runs \
+                     is in no bound"
+                .into(),
+        }
+    })
 }
 
 /// The findings about the core count: a build that states more cores than
@@ -201,5 +254,27 @@ mod tests {
         assert!(emulator_offers_fewer(Some(2), Some(2)).is_none());
         assert!(emulator_offers_fewer(Some(2), Some(4)).is_none());
         assert!(emulator_offers_fewer(None, Some(1)).is_none());
+    }
+
+    // GitHub #6307 -- step 3.
+    /// An unstated count is named: a premise on any board, the host's note
+    /// on the host board, nothing once a count is stated.
+    #[test]
+    fn an_unstated_core_count_is_named_and_the_host_says_so() {
+        let none = ResolvedCores::default();
+        assert_eq!(
+            unstated_count(&none, false).map(|d| d.dim),
+            Some("core-count")
+        );
+        let host = unstated_count(&none, true).expect("the host's note");
+        assert_eq!(host.dim, "cores-host");
+        assert!(host.reason.contains("no response bound"), "{}", host.reason);
+        let two = Cores {
+            board: Some(2),
+            build: None,
+        }
+        .resolve();
+        assert_eq!(unstated_count(&two, false), None);
+        assert_eq!(unstated_count(&two, true), None);
     }
 }

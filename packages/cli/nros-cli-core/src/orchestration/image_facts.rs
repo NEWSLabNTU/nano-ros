@@ -480,11 +480,16 @@ pub fn board_cores_on(
     sys: &SystemToml,
     image_id: Option<&str>,
     catalog: &crate::orchestration::board_descriptor::BoardCatalog,
-) -> Option<u16> {
+) -> Option<nros_orchestration_ir::cores::BoardCores> {
+    use crate::orchestration::board_descriptor::CoreCount;
+    use nros_orchestration_ir::cores::BoardCores;
     let (origin, board) =
         crate::orchestration::sched_task_resolver::target_board_id(sys, image_id)?;
     let d = crate::orchestration::image::resolve_board_id(catalog, &origin, &board).ok()?;
-    Some(d.sched?.cores?.get())
+    Some(match d.sched?.cores? {
+        CoreCount::Count(n) => BoardCores::Count(n.get()),
+        CoreCount::Host => BoardCores::Host,
+    })
 }
 
 // GitHub #6307.
@@ -495,7 +500,7 @@ pub fn board_cores_for_image(
     image_id: Option<&str>,
     bringup_dir: &std::path::Path,
     nano_ros_root: Option<&std::path::Path>,
-) -> Option<u16> {
+) -> Option<nros_orchestration_ir::cores::BoardCores> {
     let catalog = crate::cmd::board::catalog_for_dir(nano_ros_root?, bringup_dir).ok()?;
     board_cores_on(sys, image_id, &catalog)
 }

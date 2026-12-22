@@ -1406,8 +1406,14 @@ mod tests {
             .expect("derivation succeeds");
         assert_eq!(n.0, 1, "one contracted node → one derived sched task");
         // Issue 0259 — a well-formed contracted node with no declared WCETs
-        // produces no verdicts: the realizer has nothing to judge.
-        assert!(n.1.is_empty(), "unexpected verdicts: {:?}", n.1);
+        // produces no verdicts: the realizer has nothing to judge. GitHub
+        // #6307: the one finding is that nothing states the core count.
+        assert_eq!(
+            n.1.iter().map(|w| w.dim.as_str()).collect::<Vec<_>>(),
+            ["core-count"],
+            "unexpected verdicts: {:?}",
+            n.1
+        );
 
         let sched_task = system
             .sched_tasks

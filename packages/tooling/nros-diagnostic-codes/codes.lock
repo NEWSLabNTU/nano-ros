@@ -62,3 +62,4 @@ NROS-0061 RtProfileInterrupts live
 NROS-0062 RtProfileSuspension live
 NROS-0063 RtProfileLockProtocol live
 NROS-0064 RtProfilePassLock live
+NROS-0065 RtCoresHostDecided live
