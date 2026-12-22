@@ -1133,3 +1133,41 @@ fn a_plain_images_unbounded_derived_release_is_the_lint_alone() {
         report.lines
     );
 }
+
+// GitHub #6326.
+/// The S1 stop is the driver's: on a safety image, with no fixed point to
+/// follow, each callback whose arrivals nothing bounds is one NROS-0047 at
+/// `forbid`, naming the callback and the key to state. With the driver to
+/// follow, the release derived later is left to it, and nothing refuses.
+#[test]
+fn the_contract_checks_code_the_s1_stop_per_callback() {
+    use nros_orchestration_ir::callback_record::FixedPointFollows;
+    let m = sampled_subscription_image(true);
+    let checked = check_contract(&m, FixedPointFollows::No, "model `m.yaml`");
+    assert!(checked.safety);
+    assert_eq!(checked.diagnostics.len(), 1, "{:?}", checked.diagnostics);
+    let d = &checked.diagnostics[0];
+    assert_eq!(
+        (d.diag, d.level, d.subject.as_str()),
+        (Diag::RtSafetyUnbounded, Level::Forbid, "/r/x")
+    );
+    assert!(d.message.contains("nodes.r.sub.x"), "{}", d.message);
+    let error = checked
+        .report("road")
+        .error
+        .expect("the safety image stops");
+    assert!(
+        error.starts_with("road: this image supervises a deadline, so 1 finding(s)"),
+        "{error}"
+    );
+
+    let follows = check_contract(&m, FixedPointFollows::Yes, "model `m.yaml`");
+    assert_eq!(follows.diagnostics, [], "left to the driver's fixed point");
+    let plain = check_contract(
+        &sampled_subscription_image(false),
+        FixedPointFollows::No,
+        "model `m.yaml`",
+    );
+    assert_eq!(plain.diagnostics, [], "an image that supervises nothing");
+    assert_eq!(plain.report("road").error, None);
+}

@@ -1094,31 +1094,6 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         )
         .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
 
-        // phase-454 W7 (RFC-0100 D8) -- the contract and the `qos_overrides.*`
-        // parameters are two statements about ONE fact, so a divergence is a
-        // COMPILE ERROR naming both sites.
-        //
-        // The same check the CLI's entry emitter and `nros ws entity-inventory`
-        // run, from the same function in `nros-orchestration-ir`, because this
-        // macro cannot dep `nros-cli-core` and a rule that holds on one of two
-        // bake roads is not a rule. Before the node slice: a divergence is a
-        // property of the model, and a board filter cannot make one true.
-        nros_orchestration_ir::qos_agreement::check_model(&model).map_err(|e| {
-            syn::Error::new(
-                model_lit.span(),
-                format!("nros::main!: model `{}`: {e}", model_path.display()),
-            )
-        })?;
-        // phase-462 W3a -- the hazard FTTI budget, the same check the CLI's
-        // entry emitter runs, for the same reason: a rule on one of two bake
-        // roads is not a rule.
-        nros_orchestration_ir::ftti_budget::check_model(&model).map_err(|e| {
-            syn::Error::new(
-                model_lit.span(),
-                format!("nros::main!: model `{}`: {e}", model_path.display()),
-            )
-        })?;
-
         // Bridge entry (phase-267 / R-code.1): the model's `execution.bridges`
         // is the SSoT for "this bringup relays between two RMW sessions". When
         // non-empty AND `nros sync` generated the runtime config
@@ -1430,17 +1405,22 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         if let Some(why) = &declined {
             eprintln!("nros::main!: {why}");
         }
-        // phase-509 P4 (RFC-0108 D1) -- an unanalysable callback on a safety
-        // image, the same refusal the CLI's entry emitter makes. GitHub #6812
-        // -- made once this expansion knows whether it derives the schedule:
-        // a release derived later is left to the driver when it runs below:
-        // its fixed point bounds it, or the driver re-makes this refusal.
-        s1_safety_stop(&model, declined.is_none()).map_err(|e| {
-            syn::Error::new(
-                model_lit.span(),
-                format!("nros::main!: model `{}`: {e}", model_path.display()),
-            )
-        })?;
+        // RFC-0151 D6 (GitHub #6326) -- the contract-level checks the CLI's
+        // roads make, by the same driver call, before anything expands: the
+        // contract's QoS against the `qos_overrides.*` parameters (phase-454
+        // W7), every hazard's FTTI (phase-462 W3a), the S1 stop on a safety
+        // image (phase-509 P4) and the contract's fault reaction (phase-462
+        // W2). A rule on one of the bake roads alone is not a rule. GitHub
+        // #6812 -- made once this expansion knows whether it derives the
+        // schedule: a release derived later is left to the driver when it
+        // runs below: its fixed point bounds it, or the driver re-makes the
+        // refusal.
+        contract_stop(
+            &model,
+            declined.is_none(),
+            &model_path.display().to_string(),
+        )
+        .map_err(|e| syn::Error::new(model_lit.span(), e))?;
         if declined.is_none() {
             // #6375 -- the facts the CLI resolved for this image from its RMW's
             // descriptor, read from the adapter crate it wrote them into: the
@@ -4932,18 +4912,31 @@ mod spawned_task_stack_tests {
     }
 }
 
-/// The S1 safety stop (RFC-0108 D1) this expansion makes, where `derives`
-/// says whether it runs the real-time driver on the image afterwards.
-fn s1_safety_stop(
+// GitHub #6326 -- RFC-0151 D6: the driver makes the checks; this road prints.
+/// The real-time driver's contract-level checks this expansion makes on
+/// `model` (read from `origin`), where `derives` says whether it runs the
+/// driver on the image afterwards: every finding printed, and the error when
+/// one refuses.
+fn contract_stop(
     model: &ros_launch_manifest_model::SystemModel,
     derives: bool,
-) -> Result<(), nros_orchestration_ir::callback_record::UnanalysableOnSafetyImage> {
-    use nros_orchestration_ir::callback_record::{FixedPointFollows, check_model};
-    check_model(model, FixedPointFollows::when(derives)).map(drop)
+    origin: &str,
+) -> Result<(), String> {
+    use nros_orchestration_ir::callback_record::FixedPointFollows;
+    let report = nros_rt_driver::check_contract(
+        model,
+        FixedPointFollows::when(derives),
+        &format!("model `{origin}`"),
+    )
+    .report("nros::main!");
+    for line in &report.lines {
+        eprintln!("{line}");
+    }
+    report.error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
-mod s1_safety_stop_tests {
+mod contract_stop_tests {
     use super::*;
     use nros_orchestration_ir::callback_record::DERIVED_LATER;
 
@@ -5026,12 +5019,11 @@ mod s1_safety_stop_tests {
         assert!(
             nros_orchestration_ir::entry_groups::declined(&model, "zephyr", &groupless).is_some()
         );
-        let err = s1_safety_stop(&model, false).expect_err("nothing derives it");
-        let msg = err.to_string();
-        assert!(msg.contains("`/r/x`"), "{msg}");
+        let msg = contract_stop(&model, false, "m.yaml").expect_err("nothing derives it");
+        assert!(msg.contains("error[NROS-0047]: /r/x: "), "{msg}");
         assert!(!msg.contains(DERIVED_LATER), "{msg}");
 
-        s1_safety_stop(&model, true).expect("left to the driver");
+        contract_stop(&model, true, "m.yaml").expect("left to the driver");
         for lints in [
             &[][..],
             &[("rt-unbounded-release", "warn")][..],
@@ -5058,7 +5050,7 @@ mod s1_safety_stop_tests {
     #[test]
     fn a_plain_image_whose_derived_release_is_unbounded_expands_the_macro_with_a_warning() {
         let model = model(false);
-        s1_safety_stop(&model, true).expect("nothing supervised");
+        contract_stop(&model, true, "m.yaml").expect("nothing supervised");
         let c = compiled(&model, &[("rt-unbounded-release", "warn")]);
         assert!(c.schedule.refusals.is_empty(), "{:?}", c.schedule.refusals);
         let report = c.report("nros::main!");

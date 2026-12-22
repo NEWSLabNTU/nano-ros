@@ -50,6 +50,9 @@ CODES = {
     "RtLinkAssumption": ("NROS-0046", "a bound rests on a stated assumption about how soon the link drains", "confirm the board's `deferral_us` against the network the image runs on; the report lists it as an assumption. A safety image accepts it explicitly with `[lints] rt-link-assumption = \"warn\"`"),
     "RtSafetyUnbounded": ("NROS-0047", "an image that supervises a deadline has a callback whose arrivals nothing bounds", "state what bounds the callback's arrivals, as the reason names: `max_rate` or `arrival_curve: { min_interarrival }` in its contract, or a budget in the platform file"),
     "RtSafetyUnrealized": ("NROS-0048", "a level a protected callback depends on is not realized as the analysis asked", "the reason names the level, the dimension and what the port did instead; choose a board or kernel configuration that realizes it, or move the protected callbacks to a core that does"),
+    "ContractQosDisagreement": ("NROS-0049", "the contract and a `qos_overrides` parameter disagree about an endpoint's QoS", "make the two agree: change the contract's QoS or the `qos_overrides.*` parameter the message names, or delete the parameter so the contract alone states it"),
+    "ContractFttiOverrun": ("NROS-0050", "a hazard's FTTI is overrun by the declared latencies, or cannot be checked", "the message names the hazard and each term: shorten the monitor window or the reaction path's latency, lengthen the interval if the hazard allows it, or fix the reaction, mode or level the hazard names"),
+    "ContractFaultReactionDisagreement": ("NROS-0051", "a contract's fault reaction cannot be baked as stated", "make the contract's `on_violation` and the sched task's `deadline_policy` agree, give nodes that need different reactions their own sched tasks, or name a node path that exists"),
 }
 
 

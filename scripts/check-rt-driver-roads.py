@@ -6,6 +6,13 @@ and only renders its result. A road that calls a `derive_sched_tasks_*`
 function itself is a second derivation of the same image, which is how two
 answers about one system arise (rlm's design issue 52).
 
+The same holds for the contract-level checks the roads make first (the
+contract's QoS, each hazard's FTTI, the S1 stop, the fault reaction): every
+road calls `nros_rt_driver::check_contract`, which runs all four in one order
+and codes their refusals, so a road neither picks which it runs nor prints an
+uncoded refusal (GitHub #6326). A road that names one of their
+`check_model` functions, by a call or by an import, is refused.
+
 Scope: the roads' source, `packages/cli/**/src/` and
 `packages/core/nros-macros/src/`. Test code (`tests/` directories, and a
 `#[cfg(test)] mod` to the end of its file) may compare against the
@@ -22,6 +29,16 @@ import subprocess
 import sys
 
 CALL = re.compile(r"\bderive_sched_tasks_\w+\s*\(")
+L1_CHECKS = r"(?:qos_agreement|ftti_budget|callback_record|violation_agreement)"
+CHECK = re.compile(
+    r"\b" + L1_CHECKS + r"::check_model\s*\("
+    r"|\buse\s+[\w:]*\b" + L1_CHECKS + r"::\{?[^;]*\bcheck_model\b"
+)
+# A verb that sizes, not a build road: `nros dev image entity-inventory --model`
+# checks the contract's QoS before it sizes from it, and bakes nothing.
+EXEMPT = {
+    ("packages/cli/nros-cli-core/src/cmd/entity_inventory.rs", "qos_agreement"),
+}
 ROADS = ("packages/cli/", "packages/core/nros-macros/")
 
 
@@ -52,6 +69,9 @@ def offenders(path: str, text: str) -> list[str]:
             continue
         if CALL.search(code) and not re.match(r"\s*(pub(\(\w+\))?\s+)?fn\s", code):
             out.append(f"{path}:{n}: {line.strip()}")
+        m = CHECK.search(code)
+        if m and not any(path == p and c in m.group(0) for p, c in EXEMPT):
+            out.append(f"{path}:{n}: {line.strip()}")
     return out
 
 
@@ -76,6 +96,20 @@ def self_test() -> None:
         "#[cfg(test)]\nmod tests { fn t() { derive_sched_tasks_in_plan(&m); } }\n"
     )
     assert not offenders("x.rs", ok), offenders("x.rs", ok)
+    for call in (
+        "fn f() { nros_orchestration_ir::qos_agreement::check_model(&m)?; }\n",
+        "fn f() { callback_record::check_model(&m, follows)?; }\n",
+        "use nros_orchestration_ir::callback_record::{FixedPointFollows, check_model};\n",
+    ):
+        assert offenders("x.rs", call), f"a direct contract check must be found: {call}"
+    ok_checks = (
+        "fn f() { let c = nros_rt_driver::check_contract(&m, follows, o); }\n"
+        "use nros_orchestration_ir::callback_record::FixedPointFollows;\n"
+        "fn g() { crate::cmd::entity_inventory::check_model(&m)?; }\n"
+    )
+    assert not offenders("x.rs", ok_checks), offenders("x.rs", ok_checks)
+    exempt = "fn f() { nros_orchestration_ir::qos_agreement::check_model(m) }\n"
+    assert not offenders("packages/cli/nros-cli-core/src/cmd/entity_inventory.rs", exempt)
     assert in_scope("packages/cli/nros-cli-core/src/a.rs")
     assert not in_scope("packages/cli/nros-cli-core/tests/a.rs")
     assert not in_scope("packages/core/nros-orchestration-ir/src/derive.rs")
@@ -94,16 +128,20 @@ def main() -> int:
             continue
         found += offenders(f, text)
     if found:
-        print("check-rt-driver-roads: FAIL -- a road calls the derivation directly:")
+        print("check-rt-driver-roads: FAIL -- a road calls the derivation or a contract check directly:")
         for line in found:
             print("  " + line)
         print(
             "Call `nros_rt_driver::compile(&Inputs, &Target, &Options)` and render its\n"
-            "`Compilation` instead (RFC-0151 D6): one driver, so the roads cannot derive\n"
-            "one image two ways."
+            "`Compilation`, or `nros_rt_driver::check_contract(&model, follows, origin)`\n"
+            "and render its `Checked`, instead (RFC-0151 D6): one driver, so the roads\n"
+            "cannot derive or check one image two ways."
         )
         return 1
-    print("check-rt-driver-roads: OK -- every road reaches the derivation through nros_rt_driver::compile")
+    print(
+        "check-rt-driver-roads: OK -- every road reaches the derivation through "
+        "nros_rt_driver::compile and the contract checks through check_contract"
+    )
     return 0
 
 

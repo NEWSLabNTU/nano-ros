@@ -454,4 +454,45 @@ diagnostics! {
                  choose a board or kernel configuration that realizes it, or move the \
                  protected callbacks to a core that does",
     }
+
+    // GitHub #6326, RFC-0151 D4: the contract-level agreement checks, coded.
+    /// The contract states an endpoint's QoS and a `qos_overrides.*`
+    /// parameter states it too, and they disagree, or the parameter cannot
+    /// be read. They are two statements about one fact, so the build cannot
+    /// pick one. History: RFC-0100 D8, issue 1190.
+    0049 ContractQosDisagreement {
+        title: "the contract and a `qos_overrides` parameter disagree about an endpoint's QoS",
+        surfaces: [Cli, BuildScript],
+        remedy: "make the two agree: change the contract's QoS or the `qos_overrides.*` \
+                 parameter the message names, or delete the parameter so the contract alone \
+                 states it",
+    }
+
+    // GitHub #6326, RFC-0151 D4: the contract-level agreement checks, coded.
+    /// A hazard's fault-tolerant time interval is provably overrun by the
+    /// latencies the contract declares (detection by its monitors plus the
+    /// reaction path), or the hazard names a reaction, mode or level the
+    /// model does not have, so it cannot be checked. History: RFC-0150 S8,
+    /// phase-462 W3a.
+    0050 ContractFttiOverrun {
+        title: "a hazard's FTTI is overrun by the declared latencies, or cannot be checked",
+        surfaces: [Cli, BuildScript],
+        remedy: "the message names the hazard and each term: shorten the monitor window or \
+                 the reaction path's latency, lengthen the interval if the hazard allows it, \
+                 or fix the reaction, mode or level the hazard names",
+    }
+
+    // GitHub #6326, RFC-0151 D4: the contract-level agreement checks, coded.
+    /// The contract's `on_violation` reaction and the sched task table's
+    /// `deadline_policy` disagree, two nodes on one sched task ask for
+    /// different reactions, or the reaction names no node path. One sched
+    /// task has one reaction, so the build cannot honour both. History:
+    /// phase-462 W2.
+    0051 ContractFaultReactionDisagreement {
+        title: "a contract's fault reaction cannot be baked as stated",
+        surfaces: [Cli, BuildScript],
+        remedy: "make the contract's `on_violation` and the sched task's `deadline_policy` \
+                 agree, give nodes that need different reactions their own sched tasks, or \
+                 name a node path that exists",
+    }
 }

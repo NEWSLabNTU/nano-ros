@@ -50,3 +50,6 @@ NROS-0044 InterfacePackageUnreadable live
 NROS-0046 RtLinkAssumption live
 NROS-0047 RtSafetyUnbounded live
 NROS-0048 RtSafetyUnrealized live
+NROS-0049 ContractQosDisagreement live
+NROS-0050 ContractFttiOverrun live
+NROS-0051 ContractFaultReactionDisagreement live

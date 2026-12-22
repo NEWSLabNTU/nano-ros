@@ -86,5 +86,11 @@
 #define NROS_DIAG_RT_SAFETY_UNBOUNDED "NROS-0047"
 /** a level a protected callback depends on is not realized as the analysis asked */
 #define NROS_DIAG_RT_SAFETY_UNREALIZED "NROS-0048"
+/** the contract and a `qos_overrides` parameter disagree about an endpoint's QoS */
+#define NROS_DIAG_CONTRACT_QOS_DISAGREEMENT "NROS-0049"
+/** a hazard's FTTI is overrun by the declared latencies, or cannot be checked */
+#define NROS_DIAG_CONTRACT_FTTI_OVERRUN "NROS-0050"
+/** a contract's fault reaction cannot be baked as stated */
+#define NROS_DIAG_CONTRACT_FAULT_REACTION_DISAGREEMENT "NROS-0051"
 
 #endif /* NROS_DIAGNOSTICS_H */
