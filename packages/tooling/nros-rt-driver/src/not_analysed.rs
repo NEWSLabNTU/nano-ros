@@ -28,7 +28,8 @@ pub struct DeclineReport {
 /// authored levels and reports its verdicts and gaps in the derivation's own
 /// coded stream. It moves no level: an authored placement is a pin, and with
 /// every group pinned there is nothing to allocate. No callback group:
-/// [`not_analysed`].
+/// nothing is analysed, and the `rt-not-analysed` warning (NROS-0052) says so
+/// when the contract states timing.
 ///
 /// # Panics
 ///
