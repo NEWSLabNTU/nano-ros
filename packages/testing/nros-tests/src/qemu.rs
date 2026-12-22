@@ -1563,7 +1563,8 @@ pub struct SocatPtyPair {
 impl SocatPtyPair {
     /// Create a new PTY pair with symlinks at the given paths.
     ///
-    /// Blocks until both symlinks exist (up to 5 seconds).
+    /// Blocks until both symlinks exist and socat holds both masters (up to 5
+    /// seconds).
     pub fn create(qemu_link: &str, zenohd_link: &str) -> TestResult<Self> {
         // Remove stale symlinks from previous runs
         let _ = std::fs::remove_file(qemu_link);
@@ -1578,26 +1579,23 @@ impl SocatPtyPair {
             .stderr(Stdio::null());
         #[cfg(unix)]
         set_new_process_group(&mut cmd);
-        let handle = cmd.spawn()?;
+        let mut handle = cmd.spawn()?;
 
-        // Wait for symlinks to appear
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(5) {
-            if Path::new(qemu_link).exists() && Path::new(zenohd_link).exists() {
-                // Small delay for socat to finish setting up the PTY
-                std::thread::sleep(Duration::from_millis(100));
-                return Ok(Self {
-                    handle,
-                    qemu_path: qemu_link.to_string(),
-                    zenohd_path: zenohd_link.to_string(),
-                });
-            }
-            std::thread::sleep(Duration::from_millis(50));
+        // GitHub #7539 -- ready once both links exist and socat holds both
+        // masters; no settle sleep after that.
+        if let Err(e) = crate::pty_ready::wait_until_bridge_ready(
+            &mut handle,
+            &[Path::new(qemu_link), Path::new(zenohd_link)],
+            Duration::from_secs(5),
+        ) {
+            crate::process::kill_process_group(&mut handle);
+            return Err(e);
         }
-
-        Err(TestError::ProcessFailed(
-            "Timeout waiting for socat PTY symlinks".to_string(),
-        ))
+        Ok(Self {
+            handle,
+            qemu_path: qemu_link.to_string(),
+            zenohd_path: zenohd_link.to_string(),
+        })
     }
 }
 

@@ -908,22 +908,25 @@ impl XrceSerialAgent {
             client_ptys.push(client_pty);
         }
 
-        // Wait for all socat PTY symlinks
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            let all_exist =
-                agent_ptys.iter().all(|p| p.exists()) && client_ptys.iter().all(|p| p.exists());
-            if all_exist {
+        // GitHub #7539 -- each bridge is ready once its links exist and socat
+        // holds both masters; no settle sleep after that.
+        let mut bridge_err = None;
+        for (i, handle) in socat_handles.iter_mut().enumerate() {
+            if let Err(e) = crate::pty_ready::wait_until_bridge_ready(
+                handle,
+                &[agent_ptys[i].as_path(), client_ptys[i].as_path()],
+                Duration::from_secs(5),
+            ) {
+                bridge_err = Some(e);
                 break;
             }
-            if std::time::Instant::now() > deadline {
-                return Err(TestError::ProcessFailed(
-                    "Timeout waiting for socat PTY symlinks".to_string(),
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(50));
         }
-        std::thread::sleep(Duration::from_millis(200));
+        if let Some(e) = bridge_err {
+            for handle in &mut socat_handles {
+                kill_process_group(handle);
+            }
+            return Err(e);
+        }
 
         // Start MicroXRCEAgent
         let binary = xrce_agent_binary_path();
@@ -968,15 +971,14 @@ impl XrceSerialAgent {
             ))
         })?;
 
-        // Give the Agent time to open PTYs and initialize
-        std::thread::sleep(Duration::from_millis(500));
-
         let client_pty_strings: Vec<String> = client_ptys
             .iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect();
 
-        Ok(Self {
+        // Built before the readiness wait, so a failed wait drops it and the
+        // drop stops every process this call started.
+        let mut agent = Self {
             socat_handles,
             agent_handle,
             log,
@@ -986,7 +988,55 @@ impl XrceSerialAgent {
                 .map(|p| p.to_string_lossy().into_owned())
                 .collect(),
             _tmp_dir: tmp_dir,
-        })
+        };
+        // GitHub #7539 -- ready once the Agent holds every agent-side PTY. It
+        // used to be a 500 ms sleep, and on a loaded host the board's first
+        // requests went to a port nobody had open: each ran into its own
+        // timeout, and the test failed a minute later as "never published".
+        let ptys: Vec<&std::path::Path> = agent_ptys.iter().map(|p| p.as_path()).collect();
+        crate::pty_ready::wait_until_holds(
+            &mut agent.agent_handle,
+            &ptys,
+            "MicroXRCEAgent",
+            Duration::from_secs(10),
+        )?;
+        Ok(agent)
+    }
+
+    /// Whether the bridges and the Agent are alive and which PTYs each holds,
+    /// for a failing test's message.
+    pub fn diagnose(&mut self) -> String {
+        let agent_ptys: Vec<std::path::PathBuf> = self
+            .agent_ptys
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+        let client_ptys: Vec<std::path::PathBuf> = self
+            .client_ptys
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+        let mut lines = Vec::new();
+        // A bridge holds the masters, not the slaves, so it is described by
+        // liveness and the masters it holds.
+        for (i, socat) in self.socat_handles.iter_mut().enumerate() {
+            lines.push(crate::pty_ready::describe(
+                socat,
+                &[],
+                &format!(
+                    "socat bridge {i} ({} <-> {})",
+                    agent_ptys[i].display(),
+                    client_ptys[i].display()
+                ),
+            ));
+        }
+        let ptys: Vec<&std::path::Path> = agent_ptys.iter().map(|p| p.as_path()).collect();
+        lines.push(crate::pty_ready::describe(
+            &mut self.agent_handle,
+            &ptys,
+            "MicroXRCEAgent",
+        ));
+        lines.join("\n")
     }
 
     /// Get the PTY path for client connection at index `i`.

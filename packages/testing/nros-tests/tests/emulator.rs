@@ -706,12 +706,10 @@ fn test_qemu_xrce_pubsub_e2e() {
     // Start the XRCE serial agent first (socat PTY pair + MicroXRCEAgent on
     // one end). The talker connects to the other end.
     eprintln!("Starting MicroXRCEAgent on socat PTY pair...");
-    let agent = XrceSerialAgent::start(1).expect("Failed to start XRCE Serial Agent");
+    // `start` returns once the Agent holds its end of the pair (GitHub #7539).
+    let mut agent = XrceSerialAgent::start(1).expect("Failed to start XRCE Serial Agent");
     let client_pty = agent.client_pty_path(0).to_string();
     eprintln!("XRCE client PTY: {}", client_pty);
-
-    // Brief delay for the agent to open its PTY end + initialize.
-    std::thread::sleep(Duration::from_secs(1));
 
     // Boot the talker on the client PTY.
     eprintln!("Starting talker-xrce QEMU...");
@@ -724,6 +722,9 @@ fn test_qemu_xrce_pubsub_e2e() {
     );
 
     talker.kill();
+    // Before the drop stops them: whether the bridge and the Agent were still
+    // up, and what the Agent held, when the window closed.
+    let bridge = agent.diagnose();
     drop(agent);
 
     eprintln!("Talker output:\n{}", talker_output);
@@ -733,7 +734,8 @@ fn test_qemu_xrce_pubsub_e2e() {
 
     assert!(
         published > 0,
-        "talker-xrce never published — the XRCE session likely did not open against the agent"
+        "talker-xrce never published — the XRCE session likely did not open against the \
+         agent\n{bridge}"
     );
 }
 

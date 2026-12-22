@@ -18,7 +18,7 @@
 use std::{
     env,
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     time::Duration,
 };
 
@@ -68,16 +68,6 @@ fn build_vanilla_sitl() -> PathBuf {
     build_dir
 }
 
-fn agent_binary() -> PathBuf {
-    let p = project_root().join("build/xrce-agent/MicroXRCEAgent");
-    assert!(
-        p.is_file(),
-        "MicroXRCEAgent not found at {} — run `just build-xrce-agent`",
-        p.display()
-    );
-    p
-}
-
 fn probe_binary() -> PathBuf {
     // Built by `just px4 build-fixtures` (the ambient profile / target-xrce).
     // phase-336: the ambient default is resolved, not spelled; the rest are the
@@ -95,30 +85,24 @@ fn probe_binary() -> PathBuf {
     );
 }
 
-struct Killable(Child);
-impl Drop for Killable {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 #[test]
 fn px4_sitl_xrce_companion_receives_timesync() {
-    let agent_bin = agent_binary();
     let probe_bin = probe_binary();
     let build_dir = build_vanilla_sitl();
 
-    // 1. Agent up first so PX4's uxrce_dds_client connects on boot.
-    let _agent = Killable(
-        Command::new(&agent_bin)
-            .args(["udp4", "-p", &AGENT_PORT.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn MicroXRCEAgent"),
+    // 1. Agent up first so PX4's uxrce_dds_client connects on boot. PX4 dials
+    // a FIXED port, so the agent must own it: a port already bound would make
+    // `XrceAgent::start`'s readiness probe pass against somebody else's
+    // socket. `start` returns once the agent holds the port (GitHub #7539: it
+    // was a 500 ms sleep).
+    nros_tests::fixtures::require_xrce_agent();
+    assert!(
+        std::net::UdpSocket::bind(("127.0.0.1", AGENT_PORT)).is_ok(),
+        "udp/127.0.0.1:{AGENT_PORT} is already bound — another XRCE agent (or a leaked PX4 \
+         SITL) holds the port PX4's uxrce_dds_client dials"
     );
-    std::thread::sleep(Duration::from_millis(500));
+    let _agent = nros_tests::fixtures::XrceAgent::start(AGENT_PORT)
+        .expect("start MicroXRCEAgent on the port PX4 dials");
 
     // 2. Boot PX4 SITL.
     let sitl = Px4Sitl::boot_in(&build_dir).expect("Px4Sitl::boot_in");
