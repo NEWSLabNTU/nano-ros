@@ -45,6 +45,10 @@ nothing on GitHub shows a gate ran. It stops an accident, a pull request
 readied before its gate ran, which is what put an ungated core change in the
 queue twice. It does not stop a session that misreports.
 
+  full_gate_record.py --emit --merge SHA --head SHA --verdict green --host 175 \\
+                      --session URL [--scope targeted --covers SHA] [--extras ...]
+                      [--excepted ...] [--attributed ...] [--batch ...] [--count ...]
+                                    print the block for a gate a host ran (#7497)
   full_gate_record.py --self-test   the cases alone
   full_gate_record.py --gate        rule `full-gate-record` of `just check workflow-lint`
 """
@@ -239,6 +243,97 @@ def decide(
     return "none", "no full-gate record"
 
 
+# GitHub #7497 -- the block a gate host writes.
+
+
+def format_block(fields: dict[str, str]) -> str:
+    """The block for `fields` (the keys of REQUIRED and any of OPTIONAL, with
+    `patch-id` spelled so). Refuses a block `parse` would not read back, so a
+    host never posts a record that does not count."""
+    keys = [k for k in REQUIRED] + [k for k in OPTIONAL if fields.get(k)]
+    text = (
+        f"<!-- {MARKER} {VERSION}\n"
+        + "".join(f"{k}: {fields[k]}\n" for k in keys)
+        + "-->"
+    )
+    records, problems = parse(text)
+    if problems or len(records) != 1:
+        raise ValueError("; ".join(problems) or "the block does not read back")
+    return text
+
+
+def _git(*args: str, stdin: str | None = None) -> str:
+    import subprocess
+
+    return subprocess.run(
+        ["git", *args], input=stdin, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def gated_facts(merge: str, head: str) -> dict[str, str]:
+    """What git says about a gate run on `merge`, the pull request's `head`
+    merged onto main: the base (the merge's first parent; `merge` itself when
+    the host ran the head with no merge commit, which is then `head`), the
+    tree it ran, and the head's patch-id against the base."""
+    merge = _git("rev-parse", f"{merge}^{{commit}}")
+    head = _git("rev-parse", f"{head}^{{commit}}")
+    parents = _git("rev-list", "--parents", "-n", "1", merge).split()[1:]
+    if merge == head:
+        base = _git("merge-base", head, "origin/main")
+    elif len(parents) == 2 and parents[1] == head:
+        base = parents[0]
+    else:
+        raise ValueError(
+            f"{merge[:10]} is not {head[:10]} merged onto main (parents {parents})"
+        )
+    # The one bounded spelling for a read of old trees (issue 2442): a gate
+    # host's clone is a full one, and a partial clone says so instead of
+    # fetching object by object.
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from lib.git_history import history_git, history_objects_unreadable, tree_present
+
+    cwd = Path.cwd()
+    mb = _git("merge-base", base, head)
+    if history_objects_unreadable(cwd) and not (
+        tree_present(cwd, mb) and tree_present(cwd, head)
+    ):
+        raise ValueError(
+            f"the trees of {mb[:10]} and {head[:10]} are not in this clone"
+        )
+    diff = history_git(cwd, "diff", mb, head).stdout
+    patch = _git("patch-id", "--stable", stdin=diff + "\n").split()
+    if not patch:
+        raise ValueError(f"{head[:10]} changes nothing against {base[:10]}")
+    return {
+        "head": head,
+        "base": base,
+        "tree": _git("rev-parse", f"{merge}^{{tree}}"),
+        "patch-id": patch[0],
+        **({"merge": merge} if merge != head else {}),
+    }
+
+
+def pr_messages(base: str, head: str) -> list[str]:
+    """The commit messages of the pull request: merge-base(base, head)..head."""
+    out = _git("log", "--format=%B%x00", f"{_git('merge-base', base, head)}..{head}")
+    return [m for m in out.split("\0") if m.strip()]
+
+
+def refuse_self_gated(verdict: str, session: str, messages: list[str]) -> str | None:
+    """Why a host must not print this record, or None: a green from the
+    session that wrote a commit of the pull request would not count anyway,
+    so the helper refuses it at the source."""
+    if verdict == "green" and session in trailers(messages):
+        return (
+            f"refusing: {session} wrote a commit of this pull request "
+            "(its Claude-Session trailer), so its green would be self-gated; "
+            "another gate host has to gate it"
+        )
+    return None
+
+
 # GitHub #7495 -- which pull requests need a record at all.
 
 
@@ -414,6 +509,39 @@ def self_test(quiet: bool = False) -> int:
     chk("a page Rust reads is an input", need(["book/src/a.md"], {"book/src/a.md"}))
     chk("an empty diff needs one", need([]))
 
+    fields = {
+        "verdict": "green",
+        "head": head,
+        "base": base,
+        "tree": tree,
+        "patch-id": pid,
+        "scope": "full",
+        "host": "243",
+        "session": gate,
+        "ran": "2026-12-22T07:40:00Z",
+        "batch": f"7424@{head} 7430@{old}",
+    }
+    recs, probs = parse(format_block(fields))
+    chk(
+        "an emitted block reads back as the record",
+        len(recs) == 1 and not probs and recs[0].batch,
+    )
+    mine = [f"fix\n\nClaude-Session: {gate}\n"]
+    chk(
+        "a green from the change's own session is refused",
+        refuse_self_gated("green", gate, mine),
+    )
+    chk("a red from it is not", refuse_self_gated("red", gate, mine) is None)
+    chk(
+        "a green from another session is not",
+        refuse_self_gated("green", me, mine) is None,
+    )
+    try:
+        format_block({**fields, "verdict": "GREEN"})
+        chk("an emitted block that would not count is refused", False)
+    except ValueError:
+        pass
+
     if fails:
         for f in fails:
             print(f"full-gate-record self-test FAIL: {f}", file=sys.stderr)
@@ -432,11 +560,63 @@ def main(argv: list[str]) -> int:
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--self-test", action="store_true")
     g.add_argument("--gate", action="store_true")
+    g.add_argument("--emit", action="store_true")
+    p.add_argument(
+        "--merge", help="the commit the gate ran (the merge onto main, or the head)"
+    )
+    p.add_argument("--head", help="the pull request's head")
+    p.add_argument("--verdict", choices=VERDICTS)
+    p.add_argument("--scope", choices=SCOPES, default="full")
+    p.add_argument("--host")
+    p.add_argument("--session")
+    p.add_argument("--ran", help="UTC, ...Z (default: now)")
+    for k in ("covers", "extras", "excepted", "attributed", "batch", "count"):
+        p.add_argument(f"--{k}", default="")
     a = p.parse_args(argv)
     if a.self_test:
         return self_test()
     if self_test(quiet=True):
         return 1
+    if a.emit:
+        from datetime import datetime, timezone
+
+        need = [
+            k
+            for k in ("merge", "head", "verdict", "host", "session")
+            if not getattr(a, k)
+        ]
+        if need:
+            p.error(f"--emit needs --{', --'.join(need)}")
+        fields = gated_facts(a.merge, a.head)
+        why = refuse_self_gated(
+            a.verdict, a.session, pr_messages(fields["base"], fields["head"])
+        )
+        if why:
+            print(why, file=sys.stderr)
+            return 2
+        fields.update(
+            verdict=a.verdict,
+            scope=a.scope,
+            host=a.host,
+            session=a.session,
+            ran=a.ran or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        fields.update(
+            {
+                k: getattr(a, k)
+                for k in (
+                    "covers",
+                    "extras",
+                    "excepted",
+                    "attributed",
+                    "batch",
+                    "count",
+                )
+                if getattr(a, k)
+            }
+        )
+        print(format_block(fields))
+        return 0
     print(
         f"full-gate-record OK: `{MARKER} {VERSION}` blocks, keys {', '.join(REQUIRED)}"
     )
