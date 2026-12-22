@@ -13732,6 +13732,7 @@ impl<'s> Executor<'s> {
             callback,
             context,
             None,
+            0,
         )
     }
 
@@ -13758,6 +13759,7 @@ impl<'s> Executor<'s> {
             callback,
             context,
             None,
+            0,
         )
     }
 
@@ -13794,6 +13796,7 @@ impl<'s> Executor<'s> {
             callback,
             core::ptr::null_mut(),
             capture,
+            0,
         )
     }
 
@@ -13808,7 +13811,71 @@ impl<'s> Executor<'s> {
         callback: Option<RawResponseCallback>,
         context: *mut core::ffi::c_void,
         capture: Option<&[u8]>,
+        request_bytes: usize,
     ) -> Result<HandleId, NodeError> {
+        self.register_service_client_raw_sized_inner_at::<REPLY_BUF>(
+            node_id,
+            service_name,
+            service_type,
+            service_hash,
+            qos,
+            callback,
+            context,
+            capture,
+            request_bytes,
+        )
+        .map(|(hid, _)| hid)
+    }
+
+    /// #7437 -- a raw service client whose entry region also holds a request
+    /// buffer of `request_bytes`, for a component that queues a request during
+    /// a callback and sends it once the callback has returned. Returns the
+    /// buffer's address with the handle; it lives, and is released, with the
+    /// entry. The arena model prices it as one more receive buffer per client
+    /// that has a reply callback.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_service_client_raw_with_request_buffer_on<const REPLY_BUF: usize>(
+        &mut self,
+        node_id: super::node_record::NodeId,
+        service_name: &str,
+        service_type: &str,
+        service_hash: &str,
+        qos: QoSProfile,
+        callback: Option<RawResponseCallback>,
+        context: *mut core::ffi::c_void,
+        request_bytes: usize,
+    ) -> Result<(HandleId, *mut u8), NodeError> {
+        self.register_service_client_raw_sized_inner_at::<REPLY_BUF>(
+            Some(node_id),
+            service_name,
+            service_type,
+            service_hash,
+            qos,
+            callback,
+            context,
+            None,
+            request_bytes,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn register_service_client_raw_sized_inner_at<const REPLY_BUF: usize>(
+        &mut self,
+        node_id: Option<super::node_record::NodeId>,
+        service_name: &str,
+        service_type: &str,
+        service_hash: &str,
+        qos: QoSProfile,
+        callback: Option<RawResponseCallback>,
+        context: *mut core::ffi::c_void,
+        capture: Option<&[u8]>,
+        request_bytes: usize,
+    ) -> Result<(HandleId, *mut u8), NodeError> {
+        debug_assert!(
+            capture.is_none() || request_bytes == 0,
+            "a client entry trails a capture or a request buffer, not both"
+        );
         let slot = self.next_entry_slot()?;
         let (node_name, ns, session_idx) = self.entity_identity(node_id)?;
         let mut info = ServiceInfo::new(service_name, service_type, service_hash)
@@ -13843,7 +13910,16 @@ impl<'s> Executor<'s> {
         // as a service's does (phase-488). No capture keeps `arena_alloc`, so a
         // client registered without one uses exactly the arena it always did.
         let capture_len = Self::capture_trailing_len(capture);
-        let (offset, context) = if capture_len == 0 {
+        let mut request_buf: *mut u8 = core::ptr::null_mut();
+        let (offset, context) = if request_bytes > 0 {
+            let (offset, at) = self
+                .arena_alloc_with_trailing::<ServiceClientRawArenaEntry<REPLY_BUF>>(
+                    request_bytes.next_multiple_of(core::mem::align_of::<u64>()),
+                )?;
+            // SAFETY: `at` is inside this executor's arena, past the entry.
+            request_buf = unsafe { (self.arena.as_mut_ptr() as *mut u8).add(at) };
+            (offset, context)
+        } else if capture_len == 0 {
             (
                 self.arena_alloc::<ServiceClientRawArenaEntry<REPLY_BUF>>()?,
                 context,
@@ -13891,7 +13967,7 @@ impl<'s> Executor<'s> {
             })
         };
         self.apply_node_default_sched(slot, node_id, None);
-        Ok(self.handle_for(slot))
+        Ok((self.handle_for(slot), request_buf))
     }
 
     /// RFC-0041 / Phase 239.1 — register a **typed callback** service client.
