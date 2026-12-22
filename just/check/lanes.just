@@ -2200,7 +2200,16 @@ osqp:
 #     the time synchronizer only equal stamps, a disconnected callback stays
 #     silent, and message_filters' rcutils warning reaches nano-ros's log at
 #     WARN (read back through a log sink);
-#   - REFUSE at configure time on a board image, saying why in plain words;
+#   - pair EXACTLY what upstream pairs with nano-ros's board headers (RFC-0159
+#     D4, packages/api/nros-cpp/message-filters-board/), built on the host in the
+#     board configuration: one generated stream through five synchronizers in
+#     both builds, outputs and warnings byte-identical, and no heap call while
+#     the board build pairs;
+#   - refuse, on a board image: a queue_size past NROS_MESSAGE_FILTERS_QUEUE_SIZE
+#     and ExactTime's 0 (in the log, at setup), an unbounded input type, a
+#     shared_ptr callback and a block past NROS_MESSAGE_FILTERS_MAX_BLOCK_BYTES
+#     (compile errors), and an image stating no queue size (at configure);
+#   - give a FreeRTOS image the board configuration unasked;
 #   - leave no message_filters source tracked in nano-ros.
 [private]
 [metadata("tier", "compile")]
@@ -2218,7 +2227,9 @@ message-filters:
     set -euo pipefail
     source scripts/build/cargo.sh
     source scripts/lib/grep-q.sh
-    if tracked="$(git ls-files 'synchronizer.h' '*/message_filters/synchronizer.h' '*/message_filters/connection.cpp')" && [ -n "$tracked" ]; then
+    # The board headers (packages/api/nros-cpp/message-filters-board) are
+    # nano-ros's own, at upstream's paths; upstream's sources stay in the store.
+    if tracked="$(git ls-files 'synchronizer.h' '*/message_filters/synchronizer.h' '*/message_filters/connection.cpp' ':!packages/api/nros-cpp/message-filters-board/')" && [ -n "$tracked" ]; then
         echo "ERROR: message_filters sources are tracked in nano-ros; it comes from the store:" >&2
         echo "$tracked" >&2
         exit 1
@@ -2237,7 +2248,7 @@ message-filters:
     nros_cpp_lib="$gen/debug/libnros_cpp.a"
     incs="$cppgen;$cgen;$PWD/packages/api/nros-cpp/include;$PWD/packages/api/nros-c/include;$PWD/packages/core/nros-rmw-abi/include;$PWD/packages/platform/nros-platform-api/include"
     out="$gen/message-filters"
-    rm -rf "$out/hosted" "$out/board"
+    rm -rf "$out/hosted"
     log="$gen/message-filters-configure.log"
     mkdir -p "$out"
     if ! cmake -S "$src" -B "$out/hosted" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
@@ -2248,24 +2259,111 @@ message-filters:
     fi
     cmake --build "$out/hosted"
     "$out/hosted/message_filters_port_runtime"
-    rc=0
-    cmake -S "$src" -B "$out/board" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
-        -DNROS_PLATFORM=freertos > "$log" 2>&1 || rc=$?
-    if [ "$rc" -eq 0 ]; then
-        echo "ERROR: find_package(message_filters) was found for a board image, where how the queued messages are stored is not decided." >&2
+    # Board images (RFC-0159 D4): nano-ros's headers, measured on the host in
+    # the board configuration. Same stream, same synchronizers: the pairings
+    # must be byte-identical to upstream's.
+    bsrc="packages/api/nros-cpp/tests/compile/message-filters-board"
+    test -f "$bsrc/CMakeLists.txt" || { echo "ERROR: $bsrc/CMakeLists.txt is MISSING -- this check would pass on absence." >&2; exit 1; }
+    rm -rf "$out/board" "$out/board-cap" "$out/board-unsized" "$out/board-rtos"
+    if ! cmake -S "$bsrc" -B "$out/board" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        -DNROS_MESSAGE_FILTERS_BOARD_CONFIGURATION=ON -DNROS_MESSAGE_FILTERS_QUEUE_SIZE=10 \
+        "-DNROS_TEST_INCLUDE_DIRS=$incs" "-DNROS_TEST_LIBRARIES=$nros_cpp_lib;pthread;dl;m" > "$log" 2>&1; then
+        cat "$log" >&2
+        echo "ERROR: find_package(message_filters) failed in the board configuration (above)." >&2
         exit 1
     fi
-    for want in 'message_filters is not available for' 'decided'; do
+    cmake --build "$out/board"
+    "$out/hosted/message_filters_upstream_parity" > "$out/upstream-pairs.txt" 2> "$out/upstream-warnings.txt"
+    "$out/board/message_filters_board_parity" > "$out/board-pairs.txt" 2> "$out/board-warnings.txt"
+    pairs="$(grep -vc '^seed ' "$out/upstream-pairs.txt" || true)"
+    if [ "${pairs:-0}" -lt 1000 ]; then
+        echo "ERROR: upstream paired only ${pairs:-0} sets; the stream no longer exercises the synchronizers." >&2
+        exit 1
+    fi
+    if ! cmp -s "$out/upstream-pairs.txt" "$out/board-pairs.txt"; then
+        diff "$out/upstream-pairs.txt" "$out/board-pairs.txt" | head -40 >&2
+        echo "ERROR: the board synchronizers paired differently from upstream's (first differences above)." >&2
+        exit 1
+    fi
+    sed -E 's/\[[0-9.]+\] //' "$out/upstream-warnings.txt" > "$out/upstream-warnings.norm"
+    grep -v '^board: ' "$out/board-warnings.txt" | sed -E 's/\[[0-9.]+\] //' > "$out/board-warnings.norm"
+    if ! cmp -s "$out/upstream-warnings.norm" "$out/board-warnings.norm"; then
+        diff "$out/upstream-warnings.norm" "$out/board-warnings.norm" >&2
+        echo "ERROR: the board synchronizers' warnings differ from upstream's (above)." >&2
+        exit 1
+    fi
+    "$out/board/message_filters_board_parity" over-queue
+    "$out/board/message_filters_board_parity" exact-zero
+    # Must NOT compile: an unbounded input type, and a shared_ptr callback.
+    for case in "unbounded:must have a bound" "shared_ptr_callback:takes each message as"; do
+        target="message_filters_board_${case%%:*}"
+        want="${case#*:}"
         rc=0
-        nros_grep_q "$want" "$log" || rc=$?
+        cmake --build "$out/board" --target "$target" > "$out/$target.log" 2>&1 || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            echo "ERROR: $target compiled; a board image must refuse it." >&2
+            exit 1
+        fi
+        rc=0
+        nros_grep_q "$want" "$out/$target.log" || rc=$?
         if [ "$rc" -ne 0 ]; then
-            cat "$log" >&2
-            [ "$rc" -eq 1 ] || { echo "ERROR: could not read $log (grep exit $rc)." >&2; exit 1; }
-            echo "ERROR: the board configure failed, but not with the find module's refusal ('$want' missing, above)." >&2
+            cat "$out/$target.log" >&2
+            [ "$rc" -eq 1 ] || { echo "ERROR: could not read $out/$target.log (grep exit $rc)." >&2; exit 1; }
+            echo "ERROR: $target failed to compile, but not with the board refusal ('$want' missing, above)." >&2
             exit 1
         fi
     done
-    echo "OK: message_filters 4.3.20 from the store pairs messages as upstream does on nano-ros, its rcutils warning reaches the log, and a board image is refused"
+    # A cap below the block: a compile error naming both numbers.
+    cmake -S "$bsrc" -B "$out/board-cap" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        -DNROS_MESSAGE_FILTERS_BOARD_CONFIGURATION=ON -DNROS_MESSAGE_FILTERS_QUEUE_SIZE=10 \
+        -DNROS_MESSAGE_FILTERS_MAX_BLOCK_BYTES=500 \
+        "-DNROS_TEST_INCLUDE_DIRS=$incs" "-DNROS_TEST_LIBRARIES=$nros_cpp_lib;pthread;dl;m" > "$log" 2>&1
+    rc=0
+    cmake --build "$out/board-cap" --target message_filters_board_parity > "$out/board-cap.log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "ERROR: a synchronizer whose block is above NROS_MESSAGE_FILTERS_MAX_BLOCK_BYTES compiled." >&2
+        exit 1
+    fi
+    rc=0
+    nros_grep_q 'BlockCap<616' "$out/board-cap.log" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        cat "$out/board-cap.log" >&2
+        [ "$rc" -eq 1 ] || { echo "ERROR: could not read $out/board-cap.log (grep exit $rc)." >&2; exit 1; }
+        echo "ERROR: the cap refusal does not name the block's size (BlockCap<616, 500> missing, above)." >&2
+        exit 1
+    fi
+    # Refused at configure: a board image that states no queue size.
+    rc=0
+    cmake -S "$bsrc" -B "$out/board-unsized" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        -DNROS_MESSAGE_FILTERS_BOARD_CONFIGURATION=ON > "$log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "ERROR: a board image that states no NROS_MESSAGE_FILTERS_QUEUE_SIZE was configured." >&2
+        exit 1
+    fi
+    rc=0
+    nros_grep_q 'NROS_MESSAGE_FILTERS_QUEUE_SIZE' "$log" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        cat "$log" >&2
+        [ "$rc" -eq 1 ] || { echo "ERROR: could not read $log (grep exit $rc)." >&2; exit 1; }
+        echo "ERROR: the unsized board configure failed, but not naming NROS_MESSAGE_FILTERS_QUEUE_SIZE (above)." >&2
+        exit 1
+    fi
+    # An RTOS platform takes the board configuration without being asked.
+    if ! cmake -S "$src" -B "$out/board-rtos" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        -DNROS_PLATFORM=freertos -DNROS_MESSAGE_FILTERS_QUEUE_SIZE=10 > "$log" 2>&1; then
+        cat "$log" >&2
+        echo "ERROR: find_package(message_filters) failed for a FreeRTOS image (above)." >&2
+        exit 1
+    fi
+    rc=0
+    nros_grep_q 'board configuration' "$log" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        cat "$log" >&2
+        [ "$rc" -eq 1 ] || { echo "ERROR: could not read $log (grep exit $rc)." >&2; exit 1; }
+        echo "ERROR: a FreeRTOS image did not take the board configuration (above)." >&2
+        exit 1
+    fi
+    echo "OK: message_filters 4.3.20 from the store pairs messages as upstream does on nano-ros, its rcutils warning reaches the log, and the board headers pair exactly what upstream pairs ($pairs sets), with no heap call per message and every refusal in place"
 
 # GitHub #7070 (RFC-0156 D7) -- parity with upstream: each ported library's
 # runtime test, the file `cpp-runtime` builds against nano-ros's port, built

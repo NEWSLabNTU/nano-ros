@@ -173,6 +173,34 @@ What follows from it:
 - **The receive ring is unchanged** and still limits what a synchronizer can
   pair (D3, #7480).
 
+**How it is built (decided by the manager within the ruling, 2026-12-22).**
+- *Where the build-time queue size comes from.* Upstream passes `queue_size` at
+  run time (`Policy(10)`), so the image states the largest it uses,
+  `NROS_MESSAGE_FILTERS_QUEUE_SIZE`, and every block holds that many per input.
+  An image that states none is refused at configure time. A synchronizer given
+  more, or `ExactTime`'s `0` (upstream's "unbounded"), logs one error at setup
+  naming its input types and both numbers, and pairs nothing: a constructor
+  cannot fail without exceptions, and Autoware's `Policy(10)` stays unchanged.
+- *Where the block lives.* Inside the synchronizer object, so its size is
+  `sizeof(Synchronizer<Policy>)` and it sits wherever the user puts the
+  synchronizer: a node member or a setup-time `make_shared` in Autoware, never
+  a local (a task stack). `just mem-report` cannot see it there, which #7530
+  tracks for the sizing descriptor.
+- *What the size is checked against.* No board states its RAM, so the cap is
+  the image's own `NROS_MESSAGE_FILTERS_MAX_BLOCK_BYTES`, a compile error past
+  it that names both numbers; unset means no cap.
+- *The exact size* is `(queue + 1) × (sizeof(M0) + …)`, one slot more per input
+  than the table above counts: upstream pushes the arriving message before it
+  drops the oldest, so an input briefly holds one more than its queue.
+- *The policy is a value, the block is not.* `ApproximateTime(10)` carries only
+  the parameters, so passing it by value costs nothing; the block is in the
+  `Synchronizer`.
+- *No lock.* A board synchronizer's inputs are delivered by one executor.
+- *Tested* by `just check message-filters`: one generated stream through five
+  synchronizers in an upstream build and a board build (the board headers on
+  the host); pairings and warnings must be byte-identical, with no heap call
+  while the board build pairs, plus each refusal.
+
 **What it costs: measured.** A nano-ros message stores its strings and
 sequences inline, up to the bounds the package states, so a message's size is a
 compile-time number: `sizeof` of the generated C++ struct. A synchronizer keeps at
