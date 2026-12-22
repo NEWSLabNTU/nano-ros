@@ -5893,7 +5893,8 @@ impl<'s> Executor<'s> {
         Some(due.saturating_sub(now))
     }
 
-    /// #7437 -- give the service call just sent through the client in
+    // GitHub #7437.
+    /// Give the service call just sent through the client in
     /// `entry_index` a deadline `timeout` from now, or none. The executor parks
     /// no later than that deadline, and clears it when the reply is taken.
     /// Without a clock the deadline is not kept, and the park is unchanged.
@@ -13872,7 +13873,8 @@ impl<'s> Executor<'s> {
         .map(|(hid, _)| hid)
     }
 
-    /// #7437 -- a raw service client whose entry region also holds a request
+    // GitHub #7437.
+    /// A raw service client whose entry region also holds a request
     /// buffer of `request_bytes`, for a component that queues a request during
     /// a callback and sends it once the callback has returned. Returns the
     /// buffer's address with the handle; it lives, and is released, with the

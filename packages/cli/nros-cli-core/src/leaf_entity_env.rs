@@ -144,6 +144,10 @@ struct ProbeEntity {
     /// application's, which is the direction that keeps the contract check.
     #[serde(default)]
     creator: Option<String>,
+    /// Sidecar schema v15 (GitHub #7437) -- the reply callback a service
+    /// client row names, when it was declared with one.
+    #[serde(default)]
+    reply_callback: Option<String>,
 }
 
 /// The QoS fields of a probe row the endpoint join compares with the contract.
@@ -359,6 +363,7 @@ pub fn declaration_from_probe(doc_json: &str) -> Result<(String, String, Declara
                     language: doc.language,
                     qos: ent.qos.as_ref().and_then(ProbeEntityQos::facts),
                     runtime_created: ent.creator.as_deref() == Some("runtime"),
+                    reply_callback: ent.reply_callback.is_some(),
                 });
                 node_decls.push(EntityDecl {
                     source_topic,
@@ -2286,6 +2291,57 @@ nros = { version = "*", features = ["alloc", "param-services"] }
         assert_eq!(
             k.max_cbs, 1,
             "the timer claims the slot; the publisher does not"
+        );
+    }
+
+    /// GitHub #7437 -- a service client the probe recorded with a reply
+    /// callback holds a request buffer, and the derivation counts it apart:
+    /// one with, one without, gives 1 of 2.
+    #[test]
+    fn a_service_client_with_a_reply_callback_is_counted_apart() {
+        let doc = r#"{"package":"p","component":"c","nodes":[{"service_clients":[
+          {"id":"plain","unresolved_name":{"value":"/a"}},
+          {"id":"asy","unresolved_name":{"value":"/b"},"reply_callback":"on_b"}]}]}"#;
+        let (pkg, comp, d) = declaration_from_probe(doc).unwrap();
+        let mut inv = EntityInventory::new("t");
+        inv.insert(ComponentEntities {
+            pkg,
+            component: comp.clone(),
+            class: comp,
+            declaration: d,
+        });
+        let Derivation::Derived(k) = inv.derive() else {
+            panic!("expected a derivation from a stated declaration");
+        };
+        assert_eq!(k.per_kind["service_client"], 2);
+        assert_eq!(
+            k.async_service_clients,
+            nros_sizing_descriptor::Fact::Stated(1)
+        );
+    }
+
+    /// GitHub #7437 -- a service client no probe observed cannot say whether
+    /// it holds a request buffer, so the count is REFUSED (and the arena
+    /// counts every client), never read as zero.
+    #[test]
+    fn an_unprobed_service_client_refuses_the_async_count() {
+        let mut inv = EntityInventory::new("t");
+        inv.insert(ComponentEntities {
+            pkg: "p".into(),
+            component: "c".into(),
+            class: "c".into(),
+            declaration: Declaration::Stated(
+                EntityDecl::parse("service_client:example_interfaces/srv/AddTwoInts:/a").unwrap(),
+            ),
+        });
+        let Derivation::Derived(k) = inv.derive() else {
+            panic!("expected a derivation from a stated declaration");
+        };
+        assert!(
+            matches!(&k.async_service_clients, nros_sizing_descriptor::Fact::Refused(r)
+                if r.contains("`/a`") || r.contains("not observed")),
+            "{:?}",
+            k.async_service_clients
         );
     }
 

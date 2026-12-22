@@ -1037,6 +1037,7 @@ pub struct Image {
     action_client_entities: Option<usize>,
     action_server_entities: Option<usize>,
     service_client_entities: Option<usize>,
+    async_service_client_entities: Option<usize>,
     guard_condition_entities: Option<usize>,
     callback_slots: Option<usize>,
     action_client_slots: Option<usize>,
@@ -1071,6 +1072,7 @@ impl Image {
         "action_client_entities",
         "action_server_entities",
         "service_client_entities",
+        "async_service_client_entities",
         "guard_condition_entities",
         "callback_slots",
         "action_client_slots",
@@ -1183,6 +1185,20 @@ impl Image {
         fact(
             &self.service_client_entities,
             "service_client_entities",
+            &self.refused,
+        )
+    }
+
+    /// GitHub #7437 — the declared service clients that have a reply
+    /// callback, a subset of [`Self::service_client_entities`]. Each holds a
+    /// request buffer in the executor arena beside its entry (one receive
+    /// buffer, `DEFAULT_RX_BUF_SIZE`), for a request a callback queued.
+    /// Refused when a service-client row cannot say whether it has one (no
+    /// probe observed it); a consumer then counts every service client.
+    pub fn async_service_client_entities(&self) -> Fact<usize> {
+        fact(
+            &self.async_service_client_entities,
+            "async_service_client_entities",
             &self.refused,
         )
     }
@@ -1470,6 +1486,10 @@ impl Image {
         self.service_client_entities = v;
         self
     }
+    pub fn set_async_service_client_entities(&mut self, v: Option<usize>) -> &mut Self {
+        self.async_service_client_entities = v;
+        self
+    }
     pub fn set_guard_condition_entities(&mut self, v: Option<usize>) -> &mut Self {
         self.guard_condition_entities = v;
         self
@@ -1568,6 +1588,7 @@ impl Image {
             "action_client_entities" => self.action_client_entities?.to_string(),
             "action_server_entities" => self.action_server_entities?.to_string(),
             "service_client_entities" => self.service_client_entities?.to_string(),
+            "async_service_client_entities" => self.async_service_client_entities?.to_string(),
             "guard_condition_entities" => self.guard_condition_entities?.to_string(),
             "callback_slots" => self.callback_slots?.to_string(),
             "action_client_slots" => self.action_client_slots?.to_string(),
@@ -1622,6 +1643,10 @@ impl Image {
                 (
                     "service_client_entities",
                     self.service_client_entities.is_some(),
+                ),
+                (
+                    "async_service_client_entities",
+                    self.async_service_client_entities.is_some(),
                 ),
                 (
                     "guard_condition_entities",

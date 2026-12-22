@@ -487,7 +487,8 @@ pub(crate) struct ActionClientRawArenaEntry<
 #[repr(C)]
 pub struct ServiceClientRawArenaEntry<const REPLY_BUF: usize> {
     pub handle: session::RmwServiceClient,
-    /// #7437 -- when the call in flight stops waiting for its reply, in
+    // GitHub #7437.
+    /// When the call in flight stops waiting for its reply, in
     /// microseconds on the executor's clock (`clock_us_fn`); 0 when no call is
     /// waiting on a deadline. The executor's park ends there, so a component
     /// that does not tick still hears its timeout on time. Second in every
@@ -3907,7 +3908,8 @@ pub(crate) unsafe fn service_client_raw_try_process<const REPLY_BUF: usize>(
 #[repr(C)]
 pub struct ServiceClientSendHeader<const REPLY_BUF: usize> {
     pub handle: session::RmwServiceClient,
-    /// #7437 -- when the call in flight stops waiting for its reply, in
+    // GitHub #7437.
+    /// When the call in flight stops waiting for its reply, in
     /// microseconds on the executor's clock (`clock_us_fn`); 0 when no call is
     /// waiting on a deadline. The executor's park ends there, so a component
     /// that does not tick still hears its timeout on time. Second in every

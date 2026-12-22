@@ -2784,6 +2784,7 @@ topics:
             (Kind::ActionServer, "/demo/route"), // relative
             (Kind::ActionClient, "/fibonacci"),  // absolute
             (Kind::Cli, "/add_two_ints"),        // absolute
+            (Kind::Cli, "/sum"),                 // v15: with a reply callback
         ];
         want.sort();
         assert_eq!(

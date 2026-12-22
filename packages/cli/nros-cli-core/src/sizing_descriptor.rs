@@ -1576,6 +1576,17 @@ fn image_facts(inputs: &DescriptorInputs<'_>) -> nros_sizing_descriptor::Image {
             // `NROS_ENTITY_COUNT_*`. `derive` seeds every kind at zero, so a
             // missing tag is a kind this derivation does not know — refused,
             // never stated as a zero it did not count.
+            // GitHub #7437 -- the clients among those that hold a request
+            // buffer; refused with the inventory's reason when a row cannot say.
+            match &k.async_service_clients {
+                nros_sizing_descriptor::Fact::Stated(n) => {
+                    img.set_async_service_client_entities(Some(*n));
+                }
+                nros_sizing_descriptor::Fact::Refused(why) => {
+                    img.refuse("async_service_client_entities", why.clone());
+                }
+                nros_sizing_descriptor::Fact::Absent => {}
+            }
             for (field, kind) in ENTITY_COUNT_FIELDS {
                 match crate::entity_inventory::arena_priced_count(&k.per_kind, kind) {
                     Some(n) => set_entity_count(&mut img, field, n),
@@ -1639,6 +1650,7 @@ pub(crate) fn refuse_inventory_counts(img: &mut nros_sizing_descriptor::Image, w
     for field in ENTITY_COUNT_FIELDS
         .iter()
         .map(|(f, _)| *f)
+        .chain(["async_service_client_entities"])
         .chain(IMAGE_KNOB_FIELDS)
     {
         img.refuse(field, why);

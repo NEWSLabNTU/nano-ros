@@ -1868,6 +1868,20 @@ pub trait DeclarativeNode {
             );
             return Err(NodeDeclError::RequestTooLarge);
         }
+        // An unbounded request type (a string or sequence with no bound) has no
+        // size to check here; a request too big for the buffer then answers
+        // `RequestTooLarge` at the send.
+        if <S::Request as RosMessage>::MAX_SERIALIZED_BOUND.is_none() {
+            nros_log::log_warn!(
+                nros_log::get_logger("nros"),
+                "nros: service client `{}`: its request type `{}` is unbounded, so a request \
+                 sent from a callback that is larger than {} bytes is refused at the send \
+                 (`RequestTooLarge`)",
+                name,
+                S::SERVICE_NAME,
+                nros_node::config::DEFAULT_RX_BUF_SIZE
+            );
+        }
         register_declared_service::<S>()?;
         let node_id = self.__node_id()?;
         declare_in_place(
