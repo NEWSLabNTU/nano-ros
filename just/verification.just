@@ -2,20 +2,24 @@ set working-directory := '..'
 
 # Verification module — install and run formal verification tools (Kani + Verus).
 
-# The Kani version this repo's proofs are verified with. PINNED, and low on
-# purpose: 0.62.0's `kani-driver` needs only GLIBC_2.34, so it runs on Ubuntu
-# 22.04 (glibc 2.35) and 24.04 alike. 0.67.0's needs GLIBC_2.39 — 24.04 only —
-# and it is the ONLY binary in that bundle over the line, so the failure looks
-# like a broken toolchain rather than one over-linked entry point (issue 0802).
+# The Kani version this repo's proofs are verified with. PINNED: without the
+# `--version` below you get whatever crates.io published today, which makes "the
+# harnesses verify" a claim about an unrecorded prover. `cargo install --locked`
+# does NOT pin it: `--locked` pins the crate's own dependency graph, not which
+# version you get.
 #
-# `cargo install --locked` does NOT pin this: `--locked` pins the crate's own
-# dependency graph, not which version you get. Without the `--version` below you
-# get whatever crates.io published today, which makes "the harnesses verify" a
-# claim about an unrecorded prover.
+# 0.67.0's `kani-driver` needs GLIBC_2.39, so Kani RUNS on Ubuntu 24.04 or
+# newer, never on 22.04 (issue 0802); it is the only binary in the bundle over
+# that line, so on 22.04 the failure looks like a broken toolchain rather than
+# one over-linked entry point. Building nano-ros on 22.04 is unaffected. The
+# weekly lane runs it in the image `scripts/ci/image-context.sh kani` writes;
+# on a 22.04 host, `just verification kani-in-image` does the same (GitHub #7387).
 #
-# Raising it is a decision (drops 22.04), not a default. Re-check with:
+# It was 0.62.0 for 22.04's sake until #7387: that Kani's compiler is a 1.88
+# nightly, so every stable feature newer than that in a proven crate broke the
+# lane. Raising it again is a decision about that gap. Re-check the floor with:
 #   objdump -T ~/.kani/kani-<ver>/bin/kani-driver | grep -o 'GLIBC_2\.[0-9]*' | sort -V | tail -1
-KANI_VERSION := "0.62.0"
+KANI_VERSION := "0.67.0"
 
 default:
     @just --list --justfile {{source_file()}}
@@ -103,6 +107,27 @@ kani:
 # What stays here is the half the index cannot express: the rustup toolchain the
 # release pins, and the informative degrade for a host that cannot run the
 # binary at all.
+# The pinned Kani and `just verify-kani`, in the Ubuntu 24.04 image
+# `scripts/ci/image-context.sh kani` writes (GitHub #7387): how a 22.04 host,
+# whose glibc the pinned Kani cannot run on, proves the crates, and what the
+# weekly verify-kani lane runs. Needs docker. The checkout is mounted, so the
+# proofs build in its `target/`; Kani provisions in the container each time
+# (about 5 minutes).
+[group("verification")]
+kani-in-image:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v docker >/dev/null || { echo "kani-in-image: needs docker" >&2; exit 1; }
+    ctx="$(mktemp -d)"
+    trap 'rm -rf "$ctx"' EXIT
+    bash scripts/ci/image-context.sh kani "$ctx"
+    docker build -q --build-arg NROS_KANI_UID="$(id -u)" -t nros-kani "$ctx"
+    docker run --rm -v "$PWD:/work" nros-kani bash -c '
+        set -euo pipefail
+        source ./activate.sh
+        just verification kani
+        just verify-kani'
+
 [group("verification")]
 verus:
     #!/usr/bin/env bash

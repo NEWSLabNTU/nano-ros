@@ -334,7 +334,7 @@ jobs:
           source ./activate.sh
           just verify-verus
 
-  # ===== verify-kani (#6653, #7381) =====
+  # ===== verify-kani (#6653, #7381, #7387) =====
   #
   # The Kani harnesses: `just verify-kani`, the six crates it runs, including
   # the real-time compiler's merge arithmetic (`nros-rt-ir`'s
@@ -346,19 +346,22 @@ jobs:
   # pinned nightly (a let chain; a deprecated name in a proof) with no lane
   # to notice. The property tests on the merge arithmetic
   # (`nros-rt-ir/tests/merge_props.rs`) run in every `test-unit`.
+  #
+  # #7387: this lane, and only this one, runs in an Ubuntu 24.04 image, because
+  # the pinned Kani (0.67, so that its nightly is not far behind the stable
+  # pin) needs glibc 2.39. The image is GENERATED (`image-context.sh kani`)
+  # and built here (`just verification kani-in-image`, which a 22.04
+  # workstation runs too), on a hosted VM with docker, so nothing publishes
+  # it and no other lane's image changes. Bare VM, not a container job, for
+  # that build.
   verify-kani:
     if: ${{ github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'verify-kani' }}
     concurrency:
       group: weekly-verify-kani
       cancel-in-progress: true
     name: verify-kani (advisory — gates nothing)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
-    container:
-      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
     defaults:
       run:
         shell: bash
@@ -366,16 +369,22 @@ jobs:
       - name: Checkout nano-ros
         uses: actions/checkout@v4
 
-      # The pinned prover (`KANI_VERSION` in just/verification.just).
-      - name: Provision Kani
+      - name: Install just (if absent)
         run: |
-          source ./activate.sh
-          just verification kani
+          set -euo pipefail
+          if ! command -v just >/dev/null 2>&1; then
+            # issue 1760 — the pinned, checksummed release asset, retried on
+            # every error class; never a piped installer script.
+            bash scripts/ci/install-just.sh --to "$HOME/.local/bin"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
 
-      - name: Run the Kani proofs
+      # Builds the generated image and runs the pinned prover
+      # (`KANI_VERSION` in just/verification.just) and the proofs in it.
+      - name: Run the Kani proofs in the Kani image
         run: |
           source ./activate.sh
-          just verify-kani
+          just verification kani-in-image
 
   # ===== ros-editions =====
   #
