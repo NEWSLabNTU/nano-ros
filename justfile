@@ -4157,8 +4157,14 @@ _lane-gate lane:
     coords="$(nros_lane_coords_file {{lane}})"
     echo "[{{lane}}${NROS_LANE_MODULE:+ shard $NROS_LANE_MODULE}] $(wc -l < "$coords") fixture coordinate(s):"
     sed 's/^/  /' "$coords"
-    NROS_FIXTURE_SCOPE=coords NROS_FIXTURE_COORDS="$coords" \
-        bash scripts/check-fixtures-stale.sh
+    # GitHub #7551: this gate runs before the lane's step runner, so a refusal
+    # here says so in the runner's marker vocabulary. Without it the stage
+    # reporter read the failed cells step as cells that ran.
+    if ! NROS_FIXTURE_SCOPE=coords NROS_FIXTURE_COORDS="$coords" \
+            bash scripts/check-fixtures-stale.sh; then
+        bash scripts/ci/lane-refused.sh "$(nros_lane_arg {{lane}})" _lane-gate
+        exit 1
+    fi
 
 # phase-318 W5.a — run ONE family's tests, then optionally free its artifacts.
 #

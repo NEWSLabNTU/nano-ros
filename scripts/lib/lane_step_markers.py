@@ -49,6 +49,14 @@ CELL_STEPS = frozenset({"test-all", "test-ignored", "zephyr::tier3-cell"})
 _START = re.compile(r"==> ci (\S+) \[(\d+)/(\d+)\] (\S+) — started(.*)$")
 _CELLS = re.compile(r"=== ci (\S+) \[(\d+)/(\d+)\] (\S+) — cells started")
 _END = re.compile(r"<== ci (\S+) \[(\d+)/(\d+)\] (\S+) — (ok|FAILED) after")
+# GitHub #7551: a lane recipe can refuse BEFORE the step runner starts. In
+# `just ci matrix`, `_matrix-run` runs `_lane-gate` (the fixture-freshness gate)
+# ahead of `run-lane-steps.sh`, so a refusal there left no runner marker at all,
+# and the reporter read the failed cells step as `cells ran and FAILED`.
+# `scripts/ci/lane-refused.sh` prints this line for such a refusal:
+#     <== ci tier2 _lane-gate — refused before the cells (06:51:07Z)
+# It counts as a FAILED step that is not a cell.
+_REFUSED = re.compile(r"<== ci (\S+) (\S+) — refused before the cells")
 
 Reached = collections.namedtuple("Reached", "cells_ran failed_step started")
 
@@ -81,6 +89,10 @@ def reached_cells(text):
         m = _END.search(line)
         if m and m.group(5) == "FAILED":
             failed.append(m.group(4))
+            continue
+        m = _REFUSED.search(line)
+        if m:
+            failed.append(m.group(2))
     first_failed = failed[0] if failed else ""
     if cells:
         return Reached(True, first_failed, started)
