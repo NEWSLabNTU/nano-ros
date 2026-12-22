@@ -1753,6 +1753,18 @@ status = 'Runtime'
 with = '&[Config::MeasureWholeTail]'
 
 [[cell]]
+comment = '''
+// GitHub #7437 -- a service client that never blocks its component, on
+// FreeRTOS on MPS2-AN385: the `freertos` image of
+// `packages/testing/nros-tests/bins/async-service-client`, which
+// `tests/freertos_async_service_client_e2e.rs` runs. Requests sent from `tick`
+// and from a timer callback get their reply, or time out at the contract's
+// value.
+'''
+at = ["FreertosMps2", "Rust", "Zenoh", "AsyncServiceClient", "Workspace"]
+status = 'Runtime'
+
+[[cell]]
 at = ["FreertosMps2", "Cpp", "Zenoh", "RealtimeSchedTasks", "Workspace"]
 status = 'Runtime'
 

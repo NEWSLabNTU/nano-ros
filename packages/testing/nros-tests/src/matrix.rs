@@ -635,6 +635,13 @@ pub enum Workload {
     /// urgent level waits for the executor's lock, which no delivery or
     /// dispatch marker can show.
     PassTailHandoff,
+    /// GitHub #7437 -- a declarative service client that never blocks its
+    /// component (`bins/async-service-client`): replies and contract timeouts,
+    /// for requests sent from `tick` and from a timer callback.
+    ///
+    /// Its own value because the subject is when a reply callback runs and
+    /// with what outcome, which a service cell's delivery marker cannot show.
+    AsyncServiceClient,
 }
 
 impl Workload {
@@ -716,6 +723,9 @@ impl Workload {
             // GitHub #6820. 43 is free in every band (40..=42 are taken); a
             // router port of its own, because the image opens a session.
             Workload::PassTailHandoff => 43,
+            // GitHub #7437. 44 is free in every band (40..=43 are taken); a
+            // router port of its own, because the image opens a session.
+            Workload::AsyncServiceClient => 44,
         }
     }
 
@@ -1122,6 +1132,9 @@ pub enum Consumer {
     /// handed to an urgent waiter between pieces of a pass tail, and its
     /// negative control (GitHub #6820).
     FreertosPassTailHandoff,
+    /// `tests/freertos_async_service_client_e2e.rs` -- a declarative service
+    /// client's replies and contract timeouts on FreeRTOS (GitHub #7437).
+    FreertosAsyncServiceClient,
     /// `tests/zephyr_ctf_markers.rs` -- a traced native_sim sched-task image's
     /// CTF stream holds the callback markers (issue 2766).
     ZephyrCtfMarkers,
@@ -1185,6 +1198,7 @@ impl Consumer {
         Consumer::Nano2nano,
         Consumer::ZephyrConnectBudget,
         Consumer::FreertosPassTailHandoff,
+        Consumer::FreertosAsyncServiceClient,
         Consumer::ZephyrCtfMarkers,
         Consumer::ZephyrClockResolve,
         Consumer::LinuxBoardClock,
@@ -1238,6 +1252,7 @@ impl Consumer {
             Consumer::Nano2nano => "nano2nano",
             Consumer::ZephyrConnectBudget => "zephyr_connect_budget",
             Consumer::FreertosPassTailHandoff => "freertos_pass_tail_handoff_e2e",
+            Consumer::FreertosAsyncServiceClient => "freertos_async_service_client_e2e",
             Consumer::ZephyrCtfMarkers => "zephyr_ctf_markers",
             Consumer::ZephyrClockResolve => "zephyr_clock_resolve",
             Consumer::LinuxBoardClock => "linux_board_clock",
@@ -1913,6 +1928,10 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         // GitHub #6820.
         (P::FreertosMps2, L::Rust, R::Zenoh, W::PassTailHandoff, K::Workspace) => {
             Some(FreertosPassTailHandoff)
+        }
+        // GitHub #7437.
+        (P::FreertosMps2, L::Rust, R::Zenoh, W::AsyncServiceClient, K::Workspace) => {
+            Some(FreertosAsyncServiceClient)
         }
         // issue 2389.
         (P::ZephyrNativeSim, L::Rust, R::Zenoh, W::ConnectBudget, K::Example) => {

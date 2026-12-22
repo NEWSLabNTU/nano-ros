@@ -4,6 +4,7 @@
 freertos bridge_network_e2e
 freertos entry_e2e
 freertos freertos_an536_board_clock
+freertos freertos_async_service_client_e2e
 freertos freertos_lifecycle_e2e
 freertos freertos_pass_tail_handoff_e2e
 freertos freertos_posix

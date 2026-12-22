@@ -14,6 +14,6 @@ crate-type = ["rlib"]
 path = "src/lib.rs"
 
 [dependencies]
-nros = { version = "*", default-features = false, features = ["log", "alloc", "env", "rmw-cffi", "macros"] }
+nros = { version = "*", default-features = false, features = ["log", "alloc", "rmw-cffi", "macros"] }
 example_interfaces = { path = "../../generated/example_interfaces", default-features = false }  # nros-managed
 log = "0.4"
