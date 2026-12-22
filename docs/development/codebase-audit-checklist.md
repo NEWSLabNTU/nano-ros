@@ -85,7 +85,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0141](../guidelines/0141-pool-floor-at-the-consumer.md) | — | A pool's floor belongs to the consumer that names the knob | `c-array-pool-floors`, `c-array-guard-probe` | 0 |
 | [GL-0144](../guidelines/0144-abi-headers-are-the-source.md) | — | The C ABI headers are the source; Rust bindings are regenerated | `abi-bindings` | 0 |
 | [GL-0147](../guidelines/0147-ament-inputs-compared-by-content.md) | — | The ament install is a codegen input, compared by content | convention | 0 |
-| [GL-0153](../guidelines/0153-lockfiles-move-only-on-purpose.md) | — | A lockfile moves only when a developer means it | `cargo-registry-pins` | 0 |
+| [GL-0153](../guidelines/0153-lockfiles-move-only-on-purpose.md) | — | A lockfile moves only when a developer means it | `cargo-registry-pins`, `seed-cargo-lock` | 0 |
 | [GL-0160](../guidelines/0160-one-census-every-road.md) | — | Every image is censused through the one census, whatever its language or road | convention | 2 |
 
 ## D. Codegen / interfaces

@@ -7,6 +7,7 @@ source:
 - rfc-0104
 gate:
 - cargo-registry-pins
+- seed-cargo-lock
 nets: []
 incidents:
 - 359
