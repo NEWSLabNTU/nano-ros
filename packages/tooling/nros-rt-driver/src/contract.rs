@@ -24,7 +24,8 @@ use crate::{Diag, Diagnostic, Level, Report, render};
 pub struct Checked {
     /// Whether the image is a safety image: its contract supervises a deadline.
     pub safety: bool,
-    /// Every refusal, coded. None is a lint, so each is `forbid`.
+    /// Every finding, coded. From [`check_contract`] none is a lint, so each
+    /// is `forbid`; [`crate::check_calls`] levels its lints.
     pub diagnostics: Vec<Diagnostic>,
 }
 

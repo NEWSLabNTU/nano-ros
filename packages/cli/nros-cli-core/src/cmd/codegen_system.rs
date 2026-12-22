@@ -1055,18 +1055,17 @@ pub fn run(args: Args) -> Result<()> {
             nros_orchestration_ir::rtos_realizer::sched_caps_for(&target_rtos).low_number_is_high,
             bringup.system.components.iter().map(|c| c.name.as_str()),
         );
-        for f in nros_orchestration_ir::blocking_calls::check_model(model, &levels)
-            .map_err(|e| eyre::eyre!("codegen-system: {e}"))?
-        {
-            eprintln!("codegen-system: {}", f.render());
-        }
-        // GitHub #7091 -- an async client whose request nothing bounds.
-        let unbounded = nros_orchestration_ir::blocking_calls::unbounded_calls(model, &levels);
-        nros_orchestration_ir::blocking_calls::refuse_if_supervised(model, &unbounded)
-            .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
-        for f in &unbounded {
-            eprintln!("codegen-system: warning: {}", f.render());
-        }
+        // GitHub #6326 -- the driver codes and levels them (RFC-0151 D6),
+        // under the same `[lints]` table as the derivation's.
+        let call_opts = nros_rt_driver::Options {
+            lints: nros_rt_driver::lint_table(&bringup.system.lints, "system.toml")
+                .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
+            ..rt.options.clone()
+        };
+        nros_rt_driver::check_calls(model, &levels, &call_opts)
+            .report("codegen-system")
+            .print()
+            .map_err(|e| eyre::eyre!(e))?;
         // Issue 2174 -- a server's `stale_after` on a backend that states it
         // carries no request source timestamp.
         let members: Vec<&str> = bringup

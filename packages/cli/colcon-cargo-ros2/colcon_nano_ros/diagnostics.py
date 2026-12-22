@@ -55,6 +55,9 @@ CODES = {
     "ContractFaultReactionDisagreement": ("NROS-0051", "a contract's fault reaction cannot be baked as stated", "make the contract's `on_violation` and the sched task's `deadline_policy` agree, give nodes that need different reactions their own sched tasks, or name a node path that exists"),
     "RtNotAnalysed": ("NROS-0052", "the contract states timing and no response time was analysed", "declare callback groups, so the build can rank the callbacks and check their response times; or accept it with `[lints] rt-not-analysed = \"allow\"`"),
     "RtHazardUnsupervised": ("NROS-0053", "an ASIL hazard is declared and no run-time deadline enforcement backs it", "supervise the node paths the hazard depends on (`supervise:` with a route deadline, a reaction and a mechanism), or accept it for the image with `[lints] rt-hazard-unsupervised = \"allow\"` and show by other means how a missed deadline is caught"),
+    "RtCallUnanswerable": ("NROS-0054", "a blocking call waits for a server that cannot run before it", "make the call `call: async` (send now, take the response on a later release), or run the server at a level that preempts the client's"),
+    "RtCallUnbounded": ("NROS-0055", "an async service client states no timeout", "state `cli.<endpoint>.timeout` on the client in the contract, or accept it for the image with `[lints] rt-call-unbounded = \"warn\"` and handle a missing reply in code"),
+    "RtCallUnjudged": ("NROS-0056", "a call the blocking-call rule cannot judge", "state `call: async` or `call: blocking` on the client in the contract, and place both nodes' callback groups on the image's sched tasks"),
 }
 
 

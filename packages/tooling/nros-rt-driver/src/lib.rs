@@ -15,8 +15,10 @@
 
 // RFC-0151 M1 (#6326).
 
+mod calls;
 mod contract;
 mod emit;
+pub use calls::check_calls;
 pub use contract::{Checked, check_contract};
 mod not_analysed;
 pub use emit::{Emit, Emitted, LevelsTo, SCHEMA_VERSION, render_text};
@@ -187,6 +189,9 @@ pub const SAFETY_DENY: &[&str] = &[
     // GitHub #7058, user ruling 2026-12-22: a safety image whose response
     // times nothing analysed stops.
     "rt-not-analysed",
+    // GitHub #6326, nros 142's ruling: an async client with no timeout; the
+    // image's own `[lints]` may accept it.
+    "rt-call-unbounded",
 ];
 
 pub use nros_rt_passes::{diag_for, help_for};
