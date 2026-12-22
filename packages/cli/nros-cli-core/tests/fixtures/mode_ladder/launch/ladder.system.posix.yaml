@@ -12,3 +12,11 @@ realization:
         heartbeat: { mechanism: application }
         lanes: { mechanism: application }
         tracks: { mechanism: application }
+
+# The release jitter of the supervisor's timers. Assumed 0 ms here, so that the
+# rows show the period alone; a real target measures it.
+measured:
+  timers:
+    /supervisor/declare_hpc_lost: { jitter: 0ms }
+    /supervisor/declare_blind: { jitter: 0ms }
+    /supervisor/declare_radar_lost: { jitter: 0ms }

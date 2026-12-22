@@ -67,29 +67,37 @@ nodes:
     pub:
       tracks: { min_rate: 20Hz }
   supervisor:
+    # An input that went silent releases nothing, so each timeout is
+    # evaluated on the supervisor's own 10 ms tick.
     paths:
       declare_hpc_lost:
-        trigger: { input: [heartbeat] }
+        trigger: { timer: { rate: 100Hz } }
+        reads: [heartbeat]
         output: [hpc_state]
         max_latency: 2ms
       declare_blind:
-        trigger: { input: [lanes] }
+        trigger: { timer: { rate: 100Hz } }
+        reads: [lanes]
         output: [blind]
         max_latency: 2ms
       declare_radar_lost:
-        trigger: { input: [tracks] }
+        trigger: { timer: { rate: 100Hz } }
+        reads: [tracks]
         output: [radar_state]
         max_latency: 2ms
     sub:
       heartbeat:
+        sampled: true
         min_rate: 100Hz
         max_outage: 30ms
         fault_reaction: { on: [omission], reaction: declare_hpc_lost }
       lanes:
+        sampled: true
         min_rate: 20Hz
         max_outage: 150ms
         fault_reaction: { on: [omission], reaction: declare_blind }
       tracks:
+        sampled: true
         min_rate: 20Hz
         max_outage: 150ms
         fault_reaction: { on: [omission], reaction: declare_radar_lost }

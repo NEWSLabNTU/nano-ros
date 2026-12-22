@@ -14,25 +14,30 @@
 //! * the run-time level report (`hazard-level-runtime`): the rung table the
 //!   executor walks, whose names are what it reports.
 //!
-//! The expected rows are play_launch 0.34.0's on the same files, measured
-//! with `play_launch check --explain ladder.launch.xml` (rlm v0.3.18):
+//! The expected rows are play_launch's on the same files, measured with
+//! `play_launch check --explain ladder.launch.xml` (1a87cccb, rlm v0.3.61);
+//! the pinned resolver (play_launch 6d0e3025, rlm v0.3.65) gives the same
+//! `lane_keep_hold` row in `a_missed_within_is_refused_on_the_same_row`:
 //!
 //! ```text
 //! HAZARD       DEGRADATION     ROLE     DETECT   DWELLS  ROUTE   SETTLE     TOTAL      FTTI  WITHIN
 //! camera_loss  lane_keep_hold  skipped
 //! camera_loss  pull_over       skipped
-//! camera_loss  blind_stop      mrc      150.00     0.00   7.00  3000.00   3157.00  10000.00       -
-//! hpc_loss     lane_keep_hold  dwell     30.00     0.00   7.00    50.00     87.00         -  100.00
-//! hpc_loss     pull_over       level     30.00  5007.00  21.00 20000.00  25058.00  60000.00       -
-//! hpc_loss     blind_stop      mrc       30.00  5007.00  26.00  3000.00   8063.00  60000.00       -
+//! camera_loss  blind_stop      mrc      150.00     0.00  17.00  3000.00   3167.00  10000.00       -
+//! hpc_loss     lane_keep_hold  dwell     30.00     0.00  17.00    50.00     97.00         -  100.00
+//! hpc_loss     pull_over       level     30.00  5017.00  21.00 20000.00  25068.00  60000.00       -
+//! hpc_loss     blind_stop      mrc       30.00  5017.00  26.00  3000.00   8073.00  60000.00       -
 //! radar_loss   lane_keep_hold  skipped
-//! radar_loss   pull_over       level    150.00     0.00   7.00 20000.00  20157.00  60000.00       -
-//! radar_loss   blind_stop      mrc      150.00     0.00   7.00  3000.00   3157.00  60000.00       -
+//! radar_loss   pull_over       level    150.00     0.00  17.00 20000.00  20167.00  60000.00       -
+//! radar_loss   blind_stop      mrc      150.00     0.00  17.00  3000.00   3167.00  60000.00       -
 //!
-//! camera_loss  'blind_stop' (mrc)  3157.00 against ftti 10000.00: 32%
-//! hpc_loss  'lane_keep_hold' (dwell)  87.00 against within 100.00: 87%
-//! radar_loss  'pull_over' (level)  20157.00 against ftti 60000.00: 34%
+//! camera_loss  'blind_stop' (mrc)  3167.00 against ftti 10000.00: 32%
+//! hpc_loss  'lane_keep_hold' (dwell)  97.00 against within 100.00: 97%
+//! radar_loss  'pull_over' (level)  20167.00 against ftti 60000.00: 34%
 //! ```
+//!
+//! Every route starts with one 10 ms period of the supervisor's timer: an
+//! input that went silent releases nothing, so the timeout is seen on its tick.
 //!
 //! `radar_loss` is the case #3758 reported on the L4 contract: the binding
 //! row is a level above the minimal risk condition, which a budget charging
@@ -73,7 +78,7 @@ fn rows(b: &ftti_budget::HazardBudget) -> Vec<(&str, LevelRole, Option<f64>)> {
         .collect()
 }
 
-/// The build-time rows equal play_launch 0.34.0's, row for row (the table in
+/// The build-time rows equal play_launch's, row for row (the table in
 /// the module doc), and so does every binding row.
 #[test]
 fn every_level_row_and_binding_row_match_play_launch() {
@@ -82,27 +87,27 @@ fn every_level_row_and_binding_row_match_play_launch() {
     assert_eq!(bs.len(), 3, "{bs:#?}");
 
     let camera = budget(&bs, "camera_loss");
-    assert_eq!(rows(camera), [("blind_stop", LevelRole::Mrc, Some(3157.0))]);
+    assert_eq!(rows(camera), [("blind_stop", LevelRole::Mrc, Some(3167.0))]);
 
     let hpc = budget(&bs, "hpc_loss");
     assert_eq!(
         rows(hpc),
         [
-            ("lane_keep_hold", LevelRole::Dwell, Some(87.0)),
-            ("pull_over", LevelRole::Level, Some(25058.0)),
-            ("blind_stop", LevelRole::Mrc, Some(8063.0)),
+            ("lane_keep_hold", LevelRole::Dwell, Some(97.0)),
+            ("pull_over", LevelRole::Level, Some(25068.0)),
+            ("blind_stop", LevelRole::Mrc, Some(8073.0)),
         ]
     );
     // The dwell is waited out at its range's `max` (5 s), route included.
-    assert_eq!(hpc.levels[1].waited_ms, Some(5007.0));
+    assert_eq!(hpc.levels[1].waited_ms, Some(5017.0));
     assert_eq!(hpc.levels[0].within_ms, Some(100.0));
 
     let radar = budget(&bs, "radar_loss");
     assert_eq!(
         rows(radar),
         [
-            ("pull_over", LevelRole::Level, Some(20157.0)),
-            ("blind_stop", LevelRole::Mrc, Some(3157.0)),
+            ("pull_over", LevelRole::Level, Some(20167.0)),
+            ("blind_stop", LevelRole::Mrc, Some(3167.0)),
         ]
     );
 
@@ -117,15 +122,15 @@ fn every_level_row_and_binding_row_match_play_launch() {
     };
     assert_eq!(
         binding(camera),
-        ("blind_stop".into(), Deadline::Ftti, 3157.0, 10000.0)
+        ("blind_stop".into(), Deadline::Ftti, 3167.0, 10000.0)
     );
     assert_eq!(
         binding(hpc),
-        ("lane_keep_hold".into(), Deadline::Within, 87.0, 100.0)
+        ("lane_keep_hold".into(), Deadline::Within, 97.0, 100.0)
     );
     assert_eq!(
         binding(radar),
-        ("pull_over".into(), Deadline::Ftti, 20157.0, 60000.0)
+        ("pull_over".into(), Deadline::Ftti, 20167.0, 60000.0)
     );
 }
 
@@ -165,8 +170,8 @@ fn the_level_report_names_the_levels_each_hazard_runs() {
 }
 
 /// The verdict on a missed `within`: the same contract with the island's
-/// 70 ms to take authority. play_launch 0.34.0's `check` exits 1 with one
-/// error, `level-within` on `hpc_loss`'s `lane_keep_hold` (87 ms), and the
+/// 70 ms to take authority. play_launch's `check` exits 1 with one
+/// error, `level-within` on `hpc_loss`'s `lane_keep_hold` (97 ms), and the
 /// pinned resolver refuses the contract on the same row.
 #[test]
 fn a_missed_within_is_refused_on_the_same_row() {
@@ -211,8 +216,8 @@ fn a_missed_within_is_refused_on_the_same_row() {
     for needle in [
         "[level-within]",
         "hazard 'hpc_loss'",
-        "level 'lane_keep_hold' is entered 87.00ms",
-        "`within: 70.00ms` by 17.00ms",
+        "level 'lane_keep_hold' is entered 97.00ms",
+        "`within: 70.00ms` by 27.00ms",
     ] {
         assert!(errors[0].contains(needle), "names `{needle}`: {stderr}");
     }
