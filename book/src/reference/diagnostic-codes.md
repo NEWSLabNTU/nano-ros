@@ -61,10 +61,10 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0050](#NROS-0050) | a hazard's FTTI is overrun by the declared latencies, or cannot be checked |
 | [NROS-0051](#NROS-0051) | a contract's fault reaction cannot be baked as stated |
 | [NROS-0052](#NROS-0052) | the contract states timing and no response time was analysed |
-| [NROS-0053](#NROS-0053) | an ASIL hazard is declared and no run-time deadline enforcement backs it |
-| [NROS-0054](#NROS-0054) | a blocking call waits for a server that cannot run before it |
-| [NROS-0055](#NROS-0055) | an async service client states no timeout |
-| [NROS-0056](#NROS-0056) | a call the blocking-call rule cannot judge |
+| [NROS-0057](#NROS-0057) | an ASIL hazard is declared and no run-time deadline enforcement backs it |
+| [NROS-0058](#NROS-0058) | a blocking call waits for a server that cannot run before it |
+| [NROS-0059](#NROS-0059) | an async service client states no timeout |
+| [NROS-0060](#NROS-0060) | a call the blocking-call rule cannot judge |
 
 <a id="NROS-0001"></a>
 
@@ -1537,9 +1537,9 @@ The refusal's `help` line, unless the site gives a more specific one:
 
 [Back to the list of codes](#diagnostic-codes)
 
-<a id="NROS-0053"></a>
+<a id="NROS-0057"></a>
 
-## NROS-0053: an ASIL hazard is declared and no run-time deadline enforcement backs it
+## NROS-0057: an ASIL hazard is declared and no run-time deadline enforcement backs it
 
 The contract declares a hazard at an ASIL (`integrity: ASIL_A` to `ASIL_D`),
 and no node path in the image is supervised: none states `supervise:`. So
@@ -1583,9 +1583,9 @@ The refusal's `help` line, unless the site gives a more specific one:
 
 [Back to the list of codes](#diagnostic-codes)
 
-<a id="NROS-0054"></a>
+<a id="NROS-0058"></a>
 
-## NROS-0054: a blocking call waits for a server that cannot run before it
+## NROS-0058: a blocking call waits for a server that cannot run before it
 
 A service or action client states `call: blocking`, and its server cannot run
 before the client gets its answer. Either the server runs on the client's own
@@ -1620,9 +1620,9 @@ The refusal's `help` line, unless the site gives a more specific one:
 
 [Back to the list of codes](#diagnostic-codes)
 
-<a id="NROS-0055"></a>
+<a id="NROS-0059"></a>
 
-## NROS-0055: an async service client states no timeout
+## NROS-0059: an async service client states no timeout
 
 A service client states `call: async` and no `timeout`. A request nobody
 answers then stays open until the RMW backend gives it up, and nothing bounds
@@ -1658,9 +1658,9 @@ The refusal's `help` line, unless the site gives a more specific one:
 
 [Back to the list of codes](#diagnostic-codes)
 
-<a id="NROS-0056"></a>
+<a id="NROS-0060"></a>
 
-## NROS-0056: a call the blocking-call rule cannot judge
+## NROS-0060: a call the blocking-call rule cannot judge
 
 The blocking-call rule cannot judge a call. Either the client of a server it
 could not wait for (one on its own level, or one that cannot preempt it)

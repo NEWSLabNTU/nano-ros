@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(codes(&c), [(Diag::RtCallUnanswerable, Level::Forbid)]);
         let why = c.report("codegen entry").error.expect("it stops");
         assert!(
-            why.contains("NROS-0054") && why.contains("`/c/add` calls `/srv/add`"),
+            why.contains("NROS-0058") && why.contains("`/c/add` calls `/srv/add`"),
             "{why}"
         );
     }
@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(codes(&safety), [(Diag::RtCallUnbounded, Level::Deny)]);
         let why = safety.report("r").error.expect("a safety image stops");
         assert!(
-            why.contains("NROS-0055") && why.contains("rt-call-unbounded = \"warn\""),
+            why.contains("NROS-0059") && why.contains("rt-call-unbounded = \"warn\""),
             "{why}"
         );
         let accepted = check_calls(

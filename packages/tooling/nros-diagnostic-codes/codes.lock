@@ -54,7 +54,7 @@ NROS-0049 ContractQosDisagreement live
 NROS-0050 ContractFttiOverrun live
 NROS-0051 ContractFaultReactionDisagreement live
 NROS-0052 RtNotAnalysed live
-NROS-0053 RtHazardUnsupervised live
-NROS-0054 RtCallUnanswerable live
-NROS-0055 RtCallUnbounded live
-NROS-0056 RtCallUnjudged live
+NROS-0057 RtHazardUnsupervised live
+NROS-0058 RtCallUnanswerable live
+NROS-0059 RtCallUnbounded live
+NROS-0060 RtCallUnjudged live
