@@ -100,6 +100,7 @@ fn route(steps: &[CallbackRef], hops: Vec<Hop>, max_latency_us: Option<u64>) -> 
         steps: steps.to_vec(),
         hops,
         max_latency_us,
+        miss: None,
     }
 }
 
@@ -1634,5 +1635,67 @@ fn a_deferred_write_widens_the_next_hops_jitter_by_its_residence() {
         "{} vs {} + 500 + {flush}",
         jitter(&deferred),
         jitter(&plain)
+    );
+}
+
+// GitHub #6329 (RFC-0150 S7.R8 on a chain): a chain's `miss` requirement.
+fn with_miss(mut ir: Ir, max: u32, window: u32) -> Ir {
+    for r in &mut ir.tir.routes {
+        r.miss = Some(nros_rt_ir::merge::ChainMiss {
+            max: Some(max),
+            window: Some(window),
+            consecutive: None,
+        });
+    }
+    ir
+}
+
+/// A bound within `max_latency` means no job misses, so any `miss`
+/// requirement holds; a bound above it leaves "at most m in K" not
+/// analysed, and the miss finding says the tolerance was not used; with no
+/// requirement to miss, it is not shown.
+#[test]
+fn a_chains_miss_requirement_holds_only_under_a_bound_within_max_latency() {
+    use nros_rt_ir::chain::verdict::MissJudged;
+    let (fp, plain) = composed(&chain(None));
+    let bound = plain[0].bound().expect("bounded").us;
+    let _ = fp;
+
+    let (_, met) = composed(&with_miss(chain(Some(bound)), 1, 10));
+    assert_eq!(met[0].miss_judged(), Some(MissJudged::Holds));
+    let mut none = Vec::new();
+    report(&met, &mut none);
+    assert!(none.is_empty(), "{none:?}");
+
+    let (_, missed) = composed(&with_miss(chain(Some(bound - 1)), 1, 10));
+    assert_eq!(missed[0].miss_judged(), Some(MissJudged::NotAnalysed));
+    let mut found = Vec::new();
+    report(&missed, &mut found);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].diag, Diag::RtChainMisses);
+    assert!(
+        found[0]
+            .message
+            .contains("permits at most 1 miss(es) in any 10 jobs, and how many of a chain's jobs"),
+        "{}",
+        found[0].message
+    );
+
+    // A requirement of no miss at all adds nothing to the miss finding.
+    let (_, strict) = composed(&with_miss(chain(Some(bound - 1)), 0, 10));
+    let mut strict_found = Vec::new();
+    report(&strict, &mut strict_found);
+    assert!(
+        !strict_found[0].message.contains("permits"),
+        "{}",
+        strict_found[0].message
+    );
+
+    let (_, no_req) = composed(&with_miss(chain(None), 1, 10));
+    assert_eq!(no_req[0].miss_judged(), Some(MissJudged::NotShown));
+    assert_eq!(
+        plain[0].miss_judged(),
+        None,
+        "no `miss` stated, nothing judged"
     );
 }

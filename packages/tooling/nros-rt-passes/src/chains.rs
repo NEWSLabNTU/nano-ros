@@ -681,8 +681,12 @@ fn backend_writes(
 }
 
 // GitHub #6767 -- RFC-0151 D18, RFC-0150 S7.R9.
-const DROPPED_RULE: &str = "a drop requirement holds only when the backend bounds transport \
-     loss within it; no transport-loss bound is stated, and a route states no drop requirement";
+// The contract states a chain's loss in time (`max_outage` on its last
+// subscriber, play_launch's `outage-tightness`) since v0.3.48, never as a
+// drop count, so the refusal names that, not a `drop` key.
+const DROPPED_RULE: &str = "a lost message is a latency without a bound: the backend may drop \
+     this write, and losses are bounded only by a link's stated `loss` held to the chain's last \
+     subscriber's `max_outage`, which this analysis does not compose";
 
 /// The hop out of `from` is written under the RMW's socket-writing lock.
 /// With a `dropped` write it can lose the message: refused. With a
@@ -851,6 +855,7 @@ fn compose_route(f: &Facts<'_>, route: &Route) -> RouteVerdict {
         refusal,
         route.max_latency_us,
     )
+    .with_miss(route.miss)
 }
 
 /// The route as the report prints it: its input topic, then each step.
@@ -987,12 +992,23 @@ pub fn report(routes: &[RouteVerdict], findings: &mut Vec<nros_rt_ir::Finding>) 
             }),
             Verdict::Bounded { bound } => {
                 if let Judged::Misses { max_latency_us } = r.judged() {
+                    // GitHub #6329: a tolerated miss is not shown either.
+                    let tolerance = match &r.miss {
+                        Some(m) if m.permits_a_miss() => format!(
+                            "; its `miss` requirement permits {}, and how many of a chain's \
+                             jobs miss in a window is not analysed, so every job is taken to \
+                             miss",
+                            m.spelled()
+                        ),
+                        _ => String::new(),
+                    };
                     findings.push(Finding {
                         diag: Diag::RtChainMisses,
                         subject: r.chain.clone(),
                         message: format!(
                             "event chain `{}` is bounded at {} µs, its reaction time and data \
-                             age alike, above its max_latency of {max_latency_us} µs: {of}; {}",
+                             age alike, above its max_latency of {max_latency_us} µs: {of}; \
+                             {}{tolerance}",
                             r.chain,
                             bound.us,
                             terms_spelled(r)

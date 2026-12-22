@@ -213,6 +213,25 @@ pub struct RouteVerdict {
     pub verdict: Verdict,
     /// The chain's `max_latency`, µs, when it states one.
     pub max_latency_us: Option<u64>,
+    /// The chain's `miss` requirement, when it states one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miss: Option<crate::merge::ChainMiss>,
+}
+
+// GitHub #6329 (RFC-0150 S7.R8 on a chain).
+/// A chain's `miss` requirement, judged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MissJudged {
+    /// The bound is within `max_latency`, so no job misses (S7.R8: Meets
+    /// implies zero misses), and any `miss` requirement holds.
+    Holds,
+    /// The bound is above `max_latency`. Whether at most m of K jobs miss
+    /// needs a weakly-hard analysis of the chain, which is not made, so the
+    /// requirement is not shown.
+    NotAnalysed,
+    /// The route has no bound, or the chain states no `max_latency` to miss.
+    NotShown,
 }
 
 /// The premises under which one bound answers both metrics.
@@ -241,7 +260,26 @@ impl RouteVerdict {
             segments,
             verdict,
             max_latency_us,
+            miss: None,
         }
+    }
+
+    /// The route with the chain's `miss` requirement.
+    #[must_use]
+    pub fn with_miss(mut self, miss: Option<crate::merge::ChainMiss>) -> Self {
+        self.miss = miss;
+        self
+    }
+
+    /// The chain's `miss` requirement judged, when it states one.
+    #[must_use]
+    pub fn miss_judged(&self) -> Option<MissJudged> {
+        self.miss?;
+        Some(match self.judged() {
+            Judged::Meets { .. } => MissJudged::Holds,
+            Judged::Misses { .. } => MissJudged::NotAnalysed,
+            Judged::NotShown { .. } | Judged::NoRequirement => MissJudged::NotShown,
+        })
     }
 
     /// The bound, when the route has one.
