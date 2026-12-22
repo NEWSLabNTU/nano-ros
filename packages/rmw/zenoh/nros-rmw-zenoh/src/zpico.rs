@@ -416,7 +416,7 @@ fn report_full_pool(pool: EntityPool) {
 /// it never slept. Every connect retry then ran back to back, and the bounded
 /// ~3 s budget collapsed to the cost of ten refused TCP connects (0.13 s on
 /// threadx-linux), which a router started a moment earlier loses.
-fn sleep_ms(ms: usize) {
+pub(crate) fn sleep_ms(ms: usize) {
     unsafe extern "C" {
         fn z_sleep_ms(time: usize) -> i8;
     }

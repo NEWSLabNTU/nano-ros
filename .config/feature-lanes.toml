@@ -291,6 +291,8 @@ tolerant = true
 targets = ["trigger_conditions", "wake_latency",
            "component_runtime", "sched_task_filter", "component_dispatch", "component_param",
            "dispatch_strategy", "signal_fd_wake", "entity_wake",
+           # GitHub #7485 — entities dropped while traffic for them still arrives.
+           "entity_drop_under_traffic",
            # phase-521 W3 — a tier parked on a session's waitable handle.
            "readiness_park",
            # issue 2727 — a guard condition handle past `Executor::drop`.

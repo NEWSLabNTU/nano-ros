@@ -354,24 +354,100 @@ pub(crate) fn fire_runtime_wake(session_index: i32) {
     RUNTIME_WAKE.fire(session_index);
 }
 
-/// phase-397 W2 — an arrival on one entity: wake the waker that entity holds,
-/// and fall back to the session's runtime wake only when it holds none.
+/// One entity's wake cell: the waker the read task wakes on an arrival, plus a
+/// count of wakes running right now.
 ///
-/// A held waker ATTRIBUTES the arrival. The executor that owns the entity
-/// registered it (`*_set_on_new_*_callback`, re-armed on every wake by the cffi
-/// adapter), so it is woken through that waker by slot, and every other
-/// executor sharing this session is not: the wake fan-out stopped waking all
-/// of them per arrival (phase-436 step 5 measured 7-9 us of CPU each).
-///
-/// An EMPTY cell is the case the session wake exists for. Nobody attributed
-/// this entity, or an async caller's future already took its wake and has not
-/// polled again, or the waiter is `Promise::wait`, which registers nothing and
-/// parks on the runtime wake. `take` + `wake` is exactly `AtomicWaker::wake`,
-/// so a one-shot async caller sees no change.
-pub(crate) fn wake_entity_or_session(waker: &atomic_waker::AtomicWaker, session_index: i32) {
-    match waker.take() {
-        Some(w) => w.wake(),
-        None => fire_runtime_wake(session_index),
+/// GitHub #7485 -- the waker in here does not own what it points at (the cffi
+/// adapter's waker borrows the entity's host entry, which is freed with the
+/// entity). An arrival TAKES the waker and then wakes it, on the read task, and
+/// the entity can be dropped on another thread in between. Emptying the cell at
+/// drop (#7483) is not enough: the read task may already hold the waker. So a
+/// wake is counted while it runs, and [`Self::disarm`] waits for the count to
+/// reach zero before the entity may be freed. Every cell a backend arms with a
+/// borrowed waker is a `WakeCell`, and every arrival goes through
+/// [`Self::wake_or_session`], so there is one take-then-wake and one teardown.
+pub(crate) struct WakeCell {
+    waker: atomic_waker::AtomicWaker,
+    in_flight: portable_atomic::AtomicUsize,
+}
+
+impl WakeCell {
+    pub(crate) const fn new() -> Self {
+        Self {
+            waker: atomic_waker::AtomicWaker::new(),
+            in_flight: portable_atomic::AtomicUsize::new(0),
+        }
+    }
+
+    /// Store `waker` for the next arrival.
+    pub(crate) fn register(&self, waker: &core::task::Waker) {
+        self.waker.register(waker);
+    }
+
+    /// Take the stored waker without waking it. Only for moving a waker to
+    /// another cell; to stop an entity from being woken, use [`Self::disarm`].
+    pub(crate) fn take(&self) -> Option<core::task::Waker> {
+        self.waker.take()
+    }
+
+    /// phase-397 W2 — an arrival on one entity: wake the waker that entity
+    /// holds, and fall back to the session's runtime wake only when it holds
+    /// none.
+    ///
+    /// A held waker ATTRIBUTES the arrival. The executor that owns the entity
+    /// registered it (`*_set_on_new_*_callback`, re-armed on every wake by the
+    /// cffi adapter), so it is woken through that waker by slot, and every
+    /// other executor sharing this session is not: the wake fan-out stopped
+    /// waking all of them per arrival (phase-436 step 5 measured 7-9 us of CPU
+    /// each).
+    ///
+    /// An EMPTY cell is the case the session wake exists for. Nobody
+    /// attributed this entity, or an async caller's future already took its
+    /// wake and has not polled again, or the waiter is `Promise::wait`, which
+    /// registers nothing and parks on the runtime wake. `take` + `wake` is
+    /// exactly `AtomicWaker::wake`, so a one-shot async caller sees no change.
+    pub(crate) fn wake_or_session(&self, session_index: i32) {
+        // Counted BEFORE the take, so a `disarm` that misses this waker (we
+        // took it first) sees the count and waits for the wake to finish.
+        self.in_flight
+            .fetch_add(1, portable_atomic::Ordering::SeqCst);
+        match self.waker.take() {
+            Some(w) => w.wake(),
+            None => fire_runtime_wake(session_index),
+        }
+        self.in_flight
+            .fetch_sub(1, portable_atomic::Ordering::SeqCst);
+    }
+
+    /// Stop this cell from waking anything its owner armed, before the owner
+    /// is freed. On return no wake through this cell is running and the cell
+    /// is empty.
+    ///
+    /// A wake that is running may re-arm the cell (the cffi adapter re-arms
+    /// before it calls out), so the cell is emptied again once the running
+    /// wakes are done. Must not be called from inside a wake through the same
+    /// cell, which would wait on itself.
+    pub(crate) fn disarm(&self) {
+        drop(self.waker.take());
+        self.wait_idle();
+        drop(self.waker.take());
+    }
+
+    /// Wait until no wake through this cell is running. For an owner with
+    /// several cells that re-arm each other: empty them all, wait on them all,
+    /// then empty them all again (see `ZenohServiceClient`'s `Drop`).
+    pub(crate) fn wait_idle(&self) {
+        let mut spins = 0u32;
+        while self.in_flight.load(portable_atomic::Ordering::SeqCst) != 0 {
+            // The wake runs on the read task, which on an RTOS may be below the
+            // dropping thread's priority: yield to it rather than spin.
+            if spins < 64 {
+                spins += 1;
+                core::hint::spin_loop();
+            } else {
+                crate::zpico::sleep_ms(1);
+            }
+        }
     }
 }
 
@@ -1251,6 +1327,61 @@ mod tests {
     // `cargo check --tests` fails E0599 (default features skip the `shim` module
     // entirely and so don't surface it).
     use crate::keyexpr::TopicKeyExpr;
+
+    /// GitHub #7485 -- a wake that already took the waker must finish before
+    /// `disarm` returns, or the owner's host entry is freed under it. The
+    /// waker here blocks in `wake` until released, standing in for a read task
+    /// preempted between its take and its wake.
+    #[test]
+    fn disarm_waits_for_a_wake_that_already_took_the_waker() {
+        extern crate std;
+        use core::task::{RawWaker, RawWakerVTable, Waker};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicU8, Ordering as O},
+        };
+
+        // 0 = idle, 1 = inside wake, 2 = released, 3 = wake returned.
+        static STATE: AtomicU8 = AtomicU8::new(0);
+        unsafe fn clone(p: *const ()) -> RawWaker {
+            RawWaker::new(p, &VT)
+        }
+        unsafe fn wake(_: *const ()) {
+            STATE.store(1, O::SeqCst);
+            while STATE.load(O::SeqCst) != 2 {
+                std::thread::yield_now();
+            }
+            STATE.store(3, O::SeqCst);
+        }
+        unsafe fn drop_w(_: *const ()) {}
+        static VT: RawWakerVTable = RawWakerVTable::new(clone, wake, wake, drop_w);
+
+        static CELL: WakeCell = WakeCell::new();
+        // SAFETY: the vtable honours the RawWaker contract (no data owned).
+        CELL.register(&unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VT)) });
+        let waking = std::thread::spawn(|| CELL.wake_or_session(-1));
+        while STATE.load(O::SeqCst) != 1 {
+            std::thread::yield_now();
+        }
+        let disarmed = Arc::new(AtomicBool::new(false));
+        let disarming = {
+            let disarmed = disarmed.clone();
+            std::thread::spawn(move || {
+                CELL.disarm();
+                disarmed.store(true, O::SeqCst);
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(
+            !disarmed.load(O::SeqCst),
+            "disarm returned while a wake through the cell was still running"
+        );
+        STATE.store(2, O::SeqCst);
+        disarming.join().unwrap();
+        waking.join().unwrap();
+        assert_eq!(STATE.load(O::SeqCst), 3, "the wake did not finish");
+        assert!(CELL.take().is_none(), "disarm left a waker in the cell");
+    }
     // `core::write!` into a `heapless::String` needs the trait in scope.
     use core::fmt::Write as _;
 

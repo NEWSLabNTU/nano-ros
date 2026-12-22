@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "block"
+from = 148
+delta = 1
+reason = "GitHub #7485: a test RawWaker vtable and Waker::from_raw for the WakeCell disarm test, plus the drop-under-traffic stress test's raw service callback and member executors."
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "fn"
+from = 12
+delta = 3
+reason = "GitHub #7485: a test RawWaker vtable and Waker::from_raw for the WakeCell disarm test, plus the drop-under-traffic stress test's raw service callback and member executors."
