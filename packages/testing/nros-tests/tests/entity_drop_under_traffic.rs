@@ -16,16 +16,16 @@
 //! as it can. The test thread then opens member executors on the owner's
 //! session, spins each briefly, and drops it:
 //!
-//! - first, while the shim's static tables have room, members that register a
-//!   subscription on [`TOPIC`], a server on [`SERVICE`] and a client that sends
-//!   a request to [`ABSENT`] (which nobody serves, so the get is outstanding);
+//! - first, [`TABLE_LAPS`] times the subscriber table's size, members that
+//!   register a subscription on [`TOPIC`], a server on [`SERVICE`] and a
+//!   client that sends a request to [`ABSENT`] (which nobody serves, so the get
+//!   is outstanding);
 //! - then [`CLIENT_ROUNDS`] members with only that client.
 //!
-//! Why the split: the zenoh shim's subscriber and service tables are bump
-//! allocated and never freed one by one (`shim/bump.rs`), so a process can
-//! create only `ZPICO_MAX_SUBSCRIBERS` subscribers in all, and a dropped one
-//! keeps its slot. A client's pending gets are a per-session pool that
-//! recycles, so the client rounds can run as many times as wanted.
+//! GitHub #7500 -- a dropped member gives its subscriber and service table
+//! slots back, so the first rounds run past the table size, and the members
+//! after the first lap must still receive: every one of them sits in a slot a
+//! dropped member used, which is where a write from the old owner would land.
 //!
 //! The test fails if the traffic never reached the executors it drops
 //! (counted below), so a quiet run cannot pass. Whether a wake read freed
@@ -70,6 +70,10 @@ const PAYLOAD: &[u8] = &[0, 1, 0, 0];
 
 /// Members with only a client, opened and dropped under traffic.
 const CLIENT_ROUNDS: usize = 200;
+
+/// How many times over the subscriber table the full members run (GitHub
+/// #7500: their slots are reused after the first lap).
+const TABLE_LAPS: usize = 3;
 /// How long a member with only a client spins before it is dropped.
 const SPIN: Duration = Duration::from_millis(5);
 /// How long a member with a subscription and a server spins: long enough for
@@ -264,11 +268,19 @@ fn entities_dropped_under_traffic_leave_no_wake_behind(zenohd_unique: ZenohRoute
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    // One slot is the owner's, and one stays spare.
-    let table_rounds = nros_rmw_zenoh::zpico::ZPICO_MAX_SUBSCRIBERS.saturating_sub(2);
-    assert!(table_rounds > 0, "no subscriber slot left for a member");
+    // Past the cap: before #7500 the round after the table filled could not
+    // create its subscription.
+    let table = nros_rmw_zenoh::zpico::ZPICO_MAX_SUBSCRIBERS;
+    let table_rounds = table * TABLE_LAPS;
     let started = Instant::now();
-    for _ in 0..table_rounds {
+    let mut reused = (0, 0);
+    for round in 0..table_rounds {
+        if round == table {
+            reused = (
+                DELIVERED.load(Ordering::Relaxed),
+                SERVED.load(Ordering::Relaxed),
+            );
+        }
         one_round(
             owner
                 .session_handle()
@@ -280,6 +292,15 @@ fn entities_dropped_under_traffic_leave_no_wake_behind(zenohd_unique: ZenohRoute
     let (delivered, served) = (
         DELIVERED.load(Ordering::Relaxed),
         SERVED.load(Ordering::Relaxed),
+    );
+    // Members in reused slots received too.
+    assert!(
+        delivered > reused.0 && served > reused.1,
+        "the {} members after the first lap of {table} took {} samples and served {} \
+         requests: a reused slot did not receive",
+        table_rounds - table,
+        delivered - reused.0,
+        served - reused.1,
     );
     for _ in 0..CLIENT_ROUNDS {
         one_round(

@@ -588,20 +588,14 @@ fn record_alloc(hint: usize, refusal: u32) {
         .store(sat(SUBSCRIBER_LARGE_SIZE), Ordering::Relaxed);
     r.subscriber_buffer_size
         .store(sat(SUBSCRIBER_BUFFER_SIZE), Ordering::Relaxed);
-    r.small_taken.store(
-        sat(NEXT_SMALL_PAYLOAD.load(Ordering::SeqCst)),
-        Ordering::Relaxed,
-    );
-    r.large_taken.store(
-        sat(NEXT_LARGE_PAYLOAD.load(Ordering::SeqCst)),
-        Ordering::Relaxed,
-    );
+    r.small_taken
+        .store(sat(NEXT_SMALL_PAYLOAD.live()), Ordering::Relaxed);
+    r.large_taken
+        .store(sat(NEXT_LARGE_PAYLOAD.live()), Ordering::Relaxed);
     r.keyexpr_cap
         .store(sat(KEYEXPR_STRING_SIZE), Ordering::Relaxed);
-    r.buffer_taken.fetch_max(
-        sat(NEXT_BUFFER_INDEX.load(Ordering::SeqCst)),
-        Ordering::Relaxed,
-    );
+    r.buffer_taken
+        .fetch_max(sat(NEXT_BUFFER_INDEX.live()), Ordering::Relaxed);
     record_heap(r, &sat);
     // FIRST refusal wins: the one that stopped the boot is the one that
     // explains it, and a later refusal is a consequence.
@@ -613,8 +607,12 @@ fn record_alloc(hint: usize, refusal: u32) {
     r.magic.store(SUBSCRIBER_ALLOC_MAGIC, Ordering::Relaxed);
 }
 
-pub(super) static NEXT_SMALL_PAYLOAD: AtomicUsize = AtomicUsize::new(0);
-pub(super) static NEXT_LARGE_PAYLOAD: AtomicUsize = AtomicUsize::new(0);
+/// GitHub #7500 -- which payload blocks of each class are in use. A block is
+/// released with its subscriber ([`release_subscriber_slot`]).
+pub(super) static NEXT_SMALL_PAYLOAD: super::bump::ShimSlots<ZPICO_MAX_SUBSCRIBERS> =
+    super::bump::ShimSlots::new();
+pub(super) static NEXT_LARGE_PAYLOAD: super::bump::ShimSlots<MAX_LARGE_SUBSCRIBERS> =
+    super::bump::ShimSlots::new();
 
 // Phase 231 Wave 3 (RFC-0038) — RAM-scaling proof (compile-time). The whole
 // point of size classes: the big `large` slots are bounded by
@@ -680,7 +678,7 @@ pub(super) fn alloc_payload_block(rx_buffer_hint: usize) -> Option<(*mut u8, usi
         return None;
     }
     if route == PayloadRoute::Large {
-        let Some(idx) = super::bump::claim(&NEXT_LARGE_PAYLOAD, MAX_LARGE_SUBSCRIBERS) else {
+        let Some(idx) = NEXT_LARGE_PAYLOAD.claim() else {
             record_alloc(rx_buffer_hint, 2);
             return None;
         };
@@ -689,7 +687,7 @@ pub(super) fn alloc_payload_block(rx_buffer_hint: usize) -> Option<(*mut u8, usi
         record_alloc(rx_buffer_hint, 0);
         Some((base, SUBSCRIBER_LARGE_SIZE))
     } else {
-        let Some(idx) = super::bump::claim(&NEXT_SMALL_PAYLOAD, ZPICO_MAX_SUBSCRIBERS) else {
+        let Some(idx) = NEXT_SMALL_PAYLOAD.claim() else {
             record_alloc(rx_buffer_hint, 3);
             return None;
         };
@@ -708,8 +706,62 @@ pub(super) fn alloc_payload_block(rx_buffer_hint: usize) -> Option<(*mut u8, usi
 static mut SUBSCRIBER_BUFFERS: [SubscriberBuffer; ZPICO_MAX_SUBSCRIBERS] =
     [const { SubscriberBuffer::new() }; ZPICO_MAX_SUBSCRIBERS];
 
-/// Next available buffer index
-pub(super) static NEXT_BUFFER_INDEX: AtomicUsize = AtomicUsize::new(0);
+/// Which subscriber slots are in use (GitHub #7500: released by the
+/// subscriber's `Drop`, through [`release_subscriber_slot`]).
+pub(super) static NEXT_BUFFER_INDEX: super::bump::ShimSlots<ZPICO_MAX_SUBSCRIBERS> =
+    super::bump::ShimSlots::new();
+
+/// Ring-full drops of subscribers whose slot has since been released, so
+/// [`ring_full_drops_total`] stays a process total when a slot is reused.
+static RETIRED_RING_FULL_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+/// Give back the payload block a ring descriptor points into, found by its
+/// address: the class and index follow from which static holds it.
+fn release_payload_block(base: *mut u8) {
+    if base.is_null() {
+        return;
+    }
+    let addr = base as usize;
+    // Safety: only the statics' addresses and sizes are read.
+    let (small, large) = (
+        (&raw const SMALL_PAYLOADS) as usize,
+        (&raw const LARGE_PAYLOADS) as usize,
+    );
+    let small_block = core::mem::size_of::<SmallPayloadBlock>();
+    let large_block = core::mem::size_of::<LargePayloadBlock>();
+    if small_block > 0 && addr >= small && addr < small + small_block * ZPICO_MAX_SUBSCRIBERS {
+        NEXT_SMALL_PAYLOAD.release((addr - small) / small_block);
+    } else if large_block > 0 && addr >= large && addr < large + large_block * MAX_LARGE_SUBSCRIBERS
+    {
+        NEXT_LARGE_PAYLOAD.release((addr - large) / large_block);
+    }
+}
+
+/// GitHub #7500 -- hand subscriber slot `index` and its payload block back,
+/// leaving the slot as a fresh one: an empty ring and no descriptor. The
+/// caller has made sure nothing writes the slot any more (the zenoh
+/// undeclare returned, so no sample handler for it is running).
+pub(super) fn release_subscriber_slot(index: usize) {
+    if index >= ZPICO_MAX_SUBSCRIBERS {
+        return;
+    }
+    let mut buf_ref = SubscriberBufferRef::new(index);
+    let buffer = buf_ref.get_mut();
+    let payload = buffer.ring_desc.payload_base;
+    RETIRED_RING_FULL_DROPS.fetch_add(
+        buffer.ring_full_drops.swap(0, Ordering::AcqRel),
+        Ordering::Relaxed,
+    );
+    buffer.ring_head.store(0, Ordering::Release);
+    buffer.ring_tail.store(0, Ordering::Release);
+    buffer.ring_claimed.store(0, Ordering::Release);
+    buffer.size_refusal_reported.store(false, Ordering::Relaxed);
+    buffer.ring_drops_at_start.store(0, Ordering::Relaxed);
+    buffer.ring_desc = SubscriberBuffer::new().ring_desc;
+    buffer.session_index.store(-1, Ordering::Release);
+    release_payload_block(payload);
+    NEXT_BUFFER_INDEX.release(index);
+}
 
 /// The bytes this image RESERVES for subscriber payloads — the denominator
 /// amendment B's aggregate peak is measured against.
@@ -801,11 +853,12 @@ fn ring_occupancy(
 /// RX path is making a choice — see [`super::occupancy`], which is behind a
 /// feature for exactly that reason.
 pub fn live_payload() -> LivePayload {
-    let live = NEXT_BUFFER_INDEX
-        .load(Ordering::Acquire)
-        .min(ZPICO_MAX_SUBSCRIBERS);
+    // GitHub #7500 -- slots are reused, so the live ones are not a prefix:
+    // walk the whole table. A free slot has an empty ring and no stride, so it
+    // adds nothing.
+    let live = ZPICO_MAX_SUBSCRIBERS;
     let mut out = LivePayload {
-        subscribers: live,
+        subscribers: NEXT_BUFFER_INDEX.live(),
         ..LivePayload::default()
     };
     // Safety: `live <= ZPICO_MAX_SUBSCRIBERS` (clamped above);
@@ -993,16 +1046,17 @@ pub fn overflow_drops_total() -> u32 {
 /// (`SUBSCRIBER_RING_DEPTH`). Separate from [`overflow_drops_total`], which
 /// counts samples too large for a slot.
 pub fn ring_full_drops_total() -> usize {
-    let live = NEXT_BUFFER_INDEX
-        .load(Ordering::Acquire)
-        .min(ZPICO_MAX_SUBSCRIBERS);
-    // Safety: as in `live_payload` — a fixed-address static, clamped to the
-    // claimed prefix, read through atomics only.
+    let live = ZPICO_MAX_SUBSCRIBERS;
+    // Safety: as in `live_payload` — a fixed-address static, the whole table,
+    // read through atomics only.
     let buffers: &'static [SubscriberBuffer] = unsafe { &SUBSCRIBER_BUFFERS[..live] };
     buffers
         .iter()
         .map(|b| b.ring_full_drops.load(Ordering::Relaxed))
-        .fold(0usize, usize::wrapping_add)
+        .fold(
+            RETIRED_RING_FULL_DROPS.load(Ordering::Relaxed),
+            usize::wrapping_add,
+        )
 }
 
 // ============================================================================
@@ -1148,7 +1202,7 @@ impl CompanionState {
 
 pub struct ZenohSubscriber {
     /// The subscriber handle (kept alive to maintain subscription)
-    _subscriber: crate::zpico::Subscriber<'static>,
+    _subscriber: Option<crate::zpico::Subscriber<'static>>,
     /// issue 1437 — the profile `qos::admit` GRANTED for this entity, which is
     /// what [`nros_rmw::Subscription::actual_qos`] answers. See
     /// `ZenohPublisher::granted_qos`: the depth here is the SUBSCRIBER RING,
@@ -1264,7 +1318,13 @@ pub struct ZenohSubscriber {
 /// fields drop.
 impl Drop for ZenohSubscriber {
     fn drop(&mut self) {
+        // GitHub #7500 -- undeclare FIRST. zenoh-pico's undeclare waits for a
+        // sample handler already running for this subscriber
+        // (`_callback_drop_sync_group`), so once it returns nothing writes
+        // the ring, and the slot can be handed to the next subscriber.
+        drop(self._subscriber.take());
         self.buf.get().waker.disarm();
+        release_subscriber_slot(self.buf.index);
     }
 }
 
@@ -1349,8 +1409,7 @@ impl ZenohSubscriber {
         // Issue 1956 -- `bump::claim`, not `fetch_add` + a `fetch_sub` undo: the
         // undo could move the cursor below a slot another sched task had just
         // claimed, and the next create then got that LIVE ring a second time.
-        let Some(buffer_index) = super::bump::claim(&NEXT_BUFFER_INDEX, ZPICO_MAX_SUBSCRIBERS)
-        else {
+        let Some(buffer_index) = NEXT_BUFFER_INDEX.claim() else {
             // The INDEX this create would have taken, not a counter read that
             // could be 0 for a pool of 10 -- the wrong-number-that-looks-like-
             // a-number this record exists to stop producing. A refused claim
@@ -1371,7 +1430,7 @@ impl ZenohSubscriber {
         // large by the topic's rx_buffer_hint). Roll back the metadata index if
         // the class is exhausted.
         let Some((payload_base, payload_stride)) = alloc_payload_block(topic.rx_buffer_hint) else {
-            super::bump::release(&NEXT_BUFFER_INDEX, buffer_index);
+            release_subscriber_slot(buffer_index);
             return Err(TransportError::SubscriberCreationFailed);
         };
 
@@ -1392,7 +1451,7 @@ impl ZenohSubscriber {
         let bytes = key.as_bytes();
         record_keyexpr(bytes.len(), KEYEXPR_STRING_SIZE);
         if bytes.len() >= keyexpr_buf.len() {
-            super::bump::release(&NEXT_BUFFER_INDEX, buffer_index);
+            release_subscriber_slot(buffer_index);
             return Err(TransportError::TopicNameInvalid);
         }
         keyexpr_buf[..bytes.len()].copy_from_slice(bytes);
@@ -1422,7 +1481,7 @@ impl ZenohSubscriber {
                     crate::zpico::Subscriber<'static>,
                 >(s),
                 Err(e) => {
-                    super::bump::release(&NEXT_BUFFER_INDEX, buffer_index);
+                    release_subscriber_slot(buffer_index);
                     // phase-412 -- read the C shim's exit marker and raw code
                     // BEFORE anything else can call the function again. The
                     // mapped ZpicoError cannot say which of five exits ran, and
@@ -1448,7 +1507,7 @@ impl ZenohSubscriber {
 
         let now = now_ms();
         Ok(Self {
-            _subscriber: subscriber,
+            _subscriber: Some(subscriber),
             buf,
             _liveliness: liveliness,
             #[cfg(feature = "safety-e2e")]
@@ -2585,8 +2644,8 @@ pub(super) mod tests {
     /// consumer sets the knobs to.
     #[test]
     fn a_routed_block_always_fits_its_hint() {
-        NEXT_SMALL_PAYLOAD.store(0, Ordering::SeqCst);
-        NEXT_LARGE_PAYLOAD.store(0, Ordering::SeqCst);
+        NEXT_SMALL_PAYLOAD.reset_all();
+        NEXT_LARGE_PAYLOAD.reset_all();
 
         // One byte past what the small block can hold — inside the old gap
         // whenever the threshold exceeds the block size.
@@ -2614,8 +2673,8 @@ pub(super) mod tests {
         }
 
         // And the boundary itself still takes the cheap class.
-        NEXT_SMALL_PAYLOAD.store(0, Ordering::SeqCst);
-        NEXT_LARGE_PAYLOAD.store(0, Ordering::SeqCst);
+        NEXT_SMALL_PAYLOAD.reset_all();
+        NEXT_LARGE_PAYLOAD.reset_all();
         let (_b, stride) = alloc_payload_block(SMALL_CLASS_CEILING).expect("small alloc");
         assert_eq!(
             stride, SUBSCRIBER_BUFFER_SIZE,
@@ -2710,8 +2769,8 @@ pub(super) mod tests {
     /// setting, including `MAX_LARGE_SUBSCRIBERS = 0`.
     #[test]
     fn a_hint_no_class_can_hold_is_refused() {
-        NEXT_SMALL_PAYLOAD.store(0, Ordering::SeqCst);
-        NEXT_LARGE_PAYLOAD.store(0, Ordering::SeqCst);
+        NEXT_SMALL_PAYLOAD.reset_all();
+        NEXT_LARGE_PAYLOAD.reset_all();
 
         assert!(
             alloc_payload_block(LARGEST_PAYLOAD_CLASS + 1).is_none(),
@@ -2722,14 +2781,14 @@ pub(super) mod tests {
         );
 
         // The boundary itself is still served, and by a block that fits it.
-        NEXT_SMALL_PAYLOAD.store(0, Ordering::SeqCst);
-        NEXT_LARGE_PAYLOAD.store(0, Ordering::SeqCst);
+        NEXT_SMALL_PAYLOAD.reset_all();
+        NEXT_LARGE_PAYLOAD.reset_all();
         let (_b, stride) = alloc_payload_block(LARGEST_PAYLOAD_CLASS)
             .expect("the largest class serves its own size");
         assert!(stride >= LARGEST_PAYLOAD_CLASS);
 
-        NEXT_SMALL_PAYLOAD.store(0, Ordering::SeqCst);
-        NEXT_LARGE_PAYLOAD.store(0, Ordering::SeqCst);
+        NEXT_SMALL_PAYLOAD.reset_all();
+        NEXT_LARGE_PAYLOAD.reset_all();
     }
 
     // Phase 231 Wave 3 (RFC-0038) — size-class routing + exhaustion.
@@ -2737,8 +2796,8 @@ pub(super) mod tests {
     fn wave3_size_class_routing_and_exhaustion() {
         // The allocators are process-global statics; reset so the assertions are
         // deterministic (no real ZenohSubscriber is created in lib tests).
-        NEXT_SMALL_PAYLOAD.store(0, Ordering::SeqCst);
-        NEXT_LARGE_PAYLOAD.store(0, Ordering::SeqCst);
+        NEXT_SMALL_PAYLOAD.reset_all();
+        NEXT_LARGE_PAYLOAD.reset_all();
 
         // A small hint routes to the small class (small slot stride).
         let (_b, stride) = alloc_payload_block(64).expect("small alloc");
@@ -2762,7 +2821,7 @@ pub(super) mod tests {
 
         // The large class exhausts at MAX_LARGE_SUBSCRIBERS, then returns None
         // (the caller surfaces SubscriberCreationFailed rather than over-allocate).
-        NEXT_LARGE_PAYLOAD.store(0, Ordering::SeqCst);
+        NEXT_LARGE_PAYLOAD.reset_all();
         for _ in 0..MAX_LARGE_SUBSCRIBERS {
             assert!(alloc_payload_block(SUBSCRIBER_LARGE_SIZE).is_some());
         }
@@ -2771,8 +2830,8 @@ pub(super) mod tests {
             "large class is bounded by MAX_LARGE_SUBSCRIBERS"
         );
         // Leave the allocators reset for any sibling test.
-        NEXT_SMALL_PAYLOAD.store(0, Ordering::SeqCst);
-        NEXT_LARGE_PAYLOAD.store(0, Ordering::SeqCst);
+        NEXT_SMALL_PAYLOAD.reset_all();
+        NEXT_LARGE_PAYLOAD.reset_all();
     }
 
     // Phase 231 Wave 3 — per-subscriber isolation: each subscriber owns its ring

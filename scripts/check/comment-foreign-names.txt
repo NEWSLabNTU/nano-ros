@@ -26,6 +26,7 @@ _declaration_cache
 _mutex_rx
 _reconnecting
 _transmitted
+_callback_drop_sync_group
 _z_cache_declaration
 _z_close_udp_multicast
 _z_connect_serial
