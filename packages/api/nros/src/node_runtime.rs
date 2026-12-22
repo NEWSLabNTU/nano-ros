@@ -4041,9 +4041,6 @@ fn capability_reason(e: &nros_node::NodeError) -> &'static str {
         NodeError::NodeTableFull => "NodeTableFull (NROS_EXECUTOR_MAX_NODES reached)",
         NodeError::NotInitialized => "NotInitialized (a required subsystem was never registered)",
         NodeError::BackendMismatch => "BackendMismatch (the RMW is not the executor's session)",
-        NodeError::DomainMismatch { .. } => {
-            "DomainMismatch (the node's domain is not the one its session declares on)"
-        }
         NodeError::BufferTooSmall => "BufferTooSmall",
         NodeError::Serialization => "Serialization",
         NodeError::Deserialization => "Deserialization",

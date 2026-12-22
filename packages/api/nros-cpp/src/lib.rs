@@ -1922,8 +1922,6 @@ fn node_error_class(err: &nros_node::NodeError) -> u32 {
         E::NodeIdentityCollision => 24,
         // GitHub #7303. APPENDED.
         E::ExceedsTypeBound { .. } => 25,
-        // GitHub #7499.
-        E::DomainMismatch { .. } => 26,
     }
 }
 
@@ -2059,8 +2057,6 @@ pub(crate) fn node_error_to_cpp_ret(err: nros_node::NodeError) -> nros_cpp_ret_t
         E::InvalidSchedContextBinding => NROS_CPP_RET_INVALID_ARGUMENT,
         E::NodeTableFull | E::ExecutorFull | E::ShutdownCallbacksFull => NROS_CPP_RET_FULL,
         E::BackendMismatch => NROS_CPP_RET_UNSUPPORTED,
-        // GitHub #7499 -- a node domain the session does not declare on.
-        E::DomainMismatch { .. } => NROS_CPP_RET_INVALID_ARGUMENT,
         // phase-454 W10 — its OWN code, for the reason `rclcpp::detail::
         // DECLARED_DEPTH_MISMATCH` gives in `rclcpp/node.hpp`: this is not a
         // backend failure, it is the image contradicting its own manifest, and
