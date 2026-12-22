@@ -1587,9 +1587,9 @@ pub(crate) fn core_from_levels(
                             "release",
                             &format!(
                                 "`{}` has no bounded release before the realized-level \
-                                 analysis, which derives its arrivals from its in-image \
-                                 publishers' releases and response times",
-                                r.callback
+                                 analysis, which derives its arrivals from {}",
+                                r.callback,
+                                r.derived_from()
                             ),
                         ));
                         (None, Service::Direct)
@@ -7439,6 +7439,7 @@ mod tests {
                 budget_us: None,
                 budget_period_us: None,
                 inherited_from: vec![],
+                service_peers: Vec::new(),
                 queue_depth: None,
                 queue_shared_by: None,
             }

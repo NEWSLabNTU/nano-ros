@@ -324,6 +324,15 @@ pub struct CallbackRecord {
     /// release the same way, the callbacks that carry the image's own paths
     /// publishing its topic. Empty for every other callback.
     pub inherited_from: Vec<String>,
+    // GitHub #6814.
+    /// The other side of a service: for a client, the server callbacks
+    /// (`"<node>/<endpoint>"`) of its service; for a server, its clients.
+    /// The fixed point derives a client response's arrivals behind the
+    /// servers' response, and a server's request arrivals from its clients'
+    /// issuers. A peer with no record in the image is in another image, and
+    /// not analysed. Empty for every other callback.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_peers: Vec<String>,
     /// A subscription's KEEP_LAST depth, the bound of the queue it reads
     /// ([`keep_last_depth`]). `None` for every other callback, and for a
     /// subscription whose contract states none.
@@ -345,14 +354,33 @@ impl CallbackRecord {
 }
 
 impl CallbackRecord {
+    // GitHub #6814: the client response.
     /// Whether its release is derived later: a sampled subscription whose
-    /// in-image publishers are bounded, whose arrivals only the realized-level
-    /// fixed point derives (their releases after their response times). S1
-    /// states no release for it; a consumer that runs before the fixed point
-    /// charges it as unbounded.
+    /// in-image publishers are bounded, or a service client's response whose
+    /// issuers are, whose arrivals only the realized-level
+    /// fixed point derives (their releases after their response times, and a
+    /// response's after the server's too). S1 states no release for it; a
+    /// consumer that runs before the fixed point charges it as unbounded.
     #[must_use]
     pub fn release_derived_later(&self) -> bool {
-        self.release == ReleaseKind::Unanalysable && self.source == ReleaseSource::Publishers
+        self.release == ReleaseKind::Unanalysable
+            && match self.source {
+                ReleaseSource::Publishers => true,
+                ReleaseSource::Request => {
+                    self.kind == CallbackKind::ServiceClient && !self.inherited_from.is_empty()
+                }
+                _ => false,
+            }
+    }
+
+    /// What a release derived later is derived from, in words.
+    #[must_use]
+    pub fn derived_from(&self) -> &'static str {
+        if self.kind == CallbackKind::ServiceClient {
+            "its issuers' releases and response times, the server's response and the reply"
+        } else {
+            "its in-image publishers' releases and response times"
+        }
     }
 }
 
@@ -861,8 +889,14 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
         }
     }
     let mut clients: Vec<(String, Built)> = Vec::new();
+    // GitHub #6814 -- each client's servers, for the fixed point.
+    let mut servers_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for w in model.structure.services.values() {
+        for ep in &w.server {
+            servers_of.insert(ep.clone(), w.client.clone());
+        }
         for ep in &w.client {
+            servers_of.insert(ep.clone(), w.server.clone());
             let issuers = issued_by.get(ep.as_str()).map(Vec::as_slice).unwrap_or(&[]);
             let (members, spacing) = inherit(issuers, &carries, &built);
             // GitHub #6813 -- the least spacing among I, with no jitter, is
@@ -1035,6 +1069,18 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
             budget_us: r.budget_ms.map(us_nearest),
             budget_period_us: r.budget_period_ms.map(us_nearest),
             inherited_from: b.inherited_from,
+            service_peers: if matches!(
+                b.kind,
+                CallbackKind::ServiceClient | CallbackKind::ServiceServer
+            ) {
+                // Sorted: the declaration order is not a fact of the model.
+                let mut peers = servers_of.get(&callback).cloned().unwrap_or_default();
+                peers.sort();
+                peers.dedup();
+                peers
+            } else {
+                Vec::new()
+            },
             // GitHub #6764 -- the contract's depth is the task's queue bound.
             queue_depth: match b.kind {
                 CallbackKind::Subscription => {
@@ -1217,12 +1263,13 @@ pub fn fix_for(t: &CallbackRecord) -> String {
             "declare `arrival_curve: {{ min_interarrival: <duration> }}` on \
              `nodes.{node}.srv.{ep}`"
         ),
-        // GitHub #6813 -- its issuers are bounded; no key bounds the
-        // response until its arrivals are derived, so say so.
+        // GitHub #6814 -- its issuers are bounded; only the realized-level
+        // fixed point derives its arrivals.
         CallbackKind::ServiceClient if t.source == ReleaseSource::Request => {
-            "no contract key bounds it yet: the analysis does not derive a service client's \
-             response arrivals from the paths that issue its requests. Until it does, an image that \
-             supervises a deadline cannot carry it"
+            "its arrivals are its issuers' releases after the request, the server's response \
+             and the reply, which only the realized-level analysis derives, and this build does \
+             not run it for this image (no callback group reaches the derived schedule, or every \
+             placement is authored): let the schedule be derived"
                 .to_string()
         }
         CallbackKind::ServiceClient => format!(
@@ -1805,15 +1852,15 @@ mod tests {
         let model = fixture();
         let records = check_model(&model, FixedPointFollows::No)
             .expect("no supervise: reported, not refused");
-        let mut d = unanalysable_degradations(&records);
-        // The fixture's client is reported too: its response arrivals are not
-        // derived (GitHub #6813).
+        let d = unanalysable_degradations(&records);
+        // The fixture's client is not: its response arrivals are derived
+        // later, by the fixed point, which bounds them or reports them
+        // (GitHub #6814).
         assert_eq!(
             d.iter().map(|d| d.node.as_str()).collect::<Vec<_>>(),
-            ["/n/ask", "/n/unbounded"],
+            ["/n/unbounded"],
             "{d:#?}"
         );
-        d.remove(0);
         assert_eq!(d[0].dim, "unanalysable");
         assert!(
             d[0].reason.contains("arrival_curve: { min_interarrival"),
@@ -1865,8 +1912,9 @@ mod tests {
             .get_mut("/n/unbounded")
             .unwrap()
             .min_interarrival_ms = Some(100.0);
-        // The input is bounded now; what still stops the safety image is the
-        // client, and the refusal says no key bounds it (GitHub #6813).
+        // The input is bounded now; what still stops the safety image on a
+        // road with no fixed point is the client, whose arrivals only the
+        // realized-level analysis derives (GitHub #6814).
         let err =
             check_model(&model, FixedPointFollows::No).expect_err("the client still stops it");
         assert_eq!(
@@ -1877,9 +1925,12 @@ mod tests {
             ["/n/ask"]
         );
         assert!(
-            err.to_string().contains("no contract key bounds it yet"),
+            err.to_string()
+                .contains("which only the realized-level analysis derives"),
             "{err}"
         );
+        // Where the fixed point follows, it is left to it.
+        assert!(check_model(&model, FixedPointFollows::Yes).is_ok());
     }
 
     /// A client whose issuing path reads an unbounded input inherits the
@@ -1920,13 +1971,10 @@ mod tests {
             (ReleaseKind::Unanalysable, ReleaseSource::Request, None)
         );
         assert_eq!(ask.inherited_from, [s("/n/unbounded")]);
+        // GitHub #6814 -- derived later: S1 reports nothing for it.
+        assert!(ask.release_derived_later());
         let d = unanalysable_degradations(&r);
-        let ask = d.iter().find(|d| d.node == "/n/ask").expect("reported");
-        assert!(
-            ask.reason.contains("no contract key bounds it yet"),
-            "{}",
-            ask.reason
-        );
+        assert!(d.iter().all(|d| d.node != "/n/ask"), "{d:#?}");
     }
 
     /// `/r` samples `/x` (`sampled: true`) and reads it from a 10 Hz timer

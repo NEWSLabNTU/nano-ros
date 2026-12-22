@@ -1524,3 +1524,165 @@ fn a_shared_server_request_waits_a_pass_per_request_ahead_and_its_level_is_refus
         assert!(oracle::claimed_us(x).is_some(), "{n}: {x:?}");
     }
 }
+
+// GitHub #6814 -- a service round trip, checked against the analysis.
+//
+// The fixed point gives a server's request stream the jitter J_issuer +
+// R_issuer, and a client's response stream J_server_stream + R_server (an
+// `after` hop each, rlm's `Check/Arrivals.lean`). The simulator models no
+// causality, so the probe imposes it: each downstream job's delay after its
+// nominal release is the upstream job's measured finish after the same
+// nominal, iterated until the run repeats. A delay the derivation's jitter
+// does not cover fails the probe (the simulator would clamp it, hiding the
+// defect), and so does any response above its bound.
+
+/// `tasks` with each named task's jitter set.
+fn with_jitter(mut tasks: Vec<rta::Task>, jitter: &BTreeMap<&str, u64>) -> Core {
+    for t in &mut tasks {
+        if let (Some(j), Some(a)) = (jitter.get(t.name.as_str()), t.arrival.as_mut()) {
+            a.jitter_us = *j;
+        }
+    }
+    core(tasks)
+}
+
+/// The derivation, by hand: each `(downstream, upstream)` link's jitter is
+/// the upstream's jitter plus its response, to the fixed point.
+fn derived_jitter<'a>(tasks: &[rta::Task], links: &[(&'a str, &'a str)]) -> BTreeMap<&'a str, u64> {
+    let mut jitter: BTreeMap<&str, u64> = links.iter().map(|(d, _)| (*d, 0)).collect();
+    for _ in 0..32 {
+        let c = with_jitter(tasks.to_vec(), &jitter);
+        let mut next = jitter.clone();
+        for (down, up) in links {
+            let j_up = jitter.get(up).copied().unwrap_or(0);
+            next.insert(down, j_up + bound(&c, up));
+        }
+        if next == jitter {
+            return jitter;
+        }
+        jitter = next;
+    }
+    panic!("the derivation did not settle: {jitter:?}");
+}
+
+/// The worst response of each task over a grid of phases of the sources,
+/// with causality imposed along `links`; panics on a delay the jitter does
+/// not cover. `sources` are `(name, period)` of the tasks whose phase the
+/// adversary picks; every linked task shares its upstream's nominal release.
+fn causal_worst(
+    c: &Core,
+    jitter: &BTreeMap<&str, u64>,
+    sources: &[(&str, u64)],
+    links: &[(&str, &str)],
+    horizon_us: u64,
+) -> BTreeMap<String, u64> {
+    let root = |n: &str| {
+        let mut n = n.to_string();
+        while let Some((_, up)) = links.iter().find(|(d, _)| *d == n) {
+            n = (*up).to_string();
+        }
+        n
+    };
+    let mut worst: BTreeMap<String, u64> = BTreeMap::new();
+    let grid = |t: u64| (0..t).step_by(usize::try_from((t / 5).max(1)).unwrap());
+    let phases: Vec<Vec<u64>> = sources.iter().fold(vec![vec![]], |acc, (_, t)| {
+        acc.iter()
+            .flat_map(|p| grid(*t).map(move |x| [p.clone(), vec![x]].concat()))
+            .collect()
+    });
+    for phase in phases {
+        for exec in [1000u16, 600] {
+            let phase_of = |n: &str| {
+                let r = root(n);
+                sources
+                    .iter()
+                    .position(|(s, _)| *s == r)
+                    .map_or(0, |i| phase[i])
+            };
+            let mut delays: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+            let mut trace = None;
+            for _ in 0..16 {
+                let choices = c
+                    .tasks
+                    .iter()
+                    .map(|t| {
+                        (
+                            t.name.clone(),
+                            Choices {
+                                phase_us: phase_of(&t.name),
+                                delay_us: delays.get(&t.name).cloned().unwrap_or_default(),
+                                exec_permille: vec![exec],
+                                ..Choices::default()
+                            },
+                        )
+                    })
+                    .collect();
+                let t = simulate(
+                    c,
+                    &Scenario {
+                        horizon_us,
+                        choices,
+                    },
+                )
+                .expect("modelled");
+                let mut next = delays.clone();
+                for (down, up) in links {
+                    let lag: Vec<u64> = t.jobs[*up]
+                        .iter()
+                        .map(|j| j.finish_us - j.nominal_us)
+                        .collect();
+                    for (k, l) in lag.iter().enumerate() {
+                        assert!(
+                            *l <= jitter[down],
+                            "`{down}` job {k} needs a delay of {l} µs, above the derived \
+                             jitter {} µs (phase {phase:?})",
+                            jitter[down]
+                        );
+                    }
+                    next.insert((*down).to_string(), lag);
+                }
+                let stable = next == delays;
+                delays = next;
+                trace = Some(t);
+                if stable {
+                    break;
+                }
+            }
+            let t = trace.expect("one run");
+            for task in &c.tasks {
+                if let Some(r) = t.max_response_us(&task.name) {
+                    let w = worst.entry(task.name.clone()).or_default();
+                    *w = (*w).max(r);
+                }
+            }
+        }
+    }
+    worst
+}
+
+/// An issuer, its server and the client's response, behind a competing
+/// timer: every observed response is within its bound, and the client's is
+/// the round trip's (it ends after the issuer, the server and its own C).
+#[test]
+fn a_service_round_trip_stays_within_the_derived_bounds() {
+    let tasks = vec![
+        task("x", 0, 0, 2, 7, 7),
+        task("a", 1, 0, 1, 20, 20),
+        task("s", 2, 0, 2, 20, 20),
+        task("c", 3, 0, 1, 20, 40),
+    ];
+    let links = [("s", "a"), ("c", "s")];
+    let jitter = derived_jitter(&tasks, &links);
+    let c = with_jitter(tasks, &jitter);
+    let worst = causal_worst(&c, &jitter, &[("x", 7), ("a", 20)], &links, 280);
+    for (name, w) in &worst {
+        let b = bound(&c, name);
+        eprintln!("round trip: {name}: worst observed {w} µs, bound {b} µs");
+        assert!(*w <= b, "{name}: observed {w} above its bound {b}");
+    }
+    assert!(
+        // The issuer's C, the server's and the client's own.
+        worst["c"] >= [1, 2, 1].iter().sum::<u64>(),
+        "the client waits for the whole round trip"
+    );
+}

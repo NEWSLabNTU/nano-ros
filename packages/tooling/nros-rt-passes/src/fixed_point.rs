@@ -115,7 +115,10 @@ pub(crate) fn key(path: &CallbackRef) -> String {
 
 /// Each triggering subscription callback's arrival streams, or why it has
 /// none.
-type Arrivals = BTreeMap<String, Result<Vec<EventModel>, Vec<Absent>>>;
+type Arrivals = BTreeMap<String, ArrivalStreams>;
+
+/// One callback's arrival streams, or what leaves them unbounded.
+type ArrivalStreams = Result<Vec<EventModel>, Vec<Absent>>;
 
 /// The image's facts this pass reads, indexed once.
 struct Facts<'a> {
@@ -909,7 +912,319 @@ fn round(
         }
         releases.push((m.callback.clone(), release_of(m, &inputs)));
     }
+    // GitHub #6814 -- a service client's response arrivals, from this
+    // round's verdicts and its issuers' arrivals.
+    if let Some(cores) = cores {
+        let servers = server_arrivals(f, cores, &arrivals);
+        let clients = client_arrivals(f, cores, &arrivals);
+        arrivals.extend(servers);
+        arrivals.extend(clients);
+    }
     (releases, arrivals)
+}
+
+// GitHub #6814 (RFC-0150 S1.R7, the fixed-point half agreed on #6812).
+/// Whether `r` is a service client's response whose arrivals the fixed point
+/// derives: S1 leaves it unanalysable with its issuers named.
+pub(crate) fn client_response_derived(r: &CallbackRecord) -> bool {
+    r.kind == CallbackKind::ServiceClient
+        && r.release == ReleaseKind::Unanalysable
+        && r.source == ReleaseSource::Request
+        && !r.inherited_from.is_empty()
+}
+
+// GitHub #7564 -- several arrival streams on one dispatch slot that takes
+// one message per dispatch (a server's requests, a client's responses) are
+// under-charged by the analysis today, and rlm does not prove that case yet:
+// refused until it does.
+/// Why more than one stream on a slot that takes one message per dispatch is
+/// not bounded.
+const SHARED_SLOT_GAP: &str = "one arrival stream at a time: several streams share its one \
+     dispatch slot, which takes one message per dispatch, and the passes the queued messages \
+     ahead of each one cost are not analysed yet";
+
+/// `streams` as the arrivals of `callback`, refused when there is more than
+/// one ([`SHARED_SLOT_GAP`]).
+fn one_stream_only(callback: &str, streams: Vec<EventModel>, bounds: &str) -> ArrivalStreams {
+    if streams.len() > 1 {
+        Err(vec![Absent::on(
+            callback.to_string(),
+            SHARED_SLOT_GAP,
+            bounds,
+        )])
+    } else {
+        Ok(streams)
+    }
+}
+
+/// Whether `r` is a service server whose request arrivals the fixed point
+/// derives: S1 states no release for it (no `min_interarrival` or budget),
+/// and every client of its service is in this image, so every request comes
+/// from an issuer the image analyses. With a client in another image, S1's
+/// answer stands.
+fn server_requests_derived(f: &Facts<'_>, r: &CallbackRecord) -> bool {
+    r.kind == CallbackKind::ServiceServer
+        && r.release == ReleaseKind::Unanalysable
+        && !r.service_peers.is_empty()
+        && r.service_peers
+            .iter()
+            .all(|c| f.records.contains_key(c.as_str()))
+}
+
+/// The request streams `client`'s issuers send: one per stream of each
+/// issuer, at its period and a jitter of its `J + R` plus `extra` (the
+/// session's deferral on the request). `Err` names what is missing.
+fn request_streams(
+    f: &Facts<'_>,
+    cores: &[CoreVerdicts],
+    upstream: &Arrivals,
+    client: &CallbackRecord,
+    extra: Premised,
+    bounds: &str,
+) -> Result<Vec<(u64, Premised)>, Vec<Absent>> {
+    let verdict = |c: &str| {
+        cores
+            .iter()
+            .flat_map(|core| &core.verdicts)
+            .find(|v| v.callback == c)
+    };
+    let weak = |a: Evidence, b: Evidence| Evidence::weakest([a, b]).unwrap_or(Evidence::Declared);
+    let mut missing = Vec::new();
+    let mut out = Vec::new();
+    if client.inherited_from.is_empty() {
+        missing.push(Absent::on(
+            client.callback.clone(),
+            "a path that issues its requests",
+            bounds,
+        ));
+    }
+    for i in &client.inherited_from {
+        let own: Result<Vec<(u64, u64)>, String> = match upstream.get(i.as_str()) {
+            Some(Ok(models)) => periods(models),
+            Some(Err(m)) => Err(m.iter().map(describe).collect::<Vec<_>>().join("; ")),
+            // A timer issuer's release carries the kernel tick, read through
+            // the one helper; a sporadic one is released at its minimum
+            // distance with no jitter of its own.
+            None => match f.records.get(i.as_str()) {
+                Some(rec) => match timer_model(i.as_str(), rec, &f.overheads) {
+                    Some(model) => periods(std::slice::from_ref(&model)),
+                    None => match (rec.release, rec.period_us) {
+                        (ReleaseKind::Sporadic, Some(t)) => Ok(vec![(t, 0)]),
+                        _ => Err(format!("`{i}` has no bounded release")),
+                    },
+                },
+                None => Err(format!("`{i}` is not a callback of this image")),
+            },
+        };
+        let own = match own {
+            Ok(o) => o,
+            Err(why) => {
+                missing.push(Absent::on(
+                    i.clone(),
+                    &format!("a bounded release of the issuer `{i}` ({why})"),
+                    bounds,
+                ));
+                continue;
+            }
+        };
+        let Some(ri) = verdict(i).and_then(bounded_response) else {
+            missing.push(
+                Absent::on(
+                    i.clone(),
+                    &format!("a response time of the issuer `{i}` within its deadline"),
+                    bounds,
+                )
+                .because(verdict(i).and_then(cause_of_verdict)),
+            );
+            continue;
+        };
+        let ev = weak(ri.evidence, extra.evidence);
+        for (t, j) in own {
+            out.push((
+                t,
+                Premised::new(j.saturating_add(ri.us).saturating_add(extra.us), ev),
+            ));
+        }
+    }
+    if missing.is_empty() {
+        Ok(out)
+    } else {
+        Err(missing)
+    }
+}
+
+/// Each derived server's request arrivals: one stream per request stream of
+/// each of its clients ([`request_streams`]), all on the server's one
+/// dispatch slot, so the analysis charges them as siblings of one queue
+/// (a server takes one request per dispatch and never bursts).
+fn server_arrivals(
+    f: &Facts<'_>,
+    cores: &[CoreVerdicts],
+    upstream: &Arrivals,
+) -> Vec<(String, ArrivalStreams)> {
+    let write = f.ir.rir.as_ref().and_then(|r| r.rmw_write.as_ref());
+    let mut out = Vec::new();
+    for r in
+        f.ir.tir
+            .callback_records
+            .iter()
+            .filter(|r| server_requests_derived(f, r))
+    {
+        let server = r.callback.as_str();
+        let bounds = format!("the request arrivals of `{server}`");
+        let mut missing = Vec::new();
+        let deferred = match deferral(write, cores) {
+            None => Premised::new(0, Evidence::Declared),
+            Some(Ok(d)) => d,
+            Some(Err(holder)) => {
+                missing.push(Absent::on(
+                    server.to_string(),
+                    &format!("a response time of the retry holder `{holder}`"),
+                    &bounds,
+                ));
+                Premised::new(0, Evidence::Declared)
+            }
+        };
+        let mut streams = Vec::new();
+        for c in &r.service_peers {
+            let client = f.records[c.as_str()];
+            match request_streams(f, cores, upstream, client, deferred, &bounds) {
+                Ok(s) => streams.extend(s.into_iter().map(|(t, j)| {
+                    EventModel::periodic(server, Premised::new(t, Evidence::Declared), j)
+                })),
+                Err(m) => missing.extend(m),
+            }
+        }
+        out.push((
+            server.to_string(),
+            if missing.is_empty() {
+                one_stream_only(server, streams, &bounds)
+            } else {
+                Err(missing)
+            },
+        ));
+    }
+    out
+}
+
+/// Each service client response's arrivals: one stream per stream of each
+/// issuer, at the issuer's period and a jitter of the issuer's
+/// `J + R`, plus the server's `R` (the request and the reply are in-image
+/// hops, whose delivery each response time already charges), plus the
+/// session's deferral on each of the two writes when the board states one.
+/// `Err` names what is missing: an issuer's bounded release or response, a
+/// server's response, or a server in another image, whose response this
+/// build does not analyse.
+fn client_arrivals(
+    f: &Facts<'_>,
+    cores: &[CoreVerdicts],
+    upstream: &Arrivals,
+) -> Vec<(String, ArrivalStreams)> {
+    let verdict = |c: &str| {
+        cores
+            .iter()
+            .flat_map(|core| &core.verdicts)
+            .find(|v| v.callback == c)
+    };
+    let weak = |a: Evidence, b: Evidence| Evidence::weakest([a, b]).unwrap_or(Evidence::Declared);
+    let write = f.ir.rir.as_ref().and_then(|r| r.rmw_write.as_ref());
+    let mut out = Vec::new();
+    for r in
+        f.ir.tir
+            .callback_records
+            .iter()
+            .filter(|r| client_response_derived(r))
+    {
+        let client = r.callback.as_str();
+        let mut missing: Vec<Absent> = Vec::new();
+        // R of the server: the worst in-image server of the service.
+        let mut server: Option<Premised> = None;
+        if r.service_peers.is_empty() {
+            missing.push(Absent::on(
+                client.to_string(),
+                "a server of its service",
+                &format!("the response arrivals of `{client}`"),
+            ));
+        }
+        for s in &r.service_peers {
+            if !f.records.contains_key(s.as_str()) {
+                missing.push(Absent::on(
+                    s.clone(),
+                    "a response time of the server, which runs in another image and is not \
+                     analysed",
+                    &format!("the response arrivals of `{client}`"),
+                ));
+                continue;
+            }
+            match verdict(s).and_then(bounded_response) {
+                Some(p) => {
+                    server = Some(match server {
+                        Some(w) if w.us >= p.us => {
+                            Premised::new(w.us, weak(w.evidence, p.evidence))
+                        }
+                        Some(w) => Premised::new(p.us, weak(w.evidence, p.evidence)),
+                        None => p,
+                    });
+                }
+                None => missing.push(
+                    Absent::on(
+                        s.clone(),
+                        &format!("a response time of the server `{s}` within its deadline"),
+                        &format!("the response arrivals of `{client}`"),
+                    )
+                    .because(verdict(s).and_then(cause_of_verdict)),
+                ),
+            }
+        }
+        // The session's deferral, once for the request and once for the
+        // reply.
+        let deferred = match deferral(write, cores) {
+            None => Premised::new(0, Evidence::Declared),
+            Some(Ok(d)) => d,
+            Some(Err(holder)) => {
+                missing.push(Absent::on(
+                    client.to_string(),
+                    &format!("a response time of the retry holder `{holder}`"),
+                    &format!("the response arrivals of `{client}`"),
+                ));
+                Premised::new(0, Evidence::Declared)
+            }
+        };
+        let mut streams = Vec::new();
+        let bounds = format!("the response arrivals of `{client}`");
+        match request_streams(f, cores, upstream, r, deferred, &bounds) {
+            Err(m) => missing.extend(m),
+            Ok(reqs) => {
+                if let Some(rs) = server {
+                    for (t, j) in reqs {
+                        // The reply: the server's response, and the session's
+                        // deferral on its write.
+                        streams.push(EventModel::periodic(
+                            client,
+                            Premised::new(t, Evidence::Declared),
+                            Premised::new(
+                                j.us.saturating_add(rs.us).saturating_add(deferred.us),
+                                weak(weak(j.evidence, rs.evidence), deferred.evidence),
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        out.push((
+            client.to_string(),
+            if missing.is_empty() {
+                one_stream_only(
+                    client,
+                    streams,
+                    &format!("the response arrivals of `{client}`"),
+                )
+            } else {
+                Err(missing)
+            },
+        ));
+    }
+    out
 }
 
 /// The arrival streams a subscription callback is analysed with, each as a
@@ -955,11 +1270,19 @@ const STREAM: &str = rta::STREAM;
 /// with what is missing, and is derived later no more.
 fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackRecord> {
     let mut out = Vec::with_capacity(base.len());
+    // GitHub #6814 -- a server the fixed point derives has an arrivals entry
+    // (only [`server_arrivals`] writes one for a server).
+    let derived_server = |r: &CallbackRecord| {
+        r.kind == CallbackKind::ServiceServer
+            && r.release == ReleaseKind::Unanalysable
+            && arrivals.contains_key(&r.callback)
+    };
     for r in base {
         // GitHub #6812 -- the fixed point has run, so its verdict on a
         // release derived later is final: sporadic per stream, or a plain
         // unanalysable one.
-        let source = if r.release_derived_later() {
+        let source = if r.release_derived_later() || client_response_derived(r) || derived_server(r)
+        {
             ReleaseSource::None
         } else {
             r.source
@@ -1011,9 +1334,11 @@ fn records_for(base: &[CallbackRecord], arrivals: &Arrivals) -> Vec<CallbackReco
                         queue_shared_by: shared,
                         ..r.clone()
                     };
-                    if r.release_derived_later() {
+                    if r.release_derived_later() || client_response_derived(r) || derived_server(r)
+                    {
                         // GitHub #6812 -- each publisher's stream is a sporadic
-                        // release at its (T, J + R).
+                        // release at its (T, J + R); GitHub #6814 -- each
+                        // issuer's, for a client response.
                         stream.release = ReleaseKind::Sporadic;
                         stream.reason = None;
                     }
@@ -1563,7 +1888,14 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
     let mut drains = next_drains(&arrivals, &Drains::new());
     let mut verdicts = analyse(&arrivals, &drains);
     let mut rounds = vec![Round { releases: first }];
-    let mut settled = ir.tir.merges.is_empty() && fed.is_empty();
+    // GitHub #6814: a client response's arrivals need a round of verdicts.
+    let mut settled = ir.tir.merges.is_empty()
+        && fed.is_empty()
+        && !ir
+            .tir
+            .callback_records
+            .iter()
+            .any(|r| client_response_derived(r) || server_requests_derived(&f, r));
     while !settled && rounds.len() < MAX_ROUNDS {
         let prev = &rounds.last().expect("round 0").releases;
         let (next, next_arrivals) = round(&f, &as_map(prev), Some(&verdicts), &arrivals);

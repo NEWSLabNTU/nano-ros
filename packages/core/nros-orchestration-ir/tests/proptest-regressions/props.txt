@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8584cb8de1958950fc96d4cfbbf386f15cd8086264045046b5847c5345485f06 # shrinks to c = Case { spec: ModelSpec { nodes: [NodeSpec { fqn: "/n0", paths: [], inputs: [InputSpec { name: "i0", kind: ServiceServer { service: "/s_0_0" }, min_interarrival_ms: None, max_rate_hz: None, topic_rate_hz: None, reservation: None, max_response_ms: None }], clients: [ClientSpec { name: "c0", service: "/s_0_0" }, ClientSpec { name: "c1", service: "/s_0_0" }], actions: [], groups: [] }], tasks: [], wcet_us: {}, target: "freertos", affinity: false }, path_ranks: {}, pins: {} }

@@ -645,6 +645,7 @@ mod tests {
             budget_us: Some(2_000),
             budget_period_us: Some(100_000),
             inherited_from: vec![],
+            service_peers: Vec::new(),
             queue_depth: None,
             queue_shared_by: None,
             miss: None,
@@ -748,6 +749,7 @@ mod tests {
             budget_us: None,
             budget_period_us: None,
             inherited_from: vec![],
+            service_peers: Vec::new(),
             miss: None,
             queue_depth: None,
             queue_shared_by: None,
@@ -843,6 +845,7 @@ mod tests {
             budget_us: None,
             budget_period_us: None,
             inherited_from: vec![],
+            service_peers: Vec::new(),
             miss: None,
             exec_refused: None,
             queue_depth: None,
@@ -862,6 +865,7 @@ mod tests {
             deadline_stated: false,
             exec_us: Some(500),
             inherited_from: vec!["/src/fast".into()],
+            service_peers: Vec::new(),
             ..tick.clone()
         };
         assert!(derived.release_derived_later());
