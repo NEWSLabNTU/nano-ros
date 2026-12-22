@@ -458,6 +458,13 @@ threads-required = "num-test-threads"
 filter = "package(nros-rt-sim) and test(=tests::no_run_exceeds_a_bound_the_analysis_claims_long_search)"
 slow-timeout = { period = "300s", terminate-after = 3 }
 
+# GitHub #7475's nightly search over a level where callbacks wait for the rest
+# of the pass. It stops itself after about four minutes (or 60,000 cases), so
+# this budget only catches a hang.
+[[profile.default.overrides]]
+filter = "package(nros-rt-sim) and test(=tests::waiting_level_search::no_run_on_a_waiting_level_exceeds_a_bound_nightly)"
+slow-timeout = { period = "300s", terminate-after = 2 }
+
 [[profile.default.overrides]]
 filter = "binary(emulator) or binary(large_msg)"
 test-group = "qemu-baremetal"

@@ -105,6 +105,8 @@ pub struct Scenario {
 pub struct Job {
     pub nominal_us: u64,
     pub ready_us: u64,
+    /// When it first had the CPU.
+    pub start_us: u64,
     pub finish_us: u64,
 }
 
@@ -132,6 +134,60 @@ impl Trace {
     #[must_use]
     pub fn max_response_us(&self, callback: &str) -> Option<u64> {
         self.jobs.get(callback)?.iter().map(Job::response_us).max()
+    }
+
+    /// The passes before job `k` of `callback`, as `rta`'s count for a level
+    /// that waits sees them (GitHub #7475): `q`, how many of the callback's
+    /// own jobs were made ready in its busy interval before job `k`, and the
+    /// most jobs any one callback in `behind` started in that interval before
+    /// job `k` did. `waiting_jobs` charges `q + 1` of them. `None` when job
+    /// `k` did not finish.
+    ///
+    /// The busy interval is the callback's own: it runs back from job `k`'s
+    /// ready instant to the last instant at which every job of the callback
+    /// or of a callback in `ahead`, made ready before it, had finished. Jobs
+    /// still running at the end of the run are not listed, so name only
+    /// callbacks whose jobs all finished before job `k` started.
+    #[must_use]
+    pub fn passes_before(
+        &self,
+        callback: &str,
+        k: usize,
+        ahead: &[&str],
+        behind: &[&str],
+    ) -> Option<(u64, u64)> {
+        let own = self.jobs.get(callback)?;
+        let job = own.get(k)?;
+        let urgent: Vec<&Job> = ahead
+            .iter()
+            .filter_map(|a| self.jobs.get(*a))
+            .flatten()
+            .chain(own.iter())
+            .collect();
+        let mut from = job.ready_us;
+        while let Some(earlier) = urgent
+            .iter()
+            .filter(|j| j.ready_us < from && j.finish_us > from)
+            .map(|j| j.ready_us)
+            .min()
+        {
+            from = earlier;
+        }
+        let q = own
+            .iter()
+            .filter(|j| j.ready_us >= from && j.ready_us < job.ready_us)
+            .count() as u64;
+        let starts = behind
+            .iter()
+            .filter_map(|b| self.jobs.get(*b))
+            .map(|jobs| {
+                jobs.iter()
+                    .filter(|j| j.start_us >= from && j.start_us < job.start_us)
+                    .count() as u64
+            })
+            .max()
+            .unwrap_or(0);
+        Some((q, starts))
     }
 }
 
@@ -213,6 +269,7 @@ struct Live {
     /// Release order, for FIFO at equal rank.
     seq: u64,
     started: bool,
+    start_us: u64,
     /// It was there at the front of its level's running pass.
     scanned: bool,
 }
@@ -629,6 +686,7 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
                 blocked_on: None,
                 seq,
                 started: false,
+                start_us: 0,
                 scanned: false,
             });
             seq += 1;
@@ -652,6 +710,9 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
         };
         sim.running = pick;
         if let Some(j) = pick {
+            if !sim.jobs[j].started {
+                sim.jobs[j].start_us = now;
+            }
             sim.jobs[j].started = true;
             sim.ran[sim.jobs[j].entity] = true;
         }
@@ -748,6 +809,7 @@ fn run(entities: &[Entity], locks: &[Lock], releases: &[Release], core: &Core) -
                 trace.jobs.entry(e.name.clone()).or_default().push(Job {
                     nominal_us: finished.nominal_us,
                     ready_us: finished.ready_us,
+                    start_us: finished.start_us,
                     finish_us: now,
                 });
             }

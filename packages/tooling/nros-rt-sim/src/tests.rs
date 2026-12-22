@@ -200,6 +200,10 @@ fn a_timer_due_mid_pass_waits_for_the_rest_of_the_pass_and_its_bound_holds() {
     let v = rta::analyse(&c);
     assert!(oracle::soundness(&v, &t).is_empty());
     assert_eq!(bound(&c, "h"), 13);
+    // GitHub #7475 -- the passes before `h`, as the trace reports them: none of
+    // its own jobs before it, and each callback behind it started once.
+    assert_eq!(t.passes_before("h", 0, &[], &["a", "b", "c"]), Some((0, 1)));
+    assert_eq!(t.jobs["h"][0].start_us, 12);
 }
 
 #[test]
@@ -925,4 +929,305 @@ fn an_unstated_tick_with_a_stated_handler_is_a_tick_gap() {
     );
     let t = critical(&c, 100);
     assert!(oracle::soundness(&v, &t).is_empty());
+}
+
+// ── GitHub #7475's search: a level where callbacks wait for the rest of the
+// pass, aimed at the window `rta`'s `waiting_jobs` leaves unproved. Timers
+// that wait sit at the most urgent ranks; the analysed callback `a` is
+// released late, with jitter; cheap callbacks behind it can start once a
+// pass; heavy ones behind those open the busy interval well before `a`'s
+// release. Each restart draws a case and climbs on it, alternately toward
+// `a`'s observed response over its bound and toward the most passes before
+// one of `a`'s jobs beyond the `q + 1` that `waiting_jobs` charges. ──
+mod waiting_level_search {
+    use super::*;
+
+    /// xorshift64: the search must replay from its seed alone.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn range(&mut self, lo: u64, hi: u64) -> u64 {
+            lo + self.next() % (hi - lo)
+        }
+    }
+
+    /// One callback: name, rank, C, T, J, and whether it waits for the rest
+    /// of the pass. All on level 0.
+    type Callback = (String, usize, u64, u64, u64, bool);
+
+    #[derive(Clone, Debug)]
+    struct Case {
+        callbacks: Vec<Callback>,
+        choices: Vec<Choices>,
+    }
+
+    const HORIZON_US: u64 = 800;
+
+    fn choice(r: &mut Rng, t: u64, j: u64) -> Choices {
+        Choices {
+            phase_us: r.range(0, t),
+            delay_us: (0..r.range(0, 6))
+                .map(|_| if j == 0 { 0 } else { r.range(0, j + 1) })
+                .collect(),
+            exec_permille: (0..r.range(0, 3))
+                .map(|_| {
+                    if r.next().is_multiple_of(4) {
+                        r.range(0, 1001) as u16
+                    } else {
+                        1000
+                    }
+                })
+                .collect(),
+            sections: vec![],
+            nest: false,
+        }
+    }
+
+    fn draw(r: &mut Rng) -> Case {
+        let mut callbacks = Vec::new();
+        let timers = r.range(1, 5) as usize;
+        for i in 0..timers {
+            callbacks.push((
+                format!("tm{i}"),
+                i,
+                r.range(1, 4),
+                r.range(6, 40),
+                r.range(0, 4),
+                true,
+            ));
+        }
+        let ta = r.range(20, 120);
+        callbacks.push((
+            "a".to_string(),
+            timers,
+            r.range(1, 8),
+            ta,
+            r.range(0, ta),
+            r.next().is_multiple_of(3),
+        ));
+        let cheap = r.range(1, 3) as usize;
+        for i in 0..cheap {
+            callbacks.push((
+                format!("b{i}"),
+                timers + 1 + i,
+                1,
+                r.range(2, 10),
+                r.range(0, 3),
+                false,
+            ));
+        }
+        for i in 0..r.range(0, 3) as usize {
+            let rank = timers + 1 + cheap + i;
+            callbacks.push((
+                format!("h{i}"),
+                rank,
+                r.range(3, 15),
+                r.range(40, 150),
+                r.range(0, 10),
+                false,
+            ));
+        }
+        let choices = callbacks.iter().map(|c| choice(r, c.3, c.4)).collect();
+        Case { callbacks, choices }
+    }
+
+    fn mutate(r: &mut Rng, case: &Case) -> Case {
+        let mut c = case.clone();
+        let i = r.range(0, c.callbacks.len() as u64) as usize;
+        let (t, j) = (c.callbacks[i].3, c.callbacks[i].4);
+        match r.next() % 3 {
+            0 => c.choices[i] = choice(r, t, j),
+            1 => c.choices[i].phase_us = r.range(0, t),
+            _ => {
+                c.choices[i].delay_us = (0..4)
+                    .map(|_| if j == 0 { 0 } else { r.range(0, j + 1) })
+                    .collect()
+            }
+        }
+        c
+    }
+
+    fn core_of(case: &Case) -> Core {
+        let tasks = case
+            .callbacks
+            .iter()
+            .map(|(n, rank, c, t, j, waits)| {
+                let mut x = task(n, 0, *rank, *c, *t, *t * 8);
+                x.arrival = Some(Arrival {
+                    period_us: *t,
+                    jitter_us: *j,
+                });
+                x.extra_pass = *waits;
+                x
+            })
+            .collect();
+        let mut c = core(tasks);
+        c.overheads.release = stated(0);
+        c.overheads.scheduling = stated(0);
+        c.overheads.context_switch = stated(0);
+        c.overheads.crpd = stated(0);
+        c
+    }
+
+    fn scenario_of(case: &Case) -> Scenario {
+        Scenario {
+            horizon_us: HORIZON_US,
+            choices: case
+                .callbacks
+                .iter()
+                .zip(&case.choices)
+                .map(|(c, ch)| (c.0.clone(), ch.clone()))
+                .collect(),
+        }
+    }
+
+    /// What one case shows: `a`'s response over its bound in per-mille, and
+    /// the most passes before one of its jobs beyond `q + 1`.
+    struct Seen {
+        ratio_permille: u64,
+        excess: u64,
+    }
+
+    /// Runs one case. `Err` is a finding: a run above a claimed bound.
+    fn run_case(case: &Case) -> Result<Option<Seen>, String> {
+        let c = core_of(case);
+        let v = rta::analyse(&c);
+        let Some(claimed) = v
+            .iter()
+            .find(|v| v.callback == "a")
+            .and_then(oracle::claimed_us)
+        else {
+            return Ok(None);
+        };
+        let s = scenario_of(case);
+        let t = simulate(&c, &s).expect("modelled");
+        let bad = oracle::soundness(&v, &t);
+        if !bad.is_empty() {
+            return Err(format!("unsound: {bad:?}\ncore: {c:?}\nscenario: {s:?}"));
+        }
+        let rank_a = case
+            .callbacks
+            .iter()
+            .find(|c| c.0 == "a")
+            .map_or(0, |c| c.1);
+        let named = |ahead: bool| -> Vec<&str> {
+            case.callbacks
+                .iter()
+                .filter(|c| c.1 != rank_a && (c.1 < rank_a) == ahead)
+                .map(|c| c.0.as_str())
+                .collect()
+        };
+        let (ahead, behind) = (named(true), named(false));
+        // A job of `a` near the horizon may run beside an urgent job that
+        // never finished, which the trace does not list: leave the last
+        // stretch out.
+        let jobs: Vec<usize> = t.jobs.get("a").map_or(vec![], |js| {
+            (0..js.len())
+                .filter(|&k| js[k].finish_us + 200 < HORIZON_US)
+                .collect()
+        });
+        let excess = jobs
+            .into_iter()
+            .filter_map(|k| t.passes_before("a", k, &ahead, &behind))
+            .map(|(q, starts)| starts.saturating_sub(q + 1))
+            .max()
+            .unwrap_or(0);
+        let ratio_permille = t
+            .max_response_us("a")
+            .map_or(0, |r| r * 1000 / claimed.max(1));
+        Ok(Some(Seen {
+            ratio_permille,
+            excess,
+        }))
+    }
+
+    /// The night's seed: the day, so each night searches new cases.
+    fn seed() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() / 86_400)
+    }
+
+    /// Up to `cases` cases, stopping early after `budget`.
+    fn search(seed: u64, cases: u64, budget: std::time::Duration) {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let start = std::time::Instant::now();
+        let (mut done, mut best_ratio, mut best_excess, mut beyond) = (0u64, 0u64, 0u64, 0u64);
+        let mut restart = 0u64;
+        let mut widest: Option<Case> = None;
+        while done < cases && start.elapsed() < budget {
+            let toward_excess = restart % 2 == 1;
+            restart += 1;
+            let mut case = draw(&mut r);
+            let mut fit = 0u64;
+            for step in 0..30 {
+                if done >= cases {
+                    break;
+                }
+                let next = if step == 0 {
+                    case.clone()
+                } else {
+                    mutate(&mut r, &case)
+                };
+                done += 1;
+                let seen = match run_case(&next) {
+                    Ok(Some(seen)) => seen,
+                    Ok(None) => continue,
+                    Err(finding) => panic!(
+                        "GitHub #7475 search, seed {seed}, case {done}:\n{finding}\n{next:?}"
+                    ),
+                };
+                best_ratio = best_ratio.max(seen.ratio_permille);
+                if seen.excess > best_excess {
+                    best_excess = seen.excess;
+                    widest = Some(next.clone());
+                }
+                beyond += u64::from(seen.excess > 0);
+                let f = if toward_excess {
+                    seen.excess
+                } else {
+                    seen.ratio_permille
+                };
+                if step == 0 || f >= fit {
+                    fit = f;
+                    case = next;
+                }
+            }
+        }
+        println!(
+            "GitHub #7475 search, seed {seed}: {done} cases in {:.0?}; `a` reached {best_ratio} per mille \
+             of its bound at most; {beyond} cases started a callback behind it more than q + 1 times, \
+             at most q + 1 + {best_excess}",
+            start.elapsed()
+        );
+        if let Some(case) = widest {
+            println!("the case with the most passes before a job of `a`: {case:?}");
+        }
+    }
+
+    // A short run on every unit-test pass, so the search itself cannot rot.
+    // A fixed seed: a unit test answers the same every time.
+    #[test]
+    fn a_short_waiting_level_search_finds_no_run_above_a_bound() {
+        search(7475, 100, std::time::Duration::from_secs(60));
+    }
+
+    // The nightly search: up to 60,000 cases or about four minutes, whichever
+    // comes first, with a new seed each day. It runs in `host-tests.yml`'s
+    // `just test-ignored` step, under its own budget in
+    // `.config/nextest.toml`. A finding prints its seed and the whole case,
+    // which is what to keep as a fixed test; `search(<seed>, ..)` replays the
+    // night's sequence.
+    #[test]
+    #[ignore = "the nightly #7475 search: up to 60,000 cases or about 4 minutes"]
+    fn no_run_on_a_waiting_level_exceeds_a_bound_nightly() {
+        search(seed(), 60_000, std::time::Duration::from_secs(240));
+    }
 }
