@@ -747,6 +747,48 @@ pub struct Route {
     /// requirement on the route.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_latency_us: Option<u64>,
+    /// The chain's `miss` requirement, when it states one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub miss: Option<ChainMiss>,
+}
+
+// GitHub #6329 (RFC-0151 M5, RFC-0150 S7.R8 on a chain).
+/// An event chain's `miss` requirement: at most `max` of the chain's jobs
+/// miss its `max_latency` in any `window` consecutive jobs (weakly-hard,
+/// Bernat, Burns and Llamosí 2001), and at most `consecutive` in a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ChainMiss {
+    /// m: misses permitted in a window. `None` when only `consecutive` is
+    /// stated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    /// K: the window, in consecutive jobs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
+    /// Misses permitted in a row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consecutive: Option<u32>,
+}
+
+impl ChainMiss {
+    /// The requirement as the contract spells it.
+    #[must_use]
+    pub fn spelled(&self) -> String {
+        let mut parts = Vec::new();
+        if let (Some(m), Some(k)) = (self.max, self.window) {
+            parts.push(format!("at most {m} miss(es) in any {k} jobs"));
+        }
+        if let Some(c) = self.consecutive {
+            parts.push(format!("at most {c} in a row"));
+        }
+        parts.join(", ")
+    }
+
+    /// Whether it permits any miss at all.
+    #[must_use]
+    pub fn permits_a_miss(&self) -> bool {
+        self.max.is_some_and(|m| m > 0) && self.consecutive != Some(0)
+    }
 }
 
 #[cfg(kani)]

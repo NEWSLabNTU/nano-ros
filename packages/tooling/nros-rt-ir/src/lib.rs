@@ -1254,6 +1254,7 @@ mod tests {
                     kind: InputKind::Triggering,
                 }],
                 max_latency_us: None,
+                miss: None,
             }],
         )
     }

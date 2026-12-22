@@ -447,6 +447,15 @@ show the dispatch level's placement as it records it, which is per node until DI
 (#6668); a node whose groups sit in more than one level has its placement and every utilisation it touches
 refused, never counted twice.
 
+*Amended 2026-12-23 (M5, #6329): (m, K) and loss on a chain.* A chain's `miss` requirement (`max` in `in`,
+`max_consecutive`) reaches the chain verdict. Under a bound within `max_latency` no job misses (S7.R8: Meets
+implies zero misses), so the requirement holds. Under a bound above it, whether at most m of K jobs miss
+needs a weakly-hard analysis of the chain, which is not made: the `rt-chain-misses` finding says the
+tolerance was not used and every job is taken to miss. With no bound, or no `max_latency` to miss, it is
+not shown. S7.R9: the contract states a chain's loss in time since v0.3.48 (`max_outage` on its last
+subscriber, a link's `loss`), not as a drop count, so a write the backend may drop is refused naming those
+keys and saying that this analysis does not compose them.
+
 `nros rt why` is the inspection counterpart of `nros explain`: for one number it prints the terms that made
 it (every interfering callback with its count and C, the blocking callback, each hop stage), with each term's
 origin (D5), the way `rustc --explain` and a borrow checker's notes walk a user to the cause.

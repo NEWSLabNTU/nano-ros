@@ -171,6 +171,15 @@ fn lower_timed(
                         // A requirement rounded down: never looser than
                         // stated.
                         max_latency_us: c.max_latency_ms.map(floor_us),
+                        // GitHub #6329: the chain's weakly-hard requirement.
+                        miss: c.miss.as_ref().and_then(|m| {
+                            let miss = nros_rt_ir::merge::ChainMiss {
+                                max: m.tolerate_n,
+                                window: m.tolerate_w,
+                                consecutive: m.consecutive,
+                            };
+                            (miss.max.is_some() || miss.consecutive.is_some()).then_some(miss)
+                        }),
                     });
                     index += 1;
                 }
