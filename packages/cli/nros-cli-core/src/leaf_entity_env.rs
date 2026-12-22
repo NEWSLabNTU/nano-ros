@@ -2320,6 +2320,46 @@ nros = { version = "*", features = ["alloc", "param-services"] }
         );
     }
 
+    /// GitHub #7437 -- on the model road the contract's rows win the merge,
+    /// and they carry no probe facts; the probe row for the same endpoint
+    /// lends them, so the count is stated, not refused.
+    #[test]
+    fn the_model_road_keeps_the_reply_callback_the_probe_saw() {
+        let doc = r#"{"package":"p","component":"c","nodes":[{"service_clients":[
+          {"id":"plain","unresolved_name":{"value":"/a"},
+           "interface":{"package":"example_interfaces","name":"srv/AddTwoInts"}},
+          {"id":"asy","unresolved_name":{"value":"/b"},"reply_callback":"on_b",
+           "interface":{"package":"example_interfaces","name":"srv/AddTwoInts"}}]}]}"#;
+        let (pkg, comp, d) = declaration_from_probe(doc).unwrap();
+        let mut probe = EntityInventory::new("probe");
+        probe.insert(ComponentEntities {
+            pkg: pkg.clone(),
+            component: comp.clone(),
+            class: comp.clone(),
+            declaration: d,
+        });
+        let ty = probe.components()[0].declaration.entities()[0]
+            .type_name
+            .clone();
+        let contract_row =
+            |name: &str| EntityDecl::bare(EntityKind::ServiceClient, ty.clone(), Some(name.into()));
+        let mut model = EntityInventory::new("model");
+        model.insert(ComponentEntities {
+            pkg,
+            component: comp.clone(),
+            class: comp,
+            declaration: Declaration::Stated(vec![contract_row("/a"), contract_row("/b")]),
+        });
+        let Derivation::Derived(k) = probe.merged_per_kind_max(&model).derive() else {
+            panic!("expected a derivation");
+        };
+        assert_eq!(k.per_kind["service_client"], 2);
+        assert_eq!(
+            k.async_service_clients,
+            nros_sizing_descriptor::Fact::Stated(1)
+        );
+    }
+
     /// GitHub #7437 -- a service client no probe observed cannot say whether
     /// it holds a request buffer, so the count is REFUSED (and the arena
     /// counts every client), never read as zero.
