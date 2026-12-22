@@ -328,8 +328,16 @@ pub struct rcl_subscription_options_t {
     /// timestamp alongside the payload). Setting it to a non-zero value
     /// today is accepted but ignored. Treat as bool (0 = off).
     pub message_info: u8,
-    /// Reserved for future use; must be zero.
-    pub _reserved: [u8; 2],
+    /// The E2E Data ID a validated subscription
+    /// (`rclc_executor_add_subscription_raw_validated`) expects its
+    /// publishers to state: each frame's CRC is checked against it, so a
+    /// frame from a publisher stating another Data ID reports `crc_valid`
+    /// `0` (invalid). `0` is also the Data ID of a publisher that states
+    /// none, so two such ends match and the check gives no protection
+    /// against a frame from the wrong source. A plain subscription ignores
+    /// it. In the bytes that were reserved, so no field moves.
+    // GitHub #6038.
+    pub data_id: u16,
     /// The latency bound, publish to take, a validated subscription
     /// (`rclc_executor_add_subscription_raw_validated`) accepts, in
     /// milliseconds; a later sample, or one of unknown age, reports
@@ -347,7 +355,7 @@ impl rcl_subscription_options_t {
         Self {
             sched_context: 0,
             message_info: 0,
-            _reserved: [0; 2],
+            data_id: 0,
             max_latency_ms: 0,
         }
     }

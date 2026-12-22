@@ -2410,9 +2410,16 @@ typedef struct rcl_subscription_options_t {
    */
   uint8_t message_info;
   /**
-   * Reserved for future use; must be zero.
+   * The E2E Data ID a validated subscription
+   * (`rclc_executor_add_subscription_raw_validated`) expects its
+   * publishers to state: each frame's CRC is checked against it, so a
+   * frame from a publisher stating another Data ID reports `crc_valid`
+   * `0` (invalid). `0` is also the Data ID of a publisher that states
+   * none, so two such ends match and the check gives no protection
+   * against a frame from the wrong source. A plain subscription ignores
+   * it. In the bytes that were reserved, so no field moves.
    */
-  uint8_t _reserved[2];
+  uint16_t data_id;
   /**
    * The latency bound, publish to take, a validated subscription
    * (`rclc_executor_add_subscription_raw_validated`) accepts, in
@@ -2561,11 +2568,21 @@ typedef void (*rclc_event_subscriber_count_cb_t)(struct rcl_subscription_t *sub,
  */
 typedef struct rcl_publisher_options_t {
   /**
-   * Reserved for future use; must be zero. Pads the struct to a
-   * non-empty layout and reserves room for later publisher-only axes
-   * (e.g. a future loan-pool hint) without an ABI break.
+   * The E2E Data ID this publisher states (with the `safety-e2e`
+   * capability): each frame's CRC is seeded with it, so a validated
+   * subscription stating another Data ID reports the frame invalid. `0`
+   * is also the Data ID of a subscription that states none, so two such
+   * ends match and the check gives no protection against a frame from the
+   * wrong source. In the bytes that were reserved, so the size is
+   * unchanged.
    */
-  uint8_t _reserved[4];
+  uint16_t data_id;
+  /**
+   * Reserved for future use; must be zero. Reserves room for later
+   * publisher-only axes (e.g. a future loan-pool hint) without an ABI
+   * break.
+   */
+  uint8_t _reserved[2];
 } rcl_publisher_options_t;
 
 /**

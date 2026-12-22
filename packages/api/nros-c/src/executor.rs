@@ -2460,6 +2460,8 @@ pub unsafe extern "C" fn rclc_executor_add_subscription_raw_validated(
             0 => None,
             ms => Some(ms),
         };
+        // GitHub #6038 -- the Data ID each frame's CRC is checked against.
+        let data_id = unsafe { (*subscription).options.data_id };
         register_subscription_entry(
             executor,
             subscription,
@@ -2479,6 +2481,7 @@ pub unsafe extern "C" fn rclc_executor_add_subscription_raw_validated(
                         context,
                         rx_bytes,
                         max_latency_ms,
+                        data_id,
                     )
                     .map_err(|e| {
                         // Issue 2304 -- say which subscription and why.

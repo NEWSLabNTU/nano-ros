@@ -872,6 +872,11 @@ pub struct MockSession {
     pub(crate) rx_hints: RefCell<std::vec::Vec<(std::string::String, usize)>>,
     /// GitHub #7382 -- each publisher's companion Data ID, as created.
     pub(crate) pub_companions: RefCell<std::vec::Vec<(std::string::String, Option<u16>)>>,
+    /// `(name, data_id)` of every publisher and subscription this session
+    /// created, in order: the E2E Data ID each was asked to state. Heap-held
+    /// for the reason `created_on` is.
+    // GitHub #6038.
+    pub(crate) data_ids: RefCell<std::vec::Vec<(std::string::String, u16)>>,
     /// Issue 2920 -- the policies this session reports it honours. Every one
     /// by default (`None`, see `supported_qos_policies`); a test that is
     /// ABOUT a backend's mask narrows it with
@@ -918,6 +923,17 @@ impl MockSession {
         let _ = self.created.borrow_mut().push((n, h, qos));
     }
 
+    /// The E2E Data ID the first publisher or subscription named `name` was
+    /// created with, or `None` when no such endpoint exists.
+    // GitHub #6038.
+    pub fn endpoint_data_id(&self, name: &str) -> Option<u16> {
+        self.data_ids
+            .borrow()
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, id)| *id)
+    }
+
     /// The companion Data ID the publisher named `name` was created with:
     /// `None` when no such publisher exists, `Some(None)` for one that sends
     /// no companion frames.
@@ -962,6 +978,7 @@ impl MockSession {
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
             pub_companions: RefCell::new(std::vec::Vec::new()),
+            data_ids: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1016,6 +1033,7 @@ impl MockSession {
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
             pub_companions: RefCell::new(std::vec::Vec::new()),
+            data_ids: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1097,6 +1115,7 @@ impl MockSession {
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
             pub_companions: RefCell::new(std::vec::Vec::new()),
+            data_ids: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1124,6 +1143,7 @@ impl MockSession {
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
             pub_companions: RefCell::new(std::vec::Vec::new()),
+            data_ids: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
         }
@@ -1224,6 +1244,9 @@ impl Session for MockSession {
         self.pub_companions
             .borrow_mut()
             .push((topic.name.into(), topic.companion_data_id));
+        self.data_ids
+            .borrow_mut()
+            .push((topic.name.into(), topic.data_id));
         let publisher = MockPublisher::new_named(topic.name);
         if let Some(live) = self.endpoint_live(true) {
             publisher.track_live(live);
@@ -1249,6 +1272,9 @@ impl Session for MockSession {
         self.rx_hints
             .borrow_mut()
             .push((topic.name.into(), topic.rx_buffer_hint));
+        self.data_ids
+            .borrow_mut()
+            .push((topic.name.into(), topic.data_id));
         let sub = MockSubscriber::new_named(topic.name);
         if let Some(live) = self.endpoint_live(false) {
             sub.track_live(live);

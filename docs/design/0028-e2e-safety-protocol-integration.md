@@ -330,10 +330,12 @@ below (phase-598).
 
 ### Data ID and header coverage (2026-12-03)
 
-> **Status:** the wire revision (W1) is implemented, with the Data ID fixed at
-> `0` (`nros_rmw::frame_crc`, the zenoh shim's `seal_safety_tail` and
-> `safety_tail_verdict`; GitHub #6037). Stating the Data ID (W2) and the
-> contract's Data ID (W3) follow.
+> **Status:** the wire revision (W1) is implemented (`nros_rmw::frame_crc`, the
+> zenoh shim's `seal_safety_tail` and `safety_tail_verdict`; GitHub #6037), and
+> so is stating the Data ID (W2, GitHub #6038): `TopicInfo::data_id`, the
+> builders and options below, and the zenoh publisher and subscriber seeding
+> and checking each CRC with their own endpoint's ID. The contract's Data ID
+> (W3) follows.
 
 Implements rulings (c) and (d). It changes what the CRC covers, so it is one wire
 revision, the CRC input's version 2. Version 1 is the input before it: the CRC over
@@ -380,8 +382,11 @@ Unstated, it is `0`. How it is stated:
   and neither struct changes size.
 - C++: `nros_cpp_subscription_options_t` takes `data_id` after `max_latency_ms`.
   On a 64-bit target it fits the tail padding, so the size does not change.
-  `nros_cpp_publisher_create` has no options struct, so it gains one, on the
-  subscription's precedent (a NULLable pointer, NULL meaning all defaults).
+  `nros_cpp_publisher_create` has no options struct, so it gains one,
+  `nros_cpp_publisher_options_t`, through a sibling
+  `nros_cpp_publisher_create_with_options` on the precedent of
+  `nros_cpp_subscription_create_with_options` (a NULLable pointer, NULL meaning
+  all defaults); `rclcpp::PublisherOptions::data_id` reaches it.
 - The contract: an endpoint row may state `data_id`. It is the default for an
   endpoint that states none, as the contract `max_latency` is for freshness.
 - The backend gets it in `TopicInfo::data_id`. The cffi seam does not carry it

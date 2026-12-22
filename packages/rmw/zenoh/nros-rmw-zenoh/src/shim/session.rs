@@ -718,6 +718,8 @@ impl ZenohSession {
                 type_hash: COMPANION_TYPE_HASH,
                 source_name: None,
                 companion_data_id: None,
+                // Its frames carry the original topic's companion Data ID.
+                data_id: 0,
                 ..topic.clone()
             };
             let inner = nros_rmw::Session::create_publisher(self, &companion_topic, _qos)?;

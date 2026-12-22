@@ -1215,6 +1215,27 @@ typedef struct nros_cpp_qos_t {
 } nros_cpp_qos_t;
 
 /**
+ * The non-QoS creation axes of [`nros_cpp_publisher_create_with_options`].
+ * Zero-initialised (as [`nros_cpp_publisher_default_options`] gives it),
+ * it is what NULL `options` selects.
+ */
+typedef struct nros_cpp_publisher_options_t {
+  /**
+   * The E2E Data ID this publisher states (with the `safety-e2e`
+   * capability): each frame's CRC is seeded with it, so a validated
+   * subscription stating another Data ID reports the frame invalid. `0`
+   * is also the Data ID of a subscription that states none, so two such
+   * ends match and the check gives no protection against a frame from the
+   * wrong source.
+   */
+  uint16_t data_id;
+  /**
+   * Reserved; must be zero.
+   */
+  uint8_t _reserved[6];
+} nros_cpp_publisher_options_t;
+
+/**
  * Count payload for the publisher-side Tier-1 kinds (liveliness lost,
  * offered deadline missed). Layout-identical to `nros_rmw::CountStatus`.
  */
@@ -1325,6 +1346,16 @@ typedef struct nros_cpp_subscription_options_t {
    * register variants ignore it.
    */
   uint32_t max_latency_ms;
+  /**
+   * The E2E Data ID a validated subscription
+   * (`nros_cpp_subscription_register_validated`) expects its publishers
+   * to state: each frame's CRC is checked against it, so a frame from a
+   * publisher stating another Data ID reports `crc_valid` invalid. `0` is
+   * also the Data ID of a publisher that states none, so two such ends
+   * match. Appended after `max_latency_ms`; the other register variants
+   * ignore it.
+   */
+  uint16_t data_id;
 } nros_cpp_subscription_options_t;
 
 /**
@@ -4160,7 +4191,8 @@ int32_t nros_cpp_metadata_dump(const char *package,
  * `size_of::<CppPublisher>()` bytes (`NROS_CPP_PUBLISHER_STORAGE_SIZE`:
  * `NROS_PUBLISHER_SIZE` from the generated header plus the monitor cell and
  * the node's lifecycle gate), 8-aligned. All three are written directly into
- * this buffer.
+ * this buffer. The same as [`nros_cpp_publisher_create_with_options`] with
+ * NULL options.
  *
  * # Safety
  * All pointer parameters must be valid. `storage` must point to an
@@ -4172,6 +4204,28 @@ nros_cpp_ret_t nros_cpp_publisher_create(const struct nros_cpp_node_t *node,
                                          const char *type_hash,
                                          struct nros_cpp_qos_t qos,
                                          void *storage);
+
+/**
+ * A zero-initialised [`nros_cpp_publisher_options_t`]: every field off,
+ * identical to passing NULL.
+ */
+struct nros_cpp_publisher_options_t nros_cpp_publisher_default_options(void);
+
+/**
+ * [`nros_cpp_publisher_create`] with the publisher's creation options: a
+ * NULLable pointer, NULL meaning every default.
+ *
+ * # Safety
+ * As [`nros_cpp_publisher_create`]; `options` is NULL or points at a valid
+ * `nros_cpp_publisher_options_t`.
+ */
+nros_cpp_ret_t nros_cpp_publisher_create_with_options(const struct nros_cpp_node_t *node,
+                                                      const char *topic,
+                                                      const char *type_name,
+                                                      const char *type_hash,
+                                                      struct nros_cpp_qos_t qos,
+                                                      const struct nros_cpp_publisher_options_t *options,
+                                                      void *storage);
 
 /**
  * Publish raw CDR data.

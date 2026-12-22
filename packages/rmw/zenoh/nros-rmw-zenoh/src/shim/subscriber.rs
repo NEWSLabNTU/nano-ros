@@ -1161,6 +1161,11 @@ pub struct ZenohSubscriber {
     /// E2E safety validator (tracks sequence numbers, validates CRC)
     #[cfg(feature = "safety-e2e")]
     safety_validator: nros_rmw::SafetyValidator,
+    /// The E2E Data ID this subscription checks each safety tail's CRC
+    /// against (`TopicInfo::data_id`); `0` when the endpoint states none.
+    // GitHub #6038.
+    #[cfg(feature = "safety-e2e")]
+    data_id: u16,
     /// GitHub #7325 -- `Some` when this subscription receives its topic as
     /// E2E companion frames from a stock ROS 2 publisher: every take unwraps
     /// and verifies a frame and hands back the original message's CDR.
@@ -1437,6 +1442,8 @@ impl ZenohSubscriber {
             _liveliness: liveliness,
             #[cfg(feature = "safety-e2e")]
             safety_validator: nros_rmw::SafetyValidator::new(),
+            #[cfg(feature = "safety-e2e")]
+            data_id: topic.data_id,
             #[cfg(feature = "safety-e2e")]
             companion: topic
                 .companion_data_id
@@ -1869,6 +1876,7 @@ impl ZenohSubscriber {
             &att[..attachment_len.min(att.len())],
             &mut self.safety_validator,
             super::wall_clock_ns(),
+            self.data_id,
         );
         buffer.consume_head();
 
@@ -2350,6 +2358,7 @@ pub(super) fn validate_attachment(
     attachment: &[u8],
     validator: &mut nros_rmw::SafetyValidator,
     now_ns: i64,
+    data_id: u16,
 ) -> nros_rmw::IntegrityStatus {
     use super::{RMW_ATTACHMENT_SIZE, RMW_GID_SIZE};
 
@@ -2370,7 +2379,7 @@ pub(super) fn validate_attachment(
         gid.copy_from_slice(&attachment[17..17 + RMW_GID_SIZE]);
         nros_rmw::pad_publisher_gid(&gid)
     });
-    let crc_valid = super::safety_tail_verdict(attachment, payload, 0);
+    let crc_valid = super::safety_tail_verdict(attachment, payload, data_id);
     validator.validate_stamped(publisher.as_ref(), message_seq, crc_valid, stamp_ns, now_ns)
 }
 

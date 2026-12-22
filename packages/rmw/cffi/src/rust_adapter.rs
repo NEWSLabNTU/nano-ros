@@ -941,6 +941,9 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         // GitHub #7382 -- the present bit plus the Data ID, from the same struct.
         companion_data_id: unsafe { options.as_ref() }
             .and_then(|o| crate::e2e_companion_from_c(o.e2e_companion)),
+        // GitHub #6038 -- the C RMW ABI carries no Data ID: no backend
+        // written in C has a safety tail to seed with one.
+        data_id: 0,
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_publisher(s, &topic, qos_settings) {
@@ -1165,6 +1168,9 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         source_name: crate::written_name::lookup(name, &mut written_buf),
         // GitHub #7325 -- the present bit plus the Data ID, from the same struct.
         companion_data_id: opts.and_then(|o| crate::e2e_companion_from_c(o.e2e_companion)),
+        // GitHub #6038 -- the C RMW ABI carries no Data ID: no backend
+        // written in C has a safety tail to seed with one.
+        data_id: 0,
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_subscription(s, &topic, qos_settings) {

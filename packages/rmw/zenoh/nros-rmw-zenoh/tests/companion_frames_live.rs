@@ -574,3 +574,66 @@ fn a_companion_publisher_through_the_c_vtable_sends_its_frames() {
         }
     }
 }
+
+// GitHub #6038.
+/// A native frame (not a companion frame) is valid only under the Data ID its
+/// publisher states: over a live session, one publisher stating 0x0707 and two
+/// subscriptions on its topic, one stating 0x0707 and one stating 0x0808, see
+/// every frame as `crc_valid = Some(true)` and `Some(false)` respectively.
+#[test]
+fn a_native_frame_is_valid_only_under_the_data_id_its_publisher_states() {
+    let router = router();
+    let locator = router.locator();
+    let config = |node: &'static str| TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: node,
+        namespace: "",
+        domain_id: 0,
+    };
+    let _turn = support::session_turn();
+
+    let topic = "/data_id_live/chatter";
+    let type_name = "std_msgs::msg::dds_::Int32_";
+    let mut rx = ZenohTransport::open(&config("data_id_rx")).expect("open the receiving session");
+    let mut tx = ZenohTransport::open(&config("data_id_tx")).expect("open the sending session");
+    let sub_topic = |data_id| {
+        TopicInfo::new(topic, type_name, "TypeHashNotSupported")
+            .with_rx_buffer_hint(64)
+            .with_data_id(data_id)
+    };
+    let mut same = rx
+        .create_subscription(&sub_topic(0x0707), QoSProfile::default())
+        .expect("the subscription stating the publisher's Data ID");
+    let mut other = rx
+        .create_subscription(&sub_topic(0x0808), QoSProfile::default())
+        .expect("the subscription stating another Data ID");
+    let publisher = tx
+        .create_publisher(
+            &TopicInfo::new(topic, type_name, "TypeHashNotSupported").with_data_id(0x0707),
+            QoSProfile::default(),
+        )
+        .expect("the publisher");
+
+    let mut buf = [0u8; 64];
+    let mut verdicts = (None, None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while (verdicts.0.is_none() || verdicts.1.is_none()) && Instant::now() < deadline {
+        publisher.publish_raw(&payload(0x2a)).unwrap();
+        let _ = tx.drive_io(10);
+        let _ = rx.drive_io(50);
+        if let Ok(Some((n, status))) = same.take_validated(&mut buf) {
+            assert_eq!(&buf[..n], payload(0x2a).as_slice());
+            verdicts.0 = Some(status.crc_valid);
+        }
+        if let Ok(Some((_, status))) = other.take_validated(&mut buf) {
+            verdicts.1 = Some(status.crc_valid);
+        }
+    }
+    assert_eq!(
+        verdicts,
+        (Some(Some(true)), Some(Some(false))),
+        "(the same Data ID, another Data ID): no frame reached both in 10 s if None"
+    );
+}

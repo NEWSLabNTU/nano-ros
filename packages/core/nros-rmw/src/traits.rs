@@ -91,6 +91,18 @@ pub struct TopicInfo<'a> {
     ///   the same QoS. A backend that cannot send frames refuses the
     ///   publisher (`Unsupported`).
     pub companion_data_id: Option<u16>,
+    /// The E2E Data ID of this endpoint's safety tail (`safety-e2e`): the
+    /// value the backend folds into each frame's CRC as an implicit seed, so
+    /// a frame from an endpoint stating another Data ID fails its CRC at the
+    /// receiver (a masquerade or insertion check). It never travels on the
+    /// wire.
+    ///
+    /// `0` is the Data ID of an endpoint that states none, so two such ends
+    /// match and the check protects nothing between them. A backend without a
+    /// safety tail ignores it, and so does an endpoint received or sent as
+    /// companion frames, whose frames carry [`Self::companion_data_id`].
+    // GitHub #6038.
+    pub data_id: u16,
 }
 
 impl<'a> TopicInfo<'a> {
@@ -110,12 +122,18 @@ impl<'a> TopicInfo<'a> {
             runtime_created: false,
             source_name: None,
             companion_data_id: None,
+            data_id: 0,
         }
     }
 
     /// Create topic info with custom domain ID
     pub const fn with_domain(mut self, domain_id: u32) -> Self {
         self.domain_id = domain_id;
+        self
+    }
+    /// Set the endpoint's E2E Data ID ([`Self::data_id`]).
+    pub const fn with_data_id(mut self, data_id: u16) -> Self {
+        self.data_id = data_id;
         self
     }
 

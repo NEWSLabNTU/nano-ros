@@ -82,6 +82,7 @@ pub unsafe extern "C" fn rclc_rosout_publisher_init(
             c"/rosout".as_ptr(),
             qos,
             Some(rosout::qos_bounded()),
+            0,
         );
         // The descriptor above lives in this frame, so the publisher must not
         // keep it (phase-492 W8): `rcl_publish` on it answers UNSUPPORTED

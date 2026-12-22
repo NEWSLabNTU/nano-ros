@@ -78,7 +78,8 @@ impl CppPublisher {
 /// `size_of::<CppPublisher>()` bytes (`NROS_CPP_PUBLISHER_STORAGE_SIZE`:
 /// `NROS_PUBLISHER_SIZE` from the generated header plus the monitor cell and
 /// the node's lifecycle gate), 8-aligned. All three are written directly into
-/// this buffer.
+/// this buffer. The same as [`nros_cpp_publisher_create_with_options`] with
+/// NULL options.
 ///
 /// # Safety
 /// All pointer parameters must be valid. `storage` must point to an
@@ -93,6 +94,66 @@ pub unsafe extern "C" fn nros_cpp_publisher_create(
     storage: *mut c_void,
 ) -> nros_cpp_ret_t {
     unsafe {
+        nros_cpp_publisher_create_with_options(
+            node,
+            topic,
+            type_name,
+            type_hash,
+            qos,
+            core::ptr::null(),
+            storage,
+        )
+    }
+}
+
+/// The non-QoS creation axes of [`nros_cpp_publisher_create_with_options`].
+/// Zero-initialised (as [`nros_cpp_publisher_default_options`] gives it),
+/// it is what NULL `options` selects.
+// GitHub #6038.
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct nros_cpp_publisher_options_t {
+    /// The E2E Data ID this publisher states (with the `safety-e2e`
+    /// capability): each frame's CRC is seeded with it, so a validated
+    /// subscription stating another Data ID reports the frame invalid. `0`
+    /// is also the Data ID of a subscription that states none, so two such
+    /// ends match and the check gives no protection against a frame from the
+    /// wrong source.
+    pub data_id: u16,
+    /// Reserved; must be zero.
+    pub _reserved: [u8; 6],
+}
+
+/// A zero-initialised [`nros_cpp_publisher_options_t`]: every field off,
+/// identical to passing NULL.
+#[unsafe(no_mangle)]
+pub extern "C" fn nros_cpp_publisher_default_options() -> nros_cpp_publisher_options_t {
+    nros_cpp_publisher_options_t::default()
+}
+
+/// [`nros_cpp_publisher_create`] with the publisher's creation options: a
+/// NULLable pointer, NULL meaning every default.
+///
+/// # Safety
+/// As [`nros_cpp_publisher_create`]; `options` is NULL or points at a valid
+/// `nros_cpp_publisher_options_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_publisher_create_with_options(
+    node: *const nros_cpp_node_t,
+    topic: *const c_char,
+    type_name: *const c_char,
+    type_hash: *const c_char,
+    qos: nros_cpp_qos_t,
+    options: *const nros_cpp_publisher_options_t,
+    storage: *mut c_void,
+) -> nros_cpp_ret_t {
+    // GitHub #6038 -- the options state the publisher's Data ID.
+    let data_id = if options.is_null() {
+        0
+    } else {
+        unsafe { (*options).data_id }
+    };
+    unsafe {
         publisher_create(
             node,
             topic,
@@ -101,6 +162,7 @@ pub unsafe extern "C" fn nros_cpp_publisher_create(
             qos.to_qos_settings(),
             false,
             false,
+            data_id,
             storage,
         )
     }
@@ -128,6 +190,8 @@ pub(crate) unsafe fn publisher_create(
     base_qos: nros_node::QoSProfile,
     runtime_profile: bool,
     runtime_created: bool,
+    // GitHub #6038 -- the Data ID the publisher states; 0 for none.
+    data_id: u16,
     storage: *mut c_void,
 ) -> nros_cpp_ret_t {
     if node.is_null()
@@ -181,6 +245,7 @@ pub(crate) unsafe fn publisher_create(
     };
 
     let topic_info = TopicInfo::new(resolved_topic.as_str(), type_str, hash_str)
+        .with_data_id(data_id)
         .with_domain(ctx.domain_id)
         .with_namespace(ns_str)
         // The name as written, for a recording backend; the wire name is the

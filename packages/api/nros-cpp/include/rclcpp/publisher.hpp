@@ -774,19 +774,29 @@ Result Node::create_publisher(Publisher<M>& out, const char* topic, const ::rclc
 
 namespace rclcpp {
 
-/// Named-options overload. `PublisherOptions` is a
-/// reserved/empty struct (a publisher has no callback ⇒ no sched-context
-/// or message-info axis), so this simply forwards to the qos-only create.
-/// It exists for rclcpp symmetry and as the seam for future intra-process
-/// / loaned-message knobs.
+/// Named-options overload: the qos-only create, plus what
+/// `PublisherOptions` states (the E2E Data ID). A publisher has no callback,
+/// so it carries no scheduling-context or message-info axis.
 } // namespace rclcpp
 
 namespace rclcpp {
 template <typename M>
 Result Node::create_publisher(Publisher<M>& out, const char* topic, const ::rclcpp::QoS& qos,
                               const ::rclcpp::PublisherOptions& options) {
-    (void)options; // reserved — no live fields today
-    return create_publisher<M>(out, topic, qos);
+    NROS_CPP_ASSERT_MESSAGE_FORMAT(M);
+    if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
+    nros_cpp_qos_t ffi_qos = ::rclcpp::detail::qos_to_ffi(qos);
+    nros_cpp_publisher_options_t ffi_options = nros_cpp_publisher_default_options();
+    ffi_options.data_id = options.data_id;
+    nros_cpp_ret_t ret = nros_cpp_publisher_create_with_options(
+        &handle_, topic, M::TYPE_NAME, M::TYPE_HASH, ffi_qos, &ffi_options, out.storage_);
+    if (ret == 0) {
+        ::rclcpp::detail::assign_entity_name(out.topic_name_, topic);
+        out.initialized_ = true;
+        out.executor_ = executor_handle_;
+        out.cache_gid();
+    }
+    return Result(ret);
 }
 } // namespace rclcpp
 

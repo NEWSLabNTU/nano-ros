@@ -135,6 +135,10 @@ pub(crate) struct SubscriptionRequest<'a> {
     /// backend as `TopicInfo::runtime_created`, so the metadata recorder can
     /// tell the two apart; `false` at every application call site.
     pub(crate) runtime_created: bool,
+    /// The E2E Data ID the subscription checks each safety tail against
+    /// (`TopicInfo::data_id`); `0` when it states none.
+    // GitHub #6038.
+    pub(crate) data_id: u16,
 }
 
 /// The result of `Executor::open_subscription`: a claimed slot, a live backend
@@ -1231,6 +1235,7 @@ fn create_param_event_pub(
             qos,
             super::node::ProfileOrigin::Runtime,
             true,
+            0,
         );
     }
     let node_name = exec.node_name.clone();
@@ -1288,6 +1293,7 @@ fn create_rosout_pub(
         super::node::ProfileOrigin::Runtime,
         // Issue 2956 -- published through `session::publish_on_demand`.
         true,
+        0,
     )
 }
 
@@ -7797,6 +7803,19 @@ impl<'s> Executor<'s> {
         topic_name: &str,
         qos: QoSProfile,
     ) -> Result<crate::executor::handles::EmbeddedPublisher<M>, NodeError> {
+        self.create_publisher_on_with_data_id::<M>(node_id, topic_name, qos, 0)
+    }
+
+    /// [`Self::create_publisher_on`] for a publisher that states an E2E
+    /// Data ID (`TopicInfo::data_id`).
+    // GitHub #6038.
+    pub(crate) fn create_publisher_on_with_data_id<M: crate::rmw_type_registry::MessageForRmw>(
+        &mut self,
+        node_id: super::node_record::NodeId,
+        topic_name: &str,
+        qos: QoSProfile,
+        data_id: u16,
+    ) -> Result<crate::executor::handles::EmbeddedPublisher<M>, NodeError> {
         // RFC-0088 / phase-421 W1 — the message's declared format must be the
         // one the linked backend speaks. Universal: the const lives on
         // `RosMessage`, which `MessageForRmw` requires under every backend.
@@ -7812,6 +7831,7 @@ impl<'s> Executor<'s> {
             qos,
             super::node::ProfileOrigin::Application,
             false,
+            data_id,
         )?;
         // RFC-0052 W3b.4 — attach the contracted endpoint's counter cell.
         let monitor = self
@@ -7848,6 +7868,7 @@ impl<'s> Executor<'s> {
             qos,
             super::node::ProfileOrigin::Application,
             false,
+            0,
         )?;
         Ok(crate::executor::handles::EmbeddedRawPublisher {
             handle,
@@ -7906,6 +7927,8 @@ impl<'s> Executor<'s> {
         qos: QoSProfile,
         origin: super::node::ProfileOrigin,
         on_demand: bool,
+        // GitHub #6038 -- the Data ID the publisher states; 0 for none.
+        data_id: u16,
     ) -> Result<session::RmwPublisher, NodeError> {
         let (node_name, ns, session_idx, overrides) = {
             let r = self
@@ -7945,6 +7968,7 @@ impl<'s> Executor<'s> {
         // Issue 2956 -- `on_demand` for the runtime's always-held writers,
         // which publish through `session::publish_on_demand`.
         let mut topic = TopicInfo::new(topic_name, type_name, type_hash)
+            .with_data_id(data_id)
             .with_domain(self.domain_id)
             .with_namespace(&ns)
             .with_on_demand(on_demand)
@@ -10979,6 +11003,7 @@ impl<'s> Executor<'s> {
         let (node_name, ns, session_idx) = self.entity_identity(req.node_id)?;
         let mut topic = TopicInfo::new(req.topic_name, req.type_name, req.type_hash)
             .with_domain(self.domain_id)
+            .with_data_id(req.data_id)
             .with_namespace(&ns)
             .with_runtime_created(req.runtime_created);
         if !node_name.is_empty() {
@@ -11245,6 +11270,7 @@ impl<'s> Executor<'s> {
         // backend opens anything.
         self.reserve_group(Some(node_id), group)?;
         let open = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created,
             node_id: Some(node_id),
             topic_name,
@@ -11412,6 +11438,7 @@ impl<'s> Executor<'s> {
             in_place,
             slot_bytes,
         } = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -11521,6 +11548,7 @@ impl<'s> Executor<'s> {
 
         let SubscriptionOpen { slot, handle, .. } =
             self.open_subscription(&SubscriptionRequest {
+                data_id: 0,
                 runtime_created: false,
                 node_id: Some(node_id),
                 topic_name,
@@ -11635,6 +11663,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -11764,6 +11793,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -11956,6 +11986,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created: false,
             node_id,
             topic_name,
@@ -12011,6 +12042,7 @@ impl<'s> Executor<'s> {
     }
 
     #[cfg(feature = "safety-e2e")]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn register_subscription_with_safety_sized_inner<M, F, const RX_BUF: usize>(
         &mut self,
         node_id: Option<super::node_record::NodeId>,
@@ -12021,6 +12053,7 @@ impl<'s> Executor<'s> {
         rx_bytes: Option<usize>,
         // The bound the caller states; `None` falls back to the contract's.
         max_latency_ms: Option<u32>,
+        data_id: u16,
     ) -> Result<HandleId, NodeError>
     where
         M: crate::rmw_type_registry::MessageForRmw + 'static,
@@ -12038,6 +12071,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            data_id,
             runtime_created: false,
             node_id,
             topic_name,
@@ -12885,6 +12919,7 @@ impl<'s> Executor<'s> {
             in_place,
             slot_bytes,
         } = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13067,6 +13102,7 @@ impl<'s> Executor<'s> {
             slot_bytes: rx_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13261,6 +13297,7 @@ impl<'s> Executor<'s> {
             slot_bytes: rx_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13356,6 +13393,7 @@ impl<'s> Executor<'s> {
             slot_bytes: rx_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            data_id: 0,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13450,6 +13488,7 @@ impl<'s> Executor<'s> {
         // The oldest sample this subscription accepts, in milliseconds. `None`
         // = the topic's contract `max_latency`, if it has one; a stated bound wins.
         max_latency_ms: Option<u32>,
+        data_id: u16,
     ) -> Result<HandleId, NodeError> {
         use super::arena::{
             SubBufferedRawSafetyCEntry, TrailingBuf, sub_buffered_raw_safety_c_has_data,
@@ -13464,6 +13503,7 @@ impl<'s> Executor<'s> {
             slot_bytes: rx_bytes,
             ..
         } = self.open_subscription(&SubscriptionRequest {
+            data_id,
             runtime_created: false,
             node_id,
             topic_name,

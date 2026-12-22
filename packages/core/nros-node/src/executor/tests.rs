@@ -1321,6 +1321,7 @@ fn a_validated_subscription_sizes_its_arena_slot_from_the_hint() {
                 core::ptr::null_mut(),
                 hint,
                 None,
+                0,
             )
             .unwrap();
         executor.arena_used() - before
@@ -1398,6 +1399,7 @@ fn a_validated_c_callback_sees_the_publisher_change() {
             core::ptr::null_mut(),
             0,
             None,
+            0,
         )
         .unwrap();
 
@@ -1551,6 +1553,7 @@ fn the_contract_max_latency_is_the_default_bound() {
             core::ptr::null_mut(),
             0,
             None,
+            0,
         )
         .unwrap();
     let meta = executor.entries[0].as_ref().unwrap();
@@ -1583,6 +1586,7 @@ fn the_contract_max_latency_is_the_default_bound() {
             core::ptr::null_mut(),
             0,
             Some(1_000),
+            0,
         )
         .unwrap();
     let meta = executor.entries[0].as_ref().unwrap();
@@ -26741,6 +26745,65 @@ fn install_companion_test_table() {
         ],
     };
     set_companion_table(&TABLE);
+}
+
+/// GitHub #6038 -- the E2E Data ID an endpoint states reaches the session as
+/// `TopicInfo::data_id` on every road that can state one: the typed publisher
+/// builders on a `NodeHandle` and on a `Node`, the typed safety subscription,
+/// and the validated C/C++ subscription entry. An endpoint that states none
+/// is created with `0`.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_stated_data_id_reaches_the_session_on_every_road() {
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    {
+        let mut node = exec.create_node("did_handle").expect("node");
+        let _p = node
+            .publisher("/did/handle_pub")
+            .typed::<TestMsg>()
+            .safety()
+            .data_id(0x0101)
+            .build()
+            .expect("handle publisher");
+        let _plain = node
+            .create_publisher::<TestMsg>("/did/plain_pub")
+            .expect("plain publisher");
+    }
+    let nid = exec.node_builder("did_ctx").build().unwrap();
+    let _p = exec
+        .node_mut(nid)
+        .publisher("/did/ctx_pub")
+        .typed::<TestMsg>()
+        .safety()
+        .data_id(0x0202)
+        .build()
+        .expect("ctx publisher");
+    exec.node_mut(nid)
+        .subscription("/did/rust_sub")
+        .typed::<TestMsg>()
+        .safety()
+        .data_id(0x0303)
+        .build(|_: &TestMsg, _: &nros_rmw::IntegrityStatus| {})
+        .expect("rust safety subscription");
+    exec.add_arena_subscription_c_validated_callback::<{ crate::config::DEFAULT_RX_BUF_SIZE }>(
+        None,
+        "/did/c_sub",
+        "test/msg/TestMsg",
+        "test_hash",
+        QoSProfile::default(),
+        crate::executor::SafetyCallbackC::Scalars(sizing_validated_cb),
+        core::ptr::null_mut(),
+        0,
+        None,
+        0x0404,
+    )
+    .expect("c validated subscription");
+    let s = exec.session();
+    assert_eq!(s.endpoint_data_id("/did/handle_pub"), Some(0x0101));
+    assert_eq!(s.endpoint_data_id("/did/plain_pub"), Some(0));
+    assert_eq!(s.endpoint_data_id("/did/ctx_pub"), Some(0x0202));
+    assert_eq!(s.endpoint_data_id("/did/rust_sub"), Some(0x0303));
+    assert_eq!(s.endpoint_data_id("/did/c_sub"), Some(0x0404));
 }
 
 /// GitHub #7382 -- a publisher on a topic the companion table names is created
