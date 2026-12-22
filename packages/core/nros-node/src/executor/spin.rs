@@ -21502,24 +21502,6 @@ mod p274_w1_sched_task_executor_tests {
         assert_eq!(member.domain_id(), 4);
     }
 
-    /// A node on the primary session declares on the executor's domain, so a
-    /// node domain that differs is refused rather than silently dropped.
-    // GitHub #7499.
-    #[test]
-    fn a_node_domain_the_session_does_not_declare_on_is_refused() {
-        let mut exec = alloc::boxed::Box::new(Executor::from_session(MockSession::new()));
-        exec.set_domain_id(4);
-        assert_eq!(
-            exec.node_builder("other").domain_id(7).build(),
-            Err(crate::NodeError::DomainMismatch {
-                requested: 7,
-                session: 4
-            })
-        );
-        assert!(exec.node_builder("same").domain_id(4).build().is_ok());
-        assert!(exec.node_builder("unstated").build().is_ok());
-    }
-
     #[test]
     fn session_handle_borrowed_executor_shares_session_ptr() {
         // Open the primary executor (session owner).

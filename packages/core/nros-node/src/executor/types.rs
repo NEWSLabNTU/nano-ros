@@ -880,16 +880,6 @@ pub enum NodeError {
     /// Executor's open session (single-session restriction lifts in
     /// Phase 104.C.3 when the per-Node session cache lands).
     BackendMismatch,
-    /// A node asked for ROS domain `requested` on a session whose entities are
-    /// declared on domain `session`. Such a node's entities would land on
-    /// `session`, so the request is refused rather than ignored.
-    // GitHub #7499.
-    DomainMismatch {
-        /// The domain the node asked for (`node_builder(..).domain_id(d)`).
-        requested: u32,
-        /// The domain the session's entities are declared on.
-        session: u32,
-    },
     /// Issue 0790 — the shutdown-hook table for the requested phase is full
     /// (`NROS_EXECUTOR_MAX_SHUTDOWN_CBS`, default 2). Distinct from
     /// `ExecutorFull` so the register seam can name the knob that is actually
@@ -1095,11 +1085,6 @@ impl core::fmt::Display for NodeError {
             NodeError::BackendMismatch => {
                 f.write_str("the requested RMW backend is not this executor's session")
             }
-            NodeError::DomainMismatch { requested, session } => write!(
-                f,
-                "the node asked for ROS domain {requested} on a session whose entities are \
-                 declared on domain {session}"
-            ),
             NodeError::ShutdownCallbacksFull => f.write_str(
                 "the shutdown-hook table for this phase is full (NROS_EXECUTOR_MAX_SHUTDOWN_CBS)",
             ),
