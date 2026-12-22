@@ -2919,10 +2919,13 @@ fn dispatch_of(t: &Task) -> &str {
 ///
 /// One dispatch of a subscription runs its callback for every message that
 /// waits, and the analysis counts one per stream. That holds while each
-/// stream's response, from its nominal release, is at most its period: take
+/// stream's response, from its nominal release, is below its period: take
 /// the first instant at which two messages of one stream wait together. Until
-/// then every bound here holds, so the earlier message was done a period
-/// after its nominal release, and the later one is not released before then.
+/// then every bound here holds, so the earlier message was done before a
+/// period after its nominal release, and the later one is not released
+/// before then. Strictly below: a message done just as the next arrives lets
+/// the same dispatch take the next at once, since the drain looks at the
+/// queue again after each callback (rlm `RlmProofs.Rta.no_two_waiting`).
 ///
 /// Where it fails, no callback of the level has a bound: the burst runs ahead
 /// of more urgent ones, and the bounds of the others rest on the same count.
@@ -2952,11 +2955,12 @@ fn bursts_leave_no_bound(core: &Core, verdicts: &mut [Verdict]) {
                 true,
             ),
             Some(a) => {
-                // Judged against its period, whatever deadline it states.
+                // Judged against its period, whatever deadline it states, and
+                // strictly: one done as the next message arrives is a burst.
                 let v = verdict_of(
                     core,
                     &Task {
-                        d_us: Some(a.period_us),
+                        d_us: Some(a.period_us.saturating_sub(1)),
                         miss: None,
                         ..t.clone()
                     },
@@ -2969,7 +2973,7 @@ fn bursts_leave_no_bound(core: &Core, verdicts: &mut [Verdict]) {
                     }
                     Outcome::Misses { r_us: Some(r), .. } => (
                         format!(
-                            "the response time of {name} can reach {r} µs, above its period of {} µs",
+                            "the response time of {name} can reach {r} µs, not below its period of {} µs",
                             a.period_us
                         ),
                         false,
@@ -6519,11 +6523,13 @@ mod tests {
 
     // GitHub #7449 -- one dispatch takes every message that waits, so three
     // of `l` hold up `h` for 12, not 4. No bound where two can wait together.
-    // `l` responds within 1 + 4 = 5 of its release: with J ≤ 15 that is within
+    // `l` responds within 1 + 4 = 5 of its release: with J ≤ 14 that is below
     // its period of 20 from the nominal one, and one message at a time holds.
+    // At J = 15 it reaches 20 exactly, so one message can be done as the next
+    // arrives, and the same dispatch takes that one too: no bound.
     #[test]
     fn a_subscription_whose_messages_can_wait_together_leaves_no_bound() {
-        for (jitter, bounded) in [(0, true), (15, true), (16, false), (40, false)] {
+        for (jitter, bounded) in [(0, true), (14, true), (15, false), (16, false), (40, false)] {
             let v = analyse(&core(beside_a_subscription(jitter)));
             if bounded {
                 assert_eq!(r_of(&v, "h"), Outcome::Meets { r_us: 5 }, "J = {jitter}");
