@@ -1151,6 +1151,10 @@ mod waiting_level_search {
     struct Seen {
         ratio_permille: u64,
         excess: u64,
+        /// Jobs of `a` before which a callback behind started as often as the
+        /// competing jobs of the level released in the window, and more often.
+        at_once_more: u64,
+        above_once_more: u64,
     }
 
     /// Runs one case. `Err` is a finding: a run above a claimed bound.
@@ -1192,18 +1196,26 @@ mod waiting_level_search {
                 .collect()
         });
         let mut excess = 0;
+        let (mut at_once_more, mut above_once_more) = (0u64, 0u64);
         for k in jobs {
             let Some((q, starts, competing)) = t.passes_before("a", k, &ahead, &behind) else {
                 continue;
             };
-            // rlm's count, which `waiting_jobs` charges: a finding if a run
-            // starts a callback behind more often than that.
-            if starts > competing + 1 {
+            // rlm's proved count, which `waiting_jobs` charges, on a core of
+            // one level: once more than twice the competing jobs of the level.
+            // A run above it is a finding.
+            if starts > 2 * competing + 1 {
                 return Err(format!(
                     "job {k} of `a`: a callback behind started {starts} times, more than once \
-                     more than the {competing} competing jobs\ncore: {c:?}\nscenario: {s:?}"
+                     more than twice the {competing} competing jobs\ncore: {c:?}\nscenario: {s:?}"
                 ));
             }
+            // The window opens on a competing release, so `competing` already
+            // holds the proof's "once more": starts up to `competing` is the
+            // count without the factor 2, what both simulators have seen at
+            // most. It is not proved, so it is counted, not asserted.
+            at_once_more += u64::from(starts == competing);
+            above_once_more += u64::from(starts > competing);
             excess = excess.max(starts.saturating_sub(q + 1));
         }
         let ratio_permille = t
@@ -1212,6 +1224,8 @@ mod waiting_level_search {
         Ok(Some(Seen {
             ratio_permille,
             excess,
+            at_once_more,
+            above_once_more,
         }))
     }
 
@@ -1227,6 +1241,7 @@ mod waiting_level_search {
         let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let start = std::time::Instant::now();
         let (mut done, mut best_ratio, mut best_excess, mut beyond) = (0u64, 0u64, 0u64, 0u64);
+        let (mut at_once_more, mut above_once_more) = (0u64, 0u64);
         let mut restart = 0u64;
         let mut widest: Option<Case> = None;
         while done < cases && start.elapsed() < budget {
@@ -1257,6 +1272,8 @@ mod waiting_level_search {
                     widest = Some(next.clone());
                 }
                 beyond += u64::from(seen.excess > 0);
+                at_once_more += seen.at_once_more;
+                above_once_more += seen.above_once_more;
                 let f = if toward_excess {
                     seen.excess
                 } else {
@@ -1271,7 +1288,9 @@ mod waiting_level_search {
         println!(
             "GitHub #7475 search, seed {seed}: {done} cases in {:.0?}; `a` reached {best_ratio} per mille \
              of its bound at most; {beyond} cases started a callback behind it more than q + 1 times, \
-             at most q + 1 + {best_excess}",
+             at most q + 1 + {best_excess}; as many starts as competing jobs of the level, \
+             counting the one that opens the window, before {at_once_more} jobs, more before \
+             {above_once_more} (proved: up to twice them, less one)",
             start.elapsed()
         );
         if let Some(case) = widest {
