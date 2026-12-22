@@ -34,6 +34,7 @@ Usage:
   knob-delivery-fixture.py diff    <build-dir> <fixture-dir>
   knob-delivery-fixture.py diff-derived <build-dir> <fixture-dir>
   knob-delivery-fixture.py diff-rendered <fixture-dir> <nros-cli>
+  knob-delivery-fixture.py diff-stamp-inputs <project> <image> <fixture-dir> <nros-cli>
   knob-delivery-fixture.py digest  [<rev>]
   knob-delivery-fixture.py --self-test
 
@@ -48,6 +49,14 @@ prints as an `Island-Snapshot: checked <digest>` trailer.
 this tree's CLI, and compares what it renders with the snapshot. A change to
 the CLI alone that moves a knob the image's configure reads changes those
 files, so a lane with no west workspace sees it.
+
+`diff-stamp-inputs` (GitHub #7112) asks `nros locate configured` for the
+files and directory searches an already-configured image's stamp covered,
+the half of the configure-input edge `NanoRosConfigureHook.cmake` takes from
+the CLI, and refuses when one is missing from the snapshot's inputs.txt. A
+change that makes the CLI read MORE files (#7059 added each platform's
+`nros-platform.toml`) touches no listed input, so the trailer gate cannot see
+it; the stamp names the new files, and no west workspace is needed.
 """
 import hashlib
 import importlib.util
@@ -273,6 +282,60 @@ def configure_listings(build_dir, root):
         if glob.startswith(root + os.sep):
             out.add(LISTING + os.path.relpath(glob, root))
     return sorted(out)
+
+
+def parse_locate(text, root):
+    """The checkout-relative files and `listing <glob>` lines `nros locate
+    configured --format cmake` prints in `NROS_LOCATE_INPUTS` and
+    `NROS_LOCATE_LISTINGS` (GitHub #7112). A path outside `root` is dropped,
+    as `configure_inputs` drops one: only a file a branch can edit counts."""
+    def field(name):
+        m = re.search(r'set\(%s "([^"]*)"\)' % name, text)
+        return [p for p in (m.group(1).split(";") if m else []) if p]
+    files = {os.path.relpath(p, root) for p in field("NROS_LOCATE_INPUTS")
+             if p.startswith(root + os.sep)}
+    listings = {LISTING + os.path.relpath(g, root) for g in field("NROS_LOCATE_LISTINGS")
+                if g.startswith(root + os.sep)}
+    return files, listings
+
+
+def stamp_gaps(files, listings, inputs_text):
+    """What the stamp covers that the snapshot's inputs.txt does not list:
+    (files, listings), each sorted. `files` should already be the TRACKED
+    ones. The reverse is not a gap: a listed input the CLI no longer reads
+    costs a needless trailer, never a missed one."""
+    listed = set(fixture_inputs(inputs_text))
+    searched = {LISTING + g for g in fixture_listings(inputs_text)}
+    return sorted(set(files) - listed), sorted(set(listings) - searched)
+
+
+def diff_stamp_inputs(project, image, fixture_dir, nros, root=None):
+    """0 when every file and search the configured `image`'s stamp covered is
+    in the snapshot's inputs.txt, else 1, naming each one missing."""
+    root = os.path.realpath(root or ROOT)
+    p = subprocess.run([nros, "locate", "configured", "--project", project, "--image", image,
+                        "--format", "cmake"], capture_output=True, text=True)
+    if p.returncode != 0 or 'set(NROS_LOCATE_CURRENT TRUE)' not in p.stdout:
+        print("diff-stamp-inputs: `nros locate configured --project %s --image %s` gave no "
+              "current answer (rc %d); configure the image first:\n%s"
+              % (project, image, p.returncode, (p.stderr or p.stdout).strip()), file=sys.stderr)
+        return 1
+    files, listings = parse_locate(p.stdout, root)
+    with open(os.path.join(fixture_dir, INPUTS), encoding="utf8") as fh:
+        text = fh.read()
+    new_files, new_listings = stamp_gaps(_tracked(root, files), listings, text)
+    if not new_files and not new_listings:
+        print("diff-stamp-inputs: OK (the stamp's %d file(s) and %d search(es) are all in %s)"
+              % (len(files), len(listings), INPUTS))
+        return 0
+    print("diff-stamp-inputs: the CLI's configure of %s now reads what the snapshot's %s does "
+          "not list, so the trailer gate cannot see a change to it (GitHub #7112):"
+          % (image, INPUTS), file=sys.stderr)
+    for line in new_files + new_listings:
+        print("    " + line, file=sys.stderr)
+    print("Regenerate the snapshot on a host with a Zephyr 3.7 west workspace and commit it:\n"
+          "    " + REGEN, file=sys.stderr)
+    return 1
 
 
 def fixture_inputs(text):
@@ -655,6 +718,7 @@ def self_test():
         failures += _self_test_inputs(tmp)
         failures += _self_test_rendered(tmp)
         failures += _self_test_trailer(tmp)
+        failures += _self_test_stamp()
     # The capture helper's own negative control rides here, the first gate
     # that used it (a pass prints nothing, a fail replays).
     failures += selftest_capture.self_test()
@@ -839,9 +903,37 @@ def _self_test_inputs(tmp):
     return failures
 
 
+def _self_test_stamp():
+    """GitHub #7112: a file or search the stamp covers that inputs.txt does
+    not list is a gap; one inputs.txt lists, or one outside the checkout, is
+    not; a listed input the stamp no longer covers is not either."""
+    failures = 0
+    root = "/r"
+    out = ('set(NROS_LOCATE_CURRENT TRUE)\n'
+           'set(NROS_LOCATE_INPUTS "/r/cmake/A.cmake;/r/config/x/nros-platform.toml;/elsewhere/b")\n'
+           'set(NROS_LOCATE_LISTINGS "/r/config/*/nros-platform.toml;/elsewhere/*")\n')
+    files, listings = parse_locate(out, root)
+    if files != {"cmake/A.cmake", "config/x/nros-platform.toml"} or \
+            listings != {LISTING + "config/*/nros-platform.toml"}:
+        print("FAIL: parse_locate read %r %r" % (files, listings))
+        failures += 1
+    inputs = "# h\ncmake/A.cmake\ncmake/Gone.cmake\n"
+    got = stamp_gaps(files, listings, inputs)
+    if got != (["config/x/nros-platform.toml"], [LISTING + "config/*/nros-platform.toml"]):
+        print("FAIL: stamp_gaps missed the new inputs (#7059's shape): %r" % (got,))
+        failures += 1
+    inputs += "config/x/nros-platform.toml\nlisting config/*/nros-platform.toml\n"
+    if stamp_gaps(files, listings, inputs) != ([], []):
+        print("FAIL: stamp_gaps reported inputs the snapshot lists")
+        failures += 1
+    return failures
+
+
 def main(argv):
     if argv[1:] == ["--self-test"]:
         return self_test()
+    if len(argv) == 6 and argv[1] == "diff-stamp-inputs":
+        return diff_stamp_inputs(argv[2], argv[3], argv[4], argv[5])
     if len(argv) == 4 and argv[1] == "diff-rendered":
         return diff_rendered(argv[2], argv[3])
     if len(argv) == 4 and argv[1] in ("extract", "diff", "diff-derived"):

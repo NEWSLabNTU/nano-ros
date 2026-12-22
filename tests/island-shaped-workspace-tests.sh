@@ -9,6 +9,10 @@
 #   D  the snapshot's NROS_DERIVED_* counts equal this census (issue 2957)
 #   R  this tree's CLI renders the Zephyr image as the snapshot records
 #      (`nros dev image leaf-system`, issue 2957 gap 2)
+#   I  every file and directory search the Zephyr image's configure stamp
+#      covers (`nros locate configured`) is in the snapshot's inputs.txt, so
+#      a change that makes the CLI read MORE files cannot slip past the
+#      trailer gate (GitHub #7112)
 #   M  the model records both sibling-package param files (absolute and
 #      $(dirname)-relative) as absolute inputs, and every consumer reads it
 #      (issue 2615: model_gate refused every absolute input)
@@ -105,6 +109,20 @@ step "M: the sibling param files are absolute model inputs"
 n=$(grep -cE "^  - path: /.*/src/c_controller_pkg/config/.*\\.param\\.yaml$" "$MODEL")
 [ "$n" -eq 2 ] ||
     fail "expected the 2 sibling param files as absolute inputs in $MODEL, found $n -- the workspace no longer has the issue-2615 shape"
+
+# GitHub #7112 -- the trailer gate (`check island-snapshot-inputs`) decides
+# from inputs.txt, so a change that ADDS an input touches no listed file and
+# reads as needing no live check: #7059 made planning read every platform's
+# `nros-platform.toml`, merged green, and staled main's snapshot. The CLI's
+# half of the configure-input edge is the stamp's own input list, which needs
+# no west workspace, so configure the Zephyr image here and hold the stamp to
+# the snapshot.
+step "I: the Zephyr image's stamp reads nothing the snapshot does not list"
+nros configure . --image island_bringup:zephyr ||
+    fail "nros configure refused the Zephyr image (see the output above)"
+python3 "$PROJECT_ROOT/scripts/knob-delivery-fixture.py" diff-stamp-inputs \
+    . island_bringup:zephyr "$FIXTURE" "$NROS_BIN" ||
+    fail "the Zephyr image's configure reads inputs the snapshot does not list"
 
 step "B: board build (island_bringup:freertos, pools raised)"
 FLAT_LOG="$WS/build/island-flat-build.log"
