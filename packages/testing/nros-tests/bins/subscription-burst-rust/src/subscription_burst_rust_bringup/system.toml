@@ -1,0 +1,18 @@
+# GitHub #7452 -- the executor over Cyclone DDS, given four messages at once.
+# The program is the owned entry `src/subscription-burst-rust`: it keeps its
+# own `main` and opens its own executor, because the case it reproduces is a
+# subscription whose registration call takes the messages one or two a pass.
+
+[system]
+name = "subscription_burst_rust"
+rmw = "cyclonedds"
+domain_id = 0
+default_images = ["linux_cyclonedds"]
+
+# Host build. The domain stays runtime env on Linux (`ROS_DOMAIN_ID`).
+[image_defaults]
+board = "linux"
+
+[image.linux_cyclonedds]
+entry = "subscription-burst-rust"
+rmw = "cyclonedds"
