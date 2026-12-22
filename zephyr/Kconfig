@@ -4218,7 +4218,14 @@ configdefault NET_CONNECTION_MANAGER_MONITOR_STACK_SIZE
 configdefault NET_MGMT_EVENT_STACK_SIZE
     default 2528 if 64BIT
 
+# GitHub #7486 -- with the safe exception stack (which the hardware stack
+# guard selects on an aarch64 target with an MPU, the FVP's Cortex-R), Zephyr's
+# arm64 IRQ entry assembles `sub xN, xN, #CONFIG_ISR_STACK_SIZE`, and an
+# AArch64 `sub` immediate is at most 4095 or a multiple of 4096. So the peak
+# above is rounded up to 4096 there, not to 16. ARM64_SAFE_EXCEPTION_STACK
+# exists only on arm64; elsewhere it reads n.
 configdefault ISR_STACK_SIZE
+    default 8192 if ARM64_SAFE_EXCEPTION_STACK
     default 5536 if 64BIT
 
 # rx_q: 4096 on any 64-bit target is #6578's value (1,760 B peak on the
