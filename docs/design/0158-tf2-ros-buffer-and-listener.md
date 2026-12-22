@@ -1,7 +1,7 @@
 ---
 rfc: 0158
 title: "tf2_ros Buffer and TransformListener on nano-ros executors"
-status: Draft
+status: Accepted
 since: 2026-12
 last-reviewed: 2026-12
 tracked-by: ["#7072"]
@@ -11,7 +11,7 @@ superseded-by: null
 
 # RFC-0158 — `tf2_ros` Buffer and TransformListener
 
-**Status:** Draft
+**Status:** Accepted. D4 ruled by the user 2026-12-22 (#7068); no open questions.
 
 ## Summary
 
@@ -204,3 +204,4 @@ None open: the one this RFC raised, `lookupTransform` without exceptions, was ru
   buffer's size stated by board images; one open question.
 - 2026-12 — D4: `lookupTransform` without exceptions is a compile error naming
   `canTransform` and `tryLookupTransform`, as the user ruled. No open questions remain.
+- 2026-12 — Accepted: D4 ruled, and no open questions remain.
