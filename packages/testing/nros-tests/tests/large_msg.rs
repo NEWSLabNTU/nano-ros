@@ -935,9 +935,8 @@ fn large_message_is_delivered_intact_on_the_host(
             require_xrce_agent();
             let a = XrceAgent::start_unique().expect("XRCE Agent start");
             locator = Some(format!("udp/{}", a.addr()));
+            // `start` returns once the agent holds its port (GitHub #7539).
             _agent = Some(a);
-            // The agent's accept loop settles before the first client connects.
-            std::thread::sleep(Duration::from_secs(1));
         }
         Rmw::Cyclonedds => {}
     }
@@ -1017,8 +1016,8 @@ fn xrce_sample_over_the_write_data_length_is_refused_at_publish(#[case] size: us
     let probe = build_large_msg_probe(Rmw::Xrce)
         .require("the large-message probe (row `large-msg-probe-xrce`)")
         .to_path_buf();
+    // `start_unique` returns once the agent holds its port (GitHub #7539).
     let agent = XrceAgent::start_unique().expect("XRCE Agent start");
-    std::thread::sleep(Duration::from_secs(1));
 
     let mut cmd = Command::new(&probe);
     cmd.env("MODE", "talker")

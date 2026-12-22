@@ -665,23 +665,32 @@ impl ZenohRouter {
         let launch = describe_router(&cmd);
         let mut handle = cmd.spawn()?;
 
-        // Serial listeners don't have a TCP port to probe, so wait a bit
-        // for zenohd to initialize and open the serial devices.
-        std::thread::sleep(Duration::from_secs(2));
-
-        // #189 — FAIL LOUD if the router already died. A zenohd built without
-        // `zenoh/transport_serial` (the pre-nros2 SDK binaries) refuses the
-        // serial listener ("Unicast not supported for serial protocol") and
-        // exits within the sleep above; the old code returned the corpse and
-        // every guest hung silently at its serial handshake until the test
-        // timeout.
-        if let Ok(Some(status)) = handle.try_wait() {
-            return Err(TestError::ProcessFailed(format!(
-                "zenohd exited ({status}) right after starting with serial \
-                 listener(s) — the provisioned zenohd likely lacks the \
-                 `zenoh/transport_serial` feature (needs the 1.7.2-nros2 \
-                 build; re-run `just zenohd setup` after `git pull`)."
-            )));
+        // GitHub #7539 -- serial listeners have no TCP port to probe, but a
+        // listener that is up holds its device, so wait for that. It used to
+        // be a 2 s sleep, which on a loaded host let a guest start its
+        // handshake against a device nobody had open yet.
+        let ptys: Vec<&std::path::Path> = pty_paths.iter().map(std::path::Path::new).collect();
+        if let Err(e) = crate::pty_ready::wait_until_holds(
+            &mut handle,
+            &ptys,
+            "zenohd (serial listeners)",
+            Duration::from_secs(10),
+        ) {
+            // #189 — FAIL LOUD if the router died. A zenohd built without
+            // `zenoh/transport_serial` (the pre-nros2 SDK binaries) refuses the
+            // serial listener ("Unicast not supported for serial protocol") and
+            // exits at once; returning the corpse left every guest hung
+            // silently at its serial handshake until the test timeout.
+            if let Ok(Some(status)) = handle.try_wait() {
+                return Err(TestError::ProcessFailed(format!(
+                    "zenohd exited ({status}) right after starting with serial \
+                     listener(s) — the provisioned zenohd likely lacks the \
+                     `zenoh/transport_serial` feature (needs the 1.7.2-nros2 \
+                     build; re-run `just zenohd setup` after `git pull`)."
+                )));
+            }
+            crate::process::kill_process_group(&mut handle);
+            return Err(e);
         }
 
         Ok(Self {
