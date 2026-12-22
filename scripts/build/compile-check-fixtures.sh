@@ -199,18 +199,8 @@ PYSTAMP
     done < <(find "$staged" -name Cargo.toml -not -path '*/target/*' -print0)
 }
 
-# Concatenate the shared target dir's dep-info into the row's own dir, so the
-# `.inputsig` closure (`dep-closure.py` reads `*.d` under the ROW dir) still
-# sees what the build read. A UNION over every row sharing the dir — wider than
-# this row's own closure, never narrower, which is the safe direction.
-_cc_copy_shared_depinfo() {
-    local shared="$1" staged="$2" f
-    : > "$staged/shared-target.d"
-    while IFS= read -r -d '' f; do
-        cat "$f" >> "$staged/shared-target.d"
-        printf '\n' >> "$staged/shared-target.d"
-    done < <(find "$shared" -name '*.d' -print0 2>/dev/null)
-}
+# shellcheck source=scripts/build/shared-depinfo.sh
+source "$repo_root/scripts/build/shared-depinfo.sh"
 
 # Build fixtures (id : src): same staging, but `cargo build -p demo_entry`
 # producing a runnable binary at build/compile-check/<id>/target/debug/demo_entry
