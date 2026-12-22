@@ -11,7 +11,7 @@ packages/testing/nros-tests/tests/subtree_guard.sh	1
 scripts/build/cmake-cache-guard.sh	1
 scripts/build/cmake-incremental.sh	1
 scripts/build/cmake-prefix.sh	1
-scripts/build/compile-check-fixtures.sh	17
+scripts/build/compile-check-fixtures.sh	16
 scripts/build/drop-family-artifacts.sh	1
 scripts/build/embedded-only-members.sh	1
 scripts/build/fixtures-build.sh	3

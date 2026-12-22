@@ -660,6 +660,16 @@ fixture-row-rmw:
 fixture-build-scope:
     @bash tests/fixture-build-scope-tests.sh
 
+# GitHub #7549 -- a compile-check row copies the dep-info of the cargo target it
+# shares with sibling rows under cargo's build-directory lock, so a sibling
+# rebuilding a unit can neither fail the copy nor narrow it. ~6 s, no build.
+[group("checks")]
+[metadata("topic", "fixtures")]
+[metadata("issue", "#7549")]
+[metadata("guideline", "none", "regression test for one race in the compile-check fixture build (#7549), not a general rule")]
+shared-depinfo:
+    @bash tests/shared-depinfo-tests.sh
+
 # GitHub #7184 -- the fixture manifest, test-workspace and template scanners
 # (fixture rows, lane coverage, scaffolds, generated trees) run as one
 # process. Each old gate is a rule of this family
