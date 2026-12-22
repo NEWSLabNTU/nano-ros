@@ -87,6 +87,72 @@ fn the_driver_warns_and_stops_nothing() {
     }
 }
 
+// GitHub #7058 item 1.
+/// L4's images write every partition's priority by hand. With each node's
+/// group on a sched task of its own whose priority is written for the RTOS,
+/// the analysis runs over those priorities as written (FreeRTOS's within the
+/// application band, at most 7), moves none, and stops nothing.
+#[test]
+fn authored_priorities_are_analysed_and_stop_nothing() {
+    let mut m = load(&scratch("authored").join("system_model.yaml"));
+    let nodes: Vec<String> = m
+        .structure
+        .nodes
+        .keys()
+        .map(|fqn| fqn.trim_start_matches('/').to_string())
+        .collect();
+    for (rtos, first) in [("posix", 80), ("freertos", 7), ("zephyr", 5)] {
+        let step = if rtos == "zephyr" { 1 } else { -1 };
+        for (i, n) in nodes.iter().enumerate() {
+            m.execution.tasks.insert(
+                format!("p_{n}"),
+                serde_json::from_value(
+                    serde_json::json!({ rtos: { "priority": first + step * i as i64 } }),
+                )
+                .unwrap(),
+            );
+        }
+        let groups: BTreeMap<String, Vec<CallbackGroupDecl>> = nodes
+            .iter()
+            .map(|n| {
+                let g: CallbackGroupDecl =
+                    toml::from_str(&format!("id = \"main\"\nsched_task = \"p_{n}\""))
+                        .expect("a group");
+                (n.clone(), vec![g])
+            })
+            .collect();
+        let why = nros_orchestration_ir::entry_groups::declined(&m, rtos, &groups)
+            .unwrap_or_else(|| panic!("{rtos}: every priority is authored"));
+        let facts = ImageFacts::default();
+        let d = nros_rt_driver::declined(
+            rtos,
+            &Inputs {
+                model: &m,
+                callback_groups: &groups,
+                facts: &facts,
+            },
+            &Target {
+                rtos,
+                priority_plan: None,
+            },
+            &why,
+            &Options::default(),
+        );
+        let c = d.analysed.unwrap_or_else(|| panic!("{rtos}: analysed"));
+        assert!(!c.safety, "{rtos}");
+        assert!(
+            c.schedule.refusals.is_empty(),
+            "{rtos}: {:?}",
+            c.schedule.refusals
+        );
+        for d in &c.diagnostics {
+            assert!(d.level <= Level::Warn, "{rtos}: {d:?}");
+        }
+        assert_eq!(d.report.error, None, "{rtos}");
+        m.execution.tasks.clear();
+    }
+}
+
 /// The one key that changes it: with a path supervised the same contract is a
 /// safety image's, and its unbounded arrivals stop the build.
 #[test]

@@ -20,7 +20,7 @@ mod emit;
 pub use contract::{Checked, check_contract};
 mod not_analysed;
 pub use emit::{Emit, Emitted, LevelsTo, SCHEMA_VERSION, render_text};
-pub use not_analysed::not_analysed;
+pub use not_analysed::{DeclineReport, declined};
 
 use std::collections::BTreeMap;
 
@@ -125,6 +125,21 @@ pub struct Report {
     pub lines: Vec<String>,
     /// The diagnostics at `deny` or `forbid`, rendered whole, when any.
     pub error: Option<String>,
+}
+
+impl Report {
+    /// Print the lines to stderr, as every road shows a finding; the error,
+    /// when there is one, for the road to stop on.
+    ///
+    /// # Errors
+    ///
+    /// The report's error: a finding at `deny` or `forbid`.
+    pub fn print(&self) -> Result<(), String> {
+        for line in &self.lines {
+            eprintln!("{line}");
+        }
+        self.error.clone().map_or(Ok(()), Err)
+    }
 }
 
 /// The result every road renders.

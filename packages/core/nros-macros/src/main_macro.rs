@@ -1415,17 +1415,30 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             },
             ..Default::default()
         };
-        if let Some(why) = &declined {
+        // GitHub #7058 -- an expansion with no callback group says when its
+        // contract states timing that nothing then analyses.
+        if let Some(why @ nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups) =
+            &declined
+        {
             eprintln!("nros::main!: {why}");
-            // GitHub #7058 -- and says when the contract states timing that
-            // nothing then analyses.
-            let report = nros_rt_driver::not_analysed("nros::main!", &model, why, &lint_opts);
-            for line in &report.lines {
-                eprintln!("{line}");
-            }
-            if let Some(e) = report.error {
-                return Err(syn::Error::new(model_lit.span(), e));
-            }
+            let no_facts = nros_orchestration_ir::image_facts::ImageFacts::default();
+            let d = nros_rt_driver::declined(
+                "nros::main!",
+                &nros_rt_driver::Inputs {
+                    model: &model,
+                    callback_groups: &node_groups,
+                    facts: &no_facts,
+                },
+                &nros_rt_driver::Target {
+                    rtos: &rtos,
+                    priority_plan: None,
+                },
+                why,
+                &lint_opts,
+            );
+            d.report
+                .print()
+                .map_err(|e| syn::Error::new(model_lit.span(), e))?;
         }
         // RFC-0151 D6 (GitHub #6326) -- the contract-level checks the CLI's
         // roads make, by the same driver call, before anything expands: the
@@ -1443,6 +1456,32 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             &model_path.display().to_string(),
         )
         .map_err(|e| syn::Error::new(model_lit.span(), e))?;
+        // GitHub #7058 -- every sched task authored: the authored levels are
+        // analysed as written, and nothing is applied.
+        if let Some(why @ nros_orchestration_ir::entry_groups::Declined::PlacementAuthored { .. }) =
+            &declined
+        {
+            eprintln!("nros::main!: {why}");
+            let facts = image_facts_from_adapter(&manifest_dir, image.as_deref(), &mut tracked)
+                .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
+            let d = nros_rt_driver::declined(
+                "nros::main!",
+                &nros_rt_driver::Inputs {
+                    model: &model,
+                    callback_groups: &node_groups,
+                    facts: &facts,
+                },
+                &nros_rt_driver::Target {
+                    rtos: &rtos,
+                    priority_plan: None,
+                },
+                why,
+                &lint_opts,
+            );
+            d.report
+                .print()
+                .map_err(|e| syn::Error::new(model_lit.span(), e))?;
+        }
         if declined.is_none() {
             // #6375 -- the facts the CLI resolved for this image from its RMW's
             // descriptor, read from the adapter crate it wrote them into: the
