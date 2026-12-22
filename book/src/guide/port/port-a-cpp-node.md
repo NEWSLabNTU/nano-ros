@@ -282,6 +282,16 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
   (`settings->polish = 1`, which autoware_osqp_interface defaults to), every
   solve allocates and frees again. On an RTOS or bare-metal image
   `find_package(osqp)` is refused for now.
+- **message_filters** (`<depend>message_filters</depend>`,
+  `message_filters::Subscriber`, `Synchronizer` with `ApproximateTime` or
+  `ExactTime`, `TimeSynchronizer`) works unchanged on Linux images: ROS 2
+  Humble's version, from the store (`nros setup --source message-filters`).
+  Each message a `Subscriber` delivers is a heap copy, which a synchronizer
+  queues until it pairs or drops it. A synchronizer can only pair what a topic's
+  receive ring delivered between two spins, so a burst larger than the ring
+  loses its tail whatever the `queue_size`; raise the ring for such a topic. On
+  an RTOS or bare-metal image `find_package(message_filters)` is refused for
+  now.
 - **Out of scope:** `tf2`, `image_transport`, `pluginlib`, `class_loader` and
   `dlopen` composition, and generic publishers by type name alone (pass the
   type hash: `create_generic_publisher(topic, type, type_hash, qos)`).

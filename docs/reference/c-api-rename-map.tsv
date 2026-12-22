@@ -315,6 +315,7 @@ NROS_RCLC_MESSAGE_INFO_H	NROS_RCLC_MESSAGE_INFO_H	build	build or configuration f
 NROS_RCLC_REQUEST_ID_H	NROS_RCLC_REQUEST_ID_H	build	build or configuration fact
 NROS_RCL_COMPAT_H	NROS_RCL_COMPAT_H	build	build or configuration fact
 NROS_RCUTILS_COMPAT_H	NROS_RCUTILS_COMPAT_H	build	build or configuration fact
+NROS_RCUTILS_HAVE_ASSERT_H	NROS_RCUTILS_HAVE_ASSERT_H	build	build or configuration fact
 NROS_RET_ALREADY_EXISTS	RCLC_RET_ALREADY_EXISTS	ret	no rcl code of this name
 NROS_RET_BAD_SEQUENCE	RCLC_RET_BAD_SEQUENCE	ret	no rcl code of this name
 NROS_RET_ERROR	RCL_RET_ERROR	ret	rcl names this code; value stays ours
@@ -463,7 +464,9 @@ NROS_UPSTREAM_PATH_RCL_TIME_H	NROS_UPSTREAM_PATH_RCL_TIME_H	build	build or confi
 NROS_UPSTREAM_PATH_RCL_TYPES_H	NROS_UPSTREAM_PATH_RCL_TYPES_H	build	build or configuration fact
 NROS_UPSTREAM_PATH_RCL_WAIT_H	NROS_UPSTREAM_PATH_RCL_WAIT_H	build	build or configuration fact
 NROS_UPSTREAM_PATH_RCUTILS_ALLOCATOR_H	NROS_UPSTREAM_PATH_RCUTILS_ALLOCATOR_H	build	build or configuration fact
+NROS_UPSTREAM_PATH_RCUTILS_ASSERT_H	NROS_UPSTREAM_PATH_RCUTILS_ASSERT_H	build	build or configuration fact
 NROS_UPSTREAM_PATH_RCUTILS_LOGGING_H	NROS_UPSTREAM_PATH_RCUTILS_LOGGING_H	build	build or configuration fact
+NROS_UPSTREAM_PATH_RCUTILS_LOGGING_MACROS_H	NROS_UPSTREAM_PATH_RCUTILS_LOGGING_MACROS_H	build	build or configuration fact
 NROS_USING_DLL	NROS_USING_DLL	build	build or configuration fact
 NROS_VIEW_H	NROS_VIEW_H	build	build or configuration fact
 NROS_VISIBILITY_H	NROS_VISIBILITY_H	build	build or configuration fact

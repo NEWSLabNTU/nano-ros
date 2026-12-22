@@ -2128,6 +2128,81 @@ osqp:
     done
     echo "OK: OSQP 0.6.2 from the store builds, solves with the stated allocation behaviour, links into a shared library, and a board image is refused"
 
+# GitHub #7477 (RFC-0159 D3) -- message_filters 4.3.20 from the store, through
+# `find_package(message_filters)`, as a ported package reaches it
+# (packages/api/nros-cpp/tests/compile/message-filters-find/), against nano-ros's
+# own C and C++ libraries (built here, ~9 s warm). It must
+#   - RUN the runtime test: approximate time pairs every message, exact time and
+#     the time synchronizer only equal stamps, a disconnected callback stays
+#     silent, and message_filters' rcutils warning reaches nano-ros's log at
+#     WARN (read back through a log sink);
+#   - REFUSE at configure time on a board image, saying why in plain words;
+#   - leave no message_filters source tracked in nano-ros.
+[private]
+[metadata("tier", "compile")]
+[group('needs:cli')]
+[group('needs:cmake')]
+[group('needs:cc')]
+[group('needs:sources')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#7477")]
+[metadata("guideline", "none", "a find-and-build check of one ported library")]
+message-filters:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/cargo.sh
+    source scripts/lib/grep-q.sh
+    if tracked="$(git ls-files 'synchronizer.h' '*/message_filters/synchronizer.h' '*/message_filters/connection.cpp')" && [ -n "$tracked" ]; then
+        echo "ERROR: message_filters sources are tracked in nano-ros; it comes from the store:" >&2
+        echo "$tracked" >&2
+        exit 1
+    fi
+    src="packages/api/nros-cpp/tests/compile/message-filters-find"
+    test -f "$src/CMakeLists.txt" || { echo "ERROR: $src/CMakeLists.txt is MISSING -- this check would pass on absence." >&2; exit 1; }
+    test -f packages/api/nros-cpp/tests/compile/message_filters_port_runtime.cpp || { echo "ERROR: message_filters_port_runtime.cpp is MISSING -- this check would pass on absence." >&2; exit 1; }
+    gen="$(nros_scoped_target_dir check-message-filters)"
+    export CARGO_TARGET_DIR="$gen"
+    placed="$gen/placed"
+    cgen="$(nros_locate_artifact c-include --placed-dir "$placed")"
+    cppgen="$(nros_locate_artifact cpp-include --placed-dir "$placed")"
+    nros_cargo_placed "$placed" nros-cpp nros-c -- build -p nros-c -p nros-cpp --no-default-features --features "{{C_API_SHIPPED_FEATURES}}" --quiet
+    # profile-literal-ok: unprofiled: the archive is from the plain `cargo build`
+    # above, so `target/debug/` IS its derived output dir.
+    nros_cpp_lib="$gen/debug/libnros_cpp.a"
+    incs="$cppgen;$cgen;$PWD/packages/api/nros-cpp/include;$PWD/packages/api/nros-c/include;$PWD/packages/core/nros-rmw-abi/include;$PWD/packages/platform/nros-platform-api/include"
+    out="$gen/message-filters"
+    rm -rf "$out/hosted" "$out/board"
+    log="$gen/message-filters-configure.log"
+    mkdir -p "$out"
+    if ! cmake -S "$src" -B "$out/hosted" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        "-DNROS_TEST_INCLUDE_DIRS=$incs" "-DNROS_TEST_LIBRARIES=$nros_cpp_lib;pthread;dl;m" > "$log" 2>&1; then
+        cat "$log" >&2
+        echo "ERROR: find_package(message_filters) failed on the host (above)." >&2
+        exit 1
+    fi
+    cmake --build "$out/hosted"
+    "$out/hosted/message_filters_port_runtime"
+    rc=0
+    cmake -S "$src" -B "$out/board" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        -DNROS_PLATFORM=freertos > "$log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "ERROR: find_package(message_filters) was found for a board image, where how the queued messages are stored is not decided." >&2
+        exit 1
+    fi
+    for want in 'message_filters is not available for' 'decided'; do
+        rc=0
+        nros_grep_q "$want" "$log" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            cat "$log" >&2
+            [ "$rc" -eq 1 ] || { echo "ERROR: could not read $log (grep exit $rc)." >&2; exit 1; }
+            echo "ERROR: the board configure failed, but not with the find module's refusal ('$want' missing, above)." >&2
+            exit 1
+        fi
+    done
+    echo "OK: message_filters 4.3.20 from the store pairs messages as upstream does on nano-ros, its rcutils warning reaches the log, and a board image is refused"
+
 # GitHub #7070 (RFC-0156 D7) -- parity with upstream: each ported library's
 # runtime test, the file `cpp-runtime` builds against nano-ros's port, built
 # unchanged against the ROS 2 install's OWN package (a CMake project that
