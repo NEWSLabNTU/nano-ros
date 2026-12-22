@@ -3613,6 +3613,11 @@ pub enum WakeSourceId {
     /// `min-rate-runtime` window. The park ends there so a rule judged by the
     /// clock, not by an arrival, judges on time (#6586).
     MonitorWindow,
+    /// #7437 -- the earliest deadline of a service request still waiting for
+    /// its reply. The park ends there so the client hears its timeout on time,
+    /// even on an entry that does not tick. Like a timer it releases a member:
+    /// the client's reply callback.
+    CallDeadline,
 }
 
 /// How many platform sources one executor can carry. A plain const, not a
@@ -5656,6 +5661,10 @@ impl<'s> Executor<'s> {
                 let bound_us = s
                     .next_timer_deadline_in_us(mask)
                     .map_or(left_us, |t| t.saturating_sub(since_us).min(left_us));
+                // #7437 -- and a service call of this band waiting for its reply.
+                let bound_us = s
+                    .call_next_due_in_us(mask)
+                    .map_or(bound_us, |c| c.min(bound_us));
                 // Compared with the last one this worker left a park for, so one
                 // raised before it got here is not missed.
                 let stops = waiter.stops.load(portable_atomic::Ordering::Acquire);
@@ -5850,6 +5859,72 @@ impl<'s> Executor<'s> {
     /// supervised route (0 when one is due), or `None` when none is waiting or
     /// the executor has no clock. A port that supervises with its own timer
     /// (`MECHANISM_TIMER`) re-arms it from this after each spin.
+    /// #7437 -- how long until the earliest service call of this worker's
+    /// band stops waiting for its reply, in microseconds from now; `None` when
+    /// no call has a deadline.
+    pub(crate) fn call_next_due_us(&self) -> Option<u64> {
+        self.call_next_due_in_us(self.band_slots(self.worker.level, self.worker.band))
+    }
+
+    /// #7437 -- [`Self::call_next_due_us`] over the service clients in
+    /// `mask`'s slots. The clock is read only when some call has a deadline.
+    pub(crate) fn call_next_due_in_us(&self, mask: super::slot_mask::SlotMask) -> Option<u64> {
+        let arena_ptr = self.arena.as_ptr() as *const u8;
+        let mut soonest: Option<u64> = None;
+        for (i, meta) in self.entries.iter().enumerate() {
+            let Some(meta) = meta else { continue };
+            if !matches!(meta.kind, EntryKind::ServiceClient) {
+                continue;
+            }
+            if i < MAX_CALLBACK_SLOTS && !mask.test(i) {
+                continue;
+            }
+            // SAFETY: every service-client entry starts with `ClientDueHeader`
+            // (pinned by the offset assertions beside it).
+            let due = unsafe {
+                (*(arena_ptr.add(meta.offset) as *const super::arena::ClientDueHeader)).call_due_us
+            };
+            if due != 0 {
+                soonest = Some(soonest.map_or(due, |s: u64| s.min(due)));
+            }
+        }
+        let due = soonest?;
+        let now = (self.clock_us_fn?)();
+        Some(due.saturating_sub(now))
+    }
+
+    /// #7437 -- give the service call just sent through the client in
+    /// `entry_index` a deadline `timeout` from now, or none. The executor parks
+    /// no later than that deadline, and clears it when the reply is taken.
+    /// Without a clock the deadline is not kept, and the park is unchanged.
+    pub fn set_service_call_deadline(
+        &mut self,
+        entry_index: usize,
+        timeout: Option<core::time::Duration>,
+    ) {
+        let Some(slot) = self.slot_of_raw(entry_index) else {
+            return;
+        };
+        let Some(Some(meta)) = self.entries.get(slot) else {
+            return;
+        };
+        if !matches!(meta.kind, EntryKind::ServiceClient) {
+            return;
+        }
+        let due = match (timeout, self.clock_us_fn) {
+            // 0 is "no deadline", so a deadline that lands on it moves by 1 us.
+            (Some(t), Some(clock)) => clock()
+                .saturating_add(t.as_micros().min(u64::MAX as u128) as u64)
+                .max(1),
+            _ => 0,
+        };
+        let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
+        // SAFETY: as `call_next_due_in_us`; this is the only reference.
+        unsafe {
+            (*(arena_ptr.add(meta.offset) as *mut super::arena::ClientDueHeader)).call_due_us = due;
+        }
+    }
+
     pub fn route_next_due_us(&self) -> Option<u64> {
         // No table, no clock read: this runs on every park.
         if self.monitor_table.is_empty() {
@@ -6090,6 +6165,13 @@ impl<'s> Executor<'s> {
             && due_us < best.0
         {
             best = (due_us, WakeSourceId::MonitorWindow);
+        }
+
+        // #7437 -- a service call's timeout is the executor's own deadline too.
+        if let Some(due_us) = self.call_next_due_us()
+            && due_us < best.0
+        {
+            best = (due_us, WakeSourceId::CallDeadline);
         }
 
         for (i, slot) in self.worker.wake_sources.iter().enumerate() {
@@ -13823,6 +13905,7 @@ impl<'s> Executor<'s> {
                 entry_ptr,
                 ServiceClientRawArenaEntry {
                     handle,
+                    call_due_us: 0,
                     reply_buffer: [0u8; REPLY_BUF],
                     pending: false,
                     reply_ready: core::sync::atomic::AtomicBool::new(false),
@@ -13914,6 +13997,7 @@ impl<'s> Executor<'s> {
                 ServiceClientCallbackEntry {
                     hdr: ServiceClientSendHeader {
                         handle,
+                        call_due_us: 0,
                         reply_buffer: [0u8; REPLY_BUF],
                         pending: false,
                         reply_ready: core::sync::atomic::AtomicBool::new(false),

@@ -9370,6 +9370,8 @@ pub const NROS_CPP_WAKE_SOURCE_PLATFORM: u8 = 3;
 pub const NROS_CPP_WAKE_SOURCE_ROUTE_DEADLINE: u8 = 4;
 /// An open contract-monitor window's close (silence or rate) bounded the park.
 pub const NROS_CPP_WAKE_SOURCE_MONITOR_WINDOW: u8 = 5;
+/// A service request's timeout, while it waited for its reply, bounded the park.
+pub const NROS_CPP_WAKE_SOURCE_CALL_DEADLINE: u8 = 6;
 
 /// The C encoding of a `WakeSourceId`: `(code, platform_index)`.
 ///
@@ -9385,6 +9387,7 @@ fn wake_source_code(src: nros_node::executor::WakeSourceId) -> (u8, u8) {
         W::Platform(i) => (NROS_CPP_WAKE_SOURCE_PLATFORM, i),
         W::RouteDeadline => (NROS_CPP_WAKE_SOURCE_ROUTE_DEADLINE, 0),
         W::MonitorWindow => (NROS_CPP_WAKE_SOURCE_MONITOR_WINDOW, 0),
+        W::CallDeadline => (NROS_CPP_WAKE_SOURCE_CALL_DEADLINE, 0),
     }
 }
 

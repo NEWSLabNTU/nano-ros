@@ -27250,3 +27250,84 @@ mod rta_bound {
         assert!(reached > 50, "the bound is far from what runs: {reached}");
     }
 }
+
+private_test_clock!(call_deadline_clock);
+
+/// #7437 -- a service call waiting for its reply bounds the park, so a client
+/// on an entry that does not tick hears its timeout on time instead of when
+/// something else next wakes the entry. The deadline is cleared with the call,
+/// and the park goes back to its other bounds.
+#[test]
+fn a_service_call_deadline_ends_the_park() {
+    call_deadline_clock::claim_at_us(1_000_000);
+    let mut executor = executor_with_clock_fn(MockSession::new(), call_deadline_clock::now_us);
+    let client = executor
+        .register_service_client_raw(
+            "/call_deadline",
+            "test/srv/T",
+            "h",
+            Some(release_probe_reply),
+            core::ptr::null_mut(),
+        )
+        .expect("client");
+    let idle_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    let (_, before) = executor.next_wake_bound_attributed_us(idle_us, None);
+    assert_ne!(
+        before,
+        super::spin::WakeSourceId::CallDeadline,
+        "no call yet"
+    );
+
+    executor.set_service_call_deadline(
+        client.to_raw(),
+        Some(core::time::Duration::from_millis(300)),
+    );
+    assert_eq!(
+        executor.next_wake_bound_attributed_us(idle_us, None),
+        (300_000, super::spin::WakeSourceId::CallDeadline),
+        "the park ends at the call's timeout"
+    );
+    call_deadline_clock::set_us(1_200_000);
+    assert_eq!(
+        executor.next_wake_bound_attributed_us(idle_us, None),
+        (100_000, super::spin::WakeSourceId::CallDeadline),
+        "the time left"
+    );
+    call_deadline_clock::set_us(1_400_000);
+    assert_eq!(
+        executor.next_wake_bound_attributed_us(idle_us, None),
+        (0, super::spin::WakeSourceId::CallDeadline),
+        "a deadline already passed ends the park at once"
+    );
+
+    executor.set_service_call_deadline(client.slot(), None);
+    let (_, after) = executor.next_wake_bound_attributed_us(idle_us, None);
+    assert_ne!(
+        after,
+        super::spin::WakeSourceId::CallDeadline,
+        "cleared with the call"
+    );
+}
+
+/// #7437 -- without a clock there is no deadline to keep, and the park is what
+/// it was.
+#[test]
+fn a_service_call_deadline_needs_a_clock() {
+    let mut executor: Executor =
+        Executor::from_session_with(MockSession::new(), &ExecutorConfig::default());
+    let client = executor
+        .register_service_client_raw(
+            "/call_deadline_no_clock",
+            "test/srv/T",
+            "h",
+            Some(release_probe_reply),
+            core::ptr::null_mut(),
+        )
+        .expect("client");
+    executor.set_service_call_deadline(
+        client.to_raw(),
+        Some(core::time::Duration::from_millis(300)),
+    );
+    let (_, source) = executor.next_wake_bound_attributed_us(1_000_000, None);
+    assert_ne!(source, super::spin::WakeSourceId::CallDeadline);
+}
