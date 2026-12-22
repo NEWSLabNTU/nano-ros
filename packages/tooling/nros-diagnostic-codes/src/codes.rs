@@ -515,7 +515,7 @@ diagnostics! {
     /// so no run-time deadline enforcement backs it: a missed deadline is
     /// caught only by the fault reactions the contract names, if at all. User
     /// ruling 2026-12-22.
-    0053 RtHazardUnsupervised {
+    0057 RtHazardUnsupervised {
         title: "an ASIL hazard is declared and no run-time deadline enforcement backs it",
         surfaces: [Cli, BuildScript],
         remedy: "supervise the node paths the hazard depends on (`supervise:` with a route \
@@ -530,7 +530,7 @@ diagnostics! {
     /// runs on the client's own level, which deadlocks, or on one that cannot
     /// preempt it, a priority inversion bounded by all the work between. No
     /// table lowers it: the call cannot be answered in time on any image.
-    0054 RtCallUnanswerable {
+    0058 RtCallUnanswerable {
         title: "a blocking call waits for a server that cannot run before it",
         surfaces: [Cli, BuildScript],
         remedy: "make the call `call: async` (send now, take the response on a later \
@@ -543,7 +543,7 @@ diagnostics! {
     /// nobody answers stays open until the RMW backend gives it up, and
     /// nothing bounds when the component learns it. A warning; the safety
     /// profile denies it.
-    0055 RtCallUnbounded {
+    0059 RtCallUnbounded {
         title: "an async service client states no timeout",
         surfaces: [Cli, BuildScript],
         remedy: "state `cli.<endpoint>.timeout` on the client in the contract, or accept it \
@@ -556,7 +556,7 @@ diagnostics! {
     /// A client of a server that cannot preempt it states no `call:`, or one
     /// side of a call runs on no level of the image, so the blocking-call
     /// rule cannot judge the call.
-    0056 RtCallUnjudged {
+    0060 RtCallUnjudged {
         title: "a call the blocking-call rule cannot judge",
         surfaces: [Cli, BuildScript],
         remedy: "state `call: async` or `call: blocking` on the client in the contract, and \

@@ -95,12 +95,12 @@
 /** the contract states timing and no response time was analysed */
 #define NROS_DIAG_RT_NOT_ANALYSED "NROS-0052"
 /** an ASIL hazard is declared and no run-time deadline enforcement backs it */
-#define NROS_DIAG_RT_HAZARD_UNSUPERVISED "NROS-0053"
+#define NROS_DIAG_RT_HAZARD_UNSUPERVISED "NROS-0057"
 /** a blocking call waits for a server that cannot run before it */
-#define NROS_DIAG_RT_CALL_UNANSWERABLE "NROS-0054"
+#define NROS_DIAG_RT_CALL_UNANSWERABLE "NROS-0058"
 /** an async service client states no timeout */
-#define NROS_DIAG_RT_CALL_UNBOUNDED "NROS-0055"
+#define NROS_DIAG_RT_CALL_UNBOUNDED "NROS-0059"
 /** a call the blocking-call rule cannot judge */
-#define NROS_DIAG_RT_CALL_UNJUDGED "NROS-0056"
+#define NROS_DIAG_RT_CALL_UNJUDGED "NROS-0060"
 
 #endif /* NROS_DIAGNOSTICS_H */

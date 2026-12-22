@@ -1890,7 +1890,7 @@ mod tests {
         bake(false, "").expect("a warning only");
         let msg = format!("{:#}", bake(true, "").expect_err("refused"));
         assert!(
-            msg.contains("NROS-0055") && msg.contains("State `cli.add.timeout`"),
+            msg.contains("NROS-0059") && msg.contains("State `cli.add.timeout`"),
             "{msg}"
         );
         bake(true, "      timeout_ms: 500.0\n").expect("the timeout is stated");
