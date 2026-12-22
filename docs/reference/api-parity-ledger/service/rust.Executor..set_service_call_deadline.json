@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::set_service_call_deadline",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "GitHub #7437 -- gives the service call just sent through one client a deadline (`WakeSourceId::CallDeadline`), so a parked executor wakes when the call times out and the component's reply callback gets `NoReply::TimedOut` without a polling tick. The executor clears it when the reply is taken; without a clock it is not kept. No rclrs counterpart: an rclrs client's timeout is a future the caller awaits, and nano-ros's callback-driven components have no task to await one."
+}
