@@ -1342,6 +1342,20 @@ impl Took {
     }
 }
 
+// GitHub #7448.
+/// What [`SlotTag::count_refusal`] says to do about a subscription whose
+/// dispatch ended on a refused message.
+#[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusals {
+    /// Ask for another pass: what waits behind it may be taken.
+    Ask,
+    /// This is the 15th in a row: stop asking, and say so once.
+    Stop,
+    /// Asking stopped already.
+    Stopped,
+}
+
 #[cfg(any(has_rmw, test))]
 impl SlotTag {
     /// No callback group: an occupant registered without a node.
@@ -1412,17 +1426,20 @@ impl SlotTag {
     }
 
     // GitHub #7448.
-    /// A dispatch ended on a refused message: count it. `false` once 15 have
-    /// come with none taken and the queue never empty between them.
+    /// A dispatch ended on a refused message: count it. `Stop` once 15 have
+    /// come with none taken and the queue never empty between them, and
+    /// `Stopped` for each refusal after that.
     #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
-    pub(crate) fn count_refusal(&self) -> bool {
-        self.flags
-            .fetch_update(
-                portable_atomic::Ordering::AcqRel,
-                portable_atomic::Ordering::Acquire,
-                |f| (f & Self::REFUSALS != Self::REFUSALS).then(|| f + Self::ONE_REFUSAL),
-            )
-            .is_ok()
+    pub(crate) fn count_refusal(&self) -> Refusals {
+        match self.flags.fetch_update(
+            portable_atomic::Ordering::AcqRel,
+            portable_atomic::Ordering::Acquire,
+            |f| (f & Self::REFUSALS != Self::REFUSALS).then(|| f + Self::ONE_REFUSAL),
+        ) {
+            Ok(f) if (f + Self::ONE_REFUSAL) & Self::REFUSALS == Self::REFUSALS => Refusals::Stop,
+            Ok(_) => Refusals::Ask,
+            Err(_) => Refusals::Stopped,
+        }
     }
 
     /// A message was taken, or none is left: the next refusal is the first.
@@ -3470,3 +3487,25 @@ mod verification {
 /// host task that will call `Executor::run_deferred` or
 /// `Executor::run_deferred_handle`.
 pub type DeferNotify = fn(ctx: *mut core::ffi::c_void, handle: HandleId);
+
+// GitHub #7448.
+#[cfg(all(test, feature = "alloc", feature = "rmw-cffi"))]
+mod refusal_count_tests {
+    use super::*;
+
+    /// Fourteen refusals in a row ask for another pass, the 15th stops the
+    /// asking (and is the one that is logged), and every later one stays
+    /// stopped until a message is taken or the queue empties.
+    #[test]
+    fn the_fifteenth_refusal_in_a_row_stops_the_asking_once() {
+        let tag = SlotTag::default();
+        for n in 1..15 {
+            assert_eq!(tag.count_refusal(), Refusals::Ask, "refusal {n}");
+        }
+        assert_eq!(tag.count_refusal(), Refusals::Stop);
+        assert_eq!(tag.count_refusal(), Refusals::Stopped);
+        assert_eq!(tag.count_refusal(), Refusals::Stopped);
+        tag.forget_refusals();
+        assert_eq!(tag.count_refusal(), Refusals::Ask);
+    }
+}

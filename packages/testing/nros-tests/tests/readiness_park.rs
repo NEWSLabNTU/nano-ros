@@ -2083,6 +2083,19 @@ mod scheduling_rules {
     /// callback of its own level has something to run. Every message the
     /// backend kept has run or was refused at the end, so a level that spins
     /// without running it fails too.
+    ///
+    /// Two exceptions, outside what these schedules make:
+    /// - It holds while no 15 messages in a row are refused on one
+    ///   subscription. After the 15th the level stops asking for it, so a
+    ///   backend that refuses for ever cannot keep it spinning; the next
+    ///   message taken, or an empty queue, resets the count.
+    /// - It does not cover a callback held back on purpose: by a time window
+    ///   or a budget on its scheduling context, or by a trigger not yet met.
+    ///   A window that code sets is not seen by the analysis, and nothing
+    ///   refuses it yet; a budget is refused where the contract states it and
+    ///   not seen when only code sets it (GitHub #7453). A trigger that can
+    ///   hold callbacks back is to be reported as having no bound
+    ///   (GitHub #7443).
     #[test]
     fn a_level_is_never_idle_while_one_of_its_callbacks_waits() {
         for_each_schedule(|w, what| {
