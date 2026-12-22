@@ -290,8 +290,8 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
   queues until it pairs or drops it. A synchronizer can only pair what a topic's
   receive ring delivered between two spins, so a burst larger than the ring
   loses its tail whatever the `queue_size`; raise the ring for such a topic. On
-  an RTOS or bare-metal image `find_package(message_filters)` is refused for
-  now.
+  an RTOS or bare-metal image, see
+  [Synchronize topics on a board](./synchronize-topics-on-a-board.md).
 - **Out of scope:** `tf2`, `image_transport`, `pluginlib`, `class_loader` and
   `dlopen` composition, and generic publishers by type name alone (pass the
   type hash: `create_generic_publisher(topic, type, type_hash, qos)`).

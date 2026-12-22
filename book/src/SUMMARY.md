@@ -98,6 +98,7 @@
   - [Troubleshoot](./guide/deploy/troubleshoot.md)
 - [Port from ROS 2]()
   - [Port a C++ node](./guide/port/port-a-cpp-node.md)
+  - [Synchronize topics on a board](./guide/port/synchronize-topics-on-a-board.md)
   - [Move a ROS 2 project over](./guide/port/move-a-ros2-project.md)
 
 # Background

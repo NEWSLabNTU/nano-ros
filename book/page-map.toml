@@ -750,6 +750,13 @@ was = ["from-ros2/porting-a-cpp-node.md"]
 note = "Port a C++ node (W8): the porting steps with real before/after edits. Its rclcpp-surface table and the measured ros2/examples table went to reference/cpp-api (rclcpp compatibility); its actions section was already there. The Node::ok, SharedPtr and TimerBase explanations are condensed into If it doesn't work; W10 took their why into background/differences-from-ros2 (Where C++ code behaves differently)"
 
 [[page]]
+book = "user"
+path = "guide/port/synchronize-topics-on-a-board.md"
+action = "new issue-7477"
+batch = "issue-7477-boards"
+note = "Synchronize topics on a board: message_filters on an RTOS or bare-metal image -- the queue size to state, callbacks by reference, where the synchronizer's block lives and how big it is, the cap, what a board refuses"
+
+[[page]]
 old = "start-here/migration-guide.md"
 book = "user"
 path = "guide/port/move-a-ros2-project.md"

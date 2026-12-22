@@ -997,7 +997,8 @@ jobs:
           just check declared-qos-registration
       # GitHub #7477 -- message_filters from the store, through its find module,
       # against nano-ros's C and C++ libraries (built in the gate, ~9 s warm):
-      # a run of the synchronizers and the board-image refusal. On the events
+      # a run of the synchronizers, and the board headers paired against
+      # upstream's on one stream, with their refusals. On the events
       # that provision the compile-tier sources, which include `message-filters`.
       - name: just check message-filters
         if: ${{ !cancelled() && contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}

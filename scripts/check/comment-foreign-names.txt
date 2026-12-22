@@ -611,3 +611,6 @@ to_angle
 
 # Eigen (its assertion macro, named in nano-ros's embedded-defaults header)
 eigen_assert
+
+# upstream message_filters (its event wrapper, which the board version replaces)
+MessageEvent
