@@ -294,34 +294,38 @@ placed where their facts first exist. "Gap" marks an analysis RFC-0150 does not 
 
 | Analysis | Level | Status | Default when it fails | Notes and references |
 | --- | --- | --- | --- | --- |
-| Contract well-formedness, QoS agreement, fault-reaction agreement | L1 | exists (`qos_agreement`, `violation_agreement`) | error | |
-| Endpoint inventory join | L1 | exists (RFC-0150 §9.18) | error | |
-| Release classification (S1) | L2 | exists (`callback_record`) | unanalysable: lint | |
-| Chain well-formedness and necessary latency check (Σ D ≤ L) | L2 | partial | error | |
-| FTTI against declared latencies | L2 | exists in rlm and `ftti_budget` | error | |
-| Utilisation, necessary per core | L3 | partial (`levels` C+B ≤ D) | error | |
-| **Queue backlog against depth** | L2 | **gap** | lint, deny on safety | network calculus backlog bound from arrival curves against KEEP_LAST depth and RMW buffers; an overflow is a loss that must enter (m, K) |
-| Groups, exclusion, levels, ranks (S2, S4, S5) | L3 | exists | | |
+| Contract well-formedness, QoS agreement, fault-reaction agreement | L1 | exists, not a pass: `qos_agreement`, `violation_agreement`, run by the driver's contract check and `nros::main!` | error (NROS-0049, NROS-0051) | L1 is rlm's level (D12); a pass manager at L1 waits on rlm's |
+| Endpoint inventory join | L1 | exists, not a pass: `nros-node` `declared_inventory` (RFC-0150 §9.18) | error | it runs where the build observes the endpoints, before any level exists |
+| Release classification (S1) | L2 | exists (`callback_record`); pass `out-of-analysis` reports what it leaves out | unanalysable: lint (NROS-0022, NROS-0023) | a release derived later goes to the fixed point (#6812) |
+| Chain well-formedness and necessary latency check (Σ D ≤ L) | L2 | partial: NROS-0024 `RtDeadlineInfeasible`, no pass of its own | error | the sufficient check is `chain-compose` at L4; the necessary one stays partial until rlm's L2 owns chains (D12) |
+| FTTI against declared latencies | L2 | exists, not a pass: rlm and `ftti_budget`, run by the contract monitors | error (NROS-0050) | the realized check is the pass `ftti-realized` below |
+| Utilisation, necessary per core | L3 | partial (`levels` C + B ≤ D) | error | the exact test is `rta`; a per-core utilisation bound adds nothing a verdict does not, so no pass is planned |
+| Queue backlog against depth | L4 | exists inside `rta`: a KEEP_LAST queue is held to the backlog its arrivals build (gap `queue-depth`) | premise (`rt-premise`): deny on safety | #6304. It is at L4, not L2 as first placed, because the backlog needs the release jitter the fixed point derives |
+| Groups, exclusion, levels, ranks (S2, S4, S5) | L3 | exists (`levels`, `entry_groups`, `callback_rank`), checked by each level's validator | error (NROS-0025, NROS-0031) | lowering, not a pass: the levels are what a pass reads |
 | Blocking from levels B(κ) | L3 | exists (`levels::blocking`) | | |
-| **Blocking from shared resources** | L3 | **gap** | error if a resource has protocol `None` | D13: every resource (RMW-internal mutexes such as the zenoh-pico session and Cyclone, exclusive groups, drivers) with its protocol and a blocking term per resource; today only the executor lock is assumed (P-lock) |
-| **Self-suspension** | L3 | **gap** (refusal only, `blocking_calls`) | lint, deny on safety | a callback that waits on a reply, a read or I/O; classic RTA is unsafe with suspension (Chen, Nelissen et al. 2019) |
-| Level order search (S5.R12, Audsley) | L3 | open (#6152) | | |
-| **Sensitivity and slack** | L4 | **gap** | note | how much each C can grow before a miss; most C are Declared, so this is the number a reviewer needs; standard output of industrial tools |
-| Realization outcomes per dimension (S6) | L4 | exists (`realization`) | refusal on safety | |
-| **Interrupt interference** | L4 | **gap** | unanalysable until stated | each interrupt source as a top-priority sporadic task with its C and rate; a network receive interrupt's rate follows the traffic, not our releases |
-| **Tick granularity** | L4 | **gap** | (adds jitter) | a timer release is rounded to the tick: up to one tick of release jitter, added by the lowering |
-| **Cache-related preemption delay** | L4 | **gap** | (adds to C) | a per-preemption cost on cores with caches; zero on cache-less Cortex-M0/M3/M4 |
-| **Interference between cores** | L4 | **gap**, stated on every verdict of a multi-core image (`core-interference`, #6307) | stated precondition | clusters (D14); shared bus, memory, DMA and cross-core locks (cross-core locks are D13 `MrsP` resources); AMC 20-193 and AC 20-193 require each channel identified and bounded or mitigated |
-| Response time (S7.R1 to S7.R5) | L4 | exists, unwired (`rta`) | miss: error on a hard deadline | |
-| S3/S7 fixed point | L4 | gap in wiring | | RFC-0150 §3.3 |
-| Hop delay and loss (S3, §6.7a) | L4 | exists (`transport_delay`, `can_bus`) | | |
-| **Clock offset between devices** | L4 | partial (`clock_offset`, `Rir.clock_offsets`; the realized FTTI charges it to a lateness detector) | premise (`clock-offset`) | the offset bound is a fact of the board network file, `[network.<n>.clock]`; zero only for a stamp provably the image's own epoch clock; recorded per stamped crossing for S7.R6's chain composition, which is rlm's and not written (RFC-0150 S7.R6, S8.R5r; #6308) |
-| Chain latency, data age, reaction time (S7.R6, S7.R7) | L4 | not written | error on a stated latency | Casini et al. 2019; Teper et al. 2022 |
-| Miss and drop rules, (m, K) (S7.R8, S7.R9) | L4 | not written | error on a stated requirement | |
-| **Start-up and mode-change horizon** | L4, per mode (D16) | partial (`horizons`; the mode side uses the union analysis until per-mode lowering, #6599) | premise (`startup`, `mode-change`): an unstated horizon is a gap under `rt-premise`, so a safety image stops and others warn (ruled 2026-12-14) | discovery, session set-up and lifecycle transitions are transients the steady-state analysis does not cover; the guarantee states the time after which it holds (RFC-0150 S7.R11, S7.R12; #6309) |
-| **Fault detection plus reaction within FTTI, with realized latencies** | L4 | rule written (RFC-0150 S8.R5r); pass `ftti-realized` pending (#6311) | error | ISO 26262's FTTI with the realized monitor and reaction latencies; its detection term needs the monitor window to end the park (#6586) |
+| Blocking from shared resources | L4 | partial, inside `rta`: the RMW's locks with their protocol and longest hold (D13); the analysable profile's `rt-profile-lock-protocol` and `rt-profile-pass-lock` | premise; deny on safety (`nros::analysable`) | #6303, #6456. Exclusive groups, drivers and cross-core (`MrsP`) locks are not yet named resources |
+| Self-suspension | L4 | exists inside `rta`: a mid-run wait counts as computation (`Suspension`); `rt-profile-suspension` | premise; deny on safety | #6302. No suspension-aware analysis: an unbounded wait is refused |
+| Level order search (S5.R12, Audsley) | L3 | exists (`levels::audsley_order`), tried when the chain-aware order misses | | #6152 |
+| Sensitivity and slack | L4 | exists, not a pass: `sensitivity`, run from placement on the accepted placement | note: `rt-headroom` (NROS-0030) under a fifth of C | #6310. The headroom reaches the level files and the sensitivity view in M6 (#6330) |
+| Realization outcomes per dimension (S6) | L4 | exists (`realization`) | refusal on safety (NROS-0026, NROS-0048) | lowering, not a pass: it is how L4 is built |
+| Interrupt interference | L4 | exists inside `rta`: each source a top-priority sporadic task (gap `interrupts`); `rt-profile-interrupts` | unanalysable until stated | #6301 |
+| Tick granularity | L4 | exists inside `rta` and the fixed point: a timer release is widened by the tick, and an unstated tick is missing (gap `tick`) | premise | #6305 |
+| Cache-related preemption delay | L4 | exists inside `rta`: the board's `crpd_us`, charged per preemption | (adds to C) | #6306; zero on a cache-less core, stated so |
+| Interference between cores | L4 | gap, stated on every verdict of a multi-core image (`core-interference`) | stated precondition | #6307 (open). The bound itself (shared bus, memory, DMA, cross-core locks) is not written; clusters are D14 |
+| Response time (S7.R1 to S7.R5) | L4 | pass `rta`, on the arrivals `fixed-point` settled | miss: error on a hard deadline (NROS-0047, NROS-0052) | |
+| S3/S7 fixed point | L4 | pass `fixed-point` | unbounded release (NROS-0022) | #6648, #6649 |
+| Hop delay and loss (S3, §6.7a) | L4 | pass `hop-bounds` (`transport_delay`, `can_bus`, `guard_hops`) | (NROS-0046) | |
+| Clock offset between devices | L4 | partial: `clock_offset`, `Rir.clock_offsets`, charged by `ftti-realized` | premise (`clock-offset`) | #6308. Composing it into a chain's latency per S7.R6 is rlm's, not written |
+| Chain latency, data age, reaction time (S7.R6, S7.R7) | L4 | pass `chain-compose`: one bound answers reaction time and data age | error on a stated latency (NROS-0037, NROS-0038, NROS-0039) | #6650; the waterfall view is M5 (#6329) |
+| Miss and drop rules, (m, K) (S7.R8, S7.R9) | L4 | per callback inside `rta` (S7.R8-wh); on a chain in `chain-compose` (M5, #6329) | error on a stated requirement | a chain's loss is stated in time (`max_outage`), which this analysis does not compose |
+| Start-up and mode-change horizon | L4, per mode (D16) | pass `horizons`; the mode side uses the union analysis until per-mode lowering | premise (`startup`, `mode-change`) | #6309; per-mode lowering is #6599 (open) |
+| Fault detection plus reaction within FTTI, with realized latencies | L4 | pass `ftti-realized` | error (NROS-0032) | #6311, #6586 |
 | Assurance plan (S8) | report | not written | | M8 |
-| Sizing, stack and memory | L5 | exists (sizing descriptor, stack floors) | error | |
+| Sizing, stack and memory | L5 | exists, not a pass: the sizing descriptor, `executor_sizing`, stack floors | error (NROS-0021) | it runs on the build's own road, after the analysis |
+
+Every row above is a pass, runs inside a named pass, or says why it is not one. The **Level** column is where a row's
+facts first exist; today every pass but `out-of-analysis` and `merge-semantics` (L2) runs at L4.
+*Audited 2026-12-23 (M6, #6330).*
 
 Two placements are deliberate. **RTA is at L4, not L3**: its input includes the tick, interrupts and the
 decomposed kernel overheads (D9), which are realization facts (RFC-0150 S7's input already includes M6).
@@ -845,7 +849,7 @@ missing analyses are #6301 to #6311.
 | **M3 — Passes, and RTA in the build** | the derivation split into lowerings and passes (D3); `rta` and the S3/S7 fixed point running on RIR; the target fact record with decomposed overheads and the in-tree timing suite (D9); the executor's per-callback counters (D10); `nros rt why`; the worst-case timeline in Perfetto | every in-tree image has a verdict per callback; the timeline opens in Perfetto beside an RFC-0142 trace |
 | **M4 — The unsafe gaps closed** | interrupts (#6301), self-suspension (#6302), RMW locks as D13 resources (#6303), queue backlog (#6304), with the arrival-curve view | each pass has its RFC-0150 rule, a regression test that fails without it, and its diagnostic |
 | **M5 — Chains and loss** | S7.R6 to S7.R9: chain latency, data age, reaction time and (m, K); the chain waterfall; `nros rt compare` against traces | an end-to-end requirement in an in-tree contract is met or refused with its terms; an observation above a bound is an error |
-| **M6 — The rest, and the ecosystem** | tick (#6305), CRPD (#6306), core interference and multi-core clusters (#6307, D14), clock offset (#6308), start-up and mode horizons with per-mode analysis (#6309, D16), sensitivity (#6310), FTTI with realized latencies (#6311); the sensitivity view; AMALTHEA, Cheddar, MAST and DOT export; the specification items and generated traceability (D17); the editor (D11) | every row of D8 is a pass or says why not; an exported AMALTHEA model loads in APP4MC |
+| **M6 — The rest, and the ecosystem** | tick (#6305), CRPD (#6306), core interference and multi-core clusters (#6307, D14), clock offset (#6308), start-up and mode horizons with per-mode analysis (#6309, D16), sensitivity (#6310), FTTI with realized latencies (#6311); the sensitivity view; AMALTHEA, Cheddar, MAST and DOT export; the specification items and generated traceability (D17); the editor (D11, split out to #7566 on 2026-12-23: M6 closes without it) | every row of D8 is a pass or says why not; an exported AMALTHEA model of an in-tree image validates against the AMALTHEA schema of the pinned APP4MC version (a manual load in APP4MC is recorded on #6330 when someone with APP4MC does it) |
 
 M1 and M2 change no verdict and can start as soon as M0 is ruled. M4 is the milestone that makes a `Meets`
 trustworthy on a networked board. The views arrive with the passes they show, not afterwards, so every
