@@ -948,6 +948,7 @@ jobs:
         run: |
           source ./activate.sh
           scripts/ci/net-retry.sh -- nros setup \
+            --source osqp --source qdldl \
             --source px4-rs --source zenoh-pico --source mbedtls --source micro-cdr \
             --source micro-xrce-dds-client --source cyclonedds-src
 
@@ -999,6 +1000,15 @@ jobs:
         run: |
           source ./activate.sh
           just check cpp-capability-layout
+      # GitHub #7472 -- OSQP from the store, through its find modules: a small
+      # CMake build of OSQP itself (~25 C sources), a solve with the allocation
+      # checks, and the board-image refusal. On the events that provision the
+      # compile-tier sources, which include `osqp` and `qdldl` (two small clones).
+      - name: just check osqp
+        if: ${{ !cancelled() && contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) }}
+        run: |
+          source ./activate.sh
+          just check osqp
       # GitHub #7070 -- the tf2 and tf2_eigen runtime tests built unchanged against
       # this image's own ROS packages (ros-base carries both). Two small CMake
       # builds, ~2 s; here because this is the PR job whose image has them.
@@ -3387,6 +3397,11 @@ jobs:
         run: |
           source ./activate.sh
           just check cpp-capability-layout
+      - name: just check osqp (warms `check-fast-compile`)
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check osqp
       - name: just check ported-upstream-parity (warms `check-fast-compile`)
         if: ${{ !cancelled() }}
         run: |

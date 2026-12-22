@@ -2077,6 +2077,31 @@ version_why = "OURS, not upstream's: a rosdep key carries no version, and empy 4
 from = "rosidl_parser/package.xml"
 pip = "lark"
 
+# GitHub #7472 -- OSQP for ported C++ packages (Autoware's MPC controller,
+# through autoware_osqp_interface). An UNCHANGED upstream library, so it comes
+# from the store and is never copied into the tree; `cmake/find/Findosqp.cmake`
+# compiles it with nano-ros's own recipe and reaches the trees through
+# `nros_locate_source`.
+#
+# Version: ROS Humble's osqp_vendor 0.2.0 builds upstream OSQP v0.6.2 (its
+# recipe pins `git_tag "v0.6.2"`; Humble's libosqp.so reports 0.6.2), and
+# autoware_core 1.10.0 is written against that API (`c_int`, `osqp/osqp.h`).
+# Measured: every header at this tag is identical to Humble's
+# /opt/ros/humble/include/osqp/*.h. qdldl is OSQP's git submodule; this is the
+# commit v0.6.2 pins it to, as its own row so the store holds it whether or not
+# a clone follows submodules. Its qdldl.h is identical to Humble's too.
+[source.osqp]
+version = "0.6.2"
+git = "https://github.com/osqp/osqp"
+ref = "f9fc23d3436e4b17dd2cb95f70cfa1f37d122c24"
+location = "store"
+
+[source.qdldl]
+version = "0.0.0-osqp0.6.2"
+git = "https://github.com/osqp/qdldl"
+ref = "7d16b70a10a152682204d745d814b6eb63dc5cd2"
+location = "store"
+
 # --- OS packages (phase-327 W1, RFC-0062) -----------------------------------
 #
 # Abstract keys mapped per package manager. `nros setup --system` composes the

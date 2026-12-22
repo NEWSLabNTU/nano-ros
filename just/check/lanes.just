@@ -2003,6 +2003,70 @@ eigen-embedded:
     }
     echo "OK: Eigen 3.4.0 links for Cortex-M3/M4F/R5 without the heap; a package's own definition, the per-target opt-out and the knob all hold"
 
+# GitHub #7472 -- OSQP 0.6.2 from the store, through `find_package(osqp_vendor)`
+# and `find_package(osqp)`, as autoware_osqp_interface reaches it
+# (packages/api/nros-cpp/tests/compile/osqp-find/). It must
+#   - build OSQP from the store and RUN the runtime test: OSQP's demo QP against
+#     its known answer, `c_int` 64-bit as Humble builds it, and the stated
+#     allocation behaviour (setup allocates; solve and the updates allocate
+#     nothing with polishing off; polishing allocates on every solve), counted
+#     through the linker's --wrap;
+#   - link OSQP into a SHARED library, as Autoware builds it;
+#   - REFUSE at configure time on a board image, saying why in plain words;
+#   - leave no OSQP or qdldl source tracked in nano-ros.
+[private]
+[metadata("tier", "compile")]
+[group('needs:cli')]
+[group('needs:cmake')]
+[group('needs:cc')]
+[group('needs:sources')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#7472")]
+[metadata("guideline", "none", "a find-and-build check of one ported library")]
+osqp:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/cargo.sh
+    source scripts/lib/grep-q.sh
+    if tracked="$(git ls-files 'osqp.h' '*/osqp.h' 'osqp.c' '*/osqp.c' 'qdldl.h' '*/qdldl.h' 'qdldl.c' '*/qdldl.c')" && [ -n "$tracked" ]; then
+        echo "ERROR: OSQP sources are tracked in nano-ros; it comes from the store:" >&2
+        echo "$tracked" >&2
+        exit 1
+    fi
+    src="packages/api/nros-cpp/tests/compile/osqp-find"
+    test -f "$src/CMakeLists.txt" || { echo "ERROR: $src/CMakeLists.txt is MISSING -- this check would pass on absence." >&2; exit 1; }
+    out="$(nros_scoped_target_dir check-osqp)"
+    rm -rf "$out/hosted" "$out/board"
+    log="$out/configure.log"
+    mkdir -p "$out"
+    if ! cmake -S "$src" -B "$out/hosted" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" > "$log" 2>&1; then
+        cat "$log" >&2
+        echo "ERROR: find_package(osqp_vendor) / find_package(osqp) failed on the host (above)." >&2
+        exit 1
+    fi
+    cmake --build "$out/hosted"
+    "$out/hosted/osqp_port_runtime"
+    rc=0
+    cmake -S "$src" -B "$out/board" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        -DNROS_PLATFORM=freertos > "$log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "ERROR: find_package(osqp) was found for a board image, where how the solver gets its memory is not decided." >&2
+        exit 1
+    fi
+    for want in 'OSQP is not available for' 'decided'; do
+        rc=0
+        nros_grep_q "$want" "$log" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            cat "$log" >&2
+            [ "$rc" -eq 1 ] || { echo "ERROR: could not read $log (grep exit $rc)." >&2; exit 1; }
+            echo "ERROR: the board configure failed, but not with the find module's refusal ('$want' missing, above)." >&2
+            exit 1
+        fi
+    done
+    echo "OK: OSQP 0.6.2 from the store builds, solves with the stated allocation behaviour, links into a shared library, and a board image is refused"
+
 # GitHub #7070 (RFC-0156 D7) -- parity with upstream: each ported library's
 # runtime test, the file `cpp-runtime` builds against nano-ros's port, built
 # unchanged against the ROS 2 install's OWN package (a CMake project that

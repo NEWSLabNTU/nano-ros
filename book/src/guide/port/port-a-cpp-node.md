@@ -273,6 +273,15 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
 
 - **Message strings** are `rclcpp::FixedString<N>`, not `std::string`: assign
   with `message.data = s.c_str()`.
+- **OSQP** (`<depend>osqp_vendor</depend>`, `find_package(osqp)`,
+  `osqp::osqp`) builds unchanged on Linux images: OSQP 0.6.2, as on Humble,
+  from the store (`nros setup --source osqp --source qdldl`). Mind its memory
+  use: `osqp_setup` allocates the solver's workspace on the heap and
+  `osqp_cleanup` frees it. With polishing off, `osqp_solve` and the
+  `osqp_update_*` calls allocate nothing. With polishing on
+  (`settings->polish = 1`, which autoware_osqp_interface defaults to), every
+  solve allocates and frees again. On an RTOS or bare-metal image
+  `find_package(osqp)` is refused for now.
 - **Out of scope:** `tf2`, `image_transport`, `pluginlib`, `class_loader` and
   `dlopen` composition, and generic publishers by type name alone (pass the
   type hash: `create_generic_publisher(topic, type, type_hash, qos)`).
