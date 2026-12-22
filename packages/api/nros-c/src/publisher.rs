@@ -1540,7 +1540,6 @@ pub unsafe extern "C" fn rcl_publisher_is_valid(publisher: *const rcl_publisher_
 #[cfg(kani)]
 mod verification {
     use super::*;
-    use crate::error::*;
 
     #[kani::proof]
     #[kani::unwind(5)]
@@ -1557,7 +1556,7 @@ mod verification {
             message_size: 0,
         };
 
-        let mut node = crate::node::rcl_get_zero_initialized_node();
+        let node = crate::node::rcl_get_zero_initialized_node();
 
         // NULL publisher → INVALID_ARGUMENT
         assert_eq!(
@@ -1617,7 +1616,11 @@ mod verification {
             rclc_publisher_state_t::RCLC_PUBLISHER_STATE_UNINITIALIZED,
         );
         assert!(!pub_.node.is_bound(), "fini must unbind the node reference");
-        assert!(pub_._opaque.iter().all(|&v| v == 0));
+        // Every word, through one arbitrary index rather than a loop over
+        // the array (GitHub #7386).
+        let i: usize = kani::any();
+        kani::assume(i < pub_._opaque.len());
+        assert_eq!(pub_._opaque[i], 0);
     }
 }
 

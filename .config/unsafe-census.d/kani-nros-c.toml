@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 4
+reason = "GitHub #7386: the error record's message copy becomes one copy_nonoverlapping (Kani could not unwind the byte loop), a unit test calls rclc_support_init_rmw with NULL at the proof-found case, and the Kani harnesses call the current C API"

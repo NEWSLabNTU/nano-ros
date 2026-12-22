@@ -1494,28 +1494,27 @@ The refusal's `help` line, unless the site gives a more specific one:
 ## NROS-0052: the contract states timing and no response time was analysed
 
 The contract states timing: a node path's latency, jitter or supervised
-deadline, an event chain or a hazard. The build analyses response times only
-when it derives the schedule, and this image's build did not:
-
-- no node declares a callback group, so every callback runs on the default
-  sched task and nothing ranks them; or
-- every callback group's sched task has its priority written by hand
-  (`[tasks.<name>.<rtos>]`). Authored priorities are run as written and not
-  analysed yet.
+deadline, an event chain or a hazard. But no node declares a callback group,
+so every callback runs on the default sched task and nothing ranks them. The
+build therefore analysed no response time.
 
 So nothing checked that the image meets the timing its contract states. The
 build goes on: this is a warning, on every image, including one that
 supervises a deadline. The image's real-time levels (`nros rt levels`) are
 empty.
 
+An image whose callback groups all run on sched tasks with hand-written
+priorities (`[tasks.<name>.<rtos>]`) does not get this warning: its
+priorities are analysed as written.
+
 ### What to do
 
-To have the response times analysed, declare callback groups and leave their
-priorities to the analysis: remove the `[tasks.<name>.<rtos>]` sub-tables of
-the sched tasks the groups run on. The build then ranks the callbacks,
-allocates their priorities and reports a verdict for each.
+To have the response times analysed, declare a callback group in each node
+and bind it to a sched task. Leave the sched task's priority out to have it
+allocated, or write it by hand to have it analysed as written. Either way the
+build reports a verdict for each callback.
 
-To keep hand-written priorities and acknowledge that they are not analysed:
+To acknowledge that this image is not analysed:
 
 ```toml
 [lints]
@@ -1526,6 +1525,6 @@ rt-not-analysed = "allow"
 
 The refusal's `help` line, unless the site gives a more specific one:
 
-> declare callback groups and leave their priorities to the analysis (remove the `[tasks.<name>.<rtos>]` sub-tables), so the build ranks and checks them; or accept it with `[lints] rt-not-analysed = "allow"`
+> declare callback groups, so the build can rank the callbacks and check their response times; or accept it with `[lints] rt-not-analysed = "allow"`
 
 [Back to the list of codes](#diagnostic-codes)

@@ -762,28 +762,38 @@ pub fn run(args: Args) -> Result<()> {
         //
         // issue 2432 - and a bake that declines says why, in the line every
         // road prints (`entry_groups::declined` asks `placement_is_unauthored`).
-        if let Some(why) = &declined {
+        let lint_opts = nros_rt_driver::Options {
+            lints: nros_rt_driver::lint_table(&bringup.system.lints, "system.toml")
+                .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
+            ..rt.options.clone()
+        };
+        // GitHub #7058 -- a bake with no callback group says when its contract
+        // states timing that nothing then analyses.
+        if let Some(why @ nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups) =
+            &declined
+        {
             eprintln!("codegen-system: {why}");
-            // GitHub #7058 -- and says when the contract states timing that
-            // nothing then analyses.
-            let report = nros_rt_driver::not_analysed(
+            let no_facts = nros_orchestration_ir::image_facts::ImageFacts::default();
+            let d = nros_rt_driver::declined(
                 "codegen-system",
-                &model,
-                why,
-                &nros_rt_driver::Options {
-                    lints: nros_rt_driver::lint_table(&bringup.system.lints, "system.toml")
-                        .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
-                    ..Default::default()
+                &nros_rt_driver::Inputs {
+                    model: &model,
+                    callback_groups: &callback_groups,
+                    facts: &no_facts,
                 },
+                &nros_rt_driver::Target {
+                    rtos: &target_rtos,
+                    priority_plan: None,
+                },
+                why,
+                &lint_opts,
             );
-            for line in &report.lines {
-                eprintln!("{line}");
-            }
-            if let Some(e) = report.error {
-                eyre::bail!("{e}");
-            }
+            d.report.print().map_err(|e| eyre::eyre!(e))?;
         }
-        if declined.is_none() {
+        if !matches!(
+            declined,
+            Some(nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups)
+        ) {
             // phase-495 W2 (rlm design issue 0052) - a node path the model
             // carries no `trigger` for is Unclassified in the shared
             // derivation: it is never guessed to be a timer, so it ranks
@@ -923,38 +933,64 @@ pub fn run(args: Args) -> Result<()> {
                     &board_catalog,
                 )
             });
-            let (derived, warnings) = crate::orchestration::model_ingest::derive_execution_in_plan(
-                &mut owned.system,
-                &model,
-                &target_rtos,
-                &callback_groups,
-                image_plan.as_ref(),
-                &facts,
-                &rt,
-            )?;
-            // Issue 0259 — the realizer's verdicts belong in the artifact, not
-            // only in this bake's scrollback.
-            sched_warnings = warnings;
-            if derived > 0 {
-                eprintln!(
-                    // The RFC-0052 realizer.
-                    "codegen-system: derived {derived} scheduling sched task(s) from model \
+            // GitHub #7058 -- every sched task authored: the authored levels are
+            // analysed as written, and nothing is applied.
+            if let Some(why) = &declined {
+                eprintln!("codegen-system: {why}");
+                let d = nros_rt_driver::declined(
+                    "codegen-system",
+                    &nros_rt_driver::Inputs {
+                        model: &model,
+                        callback_groups: &callback_groups,
+                        facts: &facts,
+                    },
+                    &nros_rt_driver::Target {
+                        rtos: &target_rtos,
+                        priority_plan: image_plan.as_ref(),
+                    },
+                    why,
+                    &lint_opts,
+                );
+                if let Some(c) = &d.analysed {
+                    rt.write(c)
+                        .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
+                }
+                d.report.print().map_err(|e| eyre::eyre!(e))?;
+            } else {
+                let (derived, warnings) =
+                    crate::orchestration::model_ingest::derive_execution_in_plan(
+                        &mut owned.system,
+                        &model,
+                        &target_rtos,
+                        &callback_groups,
+                        image_plan.as_ref(),
+                        &facts,
+                        &rt,
+                    )?;
+                // Issue 0259 — the realizer's verdicts belong in the artifact, not
+                // only in this bake's scrollback.
+                sched_warnings = warnings;
+                if derived > 0 {
+                    eprintln!(
+                        // The RFC-0052 realizer.
+                        "codegen-system: derived {derived} scheduling sched task(s) from model \
                      contracts (every one of them a placement no \
                      `[tasks.*.{target_rtos}]` authored)"
-                );
-            } else {
-                // Issue 1371 — the zero case is the one a reader needs: the
-                // per-node notes above say which, this says what it adds up to.
-                let groupless = sched_warnings
-                    .iter()
-                    .filter(|w| w.dim == crate::orchestration::model_ingest::GROUPLESS_DIM)
-                    .count();
-                if groupless > 0 {
-                    eprintln!(
-                        "codegen-system: derived 0 scheduling sched tasks: {groupless} \
+                    );
+                } else {
+                    // Issue 1371 — the zero case is the one a reader needs: the
+                    // per-node notes above say which, this says what it adds up to.
+                    let groupless = sched_warnings
+                        .iter()
+                        .filter(|w| w.dim == crate::orchestration::model_ingest::GROUPLESS_DIM)
+                        .count();
+                    if groupless > 0 {
+                        eprintln!(
+                            "codegen-system: derived 0 scheduling sched tasks: {groupless} \
                          contracted node(s) declare no callback groups, so every callback \
                          runs on the default sched task"
-                    );
+                        );
+                    }
                 }
             }
         }
@@ -2395,56 +2431,61 @@ execution:
         .unwrap();
     }
 
-    // GitHub #7058 -- a bake that declines the derivation says when the
-    // contract states timing it then leaves unanalysed.
-    /// Authored priorities and a stated latency: the bake warns, coded, and a
-    /// `[lints]` row that denies the lint stops it naming the code. With no
-    /// timing stated, the same denial stops nothing.
+    // GitHub #7058 item 1 -- a bake whose every sched task is authored is
+    // analysed as written.
+    /// Authored priorities (80 and 10) and a stated jitter: the bake writes
+    /// the real-time levels of the authored schedule, keeps both priorities as
+    /// written, and does not report the image unanalysed, so a `[lints]` row
+    /// that denies `rt-not-analysed` stops nothing.
     #[test]
-    fn a_declined_bake_reports_the_timing_it_left_unanalysed() {
+    fn a_bake_of_authored_priorities_analyses_them_as_written() {
         crate::test_support::isolate_model_discovery();
-        let bake = |tag: &str, latency: bool| {
-            let dir = scratch_dir(&format!("not_analysed_{tag}"));
-            write_sched_task_workspace(&dir);
-            let toml = dir.join("demo_bringup/system.toml");
-            let text = fs::read_to_string(&toml).unwrap();
-            fs::write(
-                &toml,
-                format!("{text}\n[lints]\nrt-not-analysed = \"deny\"\n"),
-            )
-            .unwrap();
-            if latency {
-                let yaml = dir.join("demo_bringup/config/system_model.yaml");
-                let text = fs::read_to_string(&yaml).unwrap().replace(
-                    "execution:\n",
-                    "contracts:\n  node_paths:\n    /control_node/ctrl_path:\n      \
-                     output: []\n      max_jitter_ms: 2.0\nexecution:\n",
-                );
-                fs::write(&yaml, text).unwrap();
-            }
-            run(Args {
-                workspace: Some(dir.clone()),
-                bringup: None,
-                target: Some("linux".into()),
-                out: Some(dir.join("build/demo_bringup")),
-                ahead_of_vendor: None,
-                file: None,
-                exec: None,
-                rmw: None,
-                dotconfig: None,
-                levels_dir: None,
-                validate_levels: false,
-                model: None,
-                for_entry: None,
-                nano_ros_path: None,
-            })
-            .map_err(|e| format!("{e:#}"))
-        };
-        bake("quiet", false).expect("no timing stated: nothing to report");
-        let why = bake("stated", true).unwrap_err();
-        for part in ["NROS-0052", "/control_node/ctrl_path", "written by hand"] {
-            assert!(why.contains(part), "no {part:?} in: {why}");
-        }
+        let dir = scratch_dir("authored_analysed");
+        write_sched_task_workspace(&dir);
+        let toml = dir.join("demo_bringup/system.toml");
+        let text = fs::read_to_string(&toml).unwrap();
+        fs::write(
+            &toml,
+            format!("{text}\n[lints]\nrt-not-analysed = \"deny\"\n"),
+        )
+        .unwrap();
+        let yaml = dir.join("demo_bringup/config/system_model.yaml");
+        let text = fs::read_to_string(&yaml).unwrap().replace(
+            "execution:\n",
+            "contracts:\n  node_paths:\n    /control_node/ctrl_path:\n      \
+             output: []\n      max_jitter_ms: 2.0\nexecution:\n",
+        );
+        fs::write(&yaml, text).unwrap();
+        let out = dir.join("build/demo_bringup");
+        let levels = dir.join("build/levels");
+        run(Args {
+            workspace: Some(dir.clone()),
+            bringup: None,
+            target: Some("linux".into()),
+            out: Some(out.clone()),
+            ahead_of_vendor: None,
+            file: None,
+            exec: None,
+            rmw: None,
+            dotconfig: None,
+            levels_dir: Some(levels.clone()),
+            validate_levels: false,
+            model: None,
+            for_entry: None,
+            nano_ros_path: None,
+        })
+        .expect("an analysed image is not reported unanalysed");
+        let mut written: Vec<String> = fs::read_dir(&levels)
+            .expect("the levels were written")
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        written.sort();
+        assert!(
+            written.iter().any(|f| f.ends_with(".report.json")),
+            "{written:?}"
+        );
+        let plan = fs::read_to_string(out.join("nros-system/nros-plan.json")).unwrap();
+        assert!(plan.contains("\"priority\": 80") && plan.contains("\"priority\": 10"));
     }
 
     // GitHub #7058 -- the kernel's priority count is its board's, and a board

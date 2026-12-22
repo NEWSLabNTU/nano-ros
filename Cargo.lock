@@ -1867,9 +1867,11 @@ dependencies = [
 name = "nros-rt-driver"
 version = "0.6.0"
 dependencies = [
+ "indexmap",
  "nros-diagnostic-codes",
  "nros-orchestration-ir",
  "nros-rt-passes",
+ "ros-launch-manifest-sched",
  "serde",
  "serde_json",
  "syn",

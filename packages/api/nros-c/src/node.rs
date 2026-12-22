@@ -1353,7 +1353,6 @@ pub(crate) unsafe fn resolve_entity_name_on_node(
 #[cfg(kani)]
 mod verification {
     use super::*;
-    use crate::error::*;
 
     #[kani::proof]
     #[kani::unwind(5)]
@@ -1362,7 +1361,7 @@ mod verification {
         let ns = b"/\0";
 
         // NULL node → INVALID_ARGUMENT
-        let mut support = crate::support::rclc_support_get_zero_initialized();
+        let support = crate::support::rclc_support_get_zero_initialized();
         assert_eq!(
             unsafe {
                 rclc_node_init_default(

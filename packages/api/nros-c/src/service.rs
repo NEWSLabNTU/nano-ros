@@ -2719,7 +2719,6 @@ pub unsafe extern "C" fn rcl_client_is_valid(client: *const rcl_client_t) -> boo
 #[cfg(kani)]
 mod verification {
     use super::*;
-    use crate::error::*;
     use core::ptr;
 
     // Helper to create a dummy type_info
@@ -2743,7 +2742,7 @@ mod verification {
     fn service_init_null_ptrs() {
         let svc_name = b"/add_two_ints\0";
         let type_info = dummy_service_type();
-        let mut node = crate::node::rcl_get_zero_initialized_node();
+        let node = crate::node::rcl_get_zero_initialized_node();
 
         // NULL service
         assert_eq!(
@@ -2803,7 +2802,7 @@ mod verification {
     // slot on the service (the executor applies the bind at register time). A
     // NULL options pointer leaves the default (0 = inherit).
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(46)] // the 44-byte type name, its NUL, the loop exit
     fn service_init_with_options_stashes_sched_context() {
         let svc_name = b"/add_two_ints\0";
         let type_info = dummy_service_type();
@@ -2847,7 +2846,9 @@ mod verification {
 
     #[kani::proof]
     #[kani::unwind(5)]
-    fn service_init_none_callback() {
+    // The callback is supplied at registration now, so the init has none to
+    // refuse; what it refuses here is a node that was never initialized.
+    fn service_init_uninitialized_node() {
         let svc_name = b"/add_two_ints\0";
         let type_info = dummy_service_type();
         let node = crate::node::rcl_get_zero_initialized_node();
@@ -2860,12 +2861,10 @@ mod verification {
                     &node,
                     &type_info,
                     svc_name.as_ptr() as *const core::ffi::c_char,
-                    None,
-                    ptr::null_mut(),
                     ptr::null(),
                 )
             },
-            RCL_RET_INVALID_ARGUMENT,
+            RCL_RET_NOT_INIT,
         );
     }
 
@@ -2928,7 +2927,7 @@ mod verification {
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(46)] // the 44-byte type name, its NUL, the loop exit
     fn service_double_init_rejected() {
         let svc_name = b"/add_two_ints\0";
         let type_info = dummy_service_type();
@@ -2969,7 +2968,7 @@ mod verification {
     // Phase 189.M3.3.a — `rclc_client_init_with_options` mirrors the service: stash
     // the requested sched-context slot (bind applied at register time).
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(46)] // the 44-byte type name, its NUL, the loop exit
     fn client_init_with_options_stashes_sched_context() {
         let svc_name = b"/add_two_ints\0";
         let type_info = dummy_service_type();
@@ -3084,7 +3083,8 @@ mod verification {
             !client.node.is_bound(),
             "fini must unbind the node reference"
         );
-        assert!(client._internal.iter().all(|&v| v == 0));
+        assert_eq!(client._internal.arena_entry_index, -1);
+        assert!(client._internal.executor_ptr.is_null());
     }
 
     #[kani::proof]
@@ -3184,7 +3184,7 @@ mod verification {
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(46)] // the 44-byte type name, its NUL, the loop exit
     fn client_call_reentrant_rejected() {
         let svc_name = b"/add_two_ints\0";
         let type_info = dummy_service_type();

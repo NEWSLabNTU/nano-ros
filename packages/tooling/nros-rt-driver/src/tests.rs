@@ -1172,3 +1172,168 @@ fn the_contract_checks_code_the_s1_stop_per_callback() {
     assert_eq!(plain.diagnostics, [], "an image that supervises nothing");
     assert_eq!(plain.report("road").error, None);
 }
+
+// GitHub #7058 item 1: a declined derivation.
+mod declined_derivation {
+    use super::*;
+    use nros_orchestration_ir::{
+        CallbackGroupDecl,
+        ros_launch_manifest_model::{
+            Contracts, NodeInstance, PathContract, PubContract, Structure, TopicWiring,
+        },
+    };
+
+    /// Two timer nodes, `/control_node` at 100 Hz (5 ms) and `/telem_node`
+    /// at 10 Hz (100 ms), whose sched tasks `hi` and `lo` author Zephyr
+    /// priorities 5 and 9.
+    fn model() -> SystemModel {
+        use ros_launch_manifest_sched::EffectiveTrigger;
+        let node = || NodeInstance {
+            scope: "/".into(),
+            ..Default::default()
+        };
+        let mut nodes = indexmap::IndexMap::new();
+        nodes.insert("/control_node".to_string(), node());
+        nodes.insert("/telem_node".to_string(), node());
+        let mut topics = BTreeMap::new();
+        for (t, p) in [
+            ("/cmd", "/control_node/cmd"),
+            ("/status", "/telem_node/status"),
+        ] {
+            topics.insert(
+                t.to_string(),
+                TopicWiring {
+                    msg_type: "std_msgs/Int32".into(),
+                    publishers: vec![p.into()],
+                    subscribers: vec![],
+                },
+            );
+        }
+        let mut node_paths = BTreeMap::new();
+        for (path, out, hz, lat) in [
+            ("/control_node/loop", "/control_node/cmd", 100.0, 5.0),
+            ("/telem_node/loop", "/telem_node/status", 10.0, 100.0),
+        ] {
+            node_paths.insert(
+                path.to_string(),
+                PathContract {
+                    input: vec![],
+                    output: vec![out.into()],
+                    trigger: Some(EffectiveTrigger::Timer { rate_hz: hz }),
+                    max_latency_ms: Some(lat),
+                    ..Default::default()
+                },
+            );
+        }
+        let mut pub_endpoints = BTreeMap::new();
+        pub_endpoints.insert("/control_node/cmd".to_string(), PubContract::default());
+        pub_endpoints.insert("/telem_node/status".to_string(), PubContract::default());
+        let mut m = SystemModel {
+            structure: Structure {
+                nodes,
+                topics,
+                ..Default::default()
+            },
+            contracts: Contracts {
+                node_paths,
+                pub_endpoints,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for (t, p) in [("hi", 5), ("lo", 9)] {
+            m.execution.tasks.insert(
+                t.into(),
+                serde_json::from_value(json!({"zephyr": {"priority": p}})).unwrap(),
+            );
+        }
+        m
+    }
+
+    fn groups() -> BTreeMap<String, Vec<CallbackGroupDecl>> {
+        let cbg = |t: &str| {
+            vec![CallbackGroupDecl {
+                id: "main".into(),
+                r#type: "MutuallyExclusive".into(),
+                sched_task: t.into(),
+            }]
+        };
+        BTreeMap::from([
+            ("control_node".to_string(), cbg("hi")),
+            ("telem_node".to_string(), cbg("lo")),
+        ])
+    }
+
+    fn run(why: &nros_orchestration_ir::entry_groups::Declined) -> DeclineReport {
+        let (m, g, facts) = (model(), groups(), ImageFacts::default());
+        declined(
+            "road",
+            &Inputs {
+                model: &m,
+                callback_groups: &g,
+                facts: &facts,
+            },
+            &Target {
+                rtos: "zephyr",
+                priority_plan: None,
+            },
+            why,
+            &Options::default(),
+        )
+    }
+
+    /// Every priority written by hand: the analysis runs over the authored
+    /// levels, at the authored priorities, gives each callback a verdict, and
+    /// allocates nothing.
+    #[test]
+    fn an_authored_image_is_analysed_as_written() {
+        let why = nros_orchestration_ir::entry_groups::declined(&model(), "zephyr", &groups())
+            .expect("every group's sched task is authored");
+        assert!(
+            matches!(
+                why,
+                nros_orchestration_ir::entry_groups::Declined::PlacementAuthored { .. }
+            ),
+            "{why:?}"
+        );
+        let d = run(&why);
+        let c = d.analysed.expect("analysed");
+        let levels: Vec<Vec<(usize, i64)>> = c
+            .schedule
+            .levels
+            .iter()
+            .map(|l| l.levels.iter().map(|x| (x.index, x.priority)).collect())
+            .collect();
+        assert_eq!(levels, [vec![(0, 5), (1, 9)]], "the authored priorities");
+        assert!(c.schedule.sched_tasks.is_empty() && c.schedule.placements.is_empty());
+        let verdicts: Vec<&str> = c
+            .results
+            .get::<Vec<nros_orchestration_ir::rta::CoreVerdicts>>("rta")
+            .expect("the analysis ran")
+            .iter()
+            .flat_map(|cv| cv.verdicts.iter().map(|v| v.callback.as_str()))
+            .collect();
+        assert_eq!(verdicts, ["/control_node/loop", "/telem_node/loop"]);
+        assert!(
+            d.report.lines[0].contains("analysed as written"),
+            "{:?}",
+            d.report.lines
+        );
+        assert!(
+            d.report.lines.iter().all(|l| !l.contains("NROS-0052")),
+            "an analysed image is not reported unanalysed: {:?}",
+            d.report.lines
+        );
+        assert!(d.report.error.is_none(), "{:?}", d.report);
+    }
+
+    /// No callback group: nothing is analysed, and the stated latencies are
+    /// reported unanalysed.
+    #[test]
+    fn an_image_with_no_callback_group_is_reported_unanalysed() {
+        let d = run(&nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups);
+        assert!(d.analysed.is_none());
+        assert_eq!(d.report.lines.len(), 1, "{:?}", d.report);
+        assert!(d.report.lines[0].contains("NROS-0052"), "{:?}", d.report);
+    }
+}

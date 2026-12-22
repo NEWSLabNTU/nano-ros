@@ -5961,7 +5961,6 @@ pub unsafe extern "C" fn rclc_executor_get_remaining_handles(
 #[cfg(kani)]
 mod verification {
     use super::*;
-    use crate::error::*;
 
     #[kani::proof]
     #[kani::unwind(5)]

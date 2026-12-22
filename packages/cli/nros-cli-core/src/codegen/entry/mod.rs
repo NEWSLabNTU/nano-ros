@@ -1036,12 +1036,7 @@ fn derive_entry_sched_tasks(
 ) -> Result<Option<EntryDerivation>> {
     if callback_groups.is_empty() {
         if plan.bringup == "system-model" {
-            say_declined(
-                plan,
-                nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups,
-                None,
-                rt,
-            )?;
+            say_no_groups(plan, target_rtos, rt)?;
         }
         return Ok(None);
     }
@@ -1067,12 +1062,8 @@ fn derive_entry_sched_tasks(
     // `placement_is_unauthored` (rules 1-4). Authored placements still win and
     // are never overwritten below.
     // issue 2432 -- and a road that declines says why, in the shared spelling.
-    if let Some(why) =
-        nros_orchestration_ir::entry_groups::declined(&model, target_rtos, callback_groups)
-    {
-        say_declined(plan, why, Some(&model), rt)?;
-        return Ok(None);
-    }
+    let declined =
+        nros_orchestration_ir::entry_groups::declined(&model, target_rtos, callback_groups);
 
     // Issue 1508 - the image's own plan when the caller read its `.config`
     // (`codegen entry --dotconfig`), the sched task key's projection otherwise.
@@ -1109,19 +1100,27 @@ fn derive_entry_sched_tasks(
                 crate::orchestration::metadata_refresh::probe_nano_ros_root(&ws, None).as_deref(),
             )
         });
+    let inputs = nros_rt_driver::Inputs {
+        model: &model,
+        callback_groups,
+        facts: &facts,
+    };
+    let target = nros_rt_driver::Target {
+        rtos: target_rtos,
+        priority_plan,
+    };
+    // GitHub #7058 -- a declined derivation is analysed as authored, or says
+    // what it left unanalysed; either way it applies nothing.
+    if let Some(why) = declined {
+        eprintln!("codegen entry: {why}");
+        let d = nros_rt_driver::declined("codegen entry", &inputs, &target, &why, &rt.options);
+        if let Some(c) = &d.analysed {
+            rt.write(c).map_err(|e| eyre::eyre!("codegen entry: {e}"))?;
+        }
+        return d.report.print().map(|()| None).map_err(|e| eyre::eyre!(e));
+    }
     // RFC-0151 D6 -- the one driver; this road only renders its result.
-    let compiled = nros_rt_driver::compile(
-        &nros_rt_driver::Inputs {
-            model: &model,
-            callback_groups,
-            facts: &facts,
-        },
-        &nros_rt_driver::Target {
-            rtos: target_rtos,
-            priority_plan,
-        },
-        &rt.options,
-    );
+    let compiled = nros_rt_driver::compile(&inputs, &target, &rt.options);
     // RFC-0151 D7 -- the levels are written before any stop below, so a
     // build that stops on a finding still leaves the levels to read.
     rt.write(&compiled)
@@ -1403,33 +1402,29 @@ impl RtRequest {
 }
 
 // GitHub #7058.
-/// Print why this entry did not derive its schedule, and the driver's
-/// `rt-not-analysed` warning when its contract states timing; stop when the
-/// image's `[lints]` table denies it. `model` is the plan's model when the
-/// caller already loaded it.
-fn say_declined(
-    plan: &Plan,
-    why: nros_orchestration_ir::entry_groups::Declined,
-    model: Option<&nros_orchestration_ir::ros_launch_manifest_model::SystemModel>,
-    rt: &RtRequest,
-) -> Result<()> {
+/// Print that this entry derived no schedule because no node declares a
+/// callback group, and the driver's `rt-not-analysed` warning when its
+/// contract states timing; stop when the image's `[lints]` table denies it.
+fn say_no_groups(plan: &Plan, target_rtos: &str, rt: &RtRequest) -> Result<()> {
+    let why = nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups;
     eprintln!("codegen entry: {why}");
-    let loaded;
-    let model = match model {
-        Some(m) => m,
-        None => {
-            loaded = crate::orchestration::model_ingest::load_model(&plan.launch_file, None)?;
-            &loaded.model
-        }
-    };
-    let report = nros_rt_driver::not_analysed("codegen entry", model, &why, &rt.options);
-    for line in &report.lines {
-        eprintln!("{line}");
-    }
-    match report.error {
-        Some(e) => eyre::bail!("{e}"),
-        None => Ok(()),
-    }
+    let model = crate::orchestration::model_ingest::load_model(&plan.launch_file, None)?;
+    let facts = nros_orchestration_ir::image_facts::ImageFacts::default();
+    let d = nros_rt_driver::declined(
+        "codegen entry",
+        &nros_rt_driver::Inputs {
+            model: &model,
+            callback_groups: &BTreeMap::new(),
+            facts: &facts,
+        },
+        &nros_rt_driver::Target {
+            rtos: target_rtos,
+            priority_plan: None,
+        },
+        &why,
+        &rt.options,
+    );
+    d.report.print().map_err(|e| eyre::eyre!(e))
 }
 
 /// [`resolve_plan_sched_in`], returning what the derivation did (if anything)
@@ -1493,12 +1488,7 @@ fn resolve_plan_sched_deriving(
         // issue 2432 -- a model-backed entry that reaches no derivation says so,
         // in the line every road prints.
         if plan.bringup == "system-model" {
-            say_declined(
-                plan,
-                nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups,
-                None,
-                rt,
-            )?;
+            say_no_groups(plan, target_rtos, rt)?;
         }
         // phase-509 P8 -- a single-executor image is one level.
         check_blocking_calls(plan, None, target_rtos)?;
