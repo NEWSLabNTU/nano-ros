@@ -103,6 +103,8 @@ packages/cli/nros-cli-core/src/codegen/entry/packs/entry/cpp/service_trailer.jin
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/rust/entry.rs.jinja
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/rust/pack.toml
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/boot_config.jinja
+packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/companion_install.jinja
+packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/companion_table.jinja
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/declare_calls.jinja
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/launch_remap_install.jinja
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/launch_remap_table.jinja
