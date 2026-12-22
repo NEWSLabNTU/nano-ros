@@ -11016,6 +11016,27 @@ impl<'s> Executor<'s> {
         // `honour` REWRITES the depth the backend is then given. One consulting
         // site is the point of this function, and it has to be the honouring
         // one.
+        // GitHub #7556 -- every declared fact (depth, arrival rate, the
+        // endpoint inventory) is about the topic as the code and the contract
+        // name it, so it is read BEFORE a companion topic replaces it below.
+        // Read after, `/chatter` became `/si/e2e/chatter` of the companion
+        // type, which no contract declares: the inventory refused the
+        // subscription and the image stopped at setup.
+        let qos = crate::declared_qos::honour(topic.type_name, topic.name, req.qos)?;
+        // phase-519 W3b (RFC-0074) — the subscription's declared arrival rate,
+        // for a backend that paces delivery itself (XRCE asks its agent for
+        // `rate_hz x rx_buffer_hint` bytes a second). Unchanged when nothing
+        // was declared.
+        #[allow(unused_mut)]
+        let mut topic = crate::declared_qos::with_declared_arrival_rate(topic);
+        // The declared endpoint inventory, at the one prologue every
+        // subscription registration that builds its own subscriber shares,
+        // in every language. Kept once the backend has created it.
+        let claim = crate::declared_inventory::admit(
+            crate::declared_inventory::InventoryKind::Subscription,
+            &topic,
+            |source| self.resolve_entity_name_for(&node_name, &ns, source),
+        )?;
         // GitHub #7325 -- a topic this image receives as E2E companion frames:
         // subscribe to its companion topic, typed as the companion message, and
         // let the backend unwrap and verify each frame. The receive hint and the
@@ -11049,26 +11070,23 @@ impl<'s> Executor<'s> {
                 topic.name = &companion_name;
                 topic.type_name = crate::companion::COMPANION_TYPE_NAME;
                 topic.type_hash = crate::companion::COMPANION_TYPE_HASH;
-                topic.rx_buffer_hint =
-                    nros_rmw::companion::receive_bytes(topic.rx_buffer_hint.max(req.slot_bytes));
+                // GitHub #7556 -- the backend's block is the wrapped TYPE
+                // bound when the registration states one, which is what the
+                // build reserves (`bound + RECEIVE_OVERHEAD_BYTES`). Wrapping
+                // the executor's slot instead asked for `RX_BUF` plus the
+                // wrapper: always past the small block it shares a size with,
+                // so a derived image with no large block refused the
+                // subscription. With no stated bound the slot is all there is.
+                let bound = if topic.rx_buffer_hint != 0 {
+                    topic.rx_buffer_hint
+                } else {
+                    req.slot_bytes
+                };
+                topic.rx_buffer_hint = nros_rmw::companion::receive_bytes(bound);
                 topic = topic.with_companion_data_id(data_id);
                 slot_bytes = nros_rmw::companion::receive_bytes(req.slot_bytes);
             }
         }
-        let qos = crate::declared_qos::honour(topic.type_name, topic.name, req.qos)?;
-        // phase-519 W3b (RFC-0074) — the subscription's declared arrival rate,
-        // for a backend that paces delivery itself (XRCE asks its agent for
-        // `rate_hz x rx_buffer_hint` bytes a second). Unchanged when nothing
-        // was declared.
-        let topic = crate::declared_qos::with_declared_arrival_rate(topic);
-        // The declared endpoint inventory, at the one prologue every
-        // subscription registration that builds its own subscriber shares,
-        // in every language. Kept once the backend has created it.
-        let claim = crate::declared_inventory::admit(
-            crate::declared_inventory::InventoryKind::Subscription,
-            &topic,
-            |source| self.resolve_entity_name_for(&node_name, &ns, source),
-        )?;
         let age_table = self.age_table;
         let (handle, deadline_row) = {
             let session = self

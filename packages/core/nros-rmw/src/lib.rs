@@ -59,6 +59,9 @@ pub mod safety;
 // GitHub #7325 -- E2E companion frames from stock ROS 2 publishers.
 #[cfg(feature = "safety-e2e")]
 pub mod companion;
+// GitHub #7556 -- the companion message's byte layout, ungated: the build's
+// sizing reads it without the runtime.
+pub mod companion_layout;
 
 // Phase 108 — status-event surface.
 pub use event::{

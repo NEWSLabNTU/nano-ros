@@ -1,7 +1,8 @@
 # GitHub #7513: the interface of placement.launch.xml. /chatter is
 # E2E-protected and only /listener, which this image does not place
-# (system.toml's [host.placed]), subscribes to it, so the C entry road,
-# which installs no companion table, must not refuse the image.
+# (system.toml's [host.placed]), subscribes to it, so the C entry road bakes
+# no companion row for it: the companion table holds only the topics of the
+# nodes this image places.
 nodes:
   talker:
     paths:

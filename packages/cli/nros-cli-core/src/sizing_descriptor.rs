@@ -851,6 +851,16 @@ fn endpoint_row(
     // attribution, so it survives a refusal above -- D6: a refusal never
     // degrades another consumer's facts.
     let bound = set_wire_bound(&mut ep, kind, ty, inputs);
+    // GitHub #7556 -- a subscription on a companion topic receives each sample
+    // wrapped, so its receive region is sized for the wrapper too: the same
+    // `bound + overhead` the registration claims at run time.
+    let bound = match (bound, d.companion_overhead) {
+        (Some(b), Some(k)) => {
+            ep.set_wire_bound_bytes(Some(b + k));
+            Some(b + k)
+        }
+        (b, _) => b,
+    };
 
     // phase-457 W3 — ONE composer, on every road, because the path is no longer
     // one answer per image.

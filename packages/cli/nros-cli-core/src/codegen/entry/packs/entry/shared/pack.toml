@@ -21,4 +21,6 @@ templates = [
     { key = "launch_remap_install.jinja", file = "launch_remap_install.jinja" },
     { key = "session_properties_table.jinja", file = "session_properties_table.jinja" },
     { key = "session_properties_install.jinja", file = "session_properties_install.jinja" },
+    { key = "companion_table.jinja", file = "companion_table.jinja" },
+    { key = "companion_install.jinja", file = "companion_install.jinja" },
 ]

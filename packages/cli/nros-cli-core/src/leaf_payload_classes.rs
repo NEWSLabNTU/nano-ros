@@ -444,10 +444,13 @@ pub fn join(
     let mut classes = nros_sizing_descriptor::PayloadClasses::default();
     let mut open: Vec<String> = Vec::new();
     let mut unpriced: Vec<String> = Vec::new();
-    for (type_name, count) in subscribed {
+    for (key, count) in subscribed {
         out.subscribed += count;
-        let Some((_, bound)) = table.iter().find(|(t, _)| t == &type_name) else {
-            unpriced.push(type_name.clone());
+        // GitHub #7556 -- `<type>+<overhead>`: a sample that arrives wrapped
+        // in an E2E companion frame, priced at the type's bound plus it.
+        let (type_name, overhead) = crate::entity_inventory::split_received_type_key(&key);
+        let Some((_, bound)) = table.iter().find(|(t, _)| t == type_name) else {
+            unpriced.push(type_name.to_string());
             continue;
         };
         let BoundState::Bounded { rx, .. } = bound else {
@@ -455,7 +458,7 @@ pub fn join(
             continue;
         };
         for _ in 0..count {
-            classes.add(*rx, ceiling);
+            classes.add(*rx + overhead, ceiling);
         }
     }
     out.large_count = classes.large_count;

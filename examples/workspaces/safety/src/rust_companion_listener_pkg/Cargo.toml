@@ -1,0 +1,26 @@
+[package]
+name = "rust_companion_listener_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg — SAFETY subscription on /chatter that logs each message's integrity and each refused frame, in order."
+
+[lib]
+path = "src/lib.rs"
+# A workspace Rust node is always bundled into the image's runtime staticlib,
+# so `rlib` only (see examples/workspaces/mixed/src/rust_heartbeat_pkg).
+crate-type = ["rlib"]
+
+[package.metadata.nros.node]
+class = "rust_companion_listener_pkg::CompanionListener"
+name = "companion_listener"
+
+[dependencies]
+# The safety axis is this package's whole purpose (it reads `ctx.integrity()`
+# and `ctx.refusal()`), so `safety-e2e` is unconditional here.
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi",
+    "safety-e2e", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

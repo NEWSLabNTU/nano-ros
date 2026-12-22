@@ -91,6 +91,9 @@ pub struct LowerOptions<'a> {
     /// (`nros_orchestration_ir::rmw_config`), handed to the packs as
     /// [`LoweredEntry::session_properties`].
     pub session_properties: &'a [(String, String)],
+    /// GitHub #7556 -- the image's companion topics, `(topic, Data ID)`, handed
+    /// to the packs as [`LoweredEntry::companions`].
+    pub companions: &'a [(String, u16)],
 }
 
 /// phase-462 W4c -- how one executor names the sched context a sched task runs
@@ -501,6 +504,7 @@ pub fn lower_image(plan: &Plan, opts: &LowerOptions<'_>) -> Result<LoweredEntry,
             }
             e.boot_config = Some(bc);
             e.session_properties = opts.session_properties.to_vec();
+            e.companions = opts.companions.to_vec();
             let runners: LoweredRunners =
                 family.c_abi_runners().map(Into::into).unwrap_or_default();
             let raw = family.c_abi_runners();

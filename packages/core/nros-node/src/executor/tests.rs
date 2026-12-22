@@ -26500,6 +26500,35 @@ mod declared_inventory_enforcement {
         }
     }
 
+    // GitHub #7556.
+    /// A subscription on a topic the companion table names is held to the
+    /// topic its contract declares, not to the companion topic it is moved to:
+    /// read after the move, the inventory refused it as an undeclared
+    /// subscription of the companion type, and the image stopped at setup.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn a_companion_subscription_is_held_to_the_topic_its_contract_declares() {
+        super::install_companion_test_table();
+        static T: [InventoryEntry; 1] = [row(
+            "/app",
+            Subscription,
+            "/companion_test/trajectory",
+            Created::Init,
+            1,
+            None,
+        )];
+        let _inv = inject_for_test(&T);
+        let mut executor = executor_with_clock(MockSession::new());
+        let nid = executor.node_builder("app").build().expect("node");
+        executor
+            .node_mut(nid)
+            .create_subscription::<TestMsg, _>("/companion_test/trajectory", |_m: &TestMsg| {})
+            .expect("the declared topic, though its frames arrive on a companion topic");
+        executor
+            .spin_some(core::time::Duration::ZERO)
+            .expect("its one init entry exists");
+    }
+
     #[test]
     fn a_bare_spin_once_counts_a_missing_init_entry() {
         static T: [InventoryEntry; 1] =
@@ -26878,12 +26907,14 @@ fn a_companion_topic_is_subscribed_through_its_companion_frames() {
     );
     let hints = s.rx_hints.borrow().clone();
     let hint = |name: &str| hints.iter().find(|(n, _)| n == name).map(|(_, h)| *h);
+    // GitHub #7556 -- the wrapped TYPE bound (100 + the wrapper), which is
+    // what the build reserves for this subscription, and not the executor's
+    // `RX_BUF` slot plus the wrapper: that always exceeded the small block it
+    // shares a size with, and an image with no large block refused it.
     assert_eq!(
         hint("/si/e2e/companion_test/trajectory"),
-        Some(nros_rmw::companion::receive_bytes(
-            crate::config::DEFAULT_RX_BUF_SIZE.max(100)
-        )),
-        "the hint makes room for the wrapper and the header"
+        Some(nros_rmw::companion::receive_bytes(100)),
+        "the hint is the stated bound plus the wrapper and the header"
     );
     assert_eq!(hint("/companion_test/other"), Some(100));
 }

@@ -1,0 +1,12 @@
+# GitHub #7556: the posix target's realization of companion.contract.yaml.
+# /chatter's frames travel on a companion topic.
+#
+# `priority_assignment` is required: without it the file does not parse, and
+# the resolver then reads no platform file at all and reports the carrier as
+# unstated.
+target: posix
+priority_assignment: manual
+realization:
+  topics:
+    /chatter:
+      e2e: { carrier: companion }

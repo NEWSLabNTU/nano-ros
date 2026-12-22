@@ -687,14 +687,29 @@ fn run_entry(args: EntryArgs) -> Result<()> {
     // GitHub #7061 -- a safety image (its contract supervises a deadline)
     // denies a scheduling plan the entry does not run.
     let mut safety_image = false;
+    // GitHub #7556 -- the topics this image receives or sends as E2E companion
+    // frames, installed by the generated entry before any entity exists.
+    let mut companions: Vec<(String, u16)> = Vec::new();
+    // What a road that installs no table (the PX4 module entry) says instead.
+    let mut companion_refusal: Option<String> = None;
     let (monitor_rows, age_rows, hazard_model, mode_rows) = match &args.model {
         Some(model_path) => {
             let model =
                 crate::orchestration::model_ingest::load_model(model_path, args.image.as_deref())?;
-            // GitHub #7325 -- no C/C++ companion table yet: refuse, never open the
-            // original topic of a stock publisher that sends it only as frames.
-            nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "C/C++ entry")
-                .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?;
+            // GitHub #7556 -- the C/C++ entry installs the companion table
+            // itself, from the rows of the nodes this image builds (the same
+            // rows, and the same refusals, as the Rust entry's).
+            companions = nros_orchestration_ir::e2e_companion::companion_rows(&model, |n| {
+                nros_orchestration_ir::overlay::placed_here(&model, n)
+            })
+            .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?
+            .into_iter()
+            .map(|r| (r.topic, r.data_id))
+            .collect();
+            companion_refusal =
+                nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "PX4 module entry")
+                    .err()
+                    .map(|e| e.to_string());
             safety_image = !nros_orchestration_ir::derive::supervised_nodes(&model).is_empty();
             let modes =
                 nros_orchestration_ir::mode_variants::all_variants_with_tick(&model, tick_us)
@@ -973,6 +988,11 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             None => Vec::new(),
         };
         if let Some(main) = args.px4_main.as_deref() {
+            // The PX4 module entry installs no companion table: refuse, never
+            // open the original topic of a publisher that sends only frames.
+            if let Some(why) = &companion_refusal {
+                bail!("codegen entry: {why}");
+            }
             entry_codegen::px4::emit_px4_lowered(
                 &plan,
                 main,
@@ -986,11 +1006,12 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                     probe: None,
                     node_ranks: &node_ranks,
                     session_properties: &session_properties,
+                    companions: &[],
                 },
             )
             .map_err(|e| eyre!("{e}"))?
         } else {
-            entry_codegen::emit::emit_typed_image_lowered(
+            entry_codegen::emit::emit_typed_image_companions_lowered(
                 lang,
                 &plan,
                 &monitor_rows,
@@ -1000,6 +1021,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 &mode_sched_task,
                 &node_ranks,
                 &session_properties,
+                &companions,
             )
             .map_err(|e| eyre!("{e}"))?
         }

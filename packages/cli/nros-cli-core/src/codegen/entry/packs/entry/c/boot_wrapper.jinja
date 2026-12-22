@@ -143,6 +143,7 @@ static uint64_t __nros_executor_storage[(NROS_CPP_EXECUTOR_STORAGE_SIZE + 7u) / 
 {% endif -%}
 {% include "launch_remap_table.jinja" -%}
 {% include "session_properties_table.jinja" -%}
+{% include "companion_table.jinja" -%}
 {%- set call -%}
 {%- if boot.sched_tasks -%}
 {{ boot.runners.run_sched_tasks }}(NROS_ENTRY_LOCATOR, (uint8_t)NROS_ENTRY_DOMAIN_ID_C_ABI, nros_boot_config_node_name(&NROS_BOOT_CONFIG), nros_boot_config_namespace(&NROS_BOOT_CONFIG), __nros_sched_tasks, {{ boot.n_sched_tasks }}u{% if boot.sched_task_storage %}, __nros_sched_task_executor_storage, sizeof(__nros_sched_task_executor_storage[0]){% endif %}{% if boot.task_memory %}, __nros_sched_task_memory{% endif %})
@@ -164,6 +165,7 @@ static uint64_t __nros_executor_storage[(NROS_CPP_EXECUTOR_STORAGE_SIZE + 7u) / 
 int main(void) {
 {%- include "launch_remap_install.jinja" %}
 {%- include "session_properties_install.jinja" %}
+{%- include "companion_install.jinja" %}
 {%- if backed %}
 #if defined(NROS_ENTRY_SCHED_TASKS_BACKED)
     return (int){{ backed_call }};
@@ -178,6 +180,7 @@ int main(void) {
 int nros_app_main(int argc, char** argv) {
 {%- include "launch_remap_install.jinja" %}
 {%- include "session_properties_install.jinja" %}
+{%- include "companion_install.jinja" %}
     (void)argc;
     (void)argv;
 {%- if backed %}
@@ -196,6 +199,7 @@ NROS_APP_MAIN_REGISTER_VOID();
 int main(int argc, char** argv) {
 {%- include "launch_remap_install.jinja" %}
 {%- include "session_properties_install.jinja" %}
+{%- include "companion_install.jinja" %}
     (void)argc;
     (void)argv;
     return {{ call }};

@@ -1135,6 +1135,14 @@ function(_nros_bounds_join_subscribed _frag _ceiling
         string(REGEX REPLACE "=[0-9]+$" "" _t "${_entry}")
         string(REGEX REPLACE "^.*=" "" _n "${_entry}")
         math(EXPR _count "${_count} + ${_n}")
+        # GitHub #7556 -- `<type>+<overhead>` (entity_inventory's
+        # `received_type_key`): each sample arrives wrapped in an E2E companion
+        # frame, so it is priced at the type's bound plus the wrapper.
+        set(_overhead 0)
+        if(_t MATCHES "^(.*)\\+([0-9]+)$")
+            set(_t "${CMAKE_MATCH_1}")
+            set(_overhead "${CMAKE_MATCH_2}")
+        endif()
         string(REGEX REPLACE "[^A-Za-z0-9]" "_" _key "${_t}")
         if(NOT DEFINED NROS_MESSAGE_BOUND_${_key}_STATE)
             list(APPEND _unpriced "${_t}")
@@ -1158,8 +1166,25 @@ function(_nros_bounds_join_subscribed _frag _ceiling
                  "${_t} (${NROS_MESSAGE_BOUND_${_key}_STATE})")
             continue()
         endif()
-        set(_rx "${NROS_MESSAGE_BOUND_${_key}_RX}")
-        list(APPEND _type_bounds "${_t}=${_rx}")
+        math(EXPR _rx "${NROS_MESSAGE_BOUND_${_key}_RX} + ${_overhead}")
+        # One bound per type, the largest: the arena's reader takes the first
+        # entry for a type, and a type also received as companion frames must
+        # be priced at the wrapped size.
+        set(_tb_kept "")
+        set(_tb_rx "${_rx}")
+        foreach(_tb IN LISTS _type_bounds)
+            string(REGEX REPLACE "=[0-9]+$" "" _tb_t "${_tb}")
+            if(_tb_t STREQUAL _t)
+                string(REGEX REPLACE "^.*=" "" _tb_old "${_tb}")
+                if(_tb_old GREATER _tb_rx)
+                    set(_tb_rx "${_tb_old}")
+                endif()
+            else()
+                list(APPEND _tb_kept "${_tb}")
+            endif()
+        endforeach()
+        set(_type_bounds ${_tb_kept})
+        list(APPEND _type_bounds "${_t}=${_tb_rx}")
         if(_rx GREATER _ceiling)
             list(APPEND _large_types "${_t}=${_rx}")
             math(EXPR _large_count "${_large_count} + ${_n}")

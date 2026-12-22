@@ -492,10 +492,17 @@ fn join_subscribed(
         .get("NROS_ENTITY_SUBSCRIBED_TYPE_COUNTS")
         .cloned()
         .unwrap_or_default();
+    // GitHub #7556 -- one bound per type, the largest: the arena's reader
+    // takes the first entry for a type, and a type both plainly subscribed and
+    // received as companion frames must be priced at the wrapped size.
+    let mut type_bound: Vec<(String, usize)> = Vec::new();
     for entry in cmake_list(&counts) {
-        let (t, n) = entry.rsplit_once('=')?;
+        let (key, n) = entry.rsplit_once('=')?;
         let n: u64 = n.parse().ok()?;
         j.count += n;
+        // GitHub #7556 -- `<type>+<overhead>`: a sample that arrives wrapped,
+        // priced at the type's bound plus the wrapper.
+        let (t, overhead) = crate::entity_inventory::split_received_type_key(key);
         let Some(p) = priced.get(&cmake_key(t)) else {
             unpriced.push(t.to_string());
             continue;
@@ -504,8 +511,15 @@ fn join_subscribed(
             open_subscribed.push(format!("{t} ({})", p.state));
             continue;
         }
-        let rx = p.rx?;
-        j.type_bounds.push(format!("{t}={rx}"));
+        let rx = p.rx? + overhead;
+        // The CMake join's exact rule, so the two write the same bytes: an
+        // earlier entry for the type is removed and the larger bound is
+        // appended at the end.
+        let kept = match type_bound.iter().position(|(n, _)| n == t) {
+            Some(i) => type_bound.remove(i).1.max(rx),
+            None => rx,
+        };
+        type_bound.push((t.to_string(), kept));
         if rx > ceiling {
             j.large_types.push(format!("{t}={rx}"));
             j.large_count += n;
@@ -516,6 +530,10 @@ fn join_subscribed(
             j.small = rx;
         }
     }
+    j.type_bounds = type_bound
+        .iter()
+        .map(|(t, rx)| format!("{t}={rx}"))
+        .collect();
     if !open_subscribed.is_empty() {
         return Some(refused(format!(
             "{} type(s) this image RECEIVES carry no derived bound, so their payload class cannot be sized:\n    {}\n  Bound the member in its `.msg` (`string<=64`) or cap it `inline` in the package's `nros-codegen.toml`. Narrowing to the subscribed set does not help here -- these are in it.",
@@ -1223,6 +1241,60 @@ mod tests {
         assert!(
             out.contains("set(NROS_DERIVED_SUBSCRIBED_TYPE_BOUNDS \"std_msgs/msg/Int32=12\")\n"),
             "{out}"
+        );
+    }
+
+    // GitHub #7556.
+    /// A subscription on a companion topic (`<type>+<overhead>`) is priced at
+    /// the type's bound plus the wrapper, so its small block holds the frame
+    /// the backend receives: a protected Int32 needs 12 + 35 bytes and stays
+    /// small. A type also subscribed plainly gets ONE bound, the wrapped one,
+    /// since the arena reads the first entry for a type. An unbounded type
+    /// stays unbounded whatever wraps it.
+    #[test]
+    fn a_companion_subscription_is_priced_at_its_bound_plus_the_wrapper() {
+        let tables = [BoundTable {
+            package: "std_msgs".into(),
+            rows: vec![
+                bounded("std_msgs/msg/Int32", 8, 12),
+                unbounded("std_msgs/msg/String", "unbounded members: data (string)"),
+            ],
+        }];
+        let k = nros_orchestration_ir::e2e_companion::RECEIVE_OVERHEAD_BYTES;
+        let wrapped = crate::entity_inventory::received_type_key("std_msgs/msg/Int32", k);
+        let entity = format!(
+            "set(NROS_ENTITY_INVENTORY_SCHEMA_VERSION 6)\n\
+             set(NROS_ENTITY_INVENTORY_STATUS \"derived\")\n\
+             set(NROS_ENTITY_SUBSCRIBED_TYPES_STATUS \"resolved\")\n\
+             set(NROS_ENTITY_SUBSCRIBED_TYPE_COUNTS \"std_msgs/msg/Int32=1;{wrapped}=1\")\n"
+        );
+        let out = compose(&tables, Some(&entity), 2048).unwrap();
+        assert!(
+            out.contains(&format!(
+                "set(NROS_DERIVED_SUBSCRIBER_BUFFER_SIZE {})\n",
+                12 + k
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "set(NROS_DERIVED_SUBSCRIBED_TYPE_BOUNDS \"std_msgs/msg/Int32={}\")\n",
+                12 + k
+            )),
+            "{out}"
+        );
+
+        let open = crate::entity_inventory::received_type_key("std_msgs/msg/String", k);
+        let entity = format!(
+            "set(NROS_ENTITY_INVENTORY_SCHEMA_VERSION 6)\n\
+             set(NROS_ENTITY_INVENTORY_STATUS \"derived\")\n\
+             set(NROS_ENTITY_SUBSCRIBED_TYPES_STATUS \"resolved\")\n\
+             set(NROS_ENTITY_SUBSCRIBED_TYPE_COUNTS \"{open}=1\")\n"
+        );
+        let out = compose(&tables, Some(&entity), 2048).unwrap();
+        assert!(
+            out.contains("std_msgs/msg/String (unbounded"),
+            "an unbounded type wrapped is still unbounded: {out}"
         );
     }
 

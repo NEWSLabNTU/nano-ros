@@ -313,11 +313,10 @@ fn multihost_bake_emits_only_the_hosts_node() {
 /// on the image (with several governing hosts an unlisted node is an error).
 ///
 /// Building the fixture is the first assertion. Its contract E2E-protects
-/// /chatter for the unplaced listener only, and the C/C++ entry road, which
-/// installs no companion table, must refuse such a topic only for the nodes
-/// placed here (GitHub #7458): measured, placing /listener instead makes the
-/// same build refuse. The census asserts the second half, that the image
-/// registers /talker and not /listener.
+/// /chatter for the unplaced listener only, and the C/C++ entry road bakes
+/// companion rows only for the nodes placed here (GitHub #7458, #7556), so
+/// this image carries no companion table. The census asserts the second half,
+/// that the image registers /talker and not /listener.
 #[test]
 fn a_host_listing_some_nodes_places_only_those() {
     use nros_tests::fixtures::{RequireFixture, build_native_workspace_c_entry_placed};

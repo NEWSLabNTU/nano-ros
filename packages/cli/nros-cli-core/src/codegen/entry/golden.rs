@@ -1331,6 +1331,83 @@ fn both_entry_packs_check_every_sched_binding() {
     );
 }
 
+// GitHub #7556.
+/// An image whose contract carries topics as E2E companion frames bakes them
+/// as one table, in both C and C++ entries, and installs it before the runner
+/// is called, so before any subscription or publisher exists; a C++ entry
+/// also refuses to compile without the safety capability. An image with no
+/// such topic emits nothing.
+#[test]
+fn a_companion_table_is_baked_and_installed_before_the_runner() {
+    for lang in [Lang::C, Lang::Cpp] {
+        let p = if lang == Lang::Cpp {
+            plan("linux", vec![typed_node("talker_pkg", "talker")])
+        } else {
+            plan("linux", vec![c_node("c_talker_pkg", "talker")])
+        };
+        let rows = vec![
+            ("/chatter".to_string(), 0x0101u16),
+            ("/planning/trajectory".to_string(), 0x0731u16),
+        ];
+        let (src, lowered) = super::emit::emit_typed_image_companions_lowered(
+            lang,
+            &p,
+            &[],
+            &[],
+            None,
+            &[],
+            &super::emit::ModeSchedTask::default(),
+            &[],
+            &[],
+            &rows,
+        )
+        .unwrap_or_else(|e| panic!("{lang:?}: {e}"));
+        assert_eq!(lowered.companions, rows, "{lang:?}");
+        assert!(
+            src.contains("#include <rclc/e2e_companion.h>")
+                && src.contains("__nros_companion_topics[2] = {")
+                && src.contains(r#"{"/chatter", 257u},"#)
+                && src.contains(r#"{"/planning/trajectory", 1841u},"#),
+            "{lang:?}: the table is baked:\n{src}"
+        );
+        assert!(
+            src.contains("#if defined(__cplusplus) && !defined(NROS_SAFETY_E2E)"),
+            "{lang:?}: a build without the capability is refused:\n{src}"
+        );
+        let table = src.find("__nros_companion_topics[2]").unwrap();
+        let install = src
+            .find("rclc_e2e_companion_set_table(")
+            .unwrap_or_else(|| panic!("{lang:?}: installed:\n{src}"));
+        let runner = src
+            .rfind("run_components")
+            .unwrap_or_else(|| panic!("{lang:?}: a runner call:\n{src}"));
+        assert!(table < install, "{lang:?}: table before its install");
+        assert!(
+            install < runner,
+            "{lang:?}: installed before the runner creates anything:\n{src}"
+        );
+
+        let (plain, none) = super::emit::emit_typed_image_companions_lowered(
+            lang,
+            &p,
+            &[],
+            &[],
+            None,
+            &[],
+            &super::emit::ModeSchedTask::default(),
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(none.companions.is_empty());
+        assert!(
+            !plain.contains("companion"),
+            "{lang:?}: no companion topic, nothing emitted"
+        );
+    }
+}
+
 /// RFC-0109 D8/D9 (phase-514 W3) -- an image whose bringup ships
 /// `rmw/zenoh.json5` bakes the lowered properties as one table, installs it
 /// before the runner opens a session, and states no locator beside it.

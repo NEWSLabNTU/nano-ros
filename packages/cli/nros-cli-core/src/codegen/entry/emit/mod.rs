@@ -120,6 +120,36 @@ pub fn emit_typed_image_lowered(
     node_ranks: &[(String, u8)],
     session_properties: &[(String, String)],
 ) -> Result<(String, LoweredEntry), String> {
+    emit_typed_image_companions_lowered(
+        language,
+        plan,
+        monitors,
+        ages,
+        hazard_model,
+        modes,
+        mode_sched_task,
+        node_ranks,
+        session_properties,
+        &[],
+    )
+}
+
+/// [`emit_typed_image_lowered`], also installing the image's E2E companion
+/// table, `(topic, Data ID)` rows, before any entity is created.
+// GitHub #7556.
+#[allow(clippy::too_many_arguments)]
+pub fn emit_typed_image_companions_lowered(
+    language: Lang,
+    plan: &Plan,
+    monitors: &[MonitorRow],
+    ages: &[AgeRow],
+    hazard_model: Option<&ros_launch_manifest_model::SystemModel>,
+    modes: &[(String, Vec<MonitorRow>, Vec<AgeRow>)],
+    mode_sched_task: &ModeSchedTask,
+    node_ranks: &[(String, u8)],
+    session_properties: &[(String, String)],
+    companions: &[(String, u16)],
+) -> Result<(String, LoweredEntry), String> {
     emit_lowered(
         language,
         plan,
@@ -133,6 +163,7 @@ pub fn emit_typed_image_lowered(
             probe: None,
             node_ranks,
             session_properties,
+            companions,
         },
     )
 }

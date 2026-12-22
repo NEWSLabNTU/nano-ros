@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<!-- GitHub #7556: the launch file of demo_bringup's linux_companion image. The Rust listener
+     receives the protected /chatter (see companion.contract.yaml); the C++
+     listener is remapped to /cpp_chatter, which nothing protects. -->
+<launch>
+  <node pkg="cpp_safety_listener_pkg" exec="cpp_safe_listener" name="safe_listener">
+    <remap from="/chatter" to="/cpp_chatter"/>
+  </node>
+  <node pkg="rust_companion_listener_pkg" exec="companion_listener" name="companion_listener"/>
+</launch>

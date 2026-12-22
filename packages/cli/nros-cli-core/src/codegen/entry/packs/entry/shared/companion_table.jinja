@@ -1,0 +1,27 @@
+{#-
+  GitHub #7556 -- the topics this image receives or sends as E2E companion
+  frames, as ONE `static const` table in flash: `(topic, Data ID)` rows from
+  the contract's `topics.<t>.e2e` and the platform file's
+  `carrier: companion`, for the nodes this image builds. The same rows the
+  Rust entry's `nros::main!` bakes (`nros_orchestration_ir::e2e_companion`).
+
+  `companion_install.jinja` hands it to the runtime before the runner is
+  called, so before any subscription or publisher exists. An image with no
+  companion-carried topic emits nothing at all.
+-#}
+{%- if companions -%}
+#include <rclc/e2e_companion.h>
+/* A C++ TU sees NROS_SAFETY_E2E exactly when the image is built with the
+ * safety capability; a C TU learns it at boot, from the install below. */
+#if defined(__cplusplus) && !defined(NROS_SAFETY_E2E)
+#error "this image's contract protects {{ companions | length }} topic(s) it uses with E2E companion frames: build it with the `safety` capability"
+#endif
+/* The topics this image receives or sends as E2E companion frames (its
+ * contract's Data IDs), installed below before the runner creates any entity. */
+static const rclc_e2e_companion_topic_t __nros_companion_topics[{{ companions | length }}] = {
+{%- for c in companions %}
+    {"{{ c[0] | c_str }}", {{ c[1] }}u},
+{%- endfor %}
+};
+
+{% endif -%}

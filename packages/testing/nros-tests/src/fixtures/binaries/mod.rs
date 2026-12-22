@@ -266,6 +266,7 @@ static NATIVE_WORKSPACE_C_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 /// phase-263 Track C — cached paths to the per-host C multihost entries.
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT1_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_PLACED_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_CPP_COMPANION_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT2_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_SERVICE_SERVER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_SERVICE_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -4912,6 +4913,23 @@ pub fn build_native_workspace_cpp_safety_listener_entry() -> TestResult<&'static
                 "workspace-safety-cpp-listener",
                 "safety",
                 "linux_cpp_safety_listener_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7556.
+/// The mixed C++/Rust `linux_companion` image of the `safety` workspace, whose contract
+/// carries /chatter as E2E companion frames: its generated C++ entry installs
+/// the companion table before any node exists (cached). Consumed by
+/// tests/safety_e2e.rs.
+pub fn build_native_workspace_cpp_companion_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_CPP_COMPANION_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-safety-cpp-companion",
+                "safety",
+                "linux_companion_entry",
             )
         })
         .map(|p| p.as_path())
