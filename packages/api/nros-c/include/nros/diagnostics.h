@@ -92,5 +92,7 @@
 #define NROS_DIAG_CONTRACT_FTTI_OVERRUN "NROS-0050"
 /** a contract's fault reaction cannot be baked as stated */
 #define NROS_DIAG_CONTRACT_FAULT_REACTION_DISAGREEMENT "NROS-0051"
+/** the contract states timing and no response time was analysed */
+#define NROS_DIAG_RT_NOT_ANALYSED "NROS-0052"
 
 #endif /* NROS_DIAGNOSTICS_H */

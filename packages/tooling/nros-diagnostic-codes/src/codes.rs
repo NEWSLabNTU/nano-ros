@@ -495,4 +495,18 @@ diagnostics! {
                  agree, give nodes that need different reactions their own sched tasks, or \
                  name a node path that exists",
     }
+
+    // GitHub #7058.
+    /// The contract states timing (a latency, a supervised deadline, a chain
+    /// or a hazard) and the build analysed no response time: no node declares
+    /// a callback group, or every group's sched task has its priority written
+    /// by hand. A warning on every image, safety images included.
+    0052 RtNotAnalysed {
+        title: "the contract states timing and no response time was analysed",
+        surfaces: [Cli, BuildScript],
+        remedy: "declare callback groups and leave their priorities to the analysis (remove \
+                 the `[tasks.<name>.<rtos>]` sub-tables), so the build ranks and checks \
+                 them; or accept it with `[lints] rt-not-analysed = \"allow\"`",
+        lint: ("rt-not-analysed", Warn),
+    }
 }

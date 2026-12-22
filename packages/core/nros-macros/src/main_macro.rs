@@ -1402,8 +1402,30 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         // issue 2432 — say which it did. A declined derivation prints ONE line
         // naming why; a derived one prints its table below.
         let declined = nros_orchestration_ir::entry_groups::declined(&model, &rtos, &node_groups);
+        // RFC-0151 D4 -- the leaf's (or claiming bringup's) `[lints]` table.
+        let lint_opts = nros_rt_driver::Options {
+            lints: match &leaf_decl {
+                Some(l) => {
+                    nros_rt_driver::lint_table(&l.lints, &l.origin_path().display().to_string())
+                        .map_err(|e| {
+                            syn::Error::new(model_lit.span(), format!("nros::main!: {e}"))
+                        })?
+                }
+                None => Vec::new(),
+            },
+            ..Default::default()
+        };
         if let Some(why) = &declined {
             eprintln!("nros::main!: {why}");
+            // GitHub #7058 -- and says when the contract states timing that
+            // nothing then analyses.
+            let report = nros_rt_driver::not_analysed("nros::main!", &model, why, &lint_opts);
+            for line in &report.lines {
+                eprintln!("{line}");
+            }
+            if let Some(e) = report.error {
+                return Err(syn::Error::new(model_lit.span(), e));
+            }
         }
         // RFC-0151 D6 (GitHub #6326) -- the contract-level checks the CLI's
         // roads make, by the same driver call, before anything expands: the
@@ -1432,19 +1454,6 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // codegen-system uses (`nros-orchestration-ir::derive`), so a
             // pure-cargo Rust entry gets an identical table. A contract-less
             // model derives nothing and stays as it was.
-            // RFC-0151 D4 -- the leaf's (or claiming bringup's) `[lints]` table.
-            let lint_opts = nros_rt_driver::Options {
-                lints: match &leaf_decl {
-                    Some(l) => {
-                        nros_rt_driver::lint_table(&l.lints, &l.origin_path().display().to_string())
-                            .map_err(|e| {
-                                syn::Error::new(model_lit.span(), format!("nros::main!: {e}"))
-                            })?
-                    }
-                    None => Vec::new(),
-                },
-                ..Default::default()
-            };
             let mut compiled = nros_rt_driver::compile(
                 &nros_rt_driver::Inputs {
                     model: &model,
