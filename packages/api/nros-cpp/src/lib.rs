@@ -1922,6 +1922,8 @@ fn node_error_class(err: &nros_node::NodeError) -> u32 {
         E::NodeIdentityCollision => 24,
         // GitHub #7303. APPENDED.
         E::ExceedsTypeBound { .. } => 25,
+        // GitHub #7499.
+        E::DomainMismatch { .. } => 26,
     }
 }
 
@@ -2057,6 +2059,8 @@ pub(crate) fn node_error_to_cpp_ret(err: nros_node::NodeError) -> nros_cpp_ret_t
         E::InvalidSchedContextBinding => NROS_CPP_RET_INVALID_ARGUMENT,
         E::NodeTableFull | E::ExecutorFull | E::ShutdownCallbacksFull => NROS_CPP_RET_FULL,
         E::BackendMismatch => NROS_CPP_RET_UNSUPPORTED,
+        // GitHub #7499 -- a node domain the session does not declare on.
+        E::DomainMismatch { .. } => NROS_CPP_RET_INVALID_ARGUMENT,
         // phase-454 W10 — its OWN code, for the reason `rclcpp::detail::
         // DECLARED_DEPTH_MISMATCH` gives in `rclcpp/node.hpp`: this is not a
         // backend failure, it is the image contradicting its own manifest, and
@@ -7770,6 +7774,25 @@ pub unsafe extern "C" fn nros_cpp_executor_session_handle(executor: *mut c_void)
     }
 }
 
+/// The ROS domain an opened executor declares on.
+///
+/// A sched task opening its executor over the boot executor's session with
+/// [`nros_cpp_executor_open_over_session`] passes this, so its entities land
+/// on the image's domain. 0 on null input.
+///
+/// # Safety
+/// `executor` must be a valid pointer to a `CppContext` written by
+/// `nros_cpp_init()` or `nros_cpp_executor_open_over_session()`.
+// GitHub #7499.
+#[cfg(feature = "rmw-cffi")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_executor_domain_id(executor: *mut c_void) -> u32 {
+    match unsafe { cpp_ctx_checked(executor) } {
+        Some(ctx) => ctx.domain_id,
+        None => 0,
+    }
+}
+
 /// Open a new `Borrowed` executor over a shared session.
 ///
 /// Opens an executor that **does not own or close** the session on drop (the
@@ -7778,9 +7801,9 @@ pub unsafe extern "C" fn nros_cpp_executor_session_handle(executor: *mut c_void)
 /// with the primary's session handle to get its own executor over the same session.
 ///
 /// `node_name` sets the borrowed executor's node identity for graph naming; NULL
-/// leaves it unnamed. `domain_id` is stored in the new context (it is consumed
-/// during session open for the primary — the borrowed executor inherits the same
-/// transport config from the shared session).
+/// leaves it unnamed. `domain_id` is the ROS domain every entity of the new
+/// executor declares on, its own and the context's: pass the primary's
+/// ([`nros_cpp_executor_domain_id`]). The session itself carries no domain.
 ///
 /// # Safety
 /// - `session_handle` must be a valid non-null pointer from
@@ -7849,7 +7872,10 @@ unsafe fn open_over_session(
     // Reconstruct the SessionHandle from the opaque pointer.
     // SAFETY: caller guarantees this came from nros_cpp_executor_session_handle
     // on a still-live primary executor.
-    let handle = unsafe { nros_node::SessionHandle::from_raw(session_handle) };
+    // GitHub #7499 -- the pointer carries no domain; the member executor must
+    // declare on `domain_id`, as the context's own entities do.
+    let handle =
+        unsafe { nros_node::SessionHandle::from_raw(session_handle) }.with_domain_id(domain_id);
 
     // phase-271 × 274.W1 — construct in place, heap-free: carve the borrowed
     // executor's per-entry backing from the tail of the caller's `CppContext`

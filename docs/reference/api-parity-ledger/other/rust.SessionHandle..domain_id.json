@@ -1,0 +1,5 @@
+{
+  "key": "rust:SessionHandle::domain_id",
+  "verdict": "extension",
+  "why": "see `rust:SessionHandle`."
+}

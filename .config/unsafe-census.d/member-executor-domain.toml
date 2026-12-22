@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 1
+reason = "GitHub #7499: nros_cpp_executor_domain_id is a C entry point reading a checked CppContext; the nros-cpp opener and the nros-node member-executor tests open executors over a live session handle (open_with_session_handle / SessionHandle::from_raw), as the existing borrowed-executor tests do."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "GitHub #7499: nros_cpp_executor_domain_id is a C entry point reading a checked CppContext; the nros-cpp opener and the nros-node member-executor tests open executors over a live session handle (open_with_session_handle / SessionHandle::from_raw), as the existing borrowed-executor tests do."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 3
+reason = "GitHub #7499: nros_cpp_executor_domain_id is a C entry point reading a checked CppContext; the nros-cpp opener and the nros-node member-executor tests open executors over a live session handle (open_with_session_handle / SessionHandle::from_raw), as the existing borrowed-executor tests do."

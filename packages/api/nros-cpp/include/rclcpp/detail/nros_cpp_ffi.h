@@ -3299,6 +3299,19 @@ nros_cpp_ret_t nros_cpp_install_argv_remaps(void *handle,
 void *nros_cpp_executor_session_handle(void *executor);
 
 /**
+ * The ROS domain an opened executor declares on.
+ *
+ * A sched task opening its executor over the boot executor's session with
+ * [`nros_cpp_executor_open_over_session`] passes this, so its entities land
+ * on the image's domain. 0 on null input.
+ *
+ * # Safety
+ * `executor` must be a valid pointer to a `CppContext` written by
+ * `nros_cpp_init()` or `nros_cpp_executor_open_over_session()`.
+ */
+uint32_t nros_cpp_executor_domain_id(void *executor);
+
+/**
  * Open a new `Borrowed` executor over a shared session.
  *
  * Opens an executor that **does not own or close** the session on drop (the
@@ -3307,9 +3320,9 @@ void *nros_cpp_executor_session_handle(void *executor);
  * with the primary's session handle to get its own executor over the same session.
  *
  * `node_name` sets the borrowed executor's node identity for graph naming; NULL
- * leaves it unnamed. `domain_id` is stored in the new context (it is consumed
- * during session open for the primary — the borrowed executor inherits the same
- * transport config from the shared session).
+ * leaves it unnamed. `domain_id` is the ROS domain every entity of the new
+ * executor declares on, its own and the context's: pass the primary's
+ * ([`nros_cpp_executor_domain_id`]). The session itself carries no domain.
  *
  * # Safety
  * - `session_handle` must be a valid non-null pointer from
