@@ -378,11 +378,12 @@ fn the_check_waits_for_the_rest_of_the_running_pass() {
     // Its release's 1 ms tick; both callbacks; the check's own work;
     // `/react/stop` (1 ms) preempting; the check at the front of the pass that
     // each of the 33 built-in service streams and `/react/stop` may wake; and,
-    // since GitHub #7475, a pass's tail once more than the jobs competing
-    // with the check released before it starts, rlm's count, where it was
-    // charged once. The service streams' releases make that count large: it
-    // was 5 800 under the unproved count.
-    assert_eq!(r, 12_500, "R_mon = {r}");
+    // since GitHub #7475, a pass's tail once more than the smaller of the
+    // jobs competing with the check released before it starts and twice those
+    // of its own level (rlm's `order_of_passes_min`), where it was charged
+    // once: the service streams are not of its level, so only two passes
+    // more, + 100. It was 5 800 under the unproved count.
+    assert_eq!(r, 5_900, "R_mon = {r}");
 }
 
 /// The check itself never waits mid-run (nano-ros's own code, kept so by a

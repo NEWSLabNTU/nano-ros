@@ -4108,16 +4108,14 @@ impl Member {
     }
 
     /// The most of it that runs before a job of `me` starts, `t` after the
-    /// busy period does, when `competing` jobs that are not behind `me` are
-    /// released in those `t` (GitHub #7475).
+    /// busy period does, when passes end at most `competing` times after the
+    /// first in those `t` ([`OwnLevel::competing`], GitHub #7475).
     ///
     /// One of equal or more urgent rank is itself competing: the busy period
     /// starts with none of its jobs waiting, so it runs no more than the jobs
     /// it releases in the window. One behind `me` starts at most once in each
-    /// pass, and each pass after the first uses up a competing job released
-    /// in the window, so it starts at most once more than those: rlm's
-    /// `RlmProofs.Rta.order_of_passes`. Either way no more than its own
-    /// releases allow ([`Member::within`]).
+    /// pass, so at most `competing + 1` times. Either way no more than its
+    /// own releases allow ([`Member::within`]).
     fn ahead_of(&self, competing: u64, t: u64) -> u64 {
         let jobs = if self.ahead {
             self.releases.eta(t)
@@ -4214,24 +4212,31 @@ impl OwnLevel {
     /// period, that leaves out the passes before job q's release, which other
     /// jobs of the level drive; nano-ros's simulator saw a member behind
     /// start far more often.
-    /// How many jobs that compete with `me` are released in a window of `t`
-    /// from the start of the busy period: its own, the members' of equal or
-    /// more urgent rank, and the more urgent levels'.
+    /// How many passes can end in a window of `t` from the start of the busy
+    /// period, less one: the jobs that compete with `me` released in it (its
+    /// own, the members' of equal or more urgent rank, and the more urgent
+    /// levels'), or twice those of its own level, whichever is fewer.
+    ///
+    /// A member behind starts only when no more urgent level waits, so each
+    /// pass after the first in which one starts is tied to a competing job of
+    /// `me`'s own level, by its release or by its finish: rlm's
+    /// `RlmProofs.Rta.order_of_passes_min`. A more urgent level's job counts
+    /// only in the first form.
     fn competing(&self, me: Arrival, t: u64) -> u64 {
-        me.eta(t)
-            .saturating_add(
-                self.members
-                    .iter()
-                    .filter(|m| m.ahead)
-                    .map(|m| m.released_in(t))
-                    .fold(0, u64::saturating_add),
-            )
-            .saturating_add(
-                self.outside
-                    .iter()
-                    .map(|l| l.arrival.eta(t))
-                    .fold(0, u64::saturating_add),
-            )
+        let own_level = me.eta(t).saturating_add(
+            self.members
+                .iter()
+                .filter(|m| m.ahead)
+                .map(|m| m.released_in(t))
+                .fold(0, u64::saturating_add),
+        );
+        let all = own_level.saturating_add(
+            self.outside
+                .iter()
+                .map(|l| l.arrival.eta(t))
+                .fold(0, u64::saturating_add),
+        );
+        all.min(own_level.saturating_mul(2))
     }
 
     fn waiting_jobs(
@@ -4256,30 +4261,20 @@ impl OwnLevel {
         // which `carry_in` says is there: at full load that is what keeps
         // the count from closing.
         //
-        // GitHub #7475: every competing release can end a pass, so it brings a
-        // tail; a member behind starts no faster than its own releases nor than
-        // the competing ones, and the shortest competing period stands for the
-        // second, which only ever undercounts it.
+        // GitHub #7475: passes end no more often than the competing releases
+        // of `me`'s own level (`competing` counts no more than twice those),
+        // so each of those brings a tail; a member behind starts no faster
+        // than its own releases nor than those, and the shortest of their
+        // periods stands for the second. Both only ever undercount, which
+        // this test needs: an overcount would refuse a window that closes.
         let shortest = self
-            .outside
+            .members
             .iter()
-            .map(|l| l.arrival.period_us)
-            .chain(
-                self.members
-                    .iter()
-                    .filter(|m| m.ahead)
-                    .map(|m| m.releases.period_us),
-            )
+            .filter(|m| m.ahead)
+            .map(|m| m.releases.period_us)
             .fold(me.period_us, u64::min)
             .max(1);
-        let mut all: Vec<Load> = self
-            .outside
-            .iter()
-            .map(|l| Load {
-                c: l.c.saturating_add(self.tail),
-                ..l.clone()
-            })
-            .collect();
+        let mut all: Vec<Load> = self.outside.clone();
         all.push(Load {
             c: each,
             arrival: me,
