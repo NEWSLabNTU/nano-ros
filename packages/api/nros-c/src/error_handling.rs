@@ -92,9 +92,12 @@ static LOCK: nros_rmw::sync::Mutex<()> = nros_rmw::sync::Mutex::new(());
 
 fn copy_truncated(dst: &mut [c_char], src: &[u8]) {
     let n = src.len().min(dst.len() - 1);
-    for (d, s) in dst[..n].iter_mut().zip(src) {
-        *d = *s as c_char;
-    }
+    // One bounded copy rather than a byte loop: `c_char` and `u8` have the
+    // same size, and a loop here is what every Kani harness reaching an
+    // error path had to unwind (GitHub #7386).
+    // SAFETY: `n` is within both slices, and they cannot overlap (`dst` is
+    // the record, `src` a message or file name).
+    unsafe { core::ptr::copy_nonoverlapping(src.as_ptr().cast::<c_char>(), dst.as_mut_ptr(), n) };
     dst[n] = 0;
 }
 

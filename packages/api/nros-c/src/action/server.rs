@@ -2478,7 +2478,6 @@ unsafe fn set_action_server_wake_callback(
 #[cfg(kani)]
 mod verification {
     use super::*;
-    use crate::error::*;
     use core::ptr;
 
     // Helper to create a dummy action type info
@@ -2660,7 +2659,7 @@ mod verification {
         );
         assert!(srv._internal.handle.is_invalid());
         assert!(srv._internal.executor_ptr.is_null());
-        assert!(srv.node.is_null());
+        assert!(!srv.node.is_bound());
         assert!(srv.goal_callback.is_none());
     }
 
@@ -2689,7 +2688,7 @@ mod verification {
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(46)] // the 44-byte type name, its NUL, the loop exit
     fn action_server_double_init_rejected() {
         let action_name = b"/fibonacci\0";
         let type_info = dummy_action_type();
