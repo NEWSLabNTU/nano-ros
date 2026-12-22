@@ -206,6 +206,8 @@ pub const fn classify(id: WakeSourceId) -> Option<&'static WakeSource> {
         WakeSourceId::Platform(_) => Some(&PLATFORM),
         WakeSourceId::RouteDeadline => Some(&ROUTE_DEADLINE),
         WakeSourceId::MonitorWindow => Some(&MONITOR_WINDOW),
+        // #7437 -- a call's timeout releases the client's reply callback.
+        WakeSourceId::CallDeadline => None,
     }
 }
 
@@ -222,6 +224,7 @@ mod tests {
             WakeSourceId::Platform(0),
             WakeSourceId::RouteDeadline,
             WakeSourceId::MonitorWindow,
+            WakeSourceId::CallDeadline,
         ];
         for id in ids {
             if let Some(s) = classify(id) {

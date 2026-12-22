@@ -2895,6 +2895,7 @@ fn expire_calls(
             }
             entry.pending = false;
             entry.sequences.clear();
+            executor.set_service_call_deadline(slot, None);
         }
         dispatch_reply(cctx, None);
     }
@@ -3337,6 +3338,9 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
         cctx.in_flight.set(Some(InFlight {
             deadline: client.timeout.map(|t| crate::time::now().saturating_add(t)),
         }));
+        // #7437 -- the executor parks no later than the timeout, so the call
+        // ends on time even when nothing else wakes this entry.
+        executor.set_service_call_deadline(slot, client.timeout);
         Ok(())
     }
 
