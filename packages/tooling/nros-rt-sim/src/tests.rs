@@ -1395,3 +1395,56 @@ mod waiting_level_search {
         search(seed(), 60_000, std::time::Duration::from_secs(240));
     }
 }
+
+// GitHub #7475 -- the reopen attempt of #7519's test (rank 0 on a level of
+// three 200 ms callbacks that wait for the rest of a pass, 50 ms, re-armed
+// every 1 s), as `charge_reconnect` builds it. rlm's count charges each
+// callback one attempt, not the two the unproved count did: 650 ms. A bound
+// that goes DOWN needs a run that reaches it, so the phases are swept (the
+// attempt against every offset of the pass), and the worst run observed is
+// the bound exactly. A future count below it is unsound by this test.
+#[test]
+fn a_reopen_attempt_on_a_level_of_three_is_met_once_and_a_run_reaches_its_bound() {
+    let mut att = task("attempt", 0, 0, 50_000, 1_000_000, 1_000_000);
+    att.extra_pass = true;
+    let mut tasks = vec![att];
+    for (rank, n) in ["a", "b", "c"].into_iter().enumerate() {
+        let mut t = task(n, 0, rank, 200_000, 10_000_000, 10_000_000);
+        t.extra_pass = true;
+        tasks.push(t);
+    }
+    let c = core(tasks);
+    let v = rta::analyse(&c);
+    for n in ["attempt", "a", "b", "c"] {
+        assert_eq!(bound(&c, n), 3 * 200_000 + 50_000, "{n}");
+    }
+    let offsets = [0u64, 1, 49_999, 50_000, 199_999, 200_000, 400_000, 600_000];
+    let mut worst = 0;
+    for p in (0..1_000_000u64).step_by(50_000).chain([1, 999_999]) {
+        for &oa in &offsets {
+            for &ob in &offsets {
+                for &oc in &offsets {
+                    let at = |phase_us| Choices {
+                        phase_us,
+                        ..Choices::default()
+                    };
+                    let s = Scenario {
+                        horizon_us: 2_500_000,
+                        choices: BTreeMap::from([
+                            ("attempt".to_string(), at(p)),
+                            ("a".to_string(), at(oa)),
+                            ("b".to_string(), at(ob)),
+                            ("c".to_string(), at(oc)),
+                        ]),
+                    };
+                    let t = simulate(&c, &s).unwrap();
+                    assert!(oracle::soundness(&v, &t).is_empty(), "p={p} {oa} {ob} {oc}");
+                    for n in ["attempt", "a", "b", "c"] {
+                        worst = worst.max(t.max_response_us(n).unwrap_or(0));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(worst, 650_000, "the worst simulated response is the bound");
+}
