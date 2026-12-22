@@ -148,11 +148,44 @@ each policy keeps a `std::deque` of those per input, and the policy holds a
 a nano-ros-authored replacement with upstream's API, in RFC-0156's shape. Its
 storage needs deciding first; see Open questions 1 and 2.
 
-What the answer has to cover: perception's inputs are large. A `PointCloud2` or
-an `Image` is kilobytes to megabytes, so a pool sized `queue_size` × inputs ×
-message size is a large number for some of these packages. Their call sites use
-`queue_size` 10 most often (19 of 26 literal sizes counted), and 3, 5, 20, 80
-and 100 elsewhere.
+**What it would cost: measured.** A nano-ros message stores its strings and
+sequences inline, up to the bounds the package states, so a message's size is a
+compile-time number: `sizeof` of the generated C++ struct. A synchronizer keeps at
+most `queue_size` messages per input (upstream drops the oldest past that), so
+its storage is `queue_size` × `sizeof(M)` per input, plus the one message being
+delivered. The table gives `sizeof` for each type Autoware synchronizes, from
+nano-ros's own codegen (`nros interface generate cpp`, 2026-12-22), and the
+per-input queue at `queue_size` 10, Autoware's most common value. The receive
+ring underneath holds its own copies and is not counted here.
+
+Two sets of bounds, chosen to show the range:
+- **board-scale** sensors: a 640×480 mono8 camera, a 16-beam lidar
+  (16 × 1800 points × 16 B), a 200×200 occupancy grid, 32 detected objects;
+- **Autoware-scale** sensors: a 1920×1080 bgr8 camera, a 128-beam lidar
+  (128 × 1800 points × 16 B), a 500×500 grid, 256 detected objects.
+
+Both use `frame_id` 64 B, camera `d` 8 values, 1081 laser ranges, 4
+classifications and a 16-point footprint per object, and 32 traffic-light groups
+of 8 elements and 8 predictions; other strings keep the 256 B default.
+
+| Input type (`message_filters::Subscriber<…>` declarations in Autoware) | `sizeof`, board-scale | queue of 10, board-scale | `sizeof`, Autoware-scale | queue of 10, Autoware-scale |
+| --- | ---: | ---: | ---: | ---: |
+| `sensor_msgs/Image` (15) | 307,308 B | 3.07 MB | 6,220,908 B | 62.2 MB |
+| `sensor_msgs/PointCloud2` (7) | 461,128 B | 4.61 MB | 3,686,728 B | 36.9 MB |
+| `autoware_perception_msgs/DetectedObjects` (6) | 30,800 B | 308 KB | 245,840 B | 2.46 MB |
+| `nav_msgs/OccupancyGrid` (2) | 40,160 B | 402 KB | 250,160 B | 2.50 MB |
+| `autoware_perception_msgs/TrafficLightGroupArray` | 88,592 B | 886 KB | 88,592 B | 886 KB |
+| `sensor_msgs/LaserScan` (1) | 8,756 B | 87.6 KB | 8,756 B | 87.6 KB |
+| `nav_msgs/Odometry` (2) | 816 B | 8.2 KB | 816 B | 8.2 KB |
+| `sensor_msgs/CameraInfo` (2) | 456 B | 4.6 KB | 456 B | 4.6 KB |
+| `geometry_msgs/PoseWithCovarianceStamped` (1) | 416 B | 4.2 KB | 416 B | 4.2 KB |
+
+The traffic-light ROI arrays Autoware synchronizes are `tier4_perception_msgs`
+types, which did not generate in this run; `TrafficLightGroupArray` stands in
+for a traffic-light input (Autoware declares 7 `Subscriber`s of `TrafficLightRoiArray`). A synchronizer over a camera and a lidar is the sum of
+its rows: 7.7 MB at board scale, 99 MB at Autoware scale, at `queue_size` 10.
+The small types (odometry, poses, camera info) cost kilobytes; the sensor types
+are what decides the answer.
 
 ## Alternatives considered
 
@@ -175,7 +208,8 @@ and 100 elsewhere.
    - (b) heap from the platform, taken when the synchronizer is constructed and
      never during a spin;
    - (c) hosted images only.
-   A note for this choice: of the 27 packages, 23 are perception or sensing.
+   The costs are D4's table. A note for this choice: of the 27 packages, 23 are
+   perception or sensing.
    None of the 27 is in L4's trajectory follower, the port that runs on a board
    today.
 2. **If (a) or (b): the per-message copy.** A board callback today takes
@@ -190,5 +224,6 @@ and 100 elsewhere.
 ## Changelog
 
 - 2026-12 — created, from the spike recorded on #7477.
+- 2026-12 — D4 gains the measured memory per input type at `queue_size` 10.
 - 2026-12 — D3 narrowed to what the compile-tier gate tests; the transport and
   receive-ring checks moved to #7480.
