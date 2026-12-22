@@ -2073,7 +2073,19 @@ eigen-embedded:
 #     nothing with polishing off; polishing allocates on every solve), counted
 #     through the linker's --wrap;
 #   - link OSQP into a SHARED library, as Autoware builds it;
-#   - REFUSE at configure time on a board image, saying why in plain words;
+#   - build the BOARD configuration (packages/api/nros-cpp/tests/compile/
+#     osqp-board/, on the host, against nano-ros's C runtime) and run it for a
+#     50-step MPC horizon: `c_int` 32-bit; setup and twenty polished solves
+#     with NO heap call, in the arena derived from the dimensions; the timer on
+#     the platform clock, and `time_limit` stopping a solve; thirty random
+#     sparsity patterns of the same dimensions fitting that arena; a measured
+#     override at the printed peak working, with the configure reporting both
+#     numbers; an arena a third that size failing setup, its error naming both
+#     sizes; every allocation of a setup and a polished solve failing in turn,
+#     under AddressSanitizer and UBSan, each failing cleanly (setup returns an
+#     error, a solve finishes unpolished); a failed polish inside a time limit
+#     ending within the limit; a board image stating no problem and no size,
+#     refused; and an RTOS platform taking the board configuration;
 #   - leave no OSQP or qdldl source tracked in nano-ros.
 [private]
 [metadata("tier", "compile")]
@@ -2109,24 +2121,76 @@ osqp:
     fi
     cmake --build "$out/hosted"
     "$out/hosted/osqp_port_runtime"
-    rc=0
-    cmake -S "$src" -B "$out/board" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
-        -DNROS_PLATFORM=freertos > "$log" 2>&1 || rc=$?
-    if [ "$rc" -eq 0 ]; then
-        echo "ERROR: find_package(osqp) was found for a board image, where how the solver gets its memory is not decided." >&2
-        exit 1
-    fi
-    for want in 'OSQP is not available for' 'decided'; do
-        rc=0
-        nros_grep_q "$want" "$log" || rc=$?
-        if [ "$rc" -ne 0 ]; then
+    # The board configuration, on the host: it logs through nano-ros's C
+    # runtime and reads its platform clock, so the runtime is built first and
+    # stands in for the image's runtime target.
+    bsrc="packages/api/nros-cpp/tests/compile/osqp-board"
+    test -f "$bsrc/CMakeLists.txt" || { echo "ERROR: $bsrc/CMakeLists.txt is MISSING -- this check would pass on absence." >&2; exit 1; }
+    export CARGO_TARGET_DIR="$out"
+    placed="$out/placed"
+    cgen="$(nros_locate_artifact c-include --placed-dir "$placed")"
+    cppgen="$(nros_locate_artifact cpp-include --placed-dir "$placed")"
+    nros_cargo_placed "$placed" nros-cpp nros-c -- build -p nros-c -p nros-cpp --no-default-features --features "{{C_API_SHIPPED_FEATURES}}" --quiet
+    # profile-literal-ok: unprofiled: the archive is from the plain `cargo build`
+    # above, so `target/debug/` IS its derived output dir.
+    rt="-DNROS_TEST_LIBRARIES=$out/debug/libnros_cpp.a;pthread;dl;m"
+    incs="-DNROS_TEST_INCLUDE_DIRS=$cppgen;$cgen;$PWD/packages/api/nros-cpp/include;$PWD/packages/api/nros-c/include;$PWD/packages/core/nros-rmw-abi/include;$PWD/packages/platform/nros-platform-api/include"
+    # A 50-step MPC horizon: n inputs, m = 2n input and rate bounds, P dense.
+    n=50; m=100
+    dims=(-DNROS_OSQP_N=$n -DNROS_OSQP_M=$m "-DNROS_OSQP_P_NNZ=$((n * (n + 1) / 2))" "-DNROS_OSQP_A_NNZ=$((3 * n - 1))")
+    rm -rf "$out/board" "$out/board-measured" "$out/board-undersize" "$out/board-unsized" "$out/board-rtos" "$out/board-asan"
+    bconf() {
+        local dir="$1"; shift
+        if ! cmake -S "$bsrc" -B "$out/$dir" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" "$incs" "$rt" "$@" > "$log" 2>&1; then
             cat "$log" >&2
-            [ "$rc" -eq 1 ] || { echo "ERROR: could not read $log (grep exit $rc)." >&2; exit 1; }
-            echo "ERROR: the board configure failed, but not with the find module's refusal ('$want' missing, above)." >&2
+            echo "ERROR: the board configuration's configure failed ($dir, above)." >&2
             exit 1
         fi
-    done
-    echo "OK: OSQP 0.6.2 from the store builds, solves with the stated allocation behaviour, links into a shared library, and a board image is refused"
+        cmake --build "$out/$dir" > /dev/null
+    }
+    bwant() {
+        local want="$1" file="$2" what="$3" rc=0
+        nros_grep_q "$want" "$file" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            cat "$file" >&2
+            [ "$rc" -eq 1 ] || { echo "ERROR: could not read $file (grep exit $rc)." >&2; exit 1; }
+            echo "ERROR: $what ('$want' missing, above)." >&2
+            exit 1
+        fi
+    }
+    # 1. The arena derived from the dimensions.
+    bconf board "${dims[@]}"
+    bwant 'sized for any problem of the stated dimensions' "$log" "the configure did not say the arena is derived"
+    "$out/board/osqp_board_runtime" bound | tee "$out/board.txt"
+    peak="$(sed -n 's/^bound: .* arena peak \([0-9][0-9]*\) of .*/\1/p' "$out/board.txt")"
+    [ -n "$peak" ] || { echo "ERROR: the bound run printed no arena peak." >&2; exit 1; }
+    # 2. A measured override at that peak: the configure prints both numbers.
+    bconf board-measured "${dims[@]}" "-DNROS_OSQP_ARENA_BYTES=$peak"
+    bwant 'holds only for the sparsity pattern it was measured on' "$log" "an override below the derived size was not reported with both numbers"
+    "$out/board-measured/osqp_board_runtime" measured
+    # 3. Too small: osqp_setup fails and the error names both sizes.
+    bconf board-undersize "${dims[@]}" "-DNROS_OSQP_ARENA_BYTES=$((peak / 3))"
+    "$out/board-undersize/osqp_board_runtime" undersize
+    # 3b. Every allocation of a setup and a polished solve failing in turn, and a
+    #     failed polish inside a time limit, under AddressSanitizer and UBSan.
+    san="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+    bconf board-asan "${dims[@]}" "-DCMAKE_C_FLAGS=$san" "-DCMAKE_CXX_FLAGS=$san" \
+        "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
+    ASAN_OPTIONS=detect_leaks=0 "$out/board-asan/osqp_board_runtime" sweep
+    ASAN_OPTIONS=detect_leaks=0 "$out/board-asan/osqp_board_runtime" budget
+    # 4. A board image that states neither is refused.
+    rc=0
+    cmake -S "$bsrc" -B "$out/board-unsized" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" "$incs" "$rt" > "$log" 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || { echo "ERROR: a board configuration with no problem and no size configured." >&2; exit 1; }
+    bwant 'NROS_OSQP_A_NNZ' "$log" "the unsized board configure failed, but not with the find module's refusal"
+    # 5. An RTOS platform takes the board configuration: the hosted project,
+    #    which defines no runtime target, gets that path's refusal.
+    rc=0
+    cmake -S "$src" -B "$out/board-rtos" -G Ninja -DCMAKE_MODULE_PATH="$PWD/cmake/find" \
+        -DNROS_PLATFORM=freertos "${dims[@]}" > "$log" 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || { echo "ERROR: a freertos configure with no runtime target found OSQP." >&2; exit 1; }
+    bwant 'NanoRos::NanoRosCpp' "$log" "a freertos configure did not take the board configuration"
+    echo "OK: OSQP 0.6.2 from the store builds, solves with the stated allocation behaviour and links into a shared library; its board configuration takes every byte from a fixed arena sized from the problem's dimensions (or a measured override), times with the platform clock, and refuses an arena that is too small, naming both sizes"
 
 # GitHub #7477 (RFC-0159 D3) -- message_filters 4.3.20 from the store, through
 # `find_package(message_filters)`, as a ported package reaches it

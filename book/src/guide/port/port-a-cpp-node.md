@@ -274,24 +274,30 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
 - **Message strings** are `rclcpp::FixedString<N>`, not `std::string`: assign
   with `message.data = s.c_str()`.
 - **OSQP** (`<depend>osqp_vendor</depend>`, `find_package(osqp)`,
-  `osqp::osqp`) builds unchanged on Linux images: OSQP 0.6.2, as on Humble,
-  from the store (`nros setup --source osqp --source qdldl`). Mind its memory
-  use: `osqp_setup` allocates the solver's workspace on the heap and
-  `osqp_cleanup` frees it. With polishing off, `osqp_solve` and the
-  `osqp_update_*` calls allocate nothing. With polishing on
-  (`settings->polish = 1`, which autoware_osqp_interface defaults to), every
-  solve allocates and frees again. On an RTOS or bare-metal image
-  `find_package(osqp)` is refused for now.
+  `osqp::osqp`) builds unchanged: OSQP 0.6.2, as on Humble, from the store
+  (`nros setup --source osqp --source qdldl`). On Linux, `osqp_setup` takes the
+  solver's workspace from the heap and `osqp_cleanup` frees it; a solve
+  allocates only when polishing, which autoware_osqp_interface turns on.
+
+  On an RTOS or bare-metal image every byte OSQP allocates comes from one
+  fixed arena, `c_int` is 32-bit (64-bit on Linux), and `time_limit` works.
+  State each solver's `NROS_OSQP_N` (variables), `NROS_OSQP_M` (constraints),
+  `NROS_OSQP_P_NNZ` and `NROS_OSQP_A_NNZ` (nonzeros of P's upper triangle, of
+  A). The derived size fits any sparsity: 545 KB for a 50-step MPC horizon
+  using 152 KB. To use less, measure on Linux
+  (`-DNROS_OSQP_BOARD_CONFIGURATION=ON`, every bound an equality) and set
+  `NROS_OSQP_ARENA_BYTES` to `nros_osqp_arena_peak()`, valid for that pattern
+  only. Too small an arena fails cleanly: `osqp_setup` returns
+  `OSQP_MEM_ALLOC_ERROR`, a polished solve returns its unpolished result, and
+  the log names the sizes.
 - **message_filters** (`<depend>message_filters</depend>`,
   `message_filters::Subscriber`, `Synchronizer` with `ApproximateTime` or
   `ExactTime`, `TimeSynchronizer`) works unchanged on Linux images: ROS 2
   Humble's version, from the store (`nros setup --source message-filters`).
-  Each message a `Subscriber` delivers is a heap copy, which a synchronizer
-  queues until it pairs or drops it. A synchronizer can only pair what a topic's
-  receive ring delivered between two spins, so a burst larger than the ring
-  loses its tail whatever the `queue_size`; raise the ring for such a topic. On
-  an RTOS or bare-metal image `find_package(message_filters)` is refused for
-  now.
+  A `Subscriber` delivers heap copies, queued until paired or dropped; a burst
+  larger than a topic's receive ring loses its tail whatever the `queue_size`,
+  so raise that ring. On an RTOS or bare-metal image
+  `find_package(message_filters)` is refused for now.
 - **Out of scope:** `tf2`, `image_transport`, `pluginlib`, `class_loader` and
   `dlopen` composition, and generic publishers by type name alone (pass the
   type hash: `create_generic_publisher(topic, type, type_hash, qos)`).
