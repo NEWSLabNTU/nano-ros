@@ -88,7 +88,7 @@ A survey of the in-repo graphs (2026-12-14):
 | One source, one sink, or a request round trip | most bringups | about 40 |
 | Independent periodic chains in one image | `realtime-{rust,c,cpp}`, `levels`, `derived-sched-tasks-cpp` | 7 |
 | A merge in code | `island-shaped`: a 30 ms timer reads the cached 10 Hz `alive` and republishes it in `diag` | 1 |
-| A merge in a contract only | the `mode_ladder` fixture: `brake` has inputs fed from 100 Hz, two 20 Hz sources and a 50 Hz timer | 1 |
+| A merge in a contract only | the `mode_ladder` fixture: `brake` has inputs fed from three 100 Hz timer paths and a 50 Hz one | 1 |
 | Event and periodic inputs on one node | the `census_borrow` handler, `island-shaped`'s `/status`, the PX4 uORB demo | 3 |
 
 No example uses `message_filters`, and no example contract states `sync:` or `arrival_curve`. The shapes the

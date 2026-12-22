@@ -63,6 +63,7 @@ KIND = {
     "rule": "check",
     "symbol": "code",
     "monitor-key": "monitor",
+    "test": "test",
 }
 
 
@@ -160,8 +161,24 @@ def nano_ros_sources(resolver) -> dict:
     return out
 
 
+def test_names() -> set[str]:
+    """Every function name in this tree's tracked Rust sources, tests included:
+    a `test` pointer names a test function, which lives where `nano_ros_sources`
+    does not look."""
+    files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.rs"],
+                           capture_output=True, text=True, check=True).stdout.split()
+    names = set()
+    for f in files:
+        if "third-party" in pathlib.Path(f).parts:
+            continue
+        text = (ROOT / f).read_text(encoding="utf8", errors="replace")
+        names.update(re.findall(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)", text))
+    return names
+
+
 def resolve_nano_ros(ledger: dict, resolver) -> list[str]:
     sources = nano_ros_sources(resolver)
+    tests = None
     errs = []
     for row in ledger.get("property", []):
         for col, _ in COLUMNS:
@@ -171,6 +188,11 @@ def resolve_nano_ros(ledger: dict, resolver) -> list[str]:
                 kind, ref = ev["kind"], ev["ref"]
                 if kind == "lean-decl":
                     errs.append(f"{row['id']}.{col}: a lean-decl pointer cannot name nano-ros")
+                    continue
+                if kind == "test":
+                    tests = test_names() if tests is None else tests
+                    if ref not in tests:
+                        errs.append(f"{row['id']}.{col} test:{ref}: no function of that name")
                     continue
                 why = (resolver.resolve_symbol(ref, sources) if kind == "symbol"
                        else resolver.resolve_rule(ref, sources))
@@ -199,11 +221,13 @@ evidence = [{ repo = "nano-ros", kind = "rule", ref = "rt-x" }]
 status = "n/a"
 [property.monitor]
 status = "done"
-evidence = [{ repo = "play_launch", kind = "monitor-key", ref = "x-runtime" }]
+evidence = [{ repo = "play_launch", kind = "monitor-key", ref = "x-runtime" },
+            { repo = "nano-ros", kind = "test", ref = "a_test" }]
 """)
     page = render(ledger, "v9.9.9", "a" * 40)
     assert "| [A property](#property-p1) | not yet | partly | — | yes |" in page, page
     assert "Half of it." in page and "`rt-x` (nano-ros check)" in page, page
+    assert "`a_test` (nano-ros test)" in page, page
     assert page_pin(page) == ("v9.9.9", "a" * 40), page_pin(page)
 
 

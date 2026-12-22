@@ -1,0 +1,6 @@
+The contract grammar moves to ros-launch-manifest v0.3.65, and some contracts that were accepted are now refused:
+- A `max_outage` of zero is refused (`outage-zero`) on a subscription created before its node's first spin, when a publisher or a stated rate says the topic is sent. No run can meet it. A contract with `modes:` is not judged.
+- A fault reaction that no fault starts is refused (`reaction-unreachable`). A path that the monitored input itself triggers cannot react to that input going silent, where the platform file says `mechanism: application`, because no message arrives to release it. Name a timer path that checks the timeout instead; its period and jitter are then counted. A timer path must also read the input if the input is `sampled: true`.
+- An event chain with `route: earliest` may get a longer bound: a value read from a cache counts from the slowest branch into it, and an input published inside the chain is charged its link.
+
+A topic marked `lossless` whose subscriber states no `max_latency` is reported as unverified instead of violated. The "What nano-ros guarantees" page now lists tests as evidence, and states which response times nano-ros's analysis bounds without a proof.
