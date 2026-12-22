@@ -1417,6 +1417,7 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     ("cyclonedds_descriptors", NonCell::Static),
     ("diagnostic_verbatim", NonCell::CompileCheck),
     ("dispatch_strategy", NonCell::Static),
+    ("entity_drop_under_traffic", NonCell::FeatureLane),
     ("entity_wake", NonCell::FeatureLane),
     ("entry_build", NonCell::CompileCheck),
     (
