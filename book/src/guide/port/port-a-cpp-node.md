@@ -299,8 +299,8 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
   Humble's version, from the store (`nros setup --source message-filters`).
   A `Subscriber` delivers heap copies, queued until paired or dropped; a burst
   larger than a topic's receive ring loses its tail whatever the `queue_size`,
-  so raise that ring. On an RTOS or bare-metal image
-  `find_package(message_filters)` is refused for now.
+  so raise that ring. On an RTOS or bare-metal image, see
+  [Synchronize topics on a board](./synchronize-topics-on-a-board.md).
 - **Out of scope:** `tf2`, `image_transport`, `pluginlib`, `class_loader` and
   `dlopen` composition, and generic publishers by type name alone (pass the
   type hash: `create_generic_publisher(topic, type, type_hash, qos)`).
