@@ -1,0 +1,111 @@
+# GitHub #6326. The shape of a real safety island's contract, reduced: an
+# ASIL_D hazard with a 70 ms ftti, a fault reaction on each of three nodes that
+# the application itself detects (`mechanism: application`, in
+# `island.system.posix.yaml`), and service clients. No path has a
+# `supervise:`, so the image is not one the safety stops are for, whatever its
+# hazard's integrity: it builds, and what it lacks is reported.
+
+use: { iso26262: "^1" }
+
+capabilities:
+  hpc_alive: [/hpc/heartbeat]
+
+modes:
+  autonomous:
+    requires: [hpc_alive]
+    fallback: [stop]
+  stop:
+    requires: []
+    reaction: island.stop
+
+hazards:
+  hpc_loss:
+    integrity: ASIL_D
+    monitors: [/hpc/heartbeat]
+    on: omission
+    ftti: 70ms
+    leaves: autonomous
+
+nodes:
+  hpc:
+    pub:
+      heartbeat: { min_rate: 100Hz }
+    srv:
+      arm: {}
+  watch:
+    paths:
+      declare_lost:
+        trigger: { input: [heartbeat] }
+        output: [lost]
+        max_latency: 2ms
+      poll:
+        trigger: { timer: { rate: 2Hz } }
+        output: []
+    sub:
+      heartbeat:
+        min_rate: 100Hz
+        max_outage: 30ms
+        fault_reaction: { on: [omission], reaction: declare_lost }
+    pub:
+      lost: { aperiodic: true }
+    cli:
+      arm: {}
+  gate:
+    paths:
+      close:
+        trigger: { input: [heartbeat] }
+        output: [closed]
+        max_latency: 2ms
+    sub:
+      heartbeat:
+        min_rate: 100Hz
+        max_outage: 30ms
+        fault_reaction: { on: [omission], reaction: close }
+    pub:
+      closed: { aperiodic: true }
+    cli:
+      arm: {}
+  brake:
+    paths:
+      stop:
+        trigger: { input: [lost, heartbeat] }
+        output: [stop_cmd]
+        max_latency: 5ms
+        safe_state:
+          emits: stop_cmd
+          settle: 10ms
+    sub:
+      lost: {}
+      heartbeat:
+        min_rate: 100Hz
+        max_outage: 30ms
+        fault_reaction: { on: [omission], reaction: stop }
+    pub:
+      stop_cmd: { aperiodic: true }
+
+event_chains:
+  island.stop:
+    trigger: { input: [/hpc/heartbeat] }
+    output: [/island/stop_cmd]
+
+topics:
+  /hpc/heartbeat:
+    type: std_msgs/msg/Empty
+    pub: [hpc/heartbeat]
+    sub: [watch/heartbeat, gate/heartbeat, brake/heartbeat]
+  /island/lost:
+    type: std_msgs/msg/Empty
+    pub: [watch/lost]
+    sub: [brake/lost]
+  /island/closed:
+    type: std_msgs/msg/Empty
+    pub: [gate/closed]
+  /island/stop_cmd:
+    type: std_msgs/msg/Empty
+    pub: [brake/stop_cmd]
+
+services:
+  /hpc/arm:
+    type: std_srvs/srv/Trigger
+    server: [hpc/arm]
+    client: [watch/arm, gate/arm]

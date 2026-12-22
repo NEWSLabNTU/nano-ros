@@ -1,0 +1,14 @@
+target: posix
+priority_assignment: manual
+
+realization:
+  nodes:
+    watch:
+      fault_reaction:
+        heartbeat: { mechanism: application }
+    gate:
+      fault_reaction:
+        heartbeat: { mechanism: application }
+    brake:
+      fault_reaction:
+        heartbeat: { mechanism: application }
