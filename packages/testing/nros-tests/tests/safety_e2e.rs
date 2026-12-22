@@ -528,7 +528,7 @@ fn refused_companion_frames_arrive_in_order(
 
     listener_cmd.env("NROS_LOCATOR", &locator);
     let mut listener =
-        ManagedProcess::spawn_image(listener_cmd, &format!("{what}-companion-listener"))
+        ManagedProcess::spawn_image(listener_cmd, format!("{what}-companion-listener"))
             .expect("start the companion listener");
     listener
         .wait_for_output_pattern(
