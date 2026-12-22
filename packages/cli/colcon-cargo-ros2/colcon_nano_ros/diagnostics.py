@@ -54,6 +54,7 @@ CODES = {
     "ContractFttiOverrun": ("NROS-0050", "a hazard's FTTI is overrun by the declared latencies, or cannot be checked", "the message names the hazard and each term: shorten the monitor window or the reaction path's latency, lengthen the interval if the hazard allows it, or fix the reaction, mode or level the hazard names"),
     "ContractFaultReactionDisagreement": ("NROS-0051", "a contract's fault reaction cannot be baked as stated", "make the contract's `on_violation` and the sched task's `deadline_policy` agree, give nodes that need different reactions their own sched tasks, or name a node path that exists"),
     "RtNotAnalysed": ("NROS-0052", "the contract states timing and no response time was analysed", "declare callback groups, so the build can rank the callbacks and check their response times; or accept it with `[lints] rt-not-analysed = \"allow\"`"),
+    "RtHazardUnsupervised": ("NROS-0053", "an ASIL hazard is declared and no run-time deadline enforcement backs it", "supervise the node paths the hazard depends on (`supervise:` with a route deadline, a reaction and a mechanism), or accept it for the image with `[lints] rt-hazard-unsupervised = \"allow\"` and show by other means how a missed deadline is caught"),
 }
 
 

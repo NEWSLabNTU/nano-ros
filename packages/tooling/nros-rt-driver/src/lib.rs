@@ -184,6 +184,9 @@ pub const SAFETY_DENY: &[&str] = &[
     // GitHub #6767: a deferred write's drain time is a stated claim about
     // the link; a safety image accepts it explicitly.
     "rt-link-assumption",
+    // GitHub #7058, user ruling 2026-12-22: a safety image whose response
+    // times nothing analysed stops.
+    "rt-not-analysed",
 ];
 
 pub use nros_rt_passes::{diag_for, help_for};
@@ -481,7 +484,8 @@ pub fn compile(inputs: &Inputs<'_>, target: &Target<'_>, opts: &Options) -> Comp
     if safety {
         refuse_unbounded_derived_releases(&mut schedule, &results);
     }
-    let diagnostics = diagnostics_of(&schedule, &findings, safety, link_assumption(&ir), opts);
+    let mut diagnostics = diagnostics_of(&schedule, &findings, safety, link_assumption(&ir), opts);
+    diagnostics.extend(not_analysed::hazards_unsupervised(inputs.model, opts));
     Compilation {
         schedule,
         safety,

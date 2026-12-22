@@ -100,6 +100,8 @@ set(_NROS_DIAG_CODE_ContractFaultReactionDisagreement "NROS-0051")
 set(_NROS_DIAG_REMEDY_ContractFaultReactionDisagreement "make the contract's `on_violation` and the sched task's `deadline_policy` agree, give nodes that need different reactions their own sched tasks, or name a node path that exists")
 set(_NROS_DIAG_CODE_RtNotAnalysed "NROS-0052")
 set(_NROS_DIAG_REMEDY_RtNotAnalysed "declare callback groups, so the build can rank the callbacks and check their response times; or accept it with `[lints] rt-not-analysed = \"allow\"`")
+set(_NROS_DIAG_CODE_RtHazardUnsupervised "NROS-0053")
+set(_NROS_DIAG_REMEDY_RtHazardUnsupervised "supervise the node paths the hazard depends on (`supervise:` with a route deadline, a reaction and a mechanism), or accept it for the image with `[lints] rt-hazard-unsupervised = \"allow\"` and show by other means how a missed deadline is caught")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})

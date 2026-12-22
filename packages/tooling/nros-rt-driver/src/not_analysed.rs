@@ -8,7 +8,7 @@
 
 use nros_orchestration_ir::{entry_groups::Declined, ros_launch_manifest_model::SystemModel};
 
-use crate::{Compilation, Diag, Diagnostic, Inputs, Options, Report, Target, render};
+use crate::{Compilation, Diag, Diagnostic, Inputs, Options, Report, SAFETY_DENY, Target, render};
 
 /// What [`declined`] did for the road.
 #[derive(Debug)]
@@ -109,10 +109,12 @@ fn not_analysed(road: &str, model: &SystemModel, opts: &Options) -> Report {
     };
     let table: Vec<(&str, nros_diagnostic_codes::Level)> =
         opts.lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
+    let safety = !nros_orchestration_ir::derive::supervised_nodes(model).is_empty();
+    let deny: &[&str] = if safety { SAFETY_DENY } else { &[] };
     let diag = Diag::RtNotAnalysed;
     let d = Diagnostic {
         diag,
-        level: nros_diagnostic_codes::level(diag.entry(), &table, &[]),
+        level: nros_diagnostic_codes::level(diag.entry(), &table, deny),
         subject: "<system>".into(),
         message: format!(
             "the contract states timing ({first}{more}) and no response time was analysed: \
@@ -120,8 +122,41 @@ fn not_analysed(road: &str, model: &SystemModel, opts: &Options) -> Report {
         ),
         help: None,
     };
-    let safety = !nros_orchestration_ir::derive::supervised_nodes(model).is_empty();
-    render(road, safety, &[d])
+    let mut all = vec![d];
+    all.extend(hazards_unsupervised(model, opts));
+    render(road, safety, &all)
+}
+
+// GitHub #7445, user ruling 2026-12-22.
+/// One `rt-hazard-unsupervised` warning per hazard the contract declares at
+/// an ASIL, when no node path is supervised: nothing enforces a deadline at
+/// run time. Nothing on an image that supervises a path.
+pub(crate) fn hazards_unsupervised(model: &SystemModel, opts: &Options) -> Vec<Diagnostic> {
+    if !nros_orchestration_ir::derive::supervised_nodes(model).is_empty() {
+        return Vec::new();
+    }
+    let table: Vec<(&str, nros_diagnostic_codes::Level)> =
+        opts.lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
+    let diag = Diag::RtHazardUnsupervised;
+    model
+        .contracts
+        .hazards
+        .iter()
+        .filter_map(|(name, h)| {
+            let integrity = h.integrity.as_deref()?;
+            let asil = integrity.to_ascii_uppercase();
+            (asil.starts_with("ASIL") && !asil.ends_with("QM")).then(|| Diagnostic {
+                diag,
+                level: nros_diagnostic_codes::level(diag.entry(), &table, &[]),
+                subject: name.clone(),
+                message: format!(
+                    "hazard `{name}` is {integrity} and no node path is supervised \
+                     (`supervise:`), so no run-time deadline enforcement backs it"
+                ),
+                help: None,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -168,17 +203,63 @@ mod tests {
         assert!(r.error.is_none(), "{r:?}");
     }
 
-    /// A safety image is warned too: the profile does not raise this lint.
+    /// A safety image stops (user ruling 2026-12-22): the safety profile
+    /// raises the lint to `deny`, and only the image's own `[lints]` row
+    /// accepting it lets the build go on.
     #[test]
-    fn a_safety_image_is_warned_not_stopped() {
+    fn a_safety_image_whose_timing_nothing_analysed_stops() {
         let supervised = format!(
             "{LATENCY}      supervise:\n        route_deadline_ms: 20.0\n        reaction: /n/stop\n        mechanism: executor\n"
         );
         let m = model(&supervised);
         assert!(!nros_orchestration_ir::derive::supervised_nodes(&m).is_empty());
         let r = not_analysed("r", &m, &opts(&[]));
-        assert_eq!(r.lines.len(), 1, "{r:?}");
-        assert!(r.error.is_none(), "{r:?}");
+        let e = r.error.expect("a safety image stops");
+        assert!(e.contains("NROS-0052"), "{e}");
+        let accepted = not_analysed("r", &m, &opts(&[("rt-not-analysed", Level::Warn)]));
+        assert!(accepted.error.is_none(), "{accepted:?}");
+        let plain = not_analysed("r", &model(LATENCY), &opts(&[]));
+        assert!(
+            plain.error.is_none(),
+            "an image that supervises nothing: {plain:?}"
+        );
+    }
+
+    /// `model(path)` with one hazard at `integrity`.
+    fn with_hazard(path: &str, integrity: &str) -> SystemModel {
+        let mut m = model(path);
+        m.contracts.hazards.insert(
+            "brake_loss".into(),
+            serde_json::from_value(serde_json::json!({ "integrity": integrity }))
+                .expect("a hazard"),
+        );
+        m
+    }
+
+    /// An ASIL hazard on an image that supervises no path is one warning
+    /// naming the hazard; a QM hazard, or a supervised image, says nothing.
+    #[test]
+    fn an_asil_hazard_with_no_supervised_path_is_a_warning_naming_it() {
+        let o = opts(&[]);
+        let found = hazards_unsupervised(&with_hazard(LATENCY, "ASIL_D"), &o);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let d = &found[0];
+        assert_eq!(d.diag, Diag::RtHazardUnsupervised);
+        assert_eq!(d.level, Level::Warn);
+        for part in ["brake_loss", "ASIL_D", "no run-time deadline enforcement"] {
+            assert!(d.message.contains(part), "no {part:?} in {}", d.message);
+        }
+        assert_eq!(hazards_unsupervised(&with_hazard(LATENCY, "QM"), &o), []);
+        let supervised = format!(
+            "{LATENCY}      supervise:\n        route_deadline_ms: 20.0\n        reaction: /n/stop\n        mechanism: executor\n"
+        );
+        assert_eq!(
+            hazards_unsupervised(&with_hazard(&supervised, "ASIL_D"), &o),
+            []
+        );
+        let allowed = opts(&[("rt-hazard-unsupervised", Level::Allow)]);
+        let quiet = hazards_unsupervised(&with_hazard(LATENCY, "ASIL_B"), &allowed);
+        assert!(quiet.iter().all(|d| d.level == Level::Allow), "{quiet:?}");
     }
 
     /// A trigger's rate alone is no timing to analyse, and a contract with no

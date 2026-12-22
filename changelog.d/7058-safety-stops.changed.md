@@ -1,0 +1,1 @@
+A safety image, one with any `supervise:` path, whose response times nothing analysed now stops the build with `NROS-0052` (`rt-not-analysed`) instead of warning; on every other image it stays a warning. A `[lints]` row in the image's own `system.toml` can still accept it.

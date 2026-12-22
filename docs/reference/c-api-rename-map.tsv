@@ -149,6 +149,7 @@ NROS_DIAG_RT_CHAIN_UNBOUNDED	NROS_DIAG_RT_CHAIN_UNBOUNDED	build	a diagnostic cod
 NROS_DIAG_RT_DEADLINE_INFEASIBLE	NROS_DIAG_RT_DEADLINE_INFEASIBLE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_EVIDENCE_WEAK	NROS_DIAG_RT_EVIDENCE_WEAK	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_FTTI_REALIZED	NROS_DIAG_RT_FTTI_REALIZED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_RT_HAZARD_UNSUPERVISED	NROS_DIAG_RT_HAZARD_UNSUPERVISED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_HEADROOM_TIGHT	NROS_DIAG_RT_HEADROOM_TIGHT	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_LATE_CREATION	NROS_DIAG_RT_LATE_CREATION	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_LEVEL_INVALID	NROS_DIAG_RT_LEVEL_INVALID	build	a diagnostic code, generated from the code list (RFC-0129 D4)
