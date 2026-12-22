@@ -380,7 +380,7 @@ fn the_check_waits_for_the_rest_of_the_running_pass() {
     // each of the 33 built-in service streams and `/react/stop` may wake; and,
     // since GitHub #7475, a pass's tail once more than the smaller of the
     // jobs competing with the check released before it starts and twice those
-    // of its own level (rlm's `order_of_passes_min`), where it was charged
+    // of its own level (rlm's `RlmProofs.Rta.order_of_passes_min`), where it was charged
     // once: the service streams are not of its level, so only two passes
     // more, + 100. It was 5 800 under the unproved count.
     assert_eq!(r, 5_900, "R_mon = {r}");

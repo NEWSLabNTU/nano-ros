@@ -685,7 +685,7 @@ fn the_fully_stated_image_bounds_its_chain() {
     // passes before `on_sample` starts are at most one more than the smaller
     // of the jobs competing with it released by then (28, the service
     // streams' among them) and twice those of its own level (3: its own and
-    // the two timers'), rlm's `order_of_passes_min`: 7 × 41 where it was 41
+    // the two timers'), rlm's `RlmProofs.Rta.order_of_passes_min`: 7 × 41 where it was 41
     // once, + 6 × 41 = 246. 3 147 + 246 = 3 393, s = 1 881.
     let response = response.expect("the response is known");
     assert_eq!(response, 1_780 + 41 + 341 + 979 + 6 + 6 * 41, "{r:#}");
