@@ -233,17 +233,29 @@ impl Default for rcl_publisher_t {
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct rcl_publisher_options_t {
-    /// Reserved for future use; must be zero. Pads the struct to a
-    /// non-empty layout and reserves room for later publisher-only axes
-    /// (e.g. a future loan-pool hint) without an ABI break.
-    pub _reserved: [u8; 4],
+    /// The E2E Data ID this publisher states (with the `safety-e2e`
+    /// capability): each frame's CRC is seeded with it, so a validated
+    /// subscription stating another Data ID reports the frame invalid. `0`
+    /// is also the Data ID of a subscription that states none, so two such
+    /// ends match and the check gives no protection against a frame from the
+    /// wrong source. In the bytes that were reserved, so the size is
+    /// unchanged.
+    // GitHub #6038.
+    pub data_id: u16,
+    /// Reserved for future use; must be zero. Reserves room for later
+    /// publisher-only axes (e.g. a future loan-pool hint) without an ABI
+    /// break.
+    pub _reserved: [u8; 2],
 }
 
 impl rcl_publisher_options_t {
     /// Every field zero, as `Default` gives -- `const`, for the handles'
     /// zero-initialisers (phase-515 C6).
     pub(crate) const fn zeroed() -> Self {
-        Self { _reserved: [0; 4] }
+        Self {
+            data_id: 0,
+            _reserved: [0; 2],
+        }
     }
 }
 
@@ -343,7 +355,7 @@ pub unsafe extern "C" fn rclc_publisher_init_with_qos(
     topic_name: *const c_char,
     qos: *const rclc_qos_t,
 ) -> rcl_ret_t {
-    publisher_init(publisher, node, type_info, topic_name, qos, None)
+    publisher_init(publisher, node, type_info, topic_name, qos, None, 0)
 }
 
 /// [`rclc_publisher_init_with_qos`], with the profile the RUNTIME uses when
@@ -363,6 +375,8 @@ pub(crate) unsafe fn publisher_init(
     topic_name: *const c_char,
     qos: *const rclc_qos_t,
     runtime_default: Option<nros_node::QoSProfile>,
+    // GitHub #6038 -- the Data ID `rcl_publisher_options_t` states; 0 for none.
+    data_id: u16,
 ) -> rcl_ret_t {
     validate_not_null!(publisher, node, type_info, topic_name);
 
@@ -488,7 +502,8 @@ pub(crate) unsafe fn publisher_init(
             // The name as written, for a recording backend; the wire name is
             // the resolved one.
             .with_source_name(topic_str)
-            .with_runtime_created(runtime_default.is_some());
+            .with_runtime_created(runtime_default.is_some())
+            .with_data_id(data_id);
 
         // Issue 2920 -- the runtime's own profile is fitted to the backend
         // before anything a person wrote (overrides, the contract) is folded
@@ -607,9 +622,14 @@ pub unsafe extern "C" fn rclc_publisher_init_with_options(
     qos: *const rclc_qos_t,
     options: *const rcl_publisher_options_t,
 ) -> rcl_ret_t {
-    // `options` carries no wired axis today (reserved); it is kept on the
-    // handle for `rcl_publisher_get_options` (phase-515 C6).
-    let ret = rclc_publisher_init_with_qos(publisher, node, type_info, topic_name, qos);
+    // GitHub #6038 -- `options` states the publisher's Data ID; it is also
+    // kept on the handle for `rcl_publisher_get_options` (phase-515 C6).
+    let data_id = if options.is_null() {
+        0
+    } else {
+        (*options).data_id
+    };
+    let ret = publisher_init(publisher, node, type_info, topic_name, qos, None, data_id);
     if ret != RCL_RET_OK {
         return ret;
     }

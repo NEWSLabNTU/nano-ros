@@ -2233,9 +2233,8 @@ class Node {
     /// Create a publisher with rclcpp-style named options.
     ///
     /// `options` sits alongside `qos` (rclcpp convention). `PublisherOptions`
-    /// is currently a reserved/empty struct, so this overload is observably
-    /// identical to the `qos`-only form — it exists for API symmetry and as
-    /// the seam for future intra-process / loaned-message knobs.
+    /// carries the publisher's E2E Data ID; with the defaults this overload is
+    /// identical to the `qos`-only form.
     ///
     /// @tparam M  Message type (must define TYPE_NAME and TYPE_HASH).
     /// @param out      Receives the initialized publisher.

@@ -517,6 +517,11 @@ pub struct ZenohPublisher {
     /// value or refuses the create, so this backend has an answer for every
     /// field.
     granted_qos: nros_rmw::QoSProfile,
+    /// The E2E Data ID every safety tail this publisher seals is seeded with
+    /// (`TopicInfo::data_id`); `0` when the endpoint states none.
+    // GitHub #6038.
+    #[cfg_attr(not(feature = "safety-e2e"), allow(dead_code))]
+    data_id: u16,
 
     /// The 16-byte entity gid stamped into every attachment — issue 1495.
     ///
@@ -822,6 +827,7 @@ impl ZenohPublisher {
 
         let now = now_ms();
         Ok(Self {
+            data_id: topic.data_id,
             publisher,
             rmw_gid: [0u8; RMW_GID_SIZE],
             local_gid: None,
@@ -1283,7 +1289,7 @@ impl ZenohPublisher {
                 ts,
                 (&mut att_buf[..RMW_ATTACHMENT_SIZE]).try_into().unwrap(),
             );
-            super::seal_safety_tail(&mut att_buf, 0, data);
+            super::seal_safety_tail(&mut att_buf, self.data_id, data);
             super::xor_safety_crc(&mut att_buf, _crc_xor);
             context.put(key.as_nul_bytes(), data, Some(&att_buf), express, reliable)
         };
@@ -1357,7 +1363,7 @@ impl Publisher for ZenohPublisher {
                 (&mut att_buf[..RMW_ATTACHMENT_SIZE]).try_into().unwrap(),
             );
 
-            super::seal_safety_tail(&mut att_buf, 0, data);
+            super::seal_safety_tail(&mut att_buf, self.data_id, data);
             super::xor_safety_crc(&mut att_buf, _crc_xor);
 
             #[cfg(feature = "std")]

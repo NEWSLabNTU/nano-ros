@@ -203,6 +203,7 @@ fn register(
             ctx,
             0,
             None,
+            0,
         ),
     }
     .expect("register the subscription");

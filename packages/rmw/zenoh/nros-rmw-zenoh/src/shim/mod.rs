@@ -124,7 +124,8 @@ pub(crate) const RMW_ATTACHMENT_SIZE_WITH_CRC: usize = RMW_ATTACHMENT_SIZE + SAF
 /// are the frame's RMW header: the version 2 CRC over the endpoint's Data ID,
 /// that header, the version and `payload`, then the version. The one encoder
 /// every safety publish uses.
-// GitHub #6037 -- the Data ID is 0 until an endpoint can state one.
+// GitHub #6037 -- the version 2 tail; GitHub #6038 -- each endpoint states
+// its own Data ID (`TopicInfo::data_id`).
 #[cfg(feature = "safety-e2e")]
 pub(crate) fn seal_safety_tail(
     att: &mut [u8; RMW_ATTACHMENT_SIZE_WITH_CRC],
@@ -2448,7 +2449,7 @@ mod ghost_checks {
         attachment: &[u8],
         validator: &mut nros_rmw::SafetyValidator,
     ) -> nros_rmw::IntegrityStatus {
-        super::subscriber::validate_attachment(payload, attachment, validator, 0)
+        super::subscriber::validate_attachment(payload, attachment, validator, 0, 0)
     }
 
     /// Every row of the E2E design's version 2 receiver table, through real
@@ -2510,6 +2511,34 @@ mod ghost_checks {
         check(&unknown, None, true, "unknown version");
     }
 
+    /// GitHub #6038 -- a receiver checks each CRC against the Data ID its own
+    /// endpoint states: a frame sealed with the same Data ID is valid, one
+    /// sealed with another (including the unstated 0) fails, and the failure
+    /// does not move the tracker.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn a_receiver_checks_the_crc_against_its_own_data_id() {
+        let payload = b"\x00\x01\x00\x00\x2a\x00\x00\x00";
+        let sealed = |seq: i64, data_id: u16| {
+            let mut att = build_safety_attachment(seq, 0, payload);
+            seal_safety_tail(&mut att, data_id, payload);
+            att
+        };
+        let mut v = nros_rmw::SafetyValidator::new();
+        let take = |v: &mut nros_rmw::SafetyValidator, att: &[u8]| {
+            super::subscriber::validate_attachment(payload, att, v, 0, 0x0101)
+        };
+        assert_eq!(take(&mut v, &sealed(1, 0x0101)).crc_valid, Some(true));
+        let other = take(&mut v, &sealed(2, 0x0202));
+        assert_eq!(other.crc_valid, Some(false), "another Data ID");
+        let unstated = take(&mut v, &sealed(3, 0));
+        assert_eq!(unstated.crc_valid, Some(false), "the unstated Data ID 0");
+        // The two refused frames did not advance the tracker past 1, so
+        // frame 4 reads a gap over 2 and 3.
+        let next = take(&mut v, &sealed(4, 0x0101));
+        assert_eq!((next.crc_valid, next.gap), (Some(true), 2), "{next:?}");
+    }
+
     /// GitHub #7407 -- nano-ros's own frames follow the L4 freshness rule: a
     /// stamp ahead of the receiver by no more than the bound is skew (age 0),
     /// further ahead its age is unknown, which a stated bound makes late.
@@ -2521,10 +2550,10 @@ mod ghost_checks {
         let mut v = nros_rmw::SafetyValidator::new();
         v.set_max_latency(Some(60));
         let near = build_safety_attachment(0, now + 5_000_000, payload);
-        let s = super::subscriber::validate_attachment(payload, &near, &mut v, now);
+        let s = super::subscriber::validate_attachment(payload, &near, &mut v, now, 0);
         assert_eq!((s.age_ms, s.ahead_ms, s.late), (Some(0), 5, false), "{s:?}");
         let far = build_safety_attachment(1, now + 61_000_000, payload);
-        let s = super::subscriber::validate_attachment(payload, &far, &mut v, now);
+        let s = super::subscriber::validate_attachment(payload, &far, &mut v, now, 0);
         assert_eq!((s.age_ms, s.ahead_ms, s.late), (None, 61, true), "{s:?}");
     }
 
@@ -2662,7 +2691,7 @@ mod ghost_checks {
         let mut judge = |seq: i64, stamp: i64| {
             let payload = seq.to_le_bytes();
             let att = build_safety_attachment(seq, stamp, &payload);
-            super::subscriber::validate_attachment(&payload, &att, &mut validator, now)
+            super::subscriber::validate_attachment(&payload, &att, &mut validator, now, 0)
         };
 
         let fresh = judge(1, now - 40_000_000);
@@ -2689,7 +2718,7 @@ mod ghost_checks {
         let mut validator = nros_rmw::SafetyValidator::new();
         let payload = 1i64.to_le_bytes();
         let att = build_safety_attachment(1, now - 9_000_000_000, &payload);
-        let status = super::subscriber::validate_attachment(&payload, &att, &mut validator, now);
+        let status = super::subscriber::validate_attachment(&payload, &att, &mut validator, now, 0);
         assert_eq!(status.age_ms, Some(9_000));
         assert!(!status.late && status.is_valid(), "{status:?}");
     }

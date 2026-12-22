@@ -11,12 +11,11 @@
  * convention — QoS is its own positional parameter) and carries the
  * non-QoS creation axes. The `QoS` value class lives in `qos.hpp`.
  *
- * There is a single live field — `sched_context` — on
- * `SubscriptionOptions`, plus a reserved `message_info` flag. The
- * `PublisherOptions` struct is deliberately empty-with-comment: a
- * publisher has no callback, so it has neither a scheduling context nor
- * a message-info axis. It exists for rclcpp symmetry and as the future
- * home for intra-process / loaned-message knobs.
+ * `SubscriptionOptions` carries the scheduling context, the message-info
+ * flag and the safety path's latency bound and E2E Data ID.
+ * `PublisherOptions` carries the publisher's E2E Data ID: a publisher has
+ * no callback, so it has neither a scheduling context nor a message-info
+ * axis.
  */
 
 #ifndef NROS_RCLCPP_OPTIONS_HPP
@@ -107,18 +106,31 @@ struct SubscriptionOptions {
     /// publisher's and this host's wall clocks are synced. Read only by the
     /// safety path.
     uint32_t max_latency_ms = 0;
+
+    /// The E2E Data ID a safety subscription
+    /// (`create_subscription_with_safety`) expects its publishers to state.
+    /// Each frame's CRC is checked against it, so a frame from a publisher
+    /// stating another Data ID reaches the handler with `crc_valid` invalid
+    /// and `is_valid()` false. `0` (the default) is also the Data ID of a
+    /// publisher that states none: two such ends match, and the check gives
+    /// no protection against a frame from the wrong source. Read only by the
+    /// safety path.
+    uint16_t data_id = 0;
 };
 
 /// rclcpp-style named options for `Node::create_publisher<M>()`.
 ///
-/// Deliberately empty (reserved): a publisher has no callback, so it
-/// carries neither a scheduling context nor a message-info axis. The
-/// struct exists for rclcpp symmetry and is the planned home for future
-/// intra-process / loaned-message publisher knobs. Passing `{}` is
-/// observably identical to the pre-M3 `qos`-only create.
+/// A publisher has no callback, so it carries neither a scheduling context
+/// nor a message-info axis; its one field is the E2E Data ID. Passing `{}`
+/// is identical to the `qos`-only create.
 struct PublisherOptions {
-    // Reserved for future use (intra-process, loaned-message tuning).
-    // No live fields today.
+    /// The E2E Data ID this publisher states (with the `safety-e2e`
+    /// capability): each frame's CRC is seeded with it, so a safety
+    /// subscription stating another Data ID reports the frame invalid. `0`
+    /// (the default) is also the Data ID of a subscription that states
+    /// none, so two such ends match and the check gives no protection
+    /// against a frame from the wrong source.
+    uint16_t data_id = 0;
 };
 
 /// rclcpp-style named options for `Node::create_action_server<A>()`.

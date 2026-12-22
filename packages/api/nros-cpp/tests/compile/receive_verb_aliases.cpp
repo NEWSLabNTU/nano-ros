@@ -25,6 +25,12 @@
 static_assert(offsetof(nros_cpp_subscription_options_t, max_latency_ms) >
                   offsetof(nros_cpp_subscription_options_t, callback_group),
               "max_latency_ms is appended after callback_group");
+// The Data ID is appended after the latency bound.
+static_assert(offsetof(nros_cpp_subscription_options_t, data_id) >
+                  offsetof(nros_cpp_subscription_options_t, max_latency_ms),
+              "data_id is appended after max_latency_ms");
+static_assert(offsetof(nros_cpp_publisher_options_t, data_id) == 0,
+              "data_id is the publisher options' first field");
 
 namespace nros_cpp_receive_verb_alias_test {
 
@@ -72,7 +78,11 @@ inline ::rclcpp::Result instantiate_new(::rclcpp::PollSubscription<Int32>& sub,
     (void)status.late;
     rclcpp::SubscriptionOptions bounded;
     bounded.max_latency_ms = 100u;
+    bounded.data_id = 0x0101u;
     (void)bounded;
+    rclcpp::PublisherOptions stated;
+    stated.data_id = 0x0101u;
+    (void)stated;
     (void)srv.take_request(msg, seq);
     return r;
 }

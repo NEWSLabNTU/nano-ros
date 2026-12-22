@@ -70,6 +70,7 @@ pub unsafe extern "C" fn nros_cpp_rosout_publisher_create(
                 runtime_profile,
                 // The runtime's own log writer, whoever chose its profile.
                 true,
+                0,
                 storage,
             )
         };

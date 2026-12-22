@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 1
+reason = "The stated E2E Data ID reaches the C and C++ creates: nros-c reads it from a validated subscription's stored options (one block); nros-cpp gains nros_cpp_publisher_create_with_options (one extern) and reads the publisher and subscription options pointers it is handed (three blocks), the same NULL-checked reads its siblings already make."
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 3
+reason = "The stated E2E Data ID reaches the C and C++ creates: nros-c reads it from a validated subscription's stored options (one block); nros-cpp gains nros_cpp_publisher_create_with_options (one extern) and reads the publisher and subscription options pointers it is handed (three blocks), the same NULL-checked reads its siblings already make."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "The stated E2E Data ID reaches the C and C++ creates: nros-c reads it from a validated subscription's stored options (one block); nros-cpp gains nros_cpp_publisher_create_with_options (one extern) and reads the publisher and subscription options pointers it is handed (three blocks), the same NULL-checked reads its siblings already make."

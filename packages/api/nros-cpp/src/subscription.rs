@@ -347,6 +347,15 @@ pub struct nros_cpp_subscription_options_t {
     /// Appended, so the fields before it keep their offsets; the other
     /// register variants ignore it.
     pub max_latency_ms: u32,
+    /// The E2E Data ID a validated subscription
+    /// (`nros_cpp_subscription_register_validated`) expects its publishers
+    /// to state: each frame's CRC is checked against it, so a frame from a
+    /// publisher stating another Data ID reports `crc_valid` invalid. `0` is
+    /// also the Data ID of a publisher that states none, so two such ends
+    /// match. Appended after `max_latency_ms`; the other register variants
+    /// ignore it.
+    // GitHub #6038.
+    pub data_id: u16,
 }
 
 // Not derived: that needs `Default` for a raw pointer, which is Rust 1.88, and
@@ -362,6 +371,7 @@ impl Default for nros_cpp_subscription_options_t {
             stamp_offset: 0,
             callback_group: core::ptr::null(),
             max_latency_ms: 0,
+            data_id: 0,
         }
     }
 }
@@ -1145,6 +1155,12 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
     } else {
         unsafe { (*options).max_latency_ms }
     };
+    // GitHub #6038 -- the Data ID each frame's CRC is checked against.
+    let data_id = if options.is_null() {
+        0
+    } else {
+        unsafe { (*options).data_id }
+    };
     let max_latency_ms = (max_latency_ms != 0).then_some(max_latency_ms);
     if node.is_null()
         || topic.is_null()
@@ -1210,6 +1226,7 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
             // classing instead of being destructured and dropped.
             rx_buffer_hint as usize,
             max_latency_ms,
+            data_id,
         );
 
     match result {

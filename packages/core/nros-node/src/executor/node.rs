@@ -467,6 +467,18 @@ impl<'a> NodeHandle<'a> {
         topic_name: &str,
         qos: QoSProfile,
     ) -> Result<EmbeddedPublisher<M>, NodeError> {
+        self.create_publisher_with_qos_and_data_id::<M>(topic_name, qos, 0)
+    }
+
+    /// [`Self::create_publisher_with_qos`] for a publisher that states an E2E
+    /// Data ID (`TopicInfo::data_id`).
+    // GitHub #6038.
+    pub(crate) fn create_publisher_with_qos_and_data_id<M: MessageForRmw>(
+        &mut self,
+        topic_name: &str,
+        qos: QoSProfile,
+        data_id: u16,
+    ) -> Result<EmbeddedPublisher<M>, NodeError> {
         // RFC-0088 / phase-421 W1 — the message's declared format must be the
         // one the linked backend speaks. Universal: the const lives on
         // `RosMessage`, which `MessageForRmw` requires under every backend.
@@ -493,7 +505,8 @@ impl<'a> NodeHandle<'a> {
             remapped.as_deref().unwrap_or(topic_name),
             <M as RosMessage>::TYPE_NAME,
             <M as RosMessage>::TYPE_HASH,
-        );
+        )
+        .with_data_id(data_id);
         // GitHub #7382 -- a topic the companion table names also goes out as
         // E2E companion frames.
         let topic = crate::companion::publisher_topic(topic)?;
@@ -1751,9 +1764,58 @@ impl<'n, 'a, 't, M: MessageForRmw> TypedPublisherBuilder<'n, 'a, 't, M> {
         self
     }
 
+    /// Opt this publisher into stating E2E-safety parameters, such as its
+    /// Data ID ([`TypedPubSafetyBuilder::data_id`]).
+    #[cfg(feature = "safety-e2e")]
+    pub fn safety(self) -> TypedPubSafetyBuilder<'n, 'a, 't, M> {
+        TypedPubSafetyBuilder {
+            node: self.node,
+            topic: self.topic,
+            qos: self.qos,
+            data_id: 0,
+            _phantom: PhantomData,
+        }
+    }
     pub fn build(self) -> Result<EmbeddedPublisher<M>, NodeError> {
         self.node
             .create_publisher_with_qos::<M>(self.topic, self.qos)
+    }
+}
+
+/// Typed publisher builder with E2E-safety parameters (`.typed::<M>().safety()`).
+#[cfg(feature = "safety-e2e")]
+pub struct TypedPubSafetyBuilder<'n, 'a, 't, M> {
+    node: &'n mut NodeHandle<'a>,
+    topic: &'t str,
+    qos: QoSProfile,
+    data_id: u16,
+    _phantom: PhantomData<M>,
+}
+#[cfg(feature = "safety-e2e")]
+impl<'n, 'a, 't, M: MessageForRmw> TypedPubSafetyBuilder<'n, 'a, 't, M> {
+    /// The E2E Data ID this publisher states. Each frame's CRC is seeded with
+    /// it, so a safety subscription stating another Data ID reports
+    /// `crc_valid = Some(false)` and refuses the sample.
+    ///
+    /// Without this call the Data ID is `0`, which a subscription that states
+    /// none also uses: two such ends match, and the check gives no protection
+    /// against a frame from the wrong source.
+    pub fn data_id(mut self, data_id: u16) -> Self {
+        self.data_id = data_id;
+        self
+    }
+    pub fn qos(mut self, qos: QoSProfile) -> Self {
+        self.qos = qos;
+        self
+    }
+    /// See [`PublisherBuilder::tx_express`].
+    pub fn tx_express(mut self, express: bool) -> Self {
+        self.qos.tx_express = express;
+        self
+    }
+    pub fn build(self) -> Result<EmbeddedPublisher<M>, NodeError> {
+        self.node
+            .create_publisher_with_qos_and_data_id::<M>(self.topic, self.qos, self.data_id)
     }
 }
 
@@ -3896,10 +3958,57 @@ impl<'c, 'e, 't, 's, M: MessageForRmw> CtxTypedPublisherBuilder<'c, 'e, 't, 's, 
         self
     }
 
+    /// Opt this publisher into stating E2E-safety parameters, such as its
+    /// Data ID ([`CtxTypedPubSafetyBuilder::data_id`]).
+    #[cfg(feature = "safety-e2e")]
+    pub fn safety(self) -> CtxTypedPubSafetyBuilder<'c, 'e, 't, 's, M> {
+        CtxTypedPubSafetyBuilder {
+            ctx: self.ctx,
+            topic: self.topic,
+            qos: self.qos,
+            data_id: 0,
+            _phantom: PhantomData,
+        }
+    }
+
     pub fn build(self) -> Result<EmbeddedPublisher<M>, NodeError> {
         self.ctx
             .executor
             .create_publisher_on::<M>(self.ctx.node_id, self.topic, self.qos)
+    }
+}
+
+/// Typed publisher builder on a `Node` with E2E-safety parameters
+/// (`.typed::<M>().safety()`).
+#[cfg(feature = "safety-e2e")]
+pub struct CtxTypedPubSafetyBuilder<'c, 'e, 't, 's, M> {
+    ctx: &'c mut Node<'e, 's>,
+    topic: &'t str,
+    qos: QoSProfile,
+    data_id: u16,
+    _phantom: PhantomData<M>,
+}
+
+#[cfg(feature = "safety-e2e")]
+impl<'c, 'e, 't, 's, M: MessageForRmw> CtxTypedPubSafetyBuilder<'c, 'e, 't, 's, M> {
+    /// See [`TypedPubSafetyBuilder::data_id`].
+    pub fn data_id(mut self, data_id: u16) -> Self {
+        self.data_id = data_id;
+        self
+    }
+
+    pub fn qos(mut self, qos: QoSProfile) -> Self {
+        self.qos = qos;
+        self
+    }
+
+    pub fn build(self) -> Result<EmbeddedPublisher<M>, NodeError> {
+        self.ctx.executor.create_publisher_on_with_data_id::<M>(
+            self.ctx.node_id,
+            self.topic,
+            self.qos,
+            self.data_id,
+        )
     }
 }
 
@@ -4143,6 +4252,7 @@ impl<'c, 'e, 't, 's, M: MessageForRmw + 'static, const RX: usize>
             sched: self.sched,
             rx_explicit: self.rx_explicit,
             max_latency_ms: None,
+            data_id: 0,
             _phantom: PhantomData,
         }
     }
@@ -4320,6 +4430,8 @@ pub struct TypedSubSafetyBuilder<
     /// The latency bound stated with [`Self::max_latency`]; `None` falls back to
     /// the topic's contract.
     max_latency_ms: Option<u32>,
+    /// The Data ID stated with [`Self::data_id`]; `0` when none.
+    data_id: u16,
     _phantom: PhantomData<M>,
 }
 
@@ -4341,6 +4453,19 @@ impl<'c, 'e, 't, 's, M: MessageForRmw + 'static, const RX: usize>
         self
     }
 
+    /// The E2E Data ID this subscription expects its publishers to state.
+    /// Each frame's CRC is checked against it, so a frame from a publisher
+    /// stating another Data ID reports `crc_valid = Some(false)` and
+    /// `is_valid()` refuses it.
+    ///
+    /// Without this call the Data ID is `0`, which a publisher that states
+    /// none also uses: two such ends match, and the check gives no
+    /// protection against a frame from the wrong source.
+    pub fn data_id(mut self, data_id: u16) -> Self {
+        self.data_id = data_id;
+        self
+    }
+
     pub fn qos(mut self, qos: QoSProfile) -> Self {
         self.qos = qos;
         self
@@ -4359,6 +4484,7 @@ impl<'c, 'e, 't, 's, M: MessageForRmw + 'static, const RX: usize>
             sched: self.sched,
             rx_explicit: true,
             max_latency_ms: self.max_latency_ms,
+            data_id: self.data_id,
             _phantom: PhantomData,
         }
     }
@@ -4377,6 +4503,7 @@ impl<'c, 'e, 't, 's, M: MessageForRmw + 'static, const RX: usize>
                 callback,
                 if self.rx_explicit { Some(RX) } else { None },
                 self.max_latency_ms,
+                self.data_id,
             )?;
         if let Some(sc) = self.sched {
             self.ctx.executor.bind_handle_to_sched_context(handle, sc)?;

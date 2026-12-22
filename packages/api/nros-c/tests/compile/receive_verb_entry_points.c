@@ -39,10 +39,19 @@ _Static_assert(offsetof(struct rclc_integrity_status_t, late) >
                    offsetof(struct rclc_integrity_status_t, age_ms),
                "late is appended after age_ms");
 /* The validated subscription's own bound is appended to the options, so the
- * fields before it keep their offsets. */
-_Static_assert(offsetof(struct rcl_subscription_options_t, max_latency_ms) >
-                   offsetof(struct rcl_subscription_options_t, _reserved),
-               "max_latency_ms is appended after _reserved");
+ * fields before it keep their offsets. Its Data ID took the two reserved
+ * bytes, so no field moved and the size is unchanged. */
+_Static_assert(offsetof(struct rcl_subscription_options_t, data_id) == 2,
+               "data_id is in the bytes that were reserved");
+_Static_assert(offsetof(struct rcl_subscription_options_t, max_latency_ms) == 4,
+               "max_latency_ms keeps its offset");
+_Static_assert(sizeof(struct rcl_subscription_options_t) == 8,
+               "the subscription options keep their size");
+/* The publisher's Data ID took two of its four reserved bytes. */
+_Static_assert(offsetof(struct rcl_publisher_options_t, data_id) == 0,
+               "data_id is the publisher options' first field");
+_Static_assert(sizeof(struct rcl_publisher_options_t) == 4,
+               "the publisher options keep their size");
 
 /* The live entry points, with the documented signatures. The subscription
  * drains and the `_raw` service/client drains take the POLLED types: since
