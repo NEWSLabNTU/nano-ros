@@ -2162,6 +2162,34 @@ impl ZenohServiceClient {
         self.timeout_ms = timeout_ms;
     }
 
+    /// #7483 -- stop the get in `handle`'s slot from waking this client.
+    ///
+    /// The waker an executor arms here does not own what it points at: the
+    /// cffi adapter's waker refers to the client's host entry, which is freed
+    /// with the client. The get outlives the client's interest in it -- its
+    /// dropper fires once zenoh-pico finishes the query, at the latest when the
+    /// session closes -- and calls `reply_waker_callback` for this slot. So the
+    /// slot is emptied whenever this client stops tracking the get, and the
+    /// callback then finds nothing to wake (it falls back to the session's
+    /// runtime wake, which owns nothing of this client's).
+    fn disarm(&self, handle: i32) {
+        if (handle as usize) < ZPICO_MAX_PENDING_GETS {
+            let idx = self.session_index * ZPICO_MAX_PENDING_GETS + handle as usize;
+            drop(REPLY_WAKERS[idx].take());
+        }
+    }
+
+    /// #7483 -- stop tracking every outstanding get `keep` refuses, disarming
+    /// each one's slot first (see [`Self::disarm`]).
+    fn forget_gets(&mut self, keep: impl Fn(&(i32, i64)) -> bool) {
+        for &(handle, seq) in &self.pending_handles {
+            if !keep(&(handle, seq)) {
+                self.disarm(handle);
+            }
+        }
+        self.pending_handles.retain(|g| keep(g));
+    }
+
     /// Append a newly-allocated slot handle to the outstanding list.
     ///
     /// When the list is full we drop the OLDEST handle, not the new
@@ -2174,7 +2202,8 @@ impl ZenohServiceClient {
     /// generations in a single user-visible call — unusual.
     fn track_outstanding(&mut self, handle: i32, seq: i64) {
         if self.pending_handles.is_full() {
-            self.pending_handles.remove(0);
+            let (oldest, _) = self.pending_handles.remove(0);
+            self.disarm(oldest);
         }
         // Cannot fail — we just made room above.
         let _ = self.pending_handles.push((handle, seq));
@@ -2190,6 +2219,17 @@ impl ZenohServiceClient {
             }
             self.entity_waker.register(&waker);
         }
+    }
+}
+
+/// #7483 -- a client dropped with a call outstanding leaves its gets with the
+/// session, and closing the session runs their droppers, which call
+/// `reply_waker_callback`. Each slot this client armed is emptied first, so
+/// that callback cannot reach the freed host entry its waker points at.
+impl Drop for ZenohServiceClient {
+    fn drop(&mut self) {
+        self.forget_gets(|_| false);
+        drop(self.entity_waker.take());
     }
 }
 
@@ -2418,7 +2458,7 @@ impl ClientTrait for ZenohServiceClient {
             // Retire it like an answered one, so the next poll does not meet
             // the same refusal forever, and report the size it needed.
             let answered = self.pending_handles[idx].1;
-            self.pending_handles.retain(|&(_, seq)| seq != answered);
+            self.forget_gets(|&(_, seq)| seq != answered);
             self.refused_len = needed;
             return Err(TransportError::BufferTooSmall);
         }
@@ -2429,7 +2469,7 @@ impl ClientTrait for ZenohServiceClient {
             // outstanding slot. Clearing the lot is what made a second
             // in-flight request disappear when the first one replied.
             let answered = self.pending_handles[idx].1;
-            self.pending_handles.retain(|&(_, seq)| seq != answered);
+            self.forget_gets(|&(_, seq)| seq != answered);
             self.response_info =
                 response_info_from_reply(&hit_att[..hit_meta.att_len], hit_meta.recv_ns);
             return Ok(Some((hit_len, hit_seq)));
@@ -2438,7 +2478,7 @@ impl ClientTrait for ZenohServiceClient {
         if let Some(e) = hard_err {
             // Every outstanding handle errored (e.g. each got a
             // dropper-only timeout without data). Surface the failure.
-            self.pending_handles.clear();
+            self.forget_gets(|_| false);
             return Err(e);
         }
 
@@ -2651,6 +2691,100 @@ pub(super) mod tests {
             before + 1,
             "a reply arrival must fire the runtime wake exactly once"
         );
+    }
+
+    /// #7483 -- a client with a get outstanding, built without a session (its
+    /// drop and its tracking never touch one).
+    fn client_with_gets(gets: &[(i32, i64)]) -> ZenohServiceClient {
+        let mut pending_handles = heapless::Vec::new();
+        for g in gets {
+            pending_handles.push(*g).unwrap();
+        }
+        ZenohServiceClient {
+            keyexpr: [0u8; KEYEXPR_BUFFER_SIZE],
+            keyexpr_len: 0,
+            service_mangled: heapless::String::new(),
+            dds_type: heapless::String::new(),
+            domain_id: 0,
+            _liveliness: None,
+            context: core::ptr::null(),
+            session_index: 0,
+            timeout_ms: SERVICE_DEFAULT_TIMEOUT_MS,
+            pending_handles,
+            rmw_gid: [0u8; RMW_GID_SIZE],
+            request_seq: AtomicSeqCounter::new(0),
+            entity_waker: AtomicWaker::new(),
+            granted_qos: nros_rmw::QoSProfile::QOS_PROFILE_UNKNOWN,
+            refused_len: None,
+            response_info: nros_rmw::ServiceRequestInfo::NOT_REPORTED,
+            _phantom: PhantomData,
+        }
+    }
+
+    /// A waker that counts its wakes in `count`, standing in for the cffi
+    /// adapter's (which, like this one, owns nothing it points at).
+    fn counting_waker(count: &'static core::sync::atomic::AtomicUsize) -> core::task::Waker {
+        use core::task::{RawWaker, RawWakerVTable};
+        unsafe fn clone(p: *const ()) -> RawWaker {
+            RawWaker::new(p, &VTABLE)
+        }
+        unsafe fn wake(p: *const ()) {
+            // SAFETY: `p` is the `&'static AtomicUsize` the waker was made from.
+            unsafe { &*(p as *const core::sync::atomic::AtomicUsize) }
+                .fetch_add(1, Ordering::SeqCst);
+        }
+        unsafe fn noop(_: *const ()) {}
+        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, wake, wake, noop);
+        // SAFETY: the vtable upholds the `RawWaker` contract over a `'static`.
+        unsafe {
+            core::task::Waker::from_raw(RawWaker::new(count as *const _ as *const (), &VTABLE))
+        }
+    }
+
+    /// #7483 -- closing the session runs the dropper of every get still
+    /// outstanding, and the dropper calls `reply_waker_callback` for its slot.
+    /// A client dropped with a call outstanding must have emptied that slot:
+    /// the waker there points at the client's freed host entry.
+    #[test]
+    fn a_dropped_client_leaves_no_waker_for_its_outstanding_gets() {
+        const SLOT: i32 = (ZPICO_MAX_PENDING_GETS - 1) as i32;
+        static WOKEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+        let (woken, waker) = (&WOKEN, counting_waker(&WOKEN));
+        let client = client_with_gets(&[(SLOT, 7)]);
+        client.register_waker(&waker);
+        drop(client);
+        // What the dropper does when the session closes.
+        unsafe { reply_waker_callback(0, SLOT) };
+        assert_eq!(
+            woken.load(Ordering::SeqCst),
+            0,
+            "the dropped client was woken"
+        );
+    }
+
+    /// #7483 -- the same for a get the client stops tracking while it lives
+    /// (its reply was taken before zenoh-pico ran the get's dropper): the
+    /// dropper runs later, possibly after the client is gone.
+    #[test]
+    fn an_answered_get_leaves_no_waker_behind() {
+        const SLOT: i32 = (ZPICO_MAX_PENDING_GETS - 1) as i32;
+        static WOKEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+        let (woken, waker) = (&WOKEN, counting_waker(&WOKEN));
+        let mut client = client_with_gets(&[(SLOT, 7)]);
+        client.register_waker(&waker);
+        client.forget_gets(|&(_, seq)| seq != 7);
+        unsafe { reply_waker_callback(0, SLOT) };
+        assert_eq!(
+            woken.load(Ordering::SeqCst),
+            0,
+            "a get no longer tracked woke the client"
+        );
+        // Positive control: a get it still tracks does wake it.
+        client.track_outstanding(SLOT, 8);
+        client.register_waker(&waker);
+        unsafe { reply_waker_callback(0, SLOT) };
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        drop(client);
     }
 
     // --- Service buffer helpers ---
