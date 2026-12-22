@@ -102,5 +102,13 @@
 #define NROS_DIAG_RT_CALL_UNBOUNDED "NROS-0059"
 /** a call the blocking-call rule cannot judge */
 #define NROS_DIAG_RT_CALL_UNJUDGED "NROS-0060"
+/** an interrupt source is not stated, so interference is incomplete */
+#define NROS_DIAG_RT_PROFILE_INTERRUPTS "NROS-0061"
+/** a callback may wait mid-run and no suspension is declared */
+#define NROS_DIAG_RT_PROFILE_SUSPENSION "NROS-0062"
+/** a shared lock states no protocol, so its blocking has no bound */
+#define NROS_DIAG_RT_PROFILE_LOCK_PROTOCOL "NROS-0063"
+/** the executor's lock may be held for a whole pass */
+#define NROS_DIAG_RT_PROFILE_PASS_LOCK "NROS-0064"
 
 #endif /* NROS_DIAGNOSTICS_H */

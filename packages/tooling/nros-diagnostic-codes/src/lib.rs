@@ -159,6 +159,63 @@ impl Level {
     }
 }
 
+// GitHub #6327 -- RFC-0151 D15: the analysable profile, as a lint group.
+
+/// A named set of lints one `[lints]` row sets together, as rustc's lint
+/// groups. A row naming a member outranks the group's row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LintGroup {
+    /// The name a `[lints]` table uses (`nros::analysable`).
+    pub name: &'static str,
+    /// The member lints, one per restriction the build checks.
+    pub members: &'static [&'static str],
+    /// Restrictions that hold by construction, each with what enforces it.
+    pub met: &'static [(&'static str, &'static str)],
+    /// Restrictions whose fact the build cannot see yet, each with the issue
+    /// that will supply it. Listed, so none is silently treated as met.
+    pub unseen: &'static [(&'static str, &'static str)],
+}
+
+/// The analysable profile (RFC-0151 D15): the restrictions under which the
+/// response-time analysis applies, as Ravenscar's are for Ada tasking. A
+/// safety image denies every member (Q8); other images warn.
+pub const ANALYSABLE: LintGroup = LintGroup {
+    name: "nros::analysable",
+    members: &[
+        "rt-profile-interrupts",
+        "rt-profile-suspension",
+        "rt-profile-lock-protocol",
+        "rt-profile-pass-lock",
+    ],
+    met: &[
+        (
+            "no mutually exclusive group split across levels without a protocol",
+            "a callback group binds exactly one sched task, so it cannot span levels; a node \
+             whose groups sit on different tasks is the split-node shape `rt-realization` \
+             reports",
+        ),
+        (
+            "no multi-threaded executor in an analysed image",
+            "no surface offers one: `rclcpp::executors::MultiThreadedExecutor` does not compile \
+             (`MultiThreadedExecutorRefused`), and the Rust and C executors are single-threaded",
+        ),
+    ],
+    unseen: &[(
+        "no entity, timer or subscription created after start",
+        "GitHub #6819; until it lands a safety image records it as unchecked evidence (Q8 \
+         ruling 2026-12-16)",
+    )],
+};
+
+/// Every lint group.
+pub const GROUPS: &[LintGroup] = &[ANALYSABLE];
+
+/// The group named `name`, if any.
+#[must_use]
+pub fn group(name: &str) -> Option<&'static LintGroup> {
+    GROUPS.iter().find(|g| g.name == name)
+}
+
 /// The level one finding has on one image (RFC-0151 D4), from, in order:
 ///
 /// 1. the image's `[lints]` table (`table`, lint name to level);

@@ -258,6 +258,10 @@ packages/tooling/nros-diagnostic-codes/explain/NROS-0057.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0058.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0059.md
 packages/tooling/nros-diagnostic-codes/explain/NROS-0060.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0061.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0062.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0063.md
+packages/tooling/nros-diagnostic-codes/explain/NROS-0064.md
 packages/tooling/nros-entry-lower/Cargo.toml
 packages/tooling/nros-knob-catalog/Cargo.toml
 packages/tooling/nros-knob-catalog/config-exemptions.toml

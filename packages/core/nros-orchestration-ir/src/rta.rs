@@ -3985,11 +3985,13 @@ fn rmw_lock_blocking(
             Some(p) => p,
             None => {
                 // Merely unstated: `protocol` has no "none" value, so stating
-                // it gives a bound (GitHub #6711).
+                // it gives a bound (GitHub #6711). Its own dim since #6327:
+                // the analysable profile's "no resource with protocol `None`"
+                // (RFC-0151 D15).
                 return Err((
-                    "rmw-locks",
+                    "lock-protocol",
                     Stop::Missing(gap(
-                        "rmw-locks",
+                        "lock-protocol",
                         &format!(
                             "RMW lock `{}` is taken at its level and at a less urgent one, and \
                              states no protocol, so the priority inversion it allows has no \
@@ -5760,11 +5762,11 @@ mod tests {
         let hi = v.iter().find(|x| x.callback == "hi").unwrap();
         assert!(
             matches!(&hi.outcome, Outcome::Unbounded { missing }
-                if missing.iter().any(|g| g.dim == "rmw-locks" && g.reason.contains("no protocol"))),
+                if missing.iter().any(|g| g.dim == "lock-protocol" && g.reason.contains("no protocol"))),
             "{:?}",
             hi.outcome
         );
-        assert!(hi.gaps.iter().any(|g| g.dim == "rmw-locks"));
+        assert!(hi.gaps.iter().any(|g| g.dim == "lock-protocol"));
         // lo is the least urgent level: nothing less urgent can block it.
         assert_eq!(r_of(&v, "lo"), Outcome::Meets { r_us: 6 });
         let mut c = core(vec![task("hi", 0, 0, 1, 10, 10)]);

@@ -938,6 +938,12 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              mutex functions, or run the RMW executor-polled so its locks are not shared \
              across priorities"
         }
+        "lock-protocol" => {
+            "state the protocol of the lock the reason names (`inheritance` or `ceiling`) and its \
+             longest hold, measured through the platform's mutex functions, in the RMW's \
+             descriptor; or run the RMW executor-polled so the lock is not shared across \
+             priorities"
+        }
         "rmw-lock-io" => {
             "this is configuration, not a fact to state: no hold time bounds a socket write. \
              Build the RMW in a mode whose lock facts no longer mark the lock as held across \
@@ -1064,10 +1070,15 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "no_task_binding" => Diag::RtNotRealized,
         "kernel-overhead" | "core-interference" | "rmw-backend" | "pass-facts"
         | "message-burst" | "slot-rmw" | "floating-work" | "served-release" | "merge-release"
-        | "topic-rate" | "rmw-locks" | "rmw-lock-io" | "self-suspension" | "interrupts"
-        | "queue-depth" | "level-order" | "tick" | "transport-delay" | "wake-granularity"
-        | "monitor-check-cost" | "clock-offset" | "startup" | "mode-change" | "pass-tail-lock"
-        | "wake-rate" | "session-reconnect" => Diag::RtPremiseUnstated,
+        | "topic-rate" | "rmw-locks" | "rmw-lock-io" | "queue-depth" | "level-order" | "tick"
+        | "transport-delay" | "wake-granularity" | "monitor-check-cost" | "clock-offset"
+        | "startup" | "mode-change" | "wake-rate" | "session-reconnect" => Diag::RtPremiseUnstated,
+        // GitHub #6327 (RFC-0151 D15): the analysable profile's restrictions,
+        // each its own lint in the group `nros::analysable`.
+        "interrupts" => Diag::RtProfileInterrupts,
+        "self-suspension" => Diag::RtProfileSuspension,
+        "lock-protocol" => Diag::RtProfileLockProtocol,
+        "pass-tail-lock" => Diag::RtProfilePassLock,
         "execution-time-evidence" => Diag::RtEvidenceWeak,
         "execution-time-headroom" => Diag::RtHeadroomTight,
         _ => return None,

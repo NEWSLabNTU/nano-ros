@@ -264,6 +264,8 @@ fn every_denied_dimension_has_help() {
         "rmw-lock-io",
         "self-suspension",
         "interrupts",
+        "lock-protocol",
+        "pass-tail-lock",
         "tick",
         "queue-depth",
         "topic-rate",
@@ -1398,5 +1400,89 @@ mod declined_derivation {
         assert!(d.analysed.is_none());
         assert_eq!(d.report.lines.len(), 1, "{:?}", d.report);
         assert!(d.report.lines[0].contains("NROS-0052"), "{:?}", d.report);
+    }
+}
+
+// GitHub #6327 -- RFC-0151 D15: the analysable profile as a lint group.
+mod analysable_group {
+    use super::*;
+    use nros_diagnostic_codes::ANALYSABLE;
+
+    fn table(rows: &[(&str, &str)]) -> Result<Vec<(String, Level)>, String> {
+        lint_table(
+            &rows
+                .iter()
+                .map(|(n, l)| ((*n).to_string(), (*l).to_string()))
+                .collect(),
+            "system.toml",
+        )
+    }
+
+    fn level_of(lint: &str, rows: &[(String, Level)], safety: bool) -> Level {
+        let entry = nros_diagnostic_codes::ALL
+            .iter()
+            .find(|e| e.lint.is_some_and(|l| l.name == lint))
+            .expect("a member is a lint");
+        let t: Vec<(&str, Level)> = rows.iter().map(|(n, l)| (n.as_str(), *l)).collect();
+        let deny: &[&str] = if safety { SAFETY_DENY } else { &[] };
+        nros_diagnostic_codes::level(entry, &t, deny)
+    }
+
+    /// One row sets every member; a member's own row outranks it, in either
+    /// order of the table.
+    #[test]
+    fn the_group_row_sets_every_member_and_a_members_row_outranks_it() {
+        let rows = table(&[
+            ("nros::analysable", "allow"),
+            ("rt-profile-interrupts", "deny"),
+        ])
+        .expect("a valid table");
+        assert_eq!(level_of("rt-profile-interrupts", &rows, true), Level::Deny);
+        for m in &ANALYSABLE.members[1..] {
+            assert_eq!(level_of(m, &rows, true), Level::Allow, "{m}");
+        }
+    }
+
+    /// A safety image denies every member (Q8); any other image warns.
+    #[test]
+    fn a_safety_image_denies_the_group_and_others_warn() {
+        for m in ANALYSABLE.members {
+            assert!(
+                SAFETY_DENY.contains(m),
+                "{m} is not denied on a safety image"
+            );
+            assert_eq!(level_of(m, &[], true), Level::Deny, "{m}");
+            assert_eq!(level_of(m, &[], false), Level::Warn, "{m}");
+        }
+    }
+
+    /// A misspelled group is refused, naming the groups there are.
+    #[test]
+    fn a_misspelled_group_is_refused() {
+        let why = table(&[("nros::analyzable", "warn")]).unwrap_err();
+        assert!(why.contains("nros::analysable"), "{why}");
+    }
+
+    /// Each restriction the analysis can see maps to its member's code; a
+    /// restriction it cannot see yet names the issue that will supply it.
+    #[test]
+    fn each_restriction_is_a_member_or_named() {
+        for (dim, lint) in [
+            ("interrupts", "rt-profile-interrupts"),
+            ("self-suspension", "rt-profile-suspension"),
+            ("lock-protocol", "rt-profile-lock-protocol"),
+            ("pass-tail-lock", "rt-profile-pass-lock"),
+        ] {
+            let got = diag_for(dim).and_then(|d| d.entry().lint).map(|l| l.name);
+            assert_eq!(got, Some(lint), "{dim}");
+            assert!(ANALYSABLE.members.contains(&lint), "{lint}");
+        }
+        assert_eq!(
+            ANALYSABLE.members.len() + ANALYSABLE.met.len() + ANALYSABLE.unseen.len(),
+            7
+        );
+        for (restriction, issue) in ANALYSABLE.unseen {
+            assert!(issue.contains("GitHub #"), "{restriction}: {issue}");
+        }
     }
 }

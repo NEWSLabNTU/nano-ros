@@ -58,6 +58,10 @@ CODES = {
     "RtCallUnanswerable": ("NROS-0058", "a blocking call waits for a server that cannot run before it", "make the call `call: async` (send now, take the response on a later release), or run the server at a level that preempts the client's"),
     "RtCallUnbounded": ("NROS-0059", "an async service client states no timeout", "state `cli.<endpoint>.timeout` on the client in the contract, or accept it for the image with `[lints] rt-call-unbounded = \"warn\"` and handle a missing reply in code"),
     "RtCallUnjudged": ("NROS-0060", "a call the blocking-call rule cannot judge", "state `call: async` or `call: blocking` on the client in the contract, and place both nodes' callback groups on the image's sched tasks"),
+    "RtProfileInterrupts": ("NROS-0061", "an interrupt source is not stated, so interference is incomplete", "state the board's interrupt sources in the timing profile the image selects, one `[[timing.profiles.<name>.interrupts]]` row each, or `interrupts = []` for a board with none"),
+    "RtProfileSuspension": ("NROS-0062", "a callback may wait mid-run and no suspension is declared", "state `suspension` beside each path's execution-time bound (`none`, or the wait it makes), and make a call that waits an asynchronous one"),
+    "RtProfileLockProtocol": ("NROS-0063", "a shared lock states no protocol, so its blocking has no bound", "state the lock's protocol (`inheritance` or `ceiling`) and its longest hold in the RMW's descriptor, or run the RMW executor-polled so the lock is not shared across priorities"),
+    "RtProfilePassLock": ("NROS-0064", "the executor's lock may be held for a whole pass", "run the image's work on one level per core, or build it without `executor.measure_whole_tail`; until the executor states how it holds its lock across a pass tail, accept it for the image"),
 }
 
 
