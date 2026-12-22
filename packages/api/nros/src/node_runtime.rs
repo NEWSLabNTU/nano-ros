@@ -855,6 +855,31 @@ impl PublisherResolver for CellResolver<'_> {
             Err(NodeDeclError::UnknownTimer)
         }
     }
+
+    fn queue_request(&self, entity_id: &str, request_cdr: &[u8]) -> NodeResult<()> {
+        let clients = self.cell.service_clients();
+        let client = clients
+            .iter()
+            .find(|c| c.id == entity_id)
+            .ok_or(NodeDeclError::Runtime)?;
+        let cctx = client.reply_ctx().ok_or(NodeDeclError::NoReplyCallback)?;
+        if cctx.busy() {
+            return Err(NodeDeclError::Busy);
+        }
+        let (buf, cap) = cctx.request.get();
+        if request_cdr.is_empty() || request_cdr.len() > cap || buf.is_null() {
+            return Err(if request_cdr.is_empty() {
+                NodeDeclError::Runtime
+            } else {
+                NodeDeclError::RequestTooLarge
+            });
+        }
+        // SAFETY: `buf` is this client's request buffer, `cap` bytes in the
+        // executor arena, which nothing else touches while nothing is queued.
+        unsafe { core::ptr::copy_nonoverlapping(request_cdr.as_ptr(), buf, request_cdr.len()) };
+        cctx.queued.set(request_cdr.len());
+        Ok(())
+    }
 }
 
 /// Issue 2075 — apply the timer ops this cell's contexts requested, against
@@ -1507,9 +1532,14 @@ fn tick_one_cell(cell: &dyn CellView, exec_ptr: *mut Executor<'static>) {
     // Issue 2075 — ops the pass's callbacks requested, then the tick, then
     // the ops the tick requested.
     apply_timer_ops(cell, exec_ptr);
+    // #7437 -- the requests the pass's callbacks queued, sent with the timer
+    // ops; a call that ends here (its send failed) runs its callback first.
+    flush_requests(cell, &service_clients, exec_ptr);
     expire_calls(cell, &service_clients, exec_ptr);
     cell.try_with_slot_mut(&mut |slot| slot.tick(&mut ctx));
     apply_timer_ops(cell, exec_ptr);
+    // And those a reply callback the tick's own spin ran queued.
+    flush_requests(cell, &service_clients, exec_ptr);
 }
 
 /// Phase 258 (Track 2, 2a) — executor `ComponentSlot.tick` trampoline. Casts
@@ -2292,13 +2322,23 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                                 cell: self.cell.clone(),
                                 callback_id: id_str(cb.as_str())?,
                                 in_flight: core::cell::Cell::new(None),
+                                request: core::cell::Cell::new((core::ptr::null_mut(), 0)),
+                                queued: core::cell::Cell::new(0),
                             })
                             .map_err(|_| cell_full("service clients"))?,
                     ),
                     None => None,
                 };
-                let hid = executor
-                    .register_service_client_raw_sized_on::<1024>(
+                // #7437 -- the reply buffer at the image's derived receive size,
+                // the size `service_client_entry_mut` reads the entry at (a
+                // literal 1024 here disagreed with it whenever the descriptor
+                // stated another). A client with a reply callback also holds a
+                // request buffer of the same size, for a request queued in a
+                // callback.
+                const RX: usize = nros_node::config::DEFAULT_RX_BUF_SIZE;
+                let request_bytes = if reply.is_some() { RX } else { 0 };
+                let (hid, request) = executor
+                    .register_service_client_raw_with_request_buffer_on::<RX>(
                         node,
                         entity_name,
                         metadata.type_name,
@@ -2306,8 +2346,14 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         crate::QoSProfile::services_default(),
                         reply.map(|_| service_reply_trampoline as _),
                         reply.map_or(core::ptr::null_mut(), |c| c.cast()),
+                        request_bytes,
                     )
                     .map_err(decl_err_from_node)?;
+                if let Some(ctx) = reply {
+                    // SAFETY: placed in this cell's slab just above; only its
+                    // `Cell`s change.
+                    unsafe { &*ctx }.request.set((request, request_bytes));
+                }
                 executor.set_entry_owner(hid, node);
                 self.cell
                     .view()
@@ -2800,6 +2846,19 @@ struct ServiceClientCtx {
     cell: CellHandle,
     callback_id: IdStr,
     in_flight: core::cell::Cell<Option<InFlight>>,
+    /// #7437 -- the request buffer the executor arena holds for this client,
+    /// past its entry: `(address, capacity)`. Set once the entry exists.
+    request: core::cell::Cell<(*mut u8, usize)>,
+    /// #7437 -- the length of the request a callback queued, still to be sent;
+    /// 0 when none is.
+    queued: core::cell::Cell<usize>,
+}
+
+impl ServiceClientCtx {
+    /// A request is queued or waits for its reply.
+    fn busy(&self) -> bool {
+        self.queued.get() != 0 || self.in_flight.get().is_some()
+    }
 }
 
 /// Leaked context for an action-server arena callback (goal + cancel + the
@@ -2818,21 +2877,21 @@ struct ActionClientCtx {
     feedback_callback_id: Option<IdStr>,
 }
 
-/// Run a service client's reply callback, once, and end its call. `None` is
-/// "no reply came". Nothing runs, and the call stays in flight, when the
-/// component is in the middle of a callback or tick of its own.
-fn dispatch_reply(cctx: &ServiceClientCtx, reply: Option<&[u8]>) {
+/// Run a service client's reply callback, once, and end its call: with the
+/// reply, or with why none came. Nothing runs, and the call stays in flight,
+/// when the component is in the middle of a callback or tick of its own.
+fn dispatch_reply(cctx: &ServiceClientCtx, reply: Result<&[u8], crate::node::NoReply>) {
     let cell = cctx.cell.view();
     let resolver = CellResolver { cell };
     let mut cb = CallbackCtx::new(reply.unwrap_or(&[]), &resolver);
-    if reply.is_none() {
-        cb.mark_reply_timed_out();
+    if let Err(why) = reply {
+        cb.mark_no_reply(why);
     }
     #[cfg(feature = "param-store")]
     cb.set_param_server(cell.view_param_server(), cell.view_param_node());
     cell.try_with_slot_mut(&mut |slot| {
         cctx.in_flight.set(None);
-        cell.note_dispatch(reply.is_some());
+        cell.note_dispatch(reply.is_ok());
         slot.dispatch(&cctx.callback_id, &mut cb);
     });
 }
@@ -2848,7 +2907,7 @@ unsafe extern "C" fn service_reply_trampoline(
     let reply = unsafe { core::slice::from_raw_parts(reply, reply_len) };
     // The component is never busy here: `call_raw` holds its own component's
     // replies back while it spins.
-    dispatch_reply(cctx, Some(reply));
+    dispatch_reply(cctx, Ok(reply));
 }
 
 /// End the calls of this component that will get no reply: those past their
@@ -2897,7 +2956,7 @@ fn expire_calls(
             entry.sequences.clear();
             executor.set_service_call_deadline(slot, None);
         }
-        dispatch_reply(cctx, None);
+        dispatch_reply(cctx, Err(crate::node::NoReply::TimedOut));
     }
 }
 
@@ -3254,6 +3313,81 @@ impl<'a> RuntimeClientDispatch<'a> {
     }
 }
 
+/// #7437 -- send `request_cdr` through `client` and start its call: what a
+/// tick's `send_request_raw` and the flush of a request a callback queued both
+/// do. The caller has checked that the client has a reply callback and no call.
+fn start_call(
+    client: &ServiceClientSlot,
+    cctx: &ServiceClientCtx,
+    request_cdr: &[u8],
+    exec_ptr: *mut Executor<'static>,
+) -> NodeResult<()> {
+    use nros_rmw::ClientTrait;
+    // The build warns about a client that states `call: async`; this is for
+    // one whose contract does not say how it calls, or states nothing.
+    if client.timeout.is_none() && !client.no_timeout_said.replace(true) {
+        nros_log::log_warn!(
+            nros_log::get_logger("nros"),
+            "nros: service client `{}` sends with no declared `timeout`: a request nobody \
+             answers stays open until the RMW backend gives it up",
+            client.id.as_str()
+        );
+    }
+    // SAFETY: as `apply_timer_ops`; the reference ends with this function.
+    let executor = unsafe { &mut *exec_ptr };
+    let slot = executor
+        .resolve_handle(client.handle)
+        .ok_or(NodeDeclError::Runtime)?;
+    let entry = unsafe { executor.service_client_entry_mut(slot) }.ok_or(NodeDeclError::Runtime)?;
+    let seq = entry
+        .handle
+        .send_request_raw(request_cdr)
+        .map_err(|_| NodeDeclError::Runtime)?;
+    entry.record_send(seq, false);
+    entry.pending = true;
+    cctx.in_flight.set(Some(InFlight {
+        deadline: client.timeout.map(|t| crate::time::now().saturating_add(t)),
+    }));
+    // #7437 -- the executor parks no later than the timeout, so the call
+    // ends on time even when nothing else wakes this entry.
+    executor.set_service_call_deadline(slot, client.timeout);
+    Ok(())
+}
+
+/// #7437 -- send the requests this component's callbacks queued. Runs in
+/// `tick_one_cell` with the timer ops, once the pass's callbacks have
+/// returned. A send that fails runs the client's reply callback with
+/// `send_failed()`, so a queued request always ends in that callback.
+fn flush_requests(
+    cell: &dyn CellView,
+    clients: &[ServiceClientSlot],
+    exec_ptr: *mut Executor<'static>,
+) {
+    for client in clients {
+        let Some(cctx) = client.reply_ctx() else {
+            continue;
+        };
+        let len = cctx.queued.get();
+        if len == 0 {
+            continue;
+        }
+        // As `expire_calls`: not while the component runs a callback or tick.
+        let mut free = false;
+        cell.try_with_slot_mut(&mut |_| free = true);
+        if !free {
+            return;
+        }
+        cctx.queued.set(0);
+        let (buf, _) = cctx.request.get();
+        // SAFETY: the `len` bytes `queue_request` copied into this client's
+        // buffer; nothing writes it again until `queued` is set once more.
+        let request = unsafe { core::slice::from_raw_parts(buf as *const u8, len) };
+        if start_call(client, cctx, request, exec_ptr).is_err() {
+            dispatch_reply(cctx, Err(crate::node::NoReply::SendFailed));
+        }
+    }
+}
+
 impl ClientDispatch for RuntimeClientDispatch<'_> {
     fn call_raw(
         &mut self,
@@ -3265,10 +3399,7 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
         let client = self.service(service_entity)?;
         let hid = client.handle;
         // Sending here would forget the request that call waits on.
-        if client
-            .reply_ctx()
-            .is_some_and(|c| c.in_flight.get().is_some())
-        {
+        if client.reply_ctx().is_some_and(ServiceClientCtx::busy) {
             return Err(NodeDeclError::Busy);
         }
         // Bounded wait: the client's declared timeout, or a default, so the
@@ -3307,41 +3438,12 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
     }
 
     fn send_request_raw(&mut self, service_entity: &str, request_cdr: &[u8]) -> NodeResult<()> {
-        use nros_rmw::ClientTrait;
         let client = self.service(service_entity)?;
         let cctx = client.reply_ctx().ok_or(NodeDeclError::NoReplyCallback)?;
-        if cctx.in_flight.get().is_some() {
+        if cctx.busy() {
             return Err(NodeDeclError::Busy);
         }
-        // The build warns about a client that states `call: async`; this is for
-        // one whose contract does not say how it calls, or states nothing.
-        if client.timeout.is_none() && !client.no_timeout_said.replace(true) {
-            nros_log::log_warn!(
-                nros_log::get_logger("nros"),
-                "nros: service client `{}` sends with no declared `timeout`: a request nobody \
-                 answers stays open until the RMW backend gives it up",
-                service_entity
-            );
-        }
-        let executor = unsafe { &mut *self.executor };
-        let slot = executor
-            .resolve_handle(client.handle)
-            .ok_or(NodeDeclError::Runtime)?;
-        let entry =
-            unsafe { executor.service_client_entry_mut(slot) }.ok_or(NodeDeclError::Runtime)?;
-        let seq = entry
-            .handle
-            .send_request_raw(request_cdr)
-            .map_err(|_| NodeDeclError::Runtime)?;
-        entry.record_send(seq, false);
-        entry.pending = true;
-        cctx.in_flight.set(Some(InFlight {
-            deadline: client.timeout.map(|t| crate::time::now().saturating_add(t)),
-        }));
-        // #7437 -- the executor parks no later than the timeout, so the call
-        // ends on time even when nothing else wakes this entry.
-        executor.set_service_call_deadline(slot, client.timeout);
-        Ok(())
+        start_call(client, cctx, request_cdr, self.executor)
     }
 
     fn service_is_ready(&self, service_entity: &str) -> NodeResult<bool> {

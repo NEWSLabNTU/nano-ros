@@ -1052,3 +1052,125 @@ fn a_reply_that_arrives_during_a_blocking_call_is_kept_for_its_callback(
 //   without error.
 // * `runtime_propagates_init_failure` — the runtime rolls back a failed
 //   component registration cleanly.
+
+// =============================================================================
+// GitHub #7437 -- a request sent from a callback, by a component with no tick.
+// =============================================================================
+
+#[derive(Default)]
+struct CallbackSendLog {
+    sends: u32,
+    no_callback: Option<NodeResult<()>>,
+    second_send: Option<NodeResult<()>>,
+    replies: Vec<(bool, bool, NodeResult<TestMsg>)>,
+}
+
+static CALLBACK_SEND_LOG: std::sync::Mutex<Option<CallbackSendLog>> = std::sync::Mutex::new(None);
+
+/// No tick: it sends from its timer's callback, and resends from the next one
+/// only after a call ended without a reply (the server not yet discovered).
+struct CallbackCaller;
+impl Component for CallbackCaller {
+    const NAME: &'static str = "callback_caller";
+    fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        let mut node = ctx.create_node(NodeOptions::new("callback_caller"))?;
+        node.create_timer_for_callback_name("on_tick", nros::TimerDuration::from_millis(10))?;
+        node.create_service_client_for_name::<TestSrv>("/cb_no_callback")?;
+        node.create_service_client_with_callback_for_name::<TestSrv>("/async_call", "on_sum")
+            .map(|_| ())
+    }
+}
+impl ExecutableNode for CallbackCaller {
+    type State = ();
+    const HAS_TICK: bool = false;
+    fn init() -> Self::State {}
+    fn on_callback(_s: &mut (), cb: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
+        let mut log = CALLBACK_SEND_LOG.lock().unwrap();
+        let log = log.get_or_insert_default();
+        match cb.as_str() {
+            "on_sum" => log.replies.push((
+                ctx.reply_timed_out(),
+                ctx.send_failed(),
+                ctx.message::<TestMsg>(),
+            )),
+            "on_tick" => {
+                if log.replies.iter().any(|r| r.2.is_ok()) {
+                    return;
+                }
+                // Busy while a request is queued or waits for its reply.
+                if ctx
+                    .send_request_for_name::<TestMsg, 64>("/async_call", &TestMsg { data: 41 })
+                    .is_err()
+                {
+                    return;
+                }
+                log.sends += 1;
+                log.second_send.get_or_insert(
+                    ctx.send_request_for_name::<TestMsg, 64>("/async_call", &TestMsg { data: 1 }),
+                );
+                log.no_callback.get_or_insert(
+                    ctx.send_request_for_name::<TestMsg, 64>(
+                        "/cb_no_callback",
+                        &TestMsg { data: 1 },
+                    ),
+                );
+            }
+            other => panic!("unexpected callback {other}"),
+        }
+    }
+}
+
+/// A component with no tick sends from a callback, to a server on its own
+/// executor, and gets the reply in its reply callback. A second send while the
+/// first is queued answers `Busy` at the call.
+#[rstest]
+fn a_component_with_no_tick_sends_from_a_callback_and_gets_its_reply(zenohd_unique: ZenohRouter) {
+    require_zenohd();
+    let locator = zenohd_unique.locator();
+    let config = ExecutorConfig::new(&locator)
+        .node_name("callback_send")
+        .domain_id(183);
+    let executor = Executor::open(&config).expect("Executor::open failed");
+    let runtime = ExecutorNodeRuntime::from_executor(executor);
+    // SAFETY: as the tests above.
+    let core = unsafe {
+        nros::levels::LevelCore::new(
+            runtime,
+            2,
+            1,
+            core::ptr::NonNull::<u8>::dangling().as_ptr().cast(),
+            tick_lock,
+            tick_unlock,
+            tick_thread_id,
+        )
+    }
+    .expect("a two-level core");
+    // SAFETY: nothing borrowed leaves the closure.
+    unsafe {
+        core.with_runtime(|rt| {
+            rt.register_node::<AsyncIncrement>().expect("the server");
+            rt.register_node::<CallbackCaller>().expect("the caller");
+        })
+    };
+    tick_wait("no reply reached the callback", || {
+        // SAFETY: this is the boot level's thread.
+        let _ = unsafe { core.spin_boot_once(Duration::from_millis(5)) };
+        CALLBACK_SEND_LOG
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| l.replies.iter().any(|r| r.2.is_ok()))
+    });
+    let log = CALLBACK_SEND_LOG.lock().unwrap().take().unwrap();
+    assert_eq!(log.second_send, Some(Err(NodeDeclError::Busy)));
+    assert_eq!(log.no_callback, Some(Err(NodeDeclError::NoReplyCallback)));
+    let answered: Vec<_> = log.replies.iter().filter(|r| r.2.is_ok()).collect();
+    assert_eq!(answered, [&(false, false, Ok(TestMsg { data: 42 }))]);
+    // Every call ends in the reply callback: one per send.
+    assert_eq!(log.replies.len() as u32, log.sends, "{:?}", log.replies);
+    assert!(
+        log.replies.iter().all(|r| !r.1),
+        "no send failed: {:?}",
+        log.replies
+    );
+}
