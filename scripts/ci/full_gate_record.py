@@ -59,7 +59,17 @@ from typing import Any
 # The marker that opens a block, and the version this reader knows.
 MARKER = "nros-full-gate"
 VERSION = "v1"
-REQUIRED = ("verdict", "head", "base", "tree", "patch-id", "scope", "host", "session", "ran")
+REQUIRED = (
+    "verdict",
+    "head",
+    "base",
+    "tree",
+    "patch-id",
+    "scope",
+    "host",
+    "session",
+    "ran",
+)
 OPTIONAL = ("merge", "covers", "extras", "excepted", "attributed", "batch", "count")
 VERDICTS = ("green", "red", "void")
 SCOPES = ("full", "targeted")
@@ -69,13 +79,15 @@ EXTRAS = ("green", "red", "none")
 WINDOW_COMMITS = 50
 WINDOW_HOURS = 72
 
-_BLOCK = re.compile(r"<!--\s*" + re.escape(MARKER) + r"\s+(\S+)\s*\n(.*?)-->", re.S)
+_BLOCK = re.compile(
+    r"<!--\s*" + re.escape(MARKER) + r"\s+(\S+)\s*\n(.*?)-->", re.DOTALL
+)
 _COMMENT = re.compile(r"\s+#\s.*$")
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _PATCH_ID = re.compile(r"[0-9a-f]{40}")
 _SESSION = re.compile(r"https://claude\.ai/code/session_[A-Za-z0-9]+")
 _RAN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
-_TRAILER = re.compile(r"^Claude-Session:\s*(\S+)\s*$", re.M)
+_TRAILER = re.compile(r"^Claude-Session:\s*(\S+)\s*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -109,7 +121,9 @@ def parse(text: str) -> tuple[list[Record], list[str]]:
     for m in _BLOCK.finditer(text):
         version, body = m.group(1), m.group(2)
         if version != VERSION:
-            problems.append(f"ignored — a `{MARKER} {version}` block; this reader knows {VERSION}")
+            problems.append(
+                f"ignored — a `{MARKER} {version}` block; this reader knows {VERSION}"
+            )
             continue
         kv: dict[str, str] = {}
         for line in body.splitlines():
@@ -201,7 +215,9 @@ def decide(
         return r.head == head or (r.patch_id == patch_id and base_in_window(r.base))
 
     matching = [r for r in records if matches(r)]
-    full_green = {r.head for r in matching if r.verdict == "green" and r.scope == "full"}
+    full_green = {
+        r.head for r in matching if r.verdict == "green" and r.scope == "full"
+    }
     for r in reversed(matching):
         how = "at this head" if r.head == head else f"at {r.head[:10]}, same patch"
         if r.verdict == "void":
@@ -288,14 +304,22 @@ def self_test(quiet: bool = False) -> int:
 
     recs, probs = parse(block())
     chk("a well-formed block parses", len(recs) == 1 and not probs)
-    chk("its fields are read", recs and recs[0].host == "175" and recs[0].patch_id == pid)
-    chk("an absent optional key reads as its default", recs and recs[0].extras == "none")
+    chk(
+        "its fields are read",
+        recs and recs[0].host == "175" and recs[0].patch_id == pid,
+    )
+    chk(
+        "an absent optional key reads as its default", recs and recs[0].extras == "none"
+    )
     recs, probs = parse(block(extra="later key"))
     chk("an unknown key is ignored", len(recs) == 1 and not probs)
     recs, _ = parse(block(verdict="green   # green | red | void"))
     chk("a trailing ` # ` comment ends a value", recs and recs[0].verdict == "green")
     r = one(excepted="#7483", attributed="main #7483", verdict="red")
-    chk("a `#` inside a value is kept", r.excepted == "#7483" and r.attributed == "main #7483")
+    chk(
+        "a `#` inside a value is kept",
+        r.excepted == "#7483" and r.attributed == "main #7483",
+    )
     for k in REQUIRED:
         recs, probs = parse(block(**{k: ""}))
         chk(f"a block missing `{k}` is ignored, named", not recs and k in probs[0])
@@ -313,7 +337,10 @@ def self_test(quiet: bool = False) -> int:
         recs, probs = parse(block(**{k: v}))
         chk(f"a malformed `{k}` is ignored, named", not recs and k in probs[0])
     recs, probs = parse(block(scope="targeted"))
-    chk("a targeted record with no `covers` is ignored", not recs and "covers" in probs[0])
+    chk(
+        "a targeted record with no `covers` is ignored",
+        not recs and "covers" in probs[0],
+    )
     recs, probs = parse(block().replace(f"{MARKER} {VERSION}", f"{MARKER} v9"))
     chk("an unknown version is ignored, named", not recs and "v9" in probs[0])
     chk("text with no block is nothing", parse("LGTM") == ([], []))
@@ -325,7 +352,7 @@ def self_test(quiet: bool = False) -> int:
         trailers([f"fix\n\nClaude-Session: {me}\n", "docs"]) == {me},
     )
 
-    trusted = lambda p: p.get("association") in ("OWNER", "MEMBER", "COLLABORATOR")  # noqa: E731
+    trusted = lambda p: p.get("association") in ("OWNER", "MEMBER", "COLLABORATOR")
 
     def post(text: str, assoc: str = "OWNER") -> dict[str, Any]:
         return {"body": text, "association": assoc, "author": "x"}
@@ -335,12 +362,15 @@ def self_test(quiet: bool = False) -> int:
     recs, lines = counted([post(block(session=me))], trusted, {me})
     chk("a self-gated record does not count", not recs and "self-gated" in lines[0])
     recs, lines = counted([post(block(), "CONTRIBUTOR")], trusted, {me})
-    chk("an untrusted author's record does not count", not recs and "untrusted" in lines[0])
+    chk(
+        "an untrusted author's record does not count",
+        not recs and "untrusted" in lines[0],
+    )
     recs, lines = counted([post(block(head="xyz"))], trusted, set())
     chk("a malformed block is logged", not recs and "malformed" in lines[0])
 
-    near = lambda b: True  # noqa: E731
-    far = lambda b: False  # noqa: E731
+    near = lambda b: True
+    far = lambda b: False
     green, red = one(), one(verdict="red")
     rebased = one(head=old)
     other_patch = one(head=old, **{"patch-id": "9" * 40})
@@ -354,7 +384,10 @@ def self_test(quiet: bool = False) -> int:
 
     chk("no record is none", v([]) == "none")
     chk("green at the head is green", v([green]) == "green")
-    chk("a rebased head with its patch, base in the window, is green", v([rebased]) == "green")
+    chk(
+        "a rebased head with its patch, base in the window, is green",
+        v([rebased]) == "green",
+    )
     chk("the same past the window is none", v([rebased], far) == "none")
     verdict, why = decide([other_patch], head, pid, near)
     chk("another patch is none, naming its head", verdict == "none" and old[:10] in why)
@@ -363,14 +396,17 @@ def self_test(quiet: bool = False) -> int:
     chk("a green after a red clears", v([red, green]) == "green")
     chk("a void is skipped", v([green, void]) == "green" and v([void]) == "none")
     chk("a red attributed to main is skipped", v([green, mains]) == "green")
-    chk("a targeted green over a matching full green is green", v([green, targeted]) == "green")
+    chk(
+        "a targeted green over a matching full green is green",
+        v([green, targeted]) == "green",
+    )
     chk("a targeted green alone is none", v([targeted]) == "none")
     chk("a targeted green over no full green is skipped", v([orphan]) == "none")
     chk("a targeted green does not clear a red", v([green, red, orphan]) == "red")
     _, why = decide([one(excepted="#7483")], head, pid, near)
     chk("an exception is named in the reason", "#7483" in why)
 
-    need = lambda paths, inc=frozenset(): needs_record(paths, set(inc))[0]  # noqa: E731
+    need = lambda paths, inc=frozenset(): needs_record(paths, set(inc))[0]
     chk("a docs-only diff needs no record", not need(["book/src/a.md", "docs/x.md"]))
     chk("a Rust change needs one", need(["packages/core/nros-node/src/lib.rs"]))
     chk("a script change needs one", need(["scripts/ci/x.py"]))
@@ -401,7 +437,9 @@ def main(argv: list[str]) -> int:
         return self_test()
     if self_test(quiet=True):
         return 1
-    print(f"full-gate-record OK: `{MARKER} {VERSION}` blocks, keys {', '.join(REQUIRED)}")
+    print(
+        f"full-gate-record OK: `{MARKER} {VERSION}` blocks, keys {', '.join(REQUIRED)}"
+    )
     return 0
 
 
