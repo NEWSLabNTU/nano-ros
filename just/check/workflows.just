@@ -595,6 +595,15 @@ support-status:
 # ready-for-review), the enqueue condition (CLEAN only, pinned to the judged
 # commit) and the GraphQL parsing. Buildless, offline, ~0.1 s.
 #
+# Rule `full-gate-record` (GitHub #7494):
+# the full-gate record a gate host writes on a pull request, which the queue
+# automation will require before it arms a core change (#7493). The self-test
+# runs the format (every required key, each malformed one, unknown versions
+# and keys, inline comments), the trust rule (an untrusted author, a
+# self-gated session) and the decision (a head, a rebased patch inside and
+# outside the window, red after green, void, red attributed to main, a
+# targeted rerun with and without its full green). Buildless, offline.
+#
 # Rule `bundled-interfaces-provisioned`:
 # issue 2278 — every interface package the CLI bundles is one the images'
 # ROS install carries (`[prereq.ros-interface-packages]`), so no fixture
