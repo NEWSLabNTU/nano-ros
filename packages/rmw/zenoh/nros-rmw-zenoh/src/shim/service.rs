@@ -569,8 +569,8 @@ static mut SERVICE_BUFFERS: [ServiceBuffer; SERVICE_BUFFER_COUNT] =
 
 /// Next available LOCAL service-buffer index, per session pool slot. The global
 /// index handed to the callback is `session_index * SERVICE_HEADERS_PER_SESSION + local`.
-static NEXT_SERVICE_BUFFER_INDEX: [AtomicUsize; ZPICO_MAX_SESSIONS] =
-    [const { AtomicUsize::new(0) }; ZPICO_MAX_SESSIONS];
+static NEXT_SERVICE_BUFFER_INDEX: [super::bump::ShimSlots<SERVICE_HEADERS_PER_SESSION>;
+    ZPICO_MAX_SESSIONS] = [const { super::bump::ShimSlots::new() }; ZPICO_MAX_SESSIONS];
 
 const fn const_min(a: usize, b: usize) -> usize {
     if a < b { a } else { b }
@@ -651,12 +651,13 @@ static BUILTIN_INBOX: [InboxStorage<BUILTIN_INBOX_BYTES, BUILTIN_INBOX_DEPTH>;
     BUILTIN_INBOX_COUNT] = [const { InboxStorage::new() }; BUILTIN_INBOX_COUNT];
 
 /// Next free ring in each family's table, per session pool slot.
-static NEXT_USER_SERVICE_INBOX: [AtomicUsize; ZPICO_MAX_SESSIONS] =
-    [const { AtomicUsize::new(0) }; ZPICO_MAX_SESSIONS];
-static NEXT_ACTION_INBOX: [AtomicUsize; ZPICO_MAX_SESSIONS] =
-    [const { AtomicUsize::new(0) }; ZPICO_MAX_SESSIONS];
-static NEXT_BUILTIN_INBOX: [AtomicUsize; ZPICO_MAX_SESSIONS] =
-    [const { AtomicUsize::new(0) }; ZPICO_MAX_SESSIONS];
+/// GitHub #7500 -- released with the server that drew the ring.
+static NEXT_USER_SERVICE_INBOX: [super::bump::ShimSlots<USER_SERVICE_INBOX_PER_SESSION>;
+    ZPICO_MAX_SESSIONS] = [const { super::bump::ShimSlots::new() }; ZPICO_MAX_SESSIONS];
+static NEXT_ACTION_INBOX: [super::bump::ShimSlots<ACTION_INBOX_PER_SESSION>; ZPICO_MAX_SESSIONS] =
+    [const { super::bump::ShimSlots::new() }; ZPICO_MAX_SESSIONS];
+static NEXT_BUILTIN_INBOX: [super::bump::ShimSlots<BUILTIN_INBOX_PER_SESSION>; ZPICO_MAX_SESSIONS] =
+    [const { super::bump::ShimSlots::new() }; ZPICO_MAX_SESSIONS];
 
 /// The shim's own three families.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -750,19 +751,20 @@ fn is_builtin_service(name: &str) -> bool {
 /// Take the next ring of `family`'s table for `session_index`, with its index
 /// in that table (for [`release_shim_ring`]), or `None` when the table is spent.
 fn draw_from(session_index: usize, family: ShimFamily) -> Option<(InboxRing, usize)> {
-    let (cursor, per_session) = match family {
+    let (local, per_session) = match family {
         ShimFamily::UserService => (
-            &NEXT_USER_SERVICE_INBOX[session_index],
+            NEXT_USER_SERVICE_INBOX[session_index].claim()?,
             USER_SERVICE_INBOX_PER_SESSION,
         ),
-        ShimFamily::Action => (&NEXT_ACTION_INBOX[session_index], ACTION_INBOX_PER_SESSION),
+        ShimFamily::Action => (
+            NEXT_ACTION_INBOX[session_index].claim()?,
+            ACTION_INBOX_PER_SESSION,
+        ),
         ShimFamily::Builtin => (
-            &NEXT_BUILTIN_INBOX[session_index],
+            NEXT_BUILTIN_INBOX[session_index].claim()?,
             BUILTIN_INBOX_PER_SESSION,
         ),
     };
-    // Issue 1956 -- one claim/release spelling for every shim table.
-    let local = super::bump::claim(cursor, per_session)?;
     let index = session_index * per_session + local;
     let ring = match family {
         ShimFamily::UserService => InboxRing::over(&USER_SERVICE_INBOX[index]),
@@ -810,13 +812,110 @@ fn draw_shim_ring(
 }
 
 fn release_shim_ring(session_index: usize, (family, local): (ShimFamily, usize)) {
-    let cursor = match family {
-        ShimFamily::UserService => &NEXT_USER_SERVICE_INBOX[session_index],
-        ShimFamily::Action => &NEXT_ACTION_INBOX[session_index],
-        ShimFamily::Builtin => &NEXT_BUILTIN_INBOX[session_index],
-    };
-    super::bump::release(cursor, local);
+    match family {
+        ShimFamily::UserService => NEXT_USER_SERVICE_INBOX[session_index].release(local),
+        ShimFamily::Action => NEXT_ACTION_INBOX[session_index].release(local),
+        ShimFamily::Builtin => NEXT_BUILTIN_INBOX[session_index].release(local),
+    }
 }
+
+/// GitHub #7500 -- a dropped lifecycle server leaves its group. Called after
+/// the server's own queryable (if it owned the group's) is undeclared.
+///
+/// - The owner: nothing routes any more, so it releases every member that
+///   left before it, detaches the rest and frees the group.
+/// - A member while the owner's queryable can still route to it: its slots
+///   stay reserved, recorded in the group for the owner to release.
+/// - A member after the owner: it was detached, nothing routes to it, so it
+///   releases its own slots.
+fn leave_lifecycle_group(
+    entry: &LifecycleGroup,
+    endpoint: usize,
+    owned_queryable: bool,
+    slots: ServerSlots,
+    buffer_index: usize,
+) {
+    entry.with_drop_lock(|| {
+        if owned_queryable {
+            for ep in 0..entry.members.len() {
+                let packed = entry.retired[ep].swap(0, Ordering::AcqRel);
+                if let Some(retired) = ServerSlots::unpack(slots.session_index, packed) {
+                    retired.release();
+                }
+                entry.members[ep].store(0, Ordering::Release);
+            }
+            entry.queryable.store(-1, Ordering::Release);
+            entry.in_use.store(false, Ordering::Release);
+            slots.release();
+        } else if entry.members[endpoint].load(Ordering::Acquire) == buffer_index + 1 {
+            entry.retired[endpoint].store(slots.pack(), Ordering::Release);
+        } else {
+            slots.release();
+        }
+    });
+}
+
+/// GitHub #7500 -- the table slots one service server holds: its request
+/// header and, unless the caller supplied the ring, the inbox ring it drew.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ServerSlots {
+    session_index: usize,
+    header: usize,
+    ring: Option<(ShimFamily, usize)>,
+}
+
+impl ServerSlots {
+    /// Give the slots back. The caller has made sure nothing writes them: the
+    /// queryable that fills the header is undeclared, and zenoh-pico's
+    /// undeclare waited for a callback already running.
+    fn release(self) {
+        NEXT_SERVICE_BUFFER_INDEX[self.session_index].release(self.header);
+        if let Some(drawn) = self.ring {
+            release_shim_ring(self.session_index, drawn);
+        }
+    }
+
+    /// Packed into one `u32` for a lifecycle group's retired list: a valid
+    /// bit, the header (15 bits), the ring's family (2 bits, 0 = none) and its
+    /// slot (14 bits). The session is the group's own.
+    fn pack(self) -> u32 {
+        let (family, ring) = match self.ring {
+            None => (0u32, 0u32),
+            Some((ShimFamily::UserService, i)) => (1, i as u32),
+            Some((ShimFamily::Action, i)) => (2, i as u32),
+            Some((ShimFamily::Builtin, i)) => (3, i as u32),
+        };
+        (1 << 31) | ((self.header as u32 & 0x7fff) << 16) | (family << 14) | (ring & 0x3fff)
+    }
+
+    fn unpack(session_index: usize, packed: u32) -> Option<Self> {
+        if packed & (1 << 31) == 0 {
+            return None;
+        }
+        let ring = (packed & 0x3fff) as usize;
+        let ring = match (packed >> 14) & 0b11 {
+            1 => Some((ShimFamily::UserService, ring)),
+            2 => Some((ShimFamily::Action, ring)),
+            3 => Some((ShimFamily::Builtin, ring)),
+            _ => None,
+        };
+        Some(Self {
+            session_index,
+            header: ((packed >> 16) & 0x7fff) as usize,
+            ring,
+        })
+    }
+}
+
+// The packing above holds every header and ring index of a session.
+const _: () = {
+    assert!(SERVICE_HEADERS_PER_SESSION <= 0x7fff);
+    // One sum bounds all three (any one of them may be 0).
+    assert!(
+        USER_SERVICE_INBOX_PER_SESSION + ACTION_INBOX_PER_SESSION + BUILTIN_INBOX_PER_SESSION
+            <= 0x3fff
+    );
+};
 
 /// Bind `ring` to header `buffer_index` and reset its cursors. Called once
 /// per header, before the queryable that fills it is declared.
@@ -1038,6 +1137,13 @@ pub(super) struct LifecycleGroup {
     queryable: portable_atomic::AtomicI32,
     /// Each endpoint's request header, as `buffer index + 1` (0 = absent).
     members: [AtomicUsize; 5],
+    /// GitHub #7500 -- a member dropped while the group's queryable can still
+    /// route to it leaves its slots here ([`ServerSlots::pack`]); the
+    /// queryable's owner releases them once its undeclare has returned.
+    retired: [portable_atomic::AtomicU32; 5],
+    /// Orders a member's drop against the owner's (never taken on the request
+    /// path).
+    drop_lock: AtomicBool,
 }
 
 impl LifecycleGroup {
@@ -1047,7 +1153,23 @@ impl LifecycleGroup {
             node: portable_atomic::AtomicU32::new(0),
             queryable: portable_atomic::AtomicI32::new(-1),
             members: [const { AtomicUsize::new(0) }; 5],
+            retired: [const { portable_atomic::AtomicU32::new(0) }; 5],
+            drop_lock: AtomicBool::new(false),
         }
+    }
+
+    /// Run `f` holding this group's drop lock.
+    fn with_drop_lock<T>(&self, f: impl FnOnce() -> T) -> T {
+        while self
+            .drop_lock
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        let out = f();
+        self.drop_lock.store(false, Ordering::Release);
+        out
     }
 }
 
@@ -1170,6 +1292,8 @@ pub struct ZenohServiceServer {
     /// `None` for a lifecycle service that attached to its node's group
     /// queryable (phase-554 W4), which the group's first server holds.
     _queryable: Option<Queryable>,
+    /// GitHub #7500 -- the table slots to give back on drop.
+    slots: ServerSlots,
     /// The C shim's handle of the queryable that SERVES this server: its own,
     /// or its node's lifecycle group's. Reply slots are keyed on it.
     queryable_handle: i32,
@@ -1276,10 +1400,7 @@ impl ZenohServiceServer {
         let session_index = session_index as usize;
         // Issue 1956 -- `bump::claim`/`release`: a `fetch_sub` undo could hand
         // a live header out twice when another server was declared meanwhile.
-        let Some(local) = super::bump::claim(
-            &NEXT_SERVICE_BUFFER_INDEX[session_index],
-            SERVICE_HEADERS_PER_SESSION,
-        ) else {
+        let Some(local) = NEXT_SERVICE_BUFFER_INDEX[session_index].claim() else {
             // issue 0406 — this table is the reason, and the bare
             // `ServiceServerCreationFailed` never said so. A service server IS a
             // queryable, and the runtime registers its own before the
@@ -1385,7 +1506,7 @@ impl ZenohServiceServer {
                         // header, which they do by construction; said rather
                         // than assumed, because the header space above can be
                         // raised without this file noticing.
-                        super::bump::release(&NEXT_SERVICE_BUFFER_INDEX[session_index], local);
+                        NEXT_SERVICE_BUFFER_INDEX[session_index].release(local);
                         return Err(TransportError::Backend(
                             "zenoh service inbox tables exhausted - a queryable header was \
                              free but no ring was; USER_SERVICE_INBOX, ACTION_INBOX and \
@@ -1413,12 +1534,12 @@ impl ZenohServiceServer {
             .store(context.handle(), Ordering::Release);
         header.get().queryable.store(-1, Ordering::Release);
 
-        let release = || {
-            super::bump::release(&NEXT_SERVICE_BUFFER_INDEX[session_index], local);
-            if let Some(drawn) = drawn_from {
-                release_shim_ring(session_index, drawn);
-            }
+        let slots = ServerSlots {
+            session_index,
+            header: local,
+            ring: drawn_from,
         };
+        let release = || slots.release();
 
         // phase-554 W4 — a node's lifecycle service shares the node's queryable.
         if let Some((fqn, endpoint)) = lifecycle_member(service.name, service.type_name) {
@@ -1436,7 +1557,7 @@ impl ZenohServiceServer {
                         context,
                         queryable,
                         handle,
-                        buffer_index,
+                        slots,
                         liveliness,
                         inbox_knobs,
                         Some((group, endpoint)),
@@ -1481,7 +1602,7 @@ impl ZenohServiceServer {
             context,
             Some(queryable),
             handle,
-            buffer_index,
+            slots,
             liveliness,
             inbox_knobs,
             None,
@@ -1493,16 +1614,19 @@ impl ZenohServiceServer {
         context: &Context,
         queryable: Option<Queryable>,
         queryable_handle: i32,
-        buffer_index: usize,
+        slots: ServerSlots,
         liveliness: Option<super::LivelinessToken>,
         inbox_knobs: (&'static str, &'static str),
         lifecycle: Option<(usize, usize)>,
     ) -> Self {
         Self {
             _queryable: queryable,
+            slots,
             queryable_handle,
             lifecycle,
-            buf: ServiceBufferRef::new(buffer_index),
+            buf: ServiceBufferRef::new(
+                slots.session_index * SERVICE_HEADERS_PER_SESSION + slots.header,
+            ),
             _liveliness: liveliness,
             context: context as *const Context,
             _phantom: PhantomData,
@@ -1695,21 +1819,29 @@ impl Drop for ZenohServiceServer {
     ///
     /// GitHub #7485 -- first, no wake through this server's cell may still be
     /// running when its host entry is freed.
+    ///
+    /// GitHub #7500 -- and the server's table slots are given back, once
+    /// nothing can write them. The queryable is undeclared FIRST: zenoh-pico's
+    /// undeclare waits for a callback already running, so after it no request
+    /// lands in this header. A lifecycle member's header is filled by its
+    /// group's queryable, which another server owns; while that queryable can
+    /// still route here, the member's slots stay reserved and are recorded in
+    /// the group, and the owner releases them after its own undeclare.
     fn drop(&mut self) {
+        let owned_queryable = self._queryable.is_some();
+        drop(self._queryable.take());
         self.buf.get().waker.disarm();
-        if let Some((group, endpoint)) = self.lifecycle {
-            let entry = &LIFECYCLE_GROUPS[group];
-            let _ = entry.members[endpoint].compare_exchange(
-                self.buf.index + 1,
-                0,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
-            if self._queryable.is_some() {
-                entry.queryable.store(-1, Ordering::Release);
-                entry.in_use.store(false, Ordering::Release);
-            }
-        }
+        let Some((group, endpoint)) = self.lifecycle else {
+            self.slots.release();
+            return;
+        };
+        leave_lifecycle_group(
+            &LIFECYCLE_GROUPS[group],
+            endpoint,
+            owned_queryable,
+            self.slots,
+            self.buf.index,
+        );
     }
 }
 
@@ -3068,6 +3200,95 @@ pub(super) mod tests {
     /// phase-554 W4 -- one group per node: the same node finds its group again,
     /// another node gets its own, and a freed group is reused.
     #[test]
+    fn server_slots_pack_round_trips() {
+        for ring in [
+            None,
+            Some((ShimFamily::UserService, 0)),
+            Some((ShimFamily::Action, 3)),
+            Some((ShimFamily::Builtin, 0x3fff)),
+        ] {
+            let slots = ServerSlots {
+                session_index: 0,
+                header: 0x7fff,
+                ring,
+            };
+            assert_eq!(ServerSlots::unpack(0, slots.pack()), Some(slots));
+        }
+        assert_eq!(ServerSlots::unpack(0, 0), None);
+    }
+
+    /// Claim a header and a ring the way a lifecycle member does, and attach
+    /// it to `entry` at `endpoint`. Returns its slots and global header index.
+    fn lifecycle_member_slots(entry: &LifecycleGroup, endpoint: usize) -> (ServerSlots, usize) {
+        let header = NEXT_SERVICE_BUFFER_INDEX[0].claim().expect("a free header");
+        let (_ring, from) = draw_shim_ring(0, ShimFamily::Builtin).expect("a free ring");
+        entry.members[endpoint].store(header + 1, Ordering::Release);
+        (
+            ServerSlots {
+                session_index: 0,
+                header,
+                ring: Some(from),
+            },
+            header,
+        )
+    }
+
+    /// Whether a member's header and ring are both still held.
+    fn held(slots: &ServerSlots) -> bool {
+        let ring = match slots.ring {
+            Some((ShimFamily::UserService, i)) => NEXT_USER_SERVICE_INBOX[0].is_used(i),
+            Some((ShimFamily::Action, i)) => NEXT_ACTION_INBOX[0].is_used(i),
+            Some((ShimFamily::Builtin, i)) => NEXT_BUILTIN_INBOX[0].is_used(i),
+            None => true,
+        };
+        NEXT_SERVICE_BUFFER_INDEX[0].is_used(slots.header) && ring
+    }
+
+    /// GitHub #7500 -- members dropped before the owner keep their slots
+    /// (the owner's queryable could still route a request to them) until the
+    /// owner leaves; members dropped after it release their own.
+    #[test]
+    fn lifecycle_members_release_their_slots_in_either_drop_order() {
+        let entry = LifecycleGroup::new();
+
+        // Members first, then the owner.
+        let owner = lifecycle_member_slots(&entry, 0);
+        let members: [_; 4] = core::array::from_fn(|i| lifecycle_member_slots(&entry, i + 1));
+        for (ep, (slots, index)) in members.iter().enumerate() {
+            leave_lifecycle_group(&entry, ep + 1, false, *slots, *index);
+            assert!(
+                held(slots),
+                "a member's slots were released while the owner's queryable could still \
+                 route to it"
+            );
+        }
+        leave_lifecycle_group(&entry, 0, true, owner.0, owner.1);
+        assert!(!held(&owner.0));
+        for (slots, _) in &members {
+            assert!(
+                !held(slots),
+                "the owner left and a member's slots stayed held"
+            );
+        }
+        assert!(entry.members.iter().all(|m| m.load(Ordering::SeqCst) == 0));
+        assert!(entry.retired.iter().all(|r| r.load(Ordering::SeqCst) == 0));
+        assert!(!entry.in_use.load(Ordering::SeqCst));
+
+        // The owner first, then the members.
+        let owner = lifecycle_member_slots(&entry, 0);
+        let members: [_; 4] = core::array::from_fn(|i| lifecycle_member_slots(&entry, i + 1));
+        leave_lifecycle_group(&entry, 0, true, owner.0, owner.1);
+        for (ep, (slots, index)) in members.iter().enumerate() {
+            assert!(held(slots));
+            leave_lifecycle_group(&entry, ep + 1, false, *slots, *index);
+            assert!(
+                !held(slots),
+                "a member left after its owner and kept its slots"
+            );
+        }
+    }
+
+    #[test]
     fn each_node_has_one_lifecycle_group() {
         // A session index no other test of this module uses for groups.
         let session = ZPICO_MAX_SESSIONS - 1;
@@ -3624,8 +3845,8 @@ pub(super) mod tests {
             (SERVICE_INBOX_BYTES, SERVICE_INBOX_DEPTH)
         );
         release_shim_ring(0, from);
-        assert_eq!(NEXT_USER_SERVICE_INBOX[0].load(Ordering::SeqCst), 0);
-        assert_eq!(NEXT_BUILTIN_INBOX[0].load(Ordering::SeqCst), 0);
+        assert_eq!(NEXT_USER_SERVICE_INBOX[0].live(), 0);
+        assert_eq!(NEXT_BUILTIN_INBOX[0].live(), 0);
     }
 
     /// The three tables still hold exactly one ring per header, which is what
@@ -3654,7 +3875,7 @@ pub(super) mod tests {
             (SERVICE_INBOX_BYTES, SERVICE_INBOX_DEPTH)
         );
         release_shim_ring(0, from);
-        assert_eq!(NEXT_USER_SERVICE_INBOX[0].load(Ordering::SeqCst), 0);
-        assert_eq!(NEXT_ACTION_INBOX[0].load(Ordering::SeqCst), 0);
+        assert_eq!(NEXT_USER_SERVICE_INBOX[0].live(), 0);
+        assert_eq!(NEXT_ACTION_INBOX[0].live(), 0);
     }
 }

@@ -1,41 +1,87 @@
-//! The shim's bump allocators: ONE spelling of "claim the next slot of a
-//! static table" and "hand it back after a later step failed".
+//! The shim's slot tables: ONE spelling of "take a free slot of a static
+//! table" and "give it back".
 //!
 //! Every table here (subscriber metadata, the two payload classes, service
-//! headers, the service inbox rings) is a cursor over a fixed array, and slots
-//! are never freed one by one. Each site used to claim with `fetch_add(1)` and
-//! undo with `fetch_sub(1)`, which is right only when nobody claimed in
-//! between. When somebody did — two tiers declaring at once, one of them
-//! failing — the undo moved the cursor back BELOW a slot that is live, so the
-//! next claim handed out that slot a second time. For a subscriber that means
-//! two subscriptions over one SPSC ring: two producers, two consumers, and
-//! `ring_head` can then pass `ring_tail`, after which the ring reads as
-//! non-empty forever and as full to every new sample.
+//! headers, the service inbox rings) is a fixed array whose slots an entity
+//! holds for as long as it lives, and gives back when it is dropped.
 //!
-//! The rule now:
-//! - [`claim`] never moves a cursor past its table, so a refusal needs no undo.
-//! - [`release`] undoes a claim only while it is still the LATEST one. If a
-//!   later claim has landed, the slot stays spent: leaking one slot of a table
-//!   is a capacity loss, handing it out twice is memory corruption.
+//! Each slot carries its own in-use flag:
+//! - [`ShimSlots::claim`] takes the lowest free slot, or `None` when every
+//!   slot is in use. Two claims can never get the same slot: the flag is
+//!   taken by compare-and-swap.
+//! - [`ShimSlots::release`] gives a slot back, from a failed creation or from
+//!   the owner's `Drop`. The owner must first make sure nothing still writes
+//!   the slot: for a subscriber or a server that is the zenoh undeclare, which
+//!   waits for any callback already running for it.
 
-use portable_atomic::{AtomicUsize, Ordering};
+// History: these were bump cursors that never freed a slot (issue 1956 made
+// the undo safe, at the cost of capacity), so a process could create only as
+// many subscribers or servers as the table held in its whole life (GitHub
+// #7500). The compare-and-swap claim keeps issue 1956's "never handed out
+// twice". zenoh-pico's undeclare waits through `_callback_drop_sync_group`.
 
-/// Claim the next slot below `cap`, or `None` when the table is spent.
-pub(super) fn claim(cursor: &AtomicUsize, cap: usize) -> Option<usize> {
-    cursor
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-            (n < cap).then_some(n + 1)
-        })
-        .ok()
+use portable_atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// The in-use flags of one `N`-slot table, plus how many are in use.
+pub(super) struct ShimSlots<const N: usize> {
+    used: [AtomicBool; N],
+    live: AtomicUsize,
 }
 
-/// Hand back `index`, claimed from `cursor` by [`claim`], after a later step
-/// of the same creation failed. Returns whether the slot is reusable; `false`
-/// means a later claim landed first and the slot stays spent.
-pub(super) fn release(cursor: &AtomicUsize, index: usize) -> bool {
-    cursor
-        .compare_exchange(index + 1, index, Ordering::SeqCst, Ordering::SeqCst)
-        .is_ok()
+impl<const N: usize> ShimSlots<N> {
+    pub(super) const fn new() -> Self {
+        Self {
+            used: [const { AtomicBool::new(false) }; N],
+            live: AtomicUsize::new(0),
+        }
+    }
+
+    /// Take the lowest free slot, or `None` when the table is full.
+    pub(super) fn claim(&self) -> Option<usize> {
+        for (index, used) in self.used.iter().enumerate() {
+            if used
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                self.live.fetch_add(1, Ordering::SeqCst);
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    /// Give `index` back. Releasing a slot that is not in use does nothing, so
+    /// a second release cannot free a slot somebody else has since claimed
+    /// twice over the count.
+    pub(super) fn release(&self, index: usize) {
+        if let Some(used) = self.used.get(index)
+            && used.swap(false, Ordering::AcqRel)
+        {
+            self.live.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// How many slots are in use now.
+    pub(super) fn live(&self) -> usize {
+        self.live.load(Ordering::SeqCst)
+    }
+
+    /// Free every slot (tests that reuse the process-wide tables).
+    #[cfg(test)]
+    pub(super) fn reset_all(&self) {
+        for used in &self.used {
+            used.store(false, Ordering::SeqCst);
+        }
+        self.live.store(0, Ordering::SeqCst);
+    }
+
+    /// Whether `index` is in use.
+    #[cfg(test)]
+    pub(super) fn is_used(&self, index: usize) -> bool {
+        self.used
+            .get(index)
+            .is_some_and(|used| used.load(Ordering::SeqCst))
+    }
 }
 
 #[cfg(test)]
@@ -43,62 +89,86 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claim_stops_at_the_table_and_needs_no_undo() {
-        let cursor = AtomicUsize::new(0);
-        assert_eq!(claim(&cursor, 2), Some(0));
-        assert_eq!(claim(&cursor, 2), Some(1));
-        assert_eq!(claim(&cursor, 2), None);
-        assert_eq!(claim(&cursor, 2), None);
-        // A refusal left the cursor AT the table, not past it.
-        assert_eq!(cursor.load(Ordering::SeqCst), 2);
+    fn claim_stops_at_the_table() {
+        let pool = ShimSlots::<2>::new();
+        assert_eq!(pool.claim(), Some(0));
+        assert_eq!(pool.claim(), Some(1));
+        assert_eq!(pool.claim(), None);
+        assert_eq!(pool.claim(), None);
+        assert_eq!(pool.live(), 2);
     }
 
+    /// GitHub #7500 -- a released slot is claimable again, any number of
+    /// times: a table of 2 serves far more than 2 creations over a lifetime.
     #[test]
-    fn release_of_the_latest_claim_makes_it_reusable() {
-        let cursor = AtomicUsize::new(0);
-        let a = claim(&cursor, 4).unwrap();
-        assert!(release(&cursor, a));
-        assert_eq!(claim(&cursor, 4), Some(a));
+    fn a_released_slot_is_reused_past_the_table_size() {
+        let pool = ShimSlots::<2>::new();
+        for _ in 0..100 {
+            let a = pool.claim().expect("a free slot");
+            let b = pool.claim().expect("a second free slot");
+            assert_ne!(a, b);
+            assert_eq!(pool.claim(), None);
+            pool.release(a);
+            pool.release(b);
+            assert_eq!(pool.live(), 0);
+        }
     }
 
-    /// Issue 1956's interleaving: A claims, B claims, A fails and releases.
-    /// The old `fetch_sub` moved the cursor back to B's slot, so the next
-    /// claim returned B's index while B was live.
+    /// Issue 1956's interleaving: A claims, B claims, A releases. The next
+    /// claim may take A's slot back, and never B's.
     #[test]
-    fn release_after_a_later_claim_never_hands_a_live_slot_out_twice() {
-        let cursor = AtomicUsize::new(0);
-        let a = claim(&cursor, 4).unwrap();
-        let b = claim(&cursor, 4).unwrap();
-        assert!(!release(&cursor, a));
-        let c = claim(&cursor, 4).unwrap();
+    fn releasing_an_earlier_slot_never_hands_a_live_one_out_twice() {
+        let pool = ShimSlots::<4>::new();
+        let a = pool.claim().unwrap();
+        let b = pool.claim().unwrap();
+        pool.release(a);
+        let c = pool.claim().unwrap();
         assert_ne!(c, b, "slot {b} is live and was handed out again");
-        assert_ne!(
-            c, a,
-            "slot {a} could not be undone and was handed out again"
-        );
+        assert!(pool.is_used(b));
     }
 
     #[test]
-    fn concurrent_claims_with_failures_never_duplicate_a_live_slot() {
-        extern crate std;
-        use std::{sync::Mutex, vec::Vec};
+    fn a_double_release_does_not_free_a_reclaimed_slot() {
+        let pool = ShimSlots::<2>::new();
+        let a = pool.claim().unwrap();
+        pool.release(a);
+        let again = pool.claim().unwrap();
+        assert_eq!(again, a);
+        pool.release(a);
+        pool.release(a);
+        assert_eq!(pool.live(), 0);
+        assert!(!pool.is_used(a));
+    }
 
-        const CAP: usize = 4096;
-        static CURSOR: AtomicUsize = AtomicUsize::new(0);
-        static LIVE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    #[test]
+    fn concurrent_claims_and_releases_never_duplicate_a_live_slot() {
+        extern crate std;
+        use std::{
+            sync::{Arc, Mutex},
+            vec::Vec,
+        };
+
+        const CAP: usize = 16;
+        static POOL: ShimSlots<CAP> = ShimSlots::new();
+        let held: Arc<Mutex<Vec<usize>>> = Arc::new(Mutex::new(Vec::new()));
         let threads: Vec<_> = (0..8)
             .map(|t| {
+                let held = held.clone();
                 std::thread::spawn(move || {
-                    for i in 0..400 {
-                        let Some(idx) = claim(&CURSOR, CAP) else {
-                            return;
+                    for i in 0..2000 {
+                        let Some(idx) = POOL.claim() else {
+                            continue;
                         };
-                        // Every third creation fails after its claim.
-                        if (t + i) % 3 == 0 {
-                            release(&CURSOR, idx);
-                        } else {
-                            LIVE.lock().unwrap().push(idx);
+                        {
+                            let mut h = held.lock().unwrap();
+                            assert!(!h.contains(&idx), "slot {idx} handed out twice");
+                            h.push(idx);
                         }
+                        if (t + i) % 2 == 0 {
+                            std::thread::yield_now();
+                        }
+                        held.lock().unwrap().retain(|&x| x != idx);
+                        POOL.release(idx);
                     }
                 })
             })
@@ -106,10 +176,6 @@ mod tests {
         for t in threads {
             t.join().unwrap();
         }
-        let mut live = LIVE.lock().unwrap().clone();
-        let n = live.len();
-        live.sort_unstable();
-        live.dedup();
-        assert_eq!(live.len(), n, "a live slot was handed out twice");
+        assert_eq!(POOL.live(), 0);
     }
 }
