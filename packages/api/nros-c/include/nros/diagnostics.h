@@ -94,5 +94,7 @@
 #define NROS_DIAG_CONTRACT_FAULT_REACTION_DISAGREEMENT "NROS-0051"
 /** the contract states timing and no response time was analysed */
 #define NROS_DIAG_RT_NOT_ANALYSED "NROS-0052"
+/** an ASIL hazard is declared and no run-time deadline enforcement backs it */
+#define NROS_DIAG_RT_HAZARD_UNSUPERVISED "NROS-0053"
 
 #endif /* NROS_DIAGNOSTICS_H */

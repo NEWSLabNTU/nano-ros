@@ -1747,6 +1747,11 @@ mod tests {
         for n in &mut plan.nodes {
             n.callback_groups = vec!["main".into()];
         }
+        resolve_with_lints(plan, lints)
+    }
+
+    /// [`resolve_plan_sched`] under the `[lints]` table `lints`.
+    fn resolve_with_lints(plan: &mut Plan, lints: &[(&str, &str)]) -> Result<()> {
         let raw: std::collections::BTreeMap<String, String> = lints
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1777,8 +1782,10 @@ mod tests {
     /// leaves it to the driver: when the schedule is derived, the driver
     /// re-makes the S1 refusal for the release its fixed point cannot bound,
     /// which no `[lints]` table lowers; when the road declines to derive (no
-    /// callback group), the stop is made after all. The build fails either
-    /// way, never by the stop moving away.
+    /// callback group), the safety image stops on its unanalysed timing
+    /// (NROS-0052, user ruling 2026-12-22, GitHub #7058) before the S1 stop
+    /// is reached, and with that accepted the S1 stop is made after all. The
+    /// build fails either way, never by the stop moving away.
     #[test]
     fn a_safety_image_whose_derived_release_is_unbounded_stops_on_the_entry_road() {
         use nros_orchestration_ir::callback_record::{DERIVED_LATER, FixedPointFollows};
@@ -1800,8 +1807,13 @@ mod tests {
         };
         // Declined: no node states a callback group.
         let mut plan = typed();
-        let declined = resolve_plan_sched(&mut plan, "zephyr").expect_err("stopped after all");
+        let declined = resolve_plan_sched(&mut plan, "zephyr").expect_err("unanalysed");
         let msg = format!("{declined:#}");
+        assert!(msg.contains("error[NROS-0052]"), "{msg}");
+        let mut plan = typed();
+        let accepted = resolve_with_lints(&mut plan, &[("rt-not-analysed", "warn")])
+            .expect_err("stopped after all");
+        let msg = format!("{accepted:#}");
         assert!(msg.contains("error[NROS-0047]: /r/x: "), "{msg}");
         assert!(!msg.contains(DERIVED_LATER), "{msg}");
 

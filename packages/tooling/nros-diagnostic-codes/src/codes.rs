@@ -499,13 +499,29 @@ diagnostics! {
     // GitHub #7058.
     /// The contract states timing (a latency, a supervised deadline, a chain
     /// or a hazard) and the build analysed no response time, because no node
-    /// declares a callback group. A warning on every image, safety images
-    /// included.
+    /// declares a callback group. A warning; on a safety image (one with a
+    /// `supervise:` path) the safety profile stops the build (user ruling
+    /// 2026-12-22, GitHub #7058).
     0052 RtNotAnalysed {
         title: "the contract states timing and no response time was analysed",
         surfaces: [Cli, BuildScript],
         remedy: "declare callback groups, so the build can rank the callbacks and check their \
                  response times; or accept it with `[lints] rt-not-analysed = \"allow\"`",
         lint: ("rt-not-analysed", Warn),
+    }
+
+    // GitHub #7445.
+    /// The contract declares a hazard at an ASIL and supervises no node path,
+    /// so no run-time deadline enforcement backs it: a missed deadline is
+    /// caught only by the fault reactions the contract names, if at all. User
+    /// ruling 2026-12-22.
+    0053 RtHazardUnsupervised {
+        title: "an ASIL hazard is declared and no run-time deadline enforcement backs it",
+        surfaces: [Cli, BuildScript],
+        remedy: "supervise the node paths the hazard depends on (`supervise:` with a route \
+                 deadline, a reaction and a mechanism), or accept it for the image with \
+                 `[lints] rt-hazard-unsupervised = \"allow\"` and show by other means how a \
+                 missed deadline is caught",
+        lint: ("rt-hazard-unsupervised", Warn),
     }
 }

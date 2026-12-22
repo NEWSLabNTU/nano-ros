@@ -61,6 +61,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0050](#NROS-0050) | a hazard's FTTI is overrun by the declared latencies, or cannot be checked |
 | [NROS-0051](#NROS-0051) | a contract's fault reaction cannot be baked as stated |
 | [NROS-0052](#NROS-0052) | the contract states timing and no response time was analysed |
+| [NROS-0053](#NROS-0053) | an ASIL hazard is declared and no run-time deadline enforcement backs it |
 
 <a id="NROS-0001"></a>
 
@@ -1526,5 +1527,51 @@ rt-not-analysed = "allow"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > declare callback groups, so the build can rank the callbacks and check their response times; or accept it with `[lints] rt-not-analysed = "allow"`
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0053"></a>
+
+## NROS-0053: an ASIL hazard is declared and no run-time deadline enforcement backs it
+
+The contract declares a hazard at an ASIL (`integrity: ASIL_A` to `ASIL_D`),
+and no node path in the image is supervised: none states `supervise:`. So
+nothing enforces a deadline while the image runs. A callback that overruns, or
+a chain that misses its route deadline, is caught only by the fault reactions
+the contract names, such as a heartbeat checked by the application, if they
+catch it at all.
+
+The build goes on: this is a warning. It names each such hazard.
+
+### What to do
+
+Supervise the node paths the hazard depends on. Each needs a route deadline,
+a reaction and a mechanism:
+
+```yaml
+nodes:
+  gate:
+    paths:
+      close:
+        supervise:
+          route_deadline_ms: 30.0
+          reaction: /gate/close
+          mechanism: timer
+```
+
+A supervised path makes the image a safety image, so the build then also
+checks that its response times are bounded and stops when they are not.
+
+If the hazard is covered by other means, accept the warning for this image
+and record how:
+
+```toml
+[lints]
+rt-hazard-unsupervised = "allow"
+```
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> supervise the node paths the hazard depends on (`supervise:` with a route deadline, a reaction and a mechanism), or accept it for the image with `[lints] rt-hazard-unsupervised = "allow"` and show by other means how a missed deadline is caught
 
 [Back to the list of codes](#diagnostic-codes)
