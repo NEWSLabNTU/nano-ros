@@ -7166,6 +7166,18 @@ bringup = "src/demo_bringup"
 image = "linux_cpp_safety_listener"
 codegen_out = "build-workspace-codegen/demo_bringup"
 
+# GitHub #7556 -- a mixed C++/Rust image whose contract carries /chatter as E2E
+# companion frames: the generated C++ entry installs the table itself.
+[[workspace_fixture]]
+id = "workspace-safety-cpp-companion"
+platform = "linux"
+lang = "cpp"
+rmw = "zenoh"
+dir = "examples/workspaces/safety"
+bringup = "src/demo_bringup"
+image = "linux_companion"
+codegen_out = "build-workspace-codegen/demo_bringup"
+
 [[workspace_fixture]]
 id = "workspace-safety-rust-talker"
 platform = "linux"

@@ -635,6 +635,13 @@ pub struct EntityDecl {
     /// stated either, which every consumer reads as one endpoint created
     /// before the first spin; see [`Self::instances`].
     pub cardinality: Option<DeclaredCardinality>,
+    /// GitHub #7556 -- what a SUBSCRIPTION's received sample carries beyond
+    /// its declared type: `Some` when its topic is carried as E2E companion
+    /// frames (the contract's `e2e` row, realized `carrier: companion`), each
+    /// sample then arriving wrapped (`nros_rmw::companion_layout`). The payload
+    /// classes and the arena size it at the type's bound plus this, never at
+    /// the bound alone, which is the block the backend refuses at run time.
+    pub companion_overhead: Option<usize>,
     /// What the metadata PROBE recorded about this row beyond its name: the
     /// language of the sidecar it came from and the QoS the call site asked
     /// for. `None` on every other producer.
@@ -881,6 +888,7 @@ impl EntityDecl {
             // Issue 1648 -- same rule, same producer.
             observed_buffered_row: None,
             cardinality: None,
+            companion_overhead: None,
             probe: None,
             timing: TimingQos::default(),
             call_timeout_us: nros_sizing_descriptor::Fact::Absent,
@@ -3036,6 +3044,29 @@ impl Derivation {
     }
 }
 
+// GitHub #7556.
+/// The key a received type is counted under when each sample arrives with
+/// `overhead` bytes around the message (an E2E companion frame):
+/// `<type>+<overhead>`. Every reader splits it with
+/// [`split_received_type_key`] and prices `bound(type) + overhead`; the CMake
+/// join (`_nros_bounds_join_subscribed`) parses the same spelling. A type name
+/// never contains `+`, so a plain type is its own key.
+pub fn received_type_key(type_name: &str, overhead: usize) -> String {
+    format!("{type_name}+{overhead}")
+}
+
+/// [`received_type_key`] read back: the type and the bytes its samples carry
+/// beyond it (0 for a plain type).
+pub fn split_received_type_key(key: &str) -> (&str, usize) {
+    match key.rsplit_once('+') {
+        Some((t, k)) => match k.parse() {
+            Ok(n) => (t, n),
+            Err(_) => (key, 0),
+        },
+        None => (key, 0),
+    }
+}
+
 /// Which types an image RECEIVES, and how many entities receive each.
 ///
 /// The count is per ENTITY and not per type, because the consumer that needs
@@ -4753,6 +4784,18 @@ impl EntityInventory {
             |topic: &str, wiring: &ros_launch_manifest_model::TopicWiring| -> Option<RateMilliHz> {
                 topic_publish_rate(model, topic, wiring)
             };
+        // GitHub #7556 -- a topic the contract protects and its realization
+        // carries as E2E companion frames: each subscription on it receives
+        // the declared message wrapped, so it is sized for the wrapper too.
+        let companion_overhead_of = |topic: &str| -> Option<usize> {
+            model
+                .contracts
+                .topics
+                .get(topic)
+                .and_then(|t| t.e2e.as_ref())
+                .filter(|e| e.carrier == Some(ros_launch_manifest_model::E2eCarrier::Companion))
+                .map(|_| nros_orchestration_ir::e2e_companion::RECEIVE_OVERHEAD_BYTES)
+        };
         // A node's DRAIN rate: the rate of the TIMER paths it runs, as the
         // author wrote it.
         //
@@ -4885,6 +4928,7 @@ impl EntityInventory {
                     arrival_rate: sub_arrival_rate_of(ep),
                     timing: TimingQos::from_model_qos(sub_qos(ep)),
                     cardinality: sub_cardinality_of(ep),
+                    companion_overhead: companion_overhead_of(topic),
                     ..EntityDecl::bare(
                         EntityKind::Subscription,
                         Some(wiring.msg_type.clone()),
@@ -6442,7 +6486,16 @@ impl EntityInventory {
                 match &e.type_name {
                     // GitHub #7030 -- one per entity, and a row the contract
                     // says is created `count` times is `count` entities.
-                    Some(t) => *counts.entry(t.clone()).or_insert(0) += e.instances(),
+                    // GitHub #7556 -- a sample that arrives wrapped is
+                    // counted under its type plus the wrapper, so the join
+                    // prices the bytes actually received.
+                    Some(t) => {
+                        let key = match e.companion_overhead {
+                            Some(k) => received_type_key(t, k),
+                            None => t.clone(),
+                        };
+                        *counts.entry(key).or_insert(0) += e.instances()
+                    }
                     None => untyped.push(format!(
                         "    {}::{} declares a `{}`{} with no type",
                         c.pkg,

@@ -10,7 +10,7 @@ use nros_tests::fixtures::{
     build_cpp_companion_listener, build_message_info_observer, build_native_c_example_rmw,
     build_native_cpp_example_rmw, build_native_declarative_safety_listener,
     build_native_e2e_fault_talker, build_native_listener_safety, build_native_talker_safety,
-    require_zenohd, zenohd_unique,
+    build_native_workspace_cpp_companion_entry, require_zenohd, zenohd_unique,
 };
 use rstest::rstest;
 use std::time::Duration;
@@ -487,6 +487,24 @@ fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: Zeno
         .env("NROS_COMPANION_DATA_ID", "257")
         .env("RUST_LOG", "info");
     refused_companion_frames_arrive_in_order(&zenohd_unique, listener_cmd, "declarative");
+}
+
+// GitHub #7556.
+/// A mixed C++/Rust image built by a generated C++ entry, whose contract
+/// carries /chatter as E2E companion frames (Data ID 0x0101), installs the
+/// companion table from that contract with no table call in any source: its
+/// Rust node's `_with_safety` subscription must hand over the intact frames'
+/// messages and see each of the four broken frames as a refusal, with its
+/// reason and count, in its place among the messages for data 9 to 17. No
+/// `NROS_COMPANION_DATA_ID` is set; only the generated table can make it pass.
+#[rstest]
+fn a_generated_cpp_entry_installs_its_contract_companion_table(zenohd_unique: ZenohRouter) {
+    use std::process::Command;
+    require_zenohd();
+    let entry = build_native_workspace_cpp_companion_entry().require("cpp companion entry");
+    let mut listener_cmd = Command::new(entry);
+    listener_cmd.env("RUST_LOG", "info");
+    refused_companion_frames_arrive_in_order(&zenohd_unique, listener_cmd, "generated-cpp-entry");
 }
 
 // GitHub #7385.

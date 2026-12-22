@@ -32,8 +32,7 @@ use crate::{
 /// The prefix of a companion topic: the companion of `/a/b` is `/si/e2e/a/b`.
 pub const TOPIC_PREFIX: &str = "/si/e2e";
 
-/// Bytes of the header before the payload.
-pub const HEADER_LEN: usize = 19;
+pub use crate::companion_layout::{HEADER_LEN, RECEIVE_OVERHEAD_BYTES, UINT8_MULTI_ARRAY_PREFIX};
 
 /// The header bytes the CRC covers before the payload: all but the CRC.
 const CRC_COVERED_HEADER: usize = 15;
@@ -251,17 +250,11 @@ impl CompanionVerifier {
     }
 }
 
-/// Bytes of `std_msgs/msg/UInt8MultiArray` CDR before its `data` bytes, for
-/// the empty layout a companion publisher sends: the encapsulation header,
-/// `layout.dim` (a sequence of length 0), `layout.data_offset` and the length
-/// of `data`.
-pub const UINT8_MULTI_ARRAY_PREFIX: usize = 16;
-
 /// The receive buffer a companion subscription needs for messages of at most
 /// `payload_bound` bytes: the `UInt8MultiArray` wrapper, the frame header and
 /// the payload.
 pub const fn receive_bytes(payload_bound: usize) -> usize {
-    payload_bound + UINT8_MULTI_ARRAY_PREFIX + HEADER_LEN
+    payload_bound + RECEIVE_OVERHEAD_BYTES
 }
 
 /// One companion publisher's side: the Data ID its frames carry and the
@@ -400,6 +393,33 @@ pub fn report_fault(fault: &CompanionFault<'_>) {
 mod tests {
     use super::*;
     use crate::safety::crc32;
+
+    // GitHub #7556.
+    /// The overhead the build sizes a companion subscription with is exactly
+    /// what a sender adds: for every payload length, the message a
+    /// `CompanionSender` writes is the payload plus `RECEIVE_OVERHEAD_BYTES`,
+    /// and its frame sits right after the wrapper.
+    #[test]
+    fn the_receive_overhead_is_what_a_sender_adds() {
+        assert_eq!(RECEIVE_OVERHEAD_BYTES, 35, "16 B wrapper + 19 B header");
+        for len in [0usize, 1, 4, 12, 100, 1000] {
+            let mut buf = [0u8; 1000];
+            for (i, b) in buf.iter_mut().enumerate() {
+                *b = i as u8;
+            }
+            let payload = &buf[..len];
+            let mut out = [0u8; 1000 + RECEIVE_OVERHEAD_BYTES + 8];
+            let mut sender = CompanionSender::new(0x0101);
+            let n = sender
+                .write_message(1_700_000_000_000_000_000, payload, &mut out)
+                .expect("fits");
+            assert_eq!(n, len + RECEIVE_OVERHEAD_BYTES, "payload of {len} B");
+            assert_eq!(n, receive_bytes(len));
+            let frame = frame_in(&out[..n]).expect("a frame");
+            assert_eq!(frame.start, UINT8_MULTI_ARRAY_PREFIX);
+            assert_eq!(frame.len(), HEADER_LEN + len);
+        }
+    }
 
     const NOW: i64 = crate::safety::FRESHNESS_STAMP_FLOOR_NS + 1_000_000_000_000;
 

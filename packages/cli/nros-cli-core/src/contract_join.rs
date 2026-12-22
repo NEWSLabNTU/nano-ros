@@ -881,6 +881,7 @@ fn join_instance(
             publish_rate: c.publish_rate,
             drain_rate: c.drain_rate,
             arrival_rate: c.arrival_rate,
+            companion_overhead: c.companion_overhead,
             timing: c.timing.clone(),
             call_timeout_us: c.call_timeout_us.clone(),
             contract_refusal: None,

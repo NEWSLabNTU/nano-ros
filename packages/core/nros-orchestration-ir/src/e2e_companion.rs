@@ -22,6 +22,12 @@
 // GitHub #7325; publishers since GitHub #7382.
 
 use crate::contract_monitors::{ContractRowError, RenderPaths, row_node_fqn};
+
+/// What a companion frame adds to the message it carries, which every
+/// subscription on a companion topic is sized for; the runtime's own number
+/// (`nros_rmw::companion_layout`), so the build and the run agree.
+// GitHub #7556.
+pub use nros_rmw::companion_layout::RECEIVE_OVERHEAD_BYTES;
 use ros_launch_manifest_model::{E2eCarrier, SystemModel};
 
 /// One topic this image receives or sends as companion frames.
@@ -123,8 +129,8 @@ pub fn refuse_unwired(model: &SystemModel, road: &str) -> Result<(), ContractRow
         Some(r) => Err(ContractRowError(format!(
             "SystemModel: this image receives or sends {} topic(s) as E2E companion frames \
              (first: '{}', Data ID {:#06x}), and the {road} road does not install a \
-             companion table yet; build the image with `nros::main!`, or call \
-             `nros_node::companion::set_companion_table` from a Rust entry",
+             companion table; build the image with a generated entry (`nros::main!`, \
+             or a C/C++ `nano_ros_entry`), which installs it",
             rows.len(),
             r.topic,
             r.data_id

@@ -1,0 +1,13 @@
+{#-
+  GitHub #7556 -- install the companion table (`companion_table.jinja`)
+  before the runner creates any subscription or publisher. Nothing when the
+  image has no companion-carried topic. A build without the safety capability
+  answers RCL_RET_UNSUPPORTED, and the boot fails with that code rather than
+  open the original topic of a publisher that sends only frames.
+-#}
+{%- if companions %}
+    {
+        rcl_ret_t crc = rclc_e2e_companion_set_table(__nros_companion_topics, sizeof(__nros_companion_topics) / sizeof(__nros_companion_topics[0]));
+        if (crc != RCL_RET_OK) return (int)crc;
+    }
+{%- endif -%}

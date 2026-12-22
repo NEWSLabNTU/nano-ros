@@ -58,6 +58,11 @@ pkg = "rust_safety_listener_pkg"
 class = "rust_safety_listener_pkg::SafeListener"
 name = "rust_safety_listener"
 
+[[component]]
+pkg = "rust_companion_listener_pkg"
+class = "rust_companion_listener_pkg::CompanionListener"
+name = "companion_listener"
+
 
 # Issue 0951 — the implicit machine this system runs on. A host says WHERE a
 # node runs; what it is built as comes from `[image.*]`. Unscoped and with no
@@ -87,6 +92,10 @@ out    = "rust_safety_listener_model.yaml"
 [[model]]
 launch = "rust_safety_talker.launch.xml"
 out    = "rust_safety_talker_model.yaml"
+
+[[model]]
+launch = "companion.launch.xml"
+out    = "companion_model.yaml"
 
 
 # --- phase-383 W9 (RFC-0065 D6) — images are the buildable unit.
@@ -118,6 +127,20 @@ launch = "rust_safety_listener.launch.xml"
 [image.linux_rust_safety_talker]
 board = "linux"
 launch = "rust_safety_talker.launch.xml"
+
+# GitHub #7556 -- E2E COMPANION FRAMES on a generated C/C++ entry. This image
+# runs a C++ node and a Rust node, so it builds through the CMake road: a
+# generated C++ entry with the Rust node bundled into its runtime.
+# companion.contract.yaml protects /chatter with a Data ID and its posix
+# realization carries it as companion frames, so the entry installs the
+# companion table from those two files before any node is created; no source
+# here names a Data ID or calls a table function. The Rust node is the one on
+# /chatter, the C++ listener is remapped off it. Live test: tests/safety_e2e.rs.
+# (In this bringup rather than one of its own: the workspace's source probe
+# lowers the `safety` capability only when the workspace has one bringup.)
+[image.linux_companion]
+board = "linux"
+launch = "companion.launch.xml"
 
 # phase-470 W5.b2 (issue 1288) — its entry and the west application around it
 # are GENERATED, under `build/<coord>/zephyr_rust_safety_entry/`. Deleting the

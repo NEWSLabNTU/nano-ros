@@ -629,9 +629,25 @@ pub fn run(args: Args) -> Result<()> {
             crate::orchestration::model_ingest::monitor_rows_with_tick(&model, tick_us)?;
         // W3b.5 — subscriber age contracts ride alongside.
         model_ages = crate::orchestration::model_ingest::age_rows(&model)?;
-        // GitHub #7325 -- `system_monitors.rs` carries no companion table yet.
-        nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "codegen-system")
-            .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
+        // GitHub #7556 -- this bake installs no companion table, and needs
+        // none: the entry it feeds installs one from the same model (a Rust
+        // `nros::main!` entry, or a C/C++ `codegen entry`). The rows are still
+        // checked here, so a carrier the image cannot use or an `e2e:
+        // required` subscriber on an unprotected topic stops this bake as it
+        // stops those entries. A vendor stub (`--ahead-of-vendor`) is an entry
+        // of its own that installs none, so it is refused instead.
+        if args.ahead_of_vendor.is_some() {
+            nros_orchestration_ir::e2e_companion::refuse_unwired(
+                &model,
+                "--ahead-of-vendor entry stub",
+            )
+        } else {
+            nros_orchestration_ir::e2e_companion::companion_rows(&model, |n| {
+                nros_orchestration_ir::overlay::placed_here(&model, n)
+            })
+            .map(drop)
+        }
+        .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
         // phase-462 W3b -- the hazards this image observes, as rows of the two
         // tables above.
         model_hazards =
