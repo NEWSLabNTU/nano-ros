@@ -466,8 +466,8 @@ mod verification {
         assert_eq!(buf.has_data, snapshot_has_data);
         assert_eq!(buf.overflow, snapshot_overflow);
         assert_eq!(buf.stored_len, snapshot_len);
-
-        buf.locked = false;
+        // The lock window never closes here: nothing reads the buffer after
+        // it, and a newer compiler rejects the dead store (GitHub #7387).
     }
 
     /// Overflow is never silently consumed — reading returns Overflow error.

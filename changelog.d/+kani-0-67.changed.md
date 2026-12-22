@@ -1,0 +1,1 @@
+The Kani proofs (`just verify-kani`) now use Kani 0.67, so code in the proven crates can use newer stable Rust features without breaking them. Kani 0.67 needs glibc 2.39, so it runs on Ubuntu 24.04 or newer; on an Ubuntu 22.04 host, `just verification kani-in-image` runs them in an Ubuntu 24.04 container (needs docker). Building nano-ros on 22.04 is unchanged.
