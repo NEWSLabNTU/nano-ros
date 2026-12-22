@@ -401,10 +401,10 @@ pub fn response_time(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Optio
             .collect()
     };
     let known = round(&round(&BTreeMap::new()));
-    // GitHub #7449 -- as `rta::bursts_leave_no_bound`.
+    // GitHub #7449 -- as `rta::bursts_leave_no_bound`: strictly below its period.
     if band
         .iter()
-        .any(|k| jobs[*k].bursts && known.get(k).is_none_or(|r| *r > jobs[*k].t))
+        .any(|k| jobs[*k].bursts && known.get(k).is_none_or(|r| *r >= jobs[*k].t))
     {
         return None;
     }
@@ -1544,8 +1544,12 @@ mod tests {
         assert_eq!(
             fewest_feasible_bands(&jobs, 2),
             Some(vec![(0, 1)]),
-            "8 ≤ 10"
+            "8 < 10"
         );
+        // Its response equal to its period is a burst too.
+        jobs[1].t = 8;
+        assert_eq!(response_time(&jobs, 1, 0, 1), None, "8 = 8");
+        jobs[1].t = 10;
         for j in &mut jobs {
             (j.c, j.run, j.t) = (6, 6, 20);
         }
