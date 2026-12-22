@@ -120,6 +120,9 @@ pub fn delivery_marker(workload: Workload) -> &'static str {
         // Not delivery: the urgent level's report of its worst wait for the
         // executor's lock (GitHub #6820). The bound is the test's.
         Workload::PassTailHandoff => output::PASS_TAIL_HANDOFF_PREFIX,
+        // Not delivery: the client's last outcome line, a request sent from a
+        // timer callback timing out (GitHub #7437). The bound is the test's.
+        Workload::AsyncServiceClient => output::CALLBACK_TIMEOUT_PREFIX,
     }
 }
 

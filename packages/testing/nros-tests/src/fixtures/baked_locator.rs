@@ -241,6 +241,21 @@ mod tests {
         matrix::{Lang, PlatformId, Workload},
     };
 
+    // GitHub #7437.
+    /// The FreeRTOS async service client row bakes its cell's port.
+    #[test]
+    fn async_service_client_freertos_row_dials_its_port() {
+        let root = crate::project_root();
+        let id = "async-service-client-freertos";
+        let want = port_of(
+            PlatformId::FreertosMps2,
+            Lang::Rust,
+            Workload::AsyncServiceClient,
+        );
+        let loc = baked_locator_in(&root, id).unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert_eq!(locator_port(&loc), Some(want), "{id}: bakes `{loc}`");
+    }
+
     // GitHub #6820.
     /// The pass-tail handoff rows bake their ports: the positive on its
     /// cell's, the negative control on its aux slot.

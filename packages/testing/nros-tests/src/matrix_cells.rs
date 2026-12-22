@@ -688,6 +688,13 @@ const CELLS_GENERATED: &[Cell] = &[
     // `executor.measure_whole_tail`, holds the lock across the whole tail. Run by
     // the same test, never alone.
     cell(FreertosMps2, Rust, Zenoh, PassTailHandoff, Workspace, Runtime).with(&[Config::MeasureWholeTail]),
+    // GitHub #7437 -- a service client that never blocks its component, on
+    // FreeRTOS on MPS2-AN385: the `freertos` image of
+    // `packages/testing/nros-tests/bins/async-service-client`, which
+    // `tests/freertos_async_service_client_e2e.rs` runs. Requests sent from `tick`
+    // and from a timer callback get their reply, or time out at the contract's
+    // value.
+    cell(FreertosMps2, Rust, Zenoh, AsyncServiceClient, Workspace, Runtime),
     cell(FreertosMps2, Cpp, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
     cell(FreertosMps2, C, Zenoh, RealtimeSchedTasks, Workspace, Runtime),
     // GitHub #7064 — levels-cpp's three preemption levels on the FreeRTOS POSIX

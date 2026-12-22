@@ -4479,6 +4479,30 @@ pub fn build_freertos_rust_an536_talker() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
+/// GitHub #7437 -- the async service client image on FreeRTOS on MPS2-AN385,
+/// row `async-service-client-freertos`: replies and contract timeouts for
+/// requests sent from `tick` and from a timer callback.
+pub fn build_async_service_client_freertos() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            crate::fixtures::baked_locator::assert_row_dials_port(
+                "async-service-client-freertos",
+                crate::alloc::port_of(
+                    crate::matrix::PlatformId::FreertosMps2,
+                    crate::matrix::Lang::Rust,
+                    crate::matrix::Workload::AsyncServiceClient,
+                ),
+            );
+            build_workspace_rust_cross_entry(
+                "async-service-client-freertos",
+                "thumbv7m-none-eabi",
+                "freertos_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
 /// GitHub #6820 — the pass-tail handoff image on FreeRTOS on MPS2-AN385, row
 /// `pass-tail-handoff-freertos`: the executor's lock released between two
 /// pieces of a pass tail.
@@ -5493,10 +5517,12 @@ pub fn build_async_service_client() -> TestResult<&'static Path> {
     static BIN: OnceCell<PathBuf> = OnceCell::new();
     BIN.get_or_try_init(|| {
         let dir = "packages/testing/nros-tests/bins/async-service-client";
+        // GitHub #7437 -- the leaf also has a `freertos` image row, so the
+        // host row is picked by its image.
         migrated_leaf_binary(
             dir,
             Rmw::Zenoh,
-            crate::fixtures::migrated_leaf::LeafVariant::Plain,
+            crate::fixtures::migrated_leaf::LeafVariant::Image("linux"),
         )
         .unwrap_or_else(|| Err(not_migrated(dir)))
     })

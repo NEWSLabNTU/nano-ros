@@ -25,3 +25,17 @@ name = "mute_server"
 # `ROS_DOMAIN_ID`).
 [image.linux]
 board = "linux"
+
+# GitHub #7437 -- the same image on FreeRTOS on MPS2-AN385 under QEMU, run by
+# `tests/freertos_async_service_client_e2e.rs`. The locator is the cell's
+# `alloc::port_of(FreertosMps2, Rust, AsyncServiceClient)`; host 10.0.2.2 is
+# the board's gateway (QEMU's SLIRP host).
+[image.freertos]
+board = "mps2-an385-freertos"
+panic = "own"
+locator = "tcp/10.0.2.2:7844"
+
+# QEMU's user network can drop a handshake frame under load, so the FreeRTOS
+# image retries its connect for up to 10 s (GitHub #6895).
+[board_config."mps2-an385-freertos"]
+connect_timeout_ms = 10000
