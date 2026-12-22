@@ -1,7 +1,7 @@
 ---
 rfc: 0156
 title: "Ported ROS libraries: where they live, how upstream is carried, how find_package reaches them"
-status: Draft
+status: Accepted
 since: 2026-12
 last-reviewed: 2026-12
 tracked-by: ["#7068"]
@@ -11,7 +11,7 @@ superseded-by: null
 
 # RFC-0156 — Ported ROS libraries
 
-**Status:** Draft
+**Status:** Accepted. D8a ruled by the user 2026-12-22 (#7068); no open questions.
 
 ## Summary
 
@@ -361,3 +361,4 @@ D9 allows.)
   heap-backed field types, refused in control-loop code under the analysable and
   safety profiles; and a missing parameter value is an error at startup, and
   stops the build when it is known then.
+- 2026-12 — Accepted: D8a's two choices ruled, and no open questions remain.
