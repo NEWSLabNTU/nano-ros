@@ -2603,6 +2603,9 @@ Options:
       --image <IMAGE>
           `configured` mode: the image, by its configure key (an image id for a single-package leaf, `<bringup>:<id>` for a workspace)
 
+      --inputs-only
+          `configured` mode: print only the files and directory searches the image's stamp recorded, also when its last configure skipped it on a host that cannot build it (no Zephyr tree): planning got as far as what it read before the host refused. For a check that compares that list with a record of it, never for a host configure, which needs a current stamp
+
       --project <PROJECT>
           The project whose `system.toml` `[sources]` is rung 3.
           

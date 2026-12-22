@@ -94,6 +94,16 @@ pub struct Args {
     #[arg(long)]
     pub image: Option<String>,
 
+    /// `configured` mode: print only the files and directory searches the
+    /// image's stamp recorded, also when its last configure skipped it on a
+    /// host that cannot build it (no Zephyr tree): planning got as far as
+    /// what it read before the host refused. For a check that compares that
+    /// list with a record of it, never for a host configure, which needs a
+    /// current stamp.
+    // GitHub #7112 -- island-shaped-workspace step I.
+    #[arg(long)]
+    pub inputs_only: bool,
+
     /// The project whose `system.toml` `[sources]` is rung 3.
     ///
     /// Default: `$NROS_WORKSPACE_ROOT`, else the nearest ancestor of the
@@ -956,6 +966,9 @@ fn run_configured(args: &Args, project: Option<&std::path::Path>) -> Result<()> 
         bail!("`nros locate configured` needs --project <dir> (or a system.toml above the cwd)");
     };
     let project = nros_build_paths::canonical(project);
+    if args.inputs_only {
+        return print_recorded_inputs(&project, image, args.format);
+    }
     let (stamp, resolved) = crate::configure_stamp::locate_resolved(&project, image)?;
     let resolved = resolved
         .map(|p| p.display().to_string())
@@ -1017,6 +1030,47 @@ fn run_configured(args: &Args, project: Option<&std::path::Path>) -> Result<()> 
                 "set(NROS_LOCATE_LISTINGS \"{}\")",
                 listings.iter().map(|l| q(l)).collect::<Vec<_>>().join(";")
             );
+        }
+    }
+    Ok(())
+}
+
+// GitHub #7112.
+/// `--inputs-only`: the stamp's recorded inputs and searches, skipped or not.
+fn print_recorded_inputs(project: &std::path::Path, image: &str, format: Format) -> Result<()> {
+    let inputs: Vec<String> = crate::configure_stamp::locate_inputs(project, image)?
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    let listings: Vec<String> = crate::configure_stamp::locate_listings(project, image)?
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    if inputs.is_empty() && listings.is_empty() {
+        bail!(
+            "`{image}` in {} has no stamp that records its inputs: run `nros configure` there",
+            project.display()
+        );
+    }
+    match format {
+        Format::Path => {
+            for i in &inputs {
+                println!("input\t{i}");
+            }
+            for l in &listings {
+                println!("listing\t{l}");
+            }
+        }
+        Format::Sh => {
+            let q = |v: &str| v.replace('\'', "'\\''");
+            println!("NROS_LOCATE_INPUTS='{}'", q(&inputs.join(":")));
+            println!("NROS_LOCATE_LISTINGS='{}'", q(&listings.join(":")));
+        }
+        Format::Cmake => {
+            let q = |v: &str| v.replace('\\', "/").replace('"', "'");
+            let join = |v: &[String]| v.iter().map(|i| q(i)).collect::<Vec<_>>().join(";");
+            println!("set(NROS_LOCATE_INPUTS \"{}\")", join(&inputs));
+            println!("set(NROS_LOCATE_LISTINGS \"{}\")", join(&listings));
         }
     }
     Ok(())

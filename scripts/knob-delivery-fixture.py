@@ -50,8 +50,10 @@ this tree's CLI, and compares what it renders with the snapshot. A change to
 the CLI alone that moves a knob the image's configure reads changes those
 files, so a lane with no west workspace sees it.
 
-`diff-stamp-inputs` (GitHub #7112) asks `nros locate configured` for the
-files and directory searches an already-configured image's stamp covered,
+`diff-stamp-inputs` (GitHub #7112) asks `nros locate configured
+--inputs-only` for the files and directory searches an image's stamp
+recorded (a host with no Zephyr tree skips the image, and its stamp still
+records them: planning reads every one before the host refuses),
 the half of the configure-input edge `NanoRosConfigureHook.cmake` takes from
 the CLI, and refuses when one is missing from the snapshot's inputs.txt. A
 change that makes the CLI read MORE files (#7059 added each platform's
@@ -310,14 +312,15 @@ def stamp_gaps(files, listings, inputs_text):
 
 
 def diff_stamp_inputs(project, image, fixture_dir, nros, root=None):
-    """0 when every file and search the configured `image`'s stamp covered is
-    in the snapshot's inputs.txt, else 1, naming each one missing."""
+    """0 when every file and search `image`'s stamp recorded is in the
+    snapshot's inputs.txt, else 1, naming each one missing. The stamp may be
+    a skipped one (no Zephyr tree on this host): it records the same list."""
     root = os.path.realpath(root or ROOT)
     p = subprocess.run([nros, "locate", "configured", "--project", project, "--image", image,
-                        "--format", "cmake"], capture_output=True, text=True)
-    if p.returncode != 0 or 'set(NROS_LOCATE_CURRENT TRUE)' not in p.stdout:
-        print("diff-stamp-inputs: `nros locate configured --project %s --image %s` gave no "
-              "current answer (rc %d); configure the image first:\n%s"
+                        "--inputs-only", "--format", "cmake"], capture_output=True, text=True)
+    if p.returncode != 0:
+        print("diff-stamp-inputs: `nros locate configured --project %s --image %s --inputs-only` "
+              "failed (rc %d); configure the project first:\n%s"
               % (project, image, p.returncode, (p.stderr or p.stdout).strip()), file=sys.stderr)
         return 1
     files, listings = parse_locate(p.stdout, root)
@@ -909,8 +912,7 @@ def _self_test_stamp():
     not; a listed input the stamp no longer covers is not either."""
     failures = 0
     root = "/r"
-    out = ('set(NROS_LOCATE_CURRENT TRUE)\n'
-           'set(NROS_LOCATE_INPUTS "/r/cmake/A.cmake;/r/config/x/nros-platform.toml;/elsewhere/b")\n'
+    out = ('set(NROS_LOCATE_INPUTS "/r/cmake/A.cmake;/r/config/x/nros-platform.toml;/elsewhere/b")\n'
            'set(NROS_LOCATE_LISTINGS "/r/config/*/nros-platform.toml;/elsewhere/*")\n')
     files, listings = parse_locate(out, root)
     if files != {"cmake/A.cmake", "config/x/nros-platform.toml"} or \

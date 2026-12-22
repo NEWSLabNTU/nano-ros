@@ -115,11 +115,14 @@ n=$(grep -cE "^  - path: /.*/src/c_controller_pkg/config/.*\\.param\\.yaml$" "$M
 # reads as needing no live check: #7059 made planning read every platform's
 # `nros-platform.toml`, merged green, and staled main's snapshot. The CLI's
 # half of the configure-input edge is the stamp's own input list, which needs
-# no west workspace, so configure the Zephyr image here and hold the stamp to
-# the snapshot.
+# no west workspace, so configure here and hold the stamp to the snapshot.
+# A bare configure, so a host with no Zephyr tree (the hosted workspace-all
+# job) skips the image with a stamp instead of failing: planning reads every
+# input before the host refuses, so the skipped stamp records the same list
+# as a full configure (measured on 118: the same 25 files and 3 searches).
 step "I: the Zephyr image's stamp reads nothing the snapshot does not list"
-nros configure . --image island_bringup:zephyr ||
-    fail "nros configure refused the Zephyr image (see the output above)"
+nros configure . ||
+    fail "nros configure refused the workspace (see the output above)"
 python3 "$PROJECT_ROOT/scripts/knob-delivery-fixture.py" diff-stamp-inputs \
     . island_bringup:zephyr "$FIXTURE" "$NROS_BIN" ||
     fail "the Zephyr image's configure reads inputs the snapshot does not list"
