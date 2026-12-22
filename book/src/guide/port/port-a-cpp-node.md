@@ -280,8 +280,31 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
   `osqp_cleanup` frees it. With polishing off, `osqp_solve` and the
   `osqp_update_*` calls allocate nothing. With polishing on
   (`settings->polish = 1`, which autoware_osqp_interface defaults to), every
-  solve allocates and frees again. On an RTOS or bare-metal image
-  `find_package(osqp)` is refused for now.
+  solve allocates and frees again.
+
+  On an RTOS or bare-metal image, every byte OSQP allocates, polishing
+  included, comes from one fixed arena sized at build time. Indices are 32-bit
+  (`c_int` is `int` there, `long long` on Linux; code using `c_int` builds
+  either way), and `settings->time_limit` works. State the problem, one entry
+  per solver:
+
+  ```cmake
+  set(NROS_OSQP_N 50)        # variables
+  set(NROS_OSQP_M 100)       # constraints
+  set(NROS_OSQP_P_NNZ 1275)  # nonzeros of P's upper triangle
+  set(NROS_OSQP_A_NNZ 149)   # nonzeros of A
+  find_package(osqp REQUIRED)
+  ```
+
+  That size holds for any sparsity pattern and is generous: about 545 KB for
+  this 50-step MPC horizon, where OSQP uses 152 KB on a 32-bit board. To use
+  less, build the problem on Linux with `-DNROS_OSQP_BOARD_CONFIGURATION=ON`,
+  make every bound an equality, run a setup and a polished solve, and set
+  `NROS_OSQP_ARENA_BYTES` to `nros_osqp_arena_peak()` (`nros_osqp_arena.h`). A
+  measured size holds only for that sparsity pattern. If the arena is too
+  small, `osqp_setup` returns `OSQP_MEM_ALLOC_ERROR`, or a polished solve
+  returns its unpolished result within any time limit, and the log names the
+  sizes.
 - **Out of scope:** `tf2`, `image_transport`, `pluginlib`, `class_loader` and
   `dlopen` composition, and generic publishers by type name alone (pass the
   type hash: `create_generic_publisher(topic, type, type_hash, qos)`).
