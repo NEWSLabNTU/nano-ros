@@ -26,6 +26,8 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../../../../.." && pwd)"
 # shellcheck source=../../../../../scripts/build/cargo.sh
 . "$repo_root/scripts/build/cargo.sh"
+# shellcheck source=../../../../../scripts/lib/git-fetch-object.sh
+. "$repo_root/scripts/lib/git-fetch-object.sh"
 
 echo "== safety-tail-pairs fixture (old = $OLD_TAG) =="
 mkdir -p "$out_dir"
@@ -35,20 +37,40 @@ old_src="$out_dir/old-src"
 if [ "$(cat "$old_src/.tag" 2>/dev/null)" != "$OLD_TAG" ]; then
     rm -rf "$old_src"
     mkdir -p "$old_src"
-    git -C "$repo_root" archive "$OLD_TAG" | tar -x -C "$old_src"
+    # The tag is fetched, not assumed: a CI fixture tree is a `--depth=1
+    # --no-tags` clone, so it has no tags at all (GitHub #6223, #5363).
+    git_dir="$(git -C "$repo_root" rev-parse --absolute-git-dir)"
+    nros_git_fetch_object "$git_dir" "$OLD_TAG" origin || {
+        echo "FAIL: tag $OLD_TAG is not in this checkout and could not be fetched from" \
+            "its origin ($(git -C "$repo_root" remote get-url origin 2>/dev/null || echo none))" >&2
+        exit 1
+    }
+    git -C "$repo_root" archive "refs/tags/$OLD_TAG" | tar -x -C "$old_src"
     # The release's OWN submodule layout, read from its .gitmodules (this
     # checkout's may differ): the zenoh-pico it pinned, from git's module
     # store, which is keyed by submodule name.
     name="$(git config -f "$old_src/.gitmodules" --get-regexp '^submodule\..*\.url$' \
         | awk '/zenoh-pico/ { sub(/^submodule\./, "", $1); sub(/\.url$/, "", $1); print $1; exit }')"
     sub_path="$(git config -f "$old_src/.gitmodules" "submodule.$name.path")"
-    pin="$(git -C "$repo_root" rev-parse "$OLD_TAG:$sub_path")"
+    pin="$(git -C "$repo_root" rev-parse "refs/tags/$OLD_TAG:$sub_path")"
+    url="$(git config -f "$old_src/.gitmodules" "submodule.$name.url")"
     store="$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)/modules/$name"
-    mkdir -p "$old_src/$sub_path"
-    git --git-dir="$store" archive "$pin" | tar -x -C "$old_src/$sub_path" || {
-        echo "FAIL: zenoh-pico $pin (pinned by $OLD_TAG) is not in $store; fetch it there" >&2
+    # The pin is often older than what a shallow submodule clone holds, so it
+    # is fetched too: into the submodule's own store when this checkout has
+    # one (as `git submodule update` would), else into a cache of the row's.
+    if [ -f "$store/HEAD" ]; then
+        pin_gd="$store"
+    else
+        pin_gd="$out_dir/zenoh-pico.git"
+        nros_git_bare_cache "$pin_gd"
+    fi
+    nros_git_fetch_object "$pin_gd" "$pin" origin "$url" || {
+        echo "FAIL: zenoh-pico $pin (pinned by $OLD_TAG) is not in $pin_gd and could not be" \
+            "fetched from $url" >&2
         exit 1
     }
+    mkdir -p "$old_src/$sub_path"
+    git --git-dir="$pin_gd" archive "$pin" | tar -x -C "$old_src/$sub_path"
     printf '%s\n' "$OLD_TAG" > "$old_src/.tag"
 fi
 
