@@ -151,6 +151,14 @@ LABELS = {
     # runner's own `<== … FAILED` marker on a non-cell step, with no cell step
     # started, is the positive evidence this label needs.
     "no-verdict-preflight": "NO VERDICT: preflight failed before any cell",
+    # GitHub #7551. `just ci matrix` runs `_lane-gate`, the fixture-freshness
+    # gate, BEFORE its step runner; run 51072657162 refused there (five
+    # fixtures missing), started no cell, and read `cells ran and FAILED`.
+    "no-verdict-lane-gate": "NO VERDICT: the lane's fixtures are missing or stale",
+    # GitHub #7551. The cells step names a step record and the record holds no
+    # `cells started` line and no named failure: the lane recipe stopped before
+    # its runner marked anything (a router or workspace check ahead of it).
+    "no-verdict-before-runner": "NO VERDICT: stopped before any lane step started",
     "no-verdict-none": "NO VERDICT: died before any stage",
     # issue 1790. The job COMPLETED while one of its steps was still
     # `in_progress`: the runner went away mid-step (stopped, crashed, lost its
@@ -189,6 +197,7 @@ Result = collections.namedtuple(
 
 
 PREFLIGHT = "preflight"
+LANE_GATE = "lane-gate"
 
 
 def classify(steps, job_conclusion=None, cells_ran=None, inner=None):
@@ -249,6 +258,14 @@ def classify(steps, job_conclusion=None, cells_ran=None, inner=None):
             return Result("no-verdict", CELLS, LABELS["no-verdict-cells"],
                           first_failing, False)
         if inner is not None and inner.cells_ran is False:
+            if inner.failed_step == "_lane-gate":
+                return Result("no-verdict", LANE_GATE,
+                              LABELS["no-verdict-lane-gate"],
+                              f"{first_failing} -> _lane-gate", False)
+            if not inner.failed_step:
+                return Result("no-verdict", PREFLIGHT,
+                              LABELS["no-verdict-before-runner"],
+                              first_failing, False)
             return Result("no-verdict", PREFLIGHT,
                           LABELS["no-verdict-preflight"],
                           f"{first_failing} -> {inner.failed_step}", False)
@@ -283,16 +300,27 @@ def classify(steps, job_conclusion=None, cells_ran=None, inner=None):
 def _read_step_record():
     """The step runner's markers from `$NROS_LANE_STEP_RECORD` (issue 1754).
 
-    Unset or unreadable is `None` — nobody said, the old classification holds.
+    Unset is `None` — this lane keeps no record, the old classification holds.
+
+    A NAMED record is positive-evidence-only (GitHub #7551): only a `cells
+    started` line says cells ran. A record that is missing, empty, or ends
+    without one is `cells_ran=False`, never "nobody said". The workflow deletes
+    the record before the cells step, so its absence means the lane recipe
+    stopped before its runner wrote anything — run 51072657162's `_lane-gate`
+    refusal, which read `cells ran and FAILED` with no cell started.
     """
     path = os.environ.get("NROS_LANE_STEP_RECORD", "").strip()
     if not path:
         return None
     try:
         with open(path, encoding="utf-8") as fh:
-            return lane_step_markers.reached_cells(fh.read())
+            text = fh.read()
     except OSError:
-        return None
+        text = ""
+    got = lane_step_markers.reached_cells(text)
+    if got.cells_ran is None:
+        return got._replace(cells_ran=False)
+    return got
 
 
 def _job_log_failed(job):
@@ -905,6 +933,89 @@ def _read_or_empty(path):
         return ""
 
 
+def _lane_gate_refusal(chk):
+    """GitHub #7551 — a refusal before the step runner is never a VERDICT.
+
+    Run 51072657162, job `tier 2 (1-wise matrix)`, 2026-12-22: `just build
+    tier2` failed on one compile-check row, `just ci matrix` then refused in
+    `_matrix-run` -> `_lane-gate` ("5 compile-check fixture(s) are missing or
+    stale") before `run-lane-steps.sh` wrote a marker, and the report job read
+    `VERDICT: cells ran and FAILED`. The log's own words: "no junit written by
+    this run: the cells never started".
+
+    The marker is produced by running the REAL `lane-refused.sh`, so the
+    emitter and `lane_step_markers` stay one contract.
+    """
+    import tempfile
+    run_51072657162 = _steps(
+        ("just setup tier2", "success"),
+        ("Verify this runner's labels are true", "success"),
+        ("just build tier2", "failure"),
+        ("just ci matrix", "failure"))
+    chk("51072657162 without a record is what it USED to say (the defect)",
+        classify(run_51072657162, "failure").kind == "verdict-fail")
+    saved = os.environ.get("NROS_LANE_STEP_RECORD")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            record = os.path.join(tmp, "lane-steps-tier2")
+            os.environ["NROS_LANE_STEP_RECORD"] = record
+
+            # The workflow deletes the record before the cells step; nothing
+            # wrote one, so nothing says a cell ran.
+            got = classify(run_51072657162, "failure", inner=_read_step_record())
+            chk("a named record that was never written is NOT a verdict",
+                got.kind == "no-verdict" and got.reached_cells is False
+                and got.label != LABELS["verdict-fail"])
+            chk("...and says the lane stopped before any lane step",
+                got.label == LABELS["no-verdict-before-runner"])
+
+            emitter = os.path.join(REPO_ROOT, "scripts", "ci", "lane-refused.sh")
+            out = subprocess.run(["bash", emitter, "tier2", "_lane-gate"],
+                                 env=dict(os.environ), capture_output=True,
+                                 text=True)
+            chk("lane-refused.sh exits 0 (it reports; the caller fails)",
+                out.returncode == 0)
+            chk("lane-refused.sh prints the line it records",
+                out.stdout.strip() == _read_or_empty(record).strip() != "")
+            got = classify(run_51072657162, "failure", inner=_read_step_record())
+            chk("51072657162 with the `_lane-gate` marker reads as its own stage",
+                got.kind == "no-verdict" and got.stage == LANE_GATE
+                and got.label == LABELS["no-verdict-lane-gate"]
+                and got.failing_step.endswith("_lane-gate"))
+            chk("...and the same line in a job log reads the same (`--history`)",
+                lane_step_markers.reached_cells(
+                    "tier 2 (1-wise matrix)\tUNKNOWN STEP\t2026-12-22T17:40:00Z "
+                    + out.stdout).failed_step == "_lane-gate")
+
+            # A runner that started a step and was killed before it ended
+            # leaves a record with no `cells started` line: still no verdict.
+            with open(record, "w", encoding="utf-8") as fh:
+                fh.write("==> ci tier2 [1/6] check::cli-fresh — started "
+                         "06:00:00Z (cells marked)\n")
+            got = classify(run_51072657162, "failure", inner=_read_step_record())
+            chk("a named record that never says `cells started` is NOT a verdict",
+                got.kind == "no-verdict")
+
+            # Positive control: the record says the cells started, and the
+            # cells step failed — that IS a verdict.
+            with open(record, "a", encoding="utf-8") as fh:
+                fh.write("<== ci tier2 [1/6] check::cli-fresh — ok after 1s "
+                         "(at 06:00:01Z)\n"
+                         "==> ci tier2 [2/6] test-all — started 06:00:01Z "
+                         "(cells marked)\n"
+                         "=== ci tier2 [2/6] test-all — cells started 06:00:02Z\n"
+                         "<== ci tier2 [2/6] test-all — FAILED after 40m00s "
+                         "(at 06:40:02Z)\n")
+            got = classify(run_51072657162, "failure", inner=_read_step_record())
+            chk("a record whose cells started and failed is still a VERDICT",
+                got.kind == "verdict-fail" and got.reached_cells is True)
+    finally:
+        if saved is None:
+            os.environ.pop("NROS_LANE_STEP_RECORD", None)
+        else:
+            os.environ["NROS_LANE_STEP_RECORD"] = saved
+
+
 def _runner_marker_contract(chk):
     """Run the REAL `run-lane-steps.sh` against a stub `just` (issue 1754).
 
@@ -1210,6 +1321,7 @@ def selftest(verbose=False):
         classify(run_37685900447, "failure", inner=ran).kind == "verdict-fail")
     chk("no markers at all keeps the step-outcome answer (nobody said)",
         lane_step_markers.reached_cells("").cells_ran is None)
+    _lane_gate_refusal(chk)
     # 10. issue 1790 — THE RUNNER WAS LOST MID-JOB. Run 37893868358, job
     #     `tier 1 (cells)` (113714712359), recorded from `gh run view --json
     #     jobs` on 2026-10-11: `just build tier1` succeeded after 68 minutes,
