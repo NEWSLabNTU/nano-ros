@@ -168,7 +168,8 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 // Version 12: GitHub #6693 (the group each callback was placed in).
 // Version 13: GitHub #7140 (`executor.registers_wake_source`).
 // Version 14: GitHub #6820 (`executor.pass_tail`).
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 14;
+// Version 15: GitHub #7437 (`service_clients[].reply_callback`).
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 15;
 
 /// What a probe saw the code set on its executors (schema v10's `executor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2143,6 +2144,16 @@ fn write_client_json(
     out.write_char(',')?;
     // phase-463 W1 (schema v2) -- every endpoint kind carries its QoS.
     write_qos(out, entity.qos)?;
+    // GitHub #7437 (schema v15) -- a service client declared with a reply
+    // callback names it. Such a client holds a request buffer in the executor
+    // arena, so the census counts these apart from the clients that only
+    // call. Absent for a client with none, and for every action client.
+    if entity.kind == EntityKind::ServiceClient {
+        if let Some(reply) = entity.callback_id.as_ref() {
+            out.write_char(',')?;
+            write_json_field(out, "reply_callback", reply.as_str())?;
+        }
+    }
     write_creator(out, entity)?;
     write!(out, "}}")
 }
@@ -3348,6 +3359,16 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
+        // v15: a service client declared with a reply callback names it.
+        let mut async_client = entity_metadata(spec(
+            "client_sum",
+            EntityKind::ServiceClient,
+            "/sum",
+            "example_interfaces::srv::dds_::AddTwoInts_",
+        ))
+        .unwrap();
+        async_client.callback_id = Some(copy_str("cb_sum").unwrap());
+        recorder.push_entity(async_client).unwrap();
 
         let mut declared =
             entity_metadata(spec("param_rate", EntityKind::Parameter, "rate_hz", "")).unwrap();

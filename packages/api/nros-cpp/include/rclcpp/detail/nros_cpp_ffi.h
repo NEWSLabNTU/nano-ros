@@ -208,6 +208,11 @@
 #define NROS_CPP_WAKE_SOURCE_MONITOR_WINDOW 5
 
 /**
+ * A service request's timeout, while it waited for its reply, bounded the park.
+ */
+#define NROS_CPP_WAKE_SOURCE_CALL_DEADLINE 6
+
+/**
  * Image-local discriminant of the linked backend's serialization format
  * (`nros_serdes::format::SerializationFormatId`). Image-local:
  * never persist it, never compare it across images.

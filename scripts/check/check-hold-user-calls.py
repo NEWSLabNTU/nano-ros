@@ -143,6 +143,7 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "open_owning", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "open_with_rmw_in", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "restart_timing", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
+    (SPIN, "set_service_call_deadline", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "route_next_due_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "since_last_spin_end_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "pass", "c"): ("chore", 3, "the board's clock hook, timing a job"),

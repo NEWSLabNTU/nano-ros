@@ -1636,6 +1636,7 @@ mod tests {
                 language,
                 qos,
                 runtime_created: false,
+                reply_callback: false,
             }),
             ..row
         }
@@ -1720,6 +1721,7 @@ mod tests {
                 language: Some(nros_lang::Language::Rust),
                 qos: None,
                 runtime_created,
+                reply_callback: false,
             }),
             ..EntityDecl::bare(kind, Some(ty.into()), Some(id.into()))
         }

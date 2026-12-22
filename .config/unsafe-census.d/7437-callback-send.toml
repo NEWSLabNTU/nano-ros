@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 3
+reason = "GitHub #7437 (a service request sent from a callback). nros: copy the queued request into the client arena buffer, read it back as a slice at the flush, and set the buffer on the leaked reply context after registration (the executor reborrow and entry lookup moved from send_request_raw into the shared start_call, net +3). nros-node: read and write the call-deadline header at the head of a service-client entry (ClientDueHeader, repr(C), offsets const-asserted) and take the request buffer address past the entry in the arena."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 3
+reason = "GitHub #7437 (a service request sent from a callback). nros: copy the queued request into the client arena buffer, read it back as a slice at the flush, and set the buffer on the leaked reply context after registration (the executor reborrow and entry lookup moved from send_request_raw into the shared start_call, net +3). nros-node: read and write the call-deadline header at the head of a service-client entry (ClientDueHeader, repr(C), offsets const-asserted) and take the request buffer address past the entry in the arena."

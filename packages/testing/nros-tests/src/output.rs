@@ -664,6 +664,12 @@ pub const ASYNC_TIMEOUT_PREFIX: &str = "async timeout: ms=";
 /// Its line for a blocking call nobody answered
 /// (`"blocking call: ms=700 answered=false"`). Printed last.
 pub const BLOCKING_CALL_PREFIX: &str = "blocking call: ms=";
+/// The `async-service-client` image's line for a reply to a request it sent
+/// from a timer callback, not from `tick` (GitHub #7437).
+pub const CALLBACK_REPLY_PREFIX: &str = "callback reply: sum=";
+/// The same image's line for the contract timeout of a request sent from a
+/// timer callback.
+pub const CALLBACK_TIMEOUT_PREFIX: &str = "callback timeout: ms=";
 
 /// Readiness marker of the mixed workspace's service + action SERVER
 /// components (`"server ready"`). The C and C++ workspaces run the tutorial

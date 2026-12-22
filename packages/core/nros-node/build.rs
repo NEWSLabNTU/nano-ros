@@ -1235,7 +1235,15 @@ fn main() {
         sub_rows.as_deref(),
         None,
     )
-    .map(|n| n + clock_entry);
+    // GitHub #7437 -- and the async service clients' request buffers.
+    .map(|n| {
+        n + clock_entry
+            + async_request_bytes(
+                sizing.as_ref().map(|d| &d.image),
+                declared_service_clients,
+                rx_buf_size,
+            )
+    });
     // Nobody declared, or declared only partly: the pre-step-3 worst-case
     // arithmetic byte for byte, floored, so no undeclared image moves.
     // Declared: the model, unfloored (issue 1971).
@@ -1274,7 +1282,9 @@ fn main() {
     let sched_task_sizings = sched_task_sizings(
         sizing.as_ref(),
         // Issue 1971 -- a sched task's arena is its own model, unfloored.
-        &|counts, rows, topics| sched_task_arena(arena_required(counts, rows, Some(topics))),
+        &|counts, rows, topics, requests| {
+            sched_task_arena(arena_required(counts, rows, Some(topics)).map(|n| n + requests))
+        },
         rx_buf_size,
         rx_recv_size,
         &[
@@ -2477,8 +2487,30 @@ fn declared_fact(key: &str) -> Option<String> {
 
 /// Issue 1970 -- the image's arena arithmetic, handed a sched task's counts, its
 /// subscriptions' descriptor rows and their topics.
+/// The last argument is the bytes the sched task's async service clients hold
+/// beyond their entries ([`async_request_bytes`], GitHub #7437).
 type SchedTaskArena<'a> =
-    dyn Fn([Option<usize>; 7], Option<&[SubEndpoint]>, &[String]) -> Option<usize> + 'a;
+    dyn Fn([Option<usize>; 7], Option<&[SubEndpoint]>, &[String], usize) -> Option<usize> + 'a;
+
+/// GitHub #7437 -- the request buffers of the service clients declared with a
+/// reply callback: one receive buffer each (`DEFAULT_RX_BUF_SIZE`, rounded up
+/// to 8 as `arena_alloc_with_trailing` carves it), beside the client's entry.
+///
+/// The count is the descriptor's `async_service_client_entities` where it is
+/// stated. Where it is not (refused: a client no probe observed; absent: an
+/// older descriptor, or the env road), EVERY service client is counted -- the
+/// worst case, since a short arena is `BufferTooSmall` at the registration.
+fn async_request_bytes(
+    img: Option<&nros_sizing_descriptor::Image>,
+    service_clients: Option<usize>,
+    rx_buf_size: usize,
+) -> usize {
+    let n = img
+        .and_then(|i| i.async_service_client_entities().stated().copied())
+        .or(service_clients)
+        .unwrap_or(0);
+    n * rx_buf_size.next_multiple_of(8)
+}
 
 /// Issue 1970 -- one sched task's derived executor sizing, as `build.rs` states it.
 struct SchedTaskSizingRow {
@@ -2552,7 +2584,12 @@ fn sched_task_sizings(
         let rows =
             descriptor_subscriptions(&own, rx_buf_size, rx_recv_size, in_place_dispatch_trusted());
         let (Some(arena), Some(cbs), Some(nodes)) = (
-            arena(counts, rows.as_deref(), &t.subscription_topics),
+            arena(
+                counts,
+                rows.as_deref(),
+                &t.subscription_topics,
+                async_request_bytes(Some(img), counts[5], rx_buf_size),
+            ),
             img.callback_slots().stated().copied(),
             img.node_count().stated().copied(),
         ) else {
