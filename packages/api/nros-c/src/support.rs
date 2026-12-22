@@ -393,10 +393,12 @@ pub unsafe extern "C" fn rclc_support_init_rmw(
 ) -> rcl_ret_t {
     // Issue 1551 — a sink before the first Rust-side record, not after the
     // first C one (see `log::ensure_default_sinks`).
-    crate::log::ensure_default_sinks();
+    // A NULL support is refused before anything else runs, so the refusal
+    // has no side effect (GitHub #7386: the sinks read the environment).
     if support.is_null() {
         return RCL_RET_INVALID_ARGUMENT;
     }
+    crate::log::ensure_default_sinks();
 
     let support = &mut *support;
 
@@ -622,7 +624,6 @@ pub unsafe extern "C" fn rclc_support_is_valid(support: *const rclc_support_t) -
 #[cfg(kani)]
 mod verification {
     use super::*;
-    use crate::error::*;
 
     #[kani::proof]
     #[kani::unwind(5)]
@@ -642,7 +643,11 @@ mod verification {
             rclc_support_state_t::RCLC_SUPPORT_STATE_UNINITIALIZED
         );
         assert_eq!(support.domain_id, 0);
-        assert!(support._opaque.iter().all(|&v| v == 0));
+        // Every word, through one arbitrary index rather than a loop over
+        // the array (GitHub #7386).
+        let i: usize = kani::any();
+        kani::assume(i < support._opaque.len());
+        assert_eq!(support._opaque[i], 0);
     }
 }
 
@@ -697,5 +702,43 @@ fn resolve_boot(
     #[cfg(not(any(target_os = "linux", target_os = "nuttx")))]
     {
         nros_node::ExecutorConfig::try_resolve(baked)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // An image supplies its backends' registration; this test binary has
+    // none, and the call is reachable from `rclc_support_init_rmw`.
+    #[unsafe(no_mangle)]
+    extern "C" fn nros_app_register_backends() {}
+
+    // GitHub #7386, found by the Kani harness `support_init_null_ptr`: a
+    // NULL support was refused only after the default log sinks were
+    // installed, which reads the environment, so the refusal had a side
+    // effect. It is refused first now. Each test runs in its own process
+    // under nextest, so the sinks start uninstalled there; under a shared
+    // `cargo test` process another test may have installed them already,
+    // and then there is nothing left to observe.
+    #[test]
+    fn a_null_support_is_refused_before_anything_else_runs() {
+        let before = crate::log::default_sinks_installed();
+        let ret = unsafe {
+            rclc_support_init_rmw(
+                core::ptr::null_mut(),
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                core::ptr::null(),
+            )
+        };
+        assert_eq!(ret, RCL_RET_INVALID_ARGUMENT);
+        if !before {
+            assert!(
+                !crate::log::default_sinks_installed(),
+                "refusing a NULL support installed the log sinks"
+            );
+        }
     }
 }

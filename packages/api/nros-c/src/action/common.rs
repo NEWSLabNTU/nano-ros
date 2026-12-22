@@ -414,16 +414,19 @@ pub unsafe extern "C" fn rclc_goal_uuid_equal(
 }
 
 /// Get status name as string.
+// Byte literals, not `c"..."`: Kani does not support C string literals,
+// and its harness covers every variant (GitHub #7386).
+#[allow(clippy::manual_c_str_literals)]
 #[unsafe(no_mangle)]
 pub extern "C" fn rclc_goal_status_to_string(status: rclc_goal_status_t) -> *const c_char {
     match status {
-        rclc_goal_status_t::RCLC_GOAL_STATUS_UNKNOWN => c"UNKNOWN".as_ptr(),
-        rclc_goal_status_t::RCLC_GOAL_STATUS_ACCEPTED => c"ACCEPTED".as_ptr(),
-        rclc_goal_status_t::RCLC_GOAL_STATUS_EXECUTING => c"EXECUTING".as_ptr(),
-        rclc_goal_status_t::RCLC_GOAL_STATUS_CANCELING => c"CANCELING".as_ptr(),
-        rclc_goal_status_t::RCLC_GOAL_STATUS_SUCCEEDED => c"SUCCEEDED".as_ptr(),
-        rclc_goal_status_t::RCLC_GOAL_STATUS_CANCELED => c"CANCELED".as_ptr(),
-        rclc_goal_status_t::RCLC_GOAL_STATUS_ABORTED => c"ABORTED".as_ptr(),
+        rclc_goal_status_t::RCLC_GOAL_STATUS_UNKNOWN => b"UNKNOWN\0".as_ptr().cast(),
+        rclc_goal_status_t::RCLC_GOAL_STATUS_ACCEPTED => b"ACCEPTED\0".as_ptr().cast(),
+        rclc_goal_status_t::RCLC_GOAL_STATUS_EXECUTING => b"EXECUTING\0".as_ptr().cast(),
+        rclc_goal_status_t::RCLC_GOAL_STATUS_CANCELING => b"CANCELING\0".as_ptr().cast(),
+        rclc_goal_status_t::RCLC_GOAL_STATUS_SUCCEEDED => b"SUCCEEDED\0".as_ptr().cast(),
+        rclc_goal_status_t::RCLC_GOAL_STATUS_CANCELED => b"CANCELED\0".as_ptr().cast(),
+        rclc_goal_status_t::RCLC_GOAL_STATUS_ABORTED => b"ABORTED\0".as_ptr().cast(),
     }
 }
 
@@ -456,7 +459,7 @@ mod verification {
     }
 
     #[kani::proof]
-    #[kani::unwind(5)]
+    #[kani::unwind(8)] // seven statuses and the loop exit
     fn goal_status_to_string_all_variants() {
         let statuses = [
             rclc_goal_status_t::RCLC_GOAL_STATUS_UNKNOWN,

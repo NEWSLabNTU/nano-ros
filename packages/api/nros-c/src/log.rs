@@ -344,6 +344,13 @@ unsafe fn borrowed_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 use portable_atomic::{AtomicBool, Ordering};
 static DEFAULT_SINKS_INSTALLED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the default sinks are installed, for tests of what a call does
+/// before it installs them.
+#[cfg(test)]
+pub(crate) fn default_sinks_installed() -> bool {
+    DEFAULT_SINKS_INSTALLED.load(Ordering::Acquire)
+}
+
 /// Install the platform's default sink list once, unless something already did.
 ///
 /// Called on the first C/C++ emit (below) AND from every

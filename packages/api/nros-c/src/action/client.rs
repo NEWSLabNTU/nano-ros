@@ -1899,7 +1899,6 @@ pub unsafe extern "C" fn rclc_polling_action_client_try_recv_feedback_raw(
 #[cfg(kani)]
 mod verification {
     use super::*;
-    use crate::error::*;
     use core::ptr;
 
     // Helper to create a dummy action type info
@@ -2022,7 +2021,7 @@ mod verification {
             cli.state,
             rclc_action_client_state_t::RCLC_ACTION_CLIENT_STATE_UNINITIALIZED,
         );
-        assert!(cli.node.is_null());
+        assert!(!cli.node.is_bound());
         assert_eq!(cli._internal.arena_entry_index, -1);
         assert!(cli._internal.executor_ptr.is_null());
         assert!(cli.feedback_callback.is_none());
@@ -2058,23 +2057,36 @@ mod verification {
     fn action_send_goal_null_ptrs() {
         let goal_data = [0u8; 8];
         let mut uuid = rclc_goal_uuid_t::default();
+        let mut exec = crate::executor::rclc_executor_get_zero_initialized_executor();
 
         // NULL client
         assert_eq!(
-            unsafe { rclc_action_send_goal(ptr::null_mut(), goal_data.as_ptr(), 8, &mut uuid) },
+            unsafe {
+                rclc_action_send_goal(ptr::null_mut(), &mut exec, goal_data.as_ptr(), 8, &mut uuid)
+            },
             RCL_RET_INVALID_ARGUMENT,
         );
 
         // NULL goal
         let mut cli = rcl_action_get_zero_initialized_client();
         assert_eq!(
-            unsafe { rclc_action_send_goal(&mut cli, ptr::null(), 0, &mut uuid) },
+            unsafe { rclc_action_send_goal(&mut cli, &mut exec, ptr::null(), 0, &mut uuid) },
             RCL_RET_INVALID_ARGUMENT,
         );
 
         // NULL uuid
         assert_eq!(
-            unsafe { rclc_action_send_goal(&mut cli, goal_data.as_ptr(), 8, ptr::null_mut()) },
+            unsafe {
+                rclc_action_send_goal(&mut cli, &mut exec, goal_data.as_ptr(), 8, ptr::null_mut())
+            },
+            RCL_RET_INVALID_ARGUMENT,
+        );
+
+        // NULL executor
+        assert_eq!(
+            unsafe {
+                rclc_action_send_goal(&mut cli, ptr::null_mut(), goal_data.as_ptr(), 8, &mut uuid)
+            },
             RCL_RET_INVALID_ARGUMENT,
         );
     }
@@ -2086,11 +2098,30 @@ mod verification {
         let mut status = rclc_goal_status_t::RCLC_GOAL_STATUS_UNKNOWN;
         let mut result_buf = [0u8; 8];
         let mut result_len: usize = 0;
+        let mut exec = crate::executor::rclc_executor_get_zero_initialized_executor();
 
         // NULL client
         assert_eq!(
             unsafe {
                 rclc_action_get_result(
+                    ptr::null_mut(),
+                    &mut exec,
+                    &uuid,
+                    &mut status,
+                    result_buf.as_mut_ptr(),
+                    8,
+                    &mut result_len,
+                )
+            },
+            RCL_RET_INVALID_ARGUMENT,
+        );
+
+        // NULL executor
+        let mut cli = rcl_action_get_zero_initialized_client();
+        assert_eq!(
+            unsafe {
+                rclc_action_get_result(
+                    &mut cli,
                     ptr::null_mut(),
                     &uuid,
                     &mut status,
@@ -2103,11 +2134,11 @@ mod verification {
         );
 
         // NULL uuid
-        let mut cli = rcl_action_get_zero_initialized_client();
         assert_eq!(
             unsafe {
                 rclc_action_get_result(
                     &mut cli,
+                    &mut exec,
                     ptr::null(),
                     &mut status,
                     result_buf.as_mut_ptr(),
@@ -2123,6 +2154,7 @@ mod verification {
             unsafe {
                 rclc_action_get_result(
                     &mut cli,
+                    &mut exec,
                     &uuid,
                     ptr::null_mut(),
                     result_buf.as_mut_ptr(),
@@ -2138,6 +2170,7 @@ mod verification {
             unsafe {
                 rclc_action_get_result(
                     &mut cli,
+                    &mut exec,
                     &uuid,
                     &mut status,
                     ptr::null_mut(),
@@ -2153,6 +2186,7 @@ mod verification {
             unsafe {
                 rclc_action_get_result(
                     &mut cli,
+                    &mut exec,
                     &uuid,
                     &mut status,
                     result_buf.as_mut_ptr(),

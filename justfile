@@ -4683,11 +4683,10 @@ verify-kani:
     echo "--- Verifying nros-rmw (safety-e2e) ---"
     cargo kani -p nros-rmw --features safety-e2e || { echo "[FAIL] nros-rmw"; failed=$((failed + 1)); }
     echo ""
-    # nros-c is EXCLUDED, tracked: its harnesses do not compile (API drift, a
-    # std link without `test-harness`, 1.89 syntax in `nros` against Kani's
-    # 1.88 nightly). Issue #7386 restores this line; the toolchain gap behind
-    # it is #7387. Printed, so the gap shows in every run.
-    echo "--- nros-c: EXCLUDED (issue #7386) ---"
+    # A Kani build links std, so the panic handler is the test harness's,
+    # as in this crate's own test builds (GitHub #7386).
+    echo "--- Verifying nros-c ---"
+    cargo kani -p nros-c --features "rmw-cffi,platform-posix,ros-humble,test-harness" || { echo "[FAIL] nros-c"; failed=$((failed + 1)); }
     echo ""
     if [ "$failed" -gt 0 ]; then
         echo "[FAIL] $failed crate(s) failed verification"
