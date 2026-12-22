@@ -237,7 +237,7 @@ fn entities_dropped_under_traffic_leave_no_wake_behind(zenohd_unique: ZenohRoute
                 // Keep a request outstanding most of the time; take whatever
                 // came back so the client's slots recycle.
                 let _ = client.take_response_raw();
-                if sent % 4 == 0 {
+                if sent.is_multiple_of(4) {
                     let _ = client.send_request_raw(PAYLOAD);
                 }
                 sent += 1;
