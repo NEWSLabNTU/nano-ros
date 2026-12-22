@@ -8452,6 +8452,18 @@ pub fn build_message_info_observer_rmw(rmw: Rmw) -> TestResult<PathBuf> {
     .unwrap_or_else(|| Err(not_migrated(MESSAGE_INFO_OBSERVER_DIR)))
 }
 
+/// GitHub #7452 — the Rust burst program over Cyclone DDS, row
+/// `subscription-burst-rust-cyclonedds`.
+pub fn build_subscription_burst_rust_cyclonedds() -> TestResult<PathBuf> {
+    const DIR: &str = "packages/testing/nros-tests/bins/subscription-burst-rust";
+    migrated_leaf_binary(
+        DIR,
+        Rmw::Cyclonedds,
+        crate::fixtures::migrated_leaf::LeafVariant::Plain,
+    )
+    .unwrap_or_else(|| Err(not_migrated(DIR)))
+}
+
 const MESSAGE_INFO_OBSERVER_DIR: &str = "packages/testing/nros-tests/bins/message-info-observer";
 
 /// A resolver that expects a migrated workspace found `[[fixture]]` rows.

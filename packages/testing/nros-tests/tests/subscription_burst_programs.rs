@@ -1,5 +1,5 @@
-//! Four messages published together reach a compiled C and a compiled C++
-//! subscription promptly, over zenoh (GitHub #7448).
+//! Four messages published together reach a compiled subscription promptly:
+//! C and C++ over zenoh (GitHub #7448), Rust over Cyclone DDS (GitHub #7452).
 //!
 //! **Bucket: probe.** The programs are `bins/subscription-burst-{c,cpp}`
 //! (rows `subscription-burst-c` and `subscription-burst-cpp`). Each publishes
@@ -10,6 +10,12 @@
 //! - C: a typed subscription of depth 2, which takes two messages a pass;
 //! - C++: a callback that takes a `MessageInfo`, which takes one a pass.
 //!
+//! `bins/subscription-burst-rust` (row `subscription-burst-rust-cyclonedds`)
+//! does the same over Cyclone DDS with a 2 s budget, for a message-info
+//! subscription of depth 4 and a plain one of depth 1 and 4. Cyclone's reader
+//! keeps only the last message at depth 1, so that case waits for one. Without
+//! the fix the message-info case delivered at 0.1, 2.1, 4.1 and 6.1 s.
+//!
 //! Before the fix the level parked with messages still queued, and the
 //! programs delivered at 0, 0, 4 and 4 s (C) and 0, 4, 8 and 12 s (C++). The
 //! in-process cases over every registration call are
@@ -17,12 +23,12 @@
 //!
 //! ## Prerequisites
 //!
-//! - the two rows (`just build-test-fixtures lane=linux`)
-//! - `zenohd`
+//! - the three rows (`just build-test-fixtures lane=linux`)
+//! - `zenohd`, for the C and C++ programs
 //!
 //! Run with: `cargo nextest run -p nros-tests --test subscription_burst_programs`
 
-use std::{process::Command, time::Duration};
+use std::{path::Path, process::Command, time::Duration};
 
 use nros_tests::{
     fixtures::{self, RequireFixture, Rmw},
@@ -38,8 +44,20 @@ fn burst(leaf: &str, binary: &str) -> String {
     let bin = fixtures::build_cmake_leaf_rmw(leaf, binary, Rmw::Zenoh)
         .require(&format!("prebuilt {binary}"));
     let router = fixtures::or_unmet(fixtures::ZenohRouter::start_unique());
-    let mut child = Command::new(&bin)
-        .env("NROS_LOCATOR", router.locator())
+    let mut cmd = Command::new(&bin);
+    cmd.env("NROS_LOCATOR", router.locator());
+    run(&bin, cmd)
+}
+
+/// Run `cmd` (the program at `bin`) on a domain of its own, and its `BURST`
+/// line, which must say PROMPT.
+fn run(bin: &Path, mut cmd: Command) -> String {
+    let binary = bin
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut child = cmd
         .env(
             "ROS_DOMAIN_ID",
             nros_tests::unique_ros_domain_id().to_string(),
@@ -90,4 +108,40 @@ fn a_cpp_message_info_subscription_gets_a_burst_without_a_park_between() {
         "subscription_burst_cpp",
     );
     assert!(line.starts_with("cpp got=4 "), "{line}");
+}
+
+/// The Rust program over Cyclone DDS: `road` is `info` or `plain`, `depth`
+/// the subscription's history depth, `want` how many messages it can hold.
+fn cyclone_burst(road: &str, depth: u32, want: usize) {
+    let bin = fixtures::build_subscription_burst_rust_cyclonedds()
+        .require("prebuilt subscription-burst-rust-cyclonedds");
+    let mut cmd = Command::new(&bin);
+    cmd.env("NROS_BURST_ROAD", road)
+        .env("NROS_BURST_DEPTH", depth.to_string());
+    nros_tests::dds_isolation::apply_cyclone_config(&mut cmd);
+    let line = run(&bin, cmd);
+    assert!(
+        line.starts_with(&format!("rust-{road}-d{depth} got={want} ")),
+        "{line}"
+    );
+}
+
+/// A Rust callback that takes a `MessageInfo`, over Cyclone: all four
+/// within 1 s.
+#[test]
+fn a_cyclone_message_info_subscription_gets_a_burst_without_a_park_between() {
+    cyclone_burst("info", 4, 4);
+}
+
+/// A plain Rust subscription of depth 4, over Cyclone: all four within 1 s.
+#[test]
+fn a_cyclone_subscription_of_depth_four_gets_a_burst_without_a_park_between() {
+    cyclone_burst("plain", 4, 4);
+}
+
+/// A plain Rust subscription of depth 1, over Cyclone: the one message its
+/// reader keeps, within 1 s.
+#[test]
+fn a_cyclone_subscription_of_depth_one_gets_the_last_of_a_burst_promptly() {
+    cyclone_burst("plain", 1, 1);
 }
