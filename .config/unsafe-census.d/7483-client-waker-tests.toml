@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "block"
+from = 148
+delta = 5
+reason = "issue 7483: shim unit tests call the C reply_waker_callback the way a get dropper does (3 blocks) and build a counting RawWaker over a static, with no std in the crate (3 unsafe fns, 2 blocks). No new unsafe outside #[cfg(test)]."
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "fn"
+from = 12
+delta = 3
+reason = "issue 7483: shim unit tests call the C reply_waker_callback the way a get dropper does (3 blocks) and build a counting RawWaker over a static, with no std in the crate (3 unsafe fns, 2 blocks). No new unsafe outside #[cfg(test)]."
