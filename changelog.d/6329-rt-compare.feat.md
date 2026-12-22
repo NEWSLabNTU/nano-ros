@@ -1,0 +1,1 @@
+New `nros rt compare <observed>`: puts a run's observed maxima (response time, execution time, missed deadlines), read from an `nros.rt.observed/1` file of per-callback counters, beside the bounds the real-time analysis gave. An observation above its bound stops the command with `NROS-0066`, naming the callback, the value and the bound.

@@ -469,6 +469,15 @@ not shown. S7.R9: the contract states a chain's loss in time since v0.3.48 (`max
 subscriber, a link's `loss`), not as a drop count, so a write the backend may drop is refused naming those
 keys and saying that this analysis does not compose them.
 
+*Amended 2026-12-23 (M5, #6329): `nros rt compare`.* `nros rt compare <observed> [<image>] [--json]` reads
+a run's per-callback counters as an `nros.rt.observed/1` file (the run's image, commit and source, then per
+callback: jobs, missed deadlines, and the maxima of response and execution time) and puts each maximum beside
+its bound: R against the verdict's R, C against the C the analysis used, and a missed deadline against a
+verdict that meets. Each is **within**, **above** or **no bound** (never a pass). Any **above** stops the
+command with `NROS-0066`, naming the callback, the observed value and the bound. A run of another image is
+refused. Two halves of this section come later: the executor's counters that produce the file, and writing
+the observed maxima into the RFC-0078 profile as evidence.
+
 `nros rt why` is the inspection counterpart of `nros explain`: for one number it prints the terms that made
 it (every interfering callback with its count and C, the blocking callback, each hop stage), with each term's
 origin (D5), the way `rustc --explain` and a borrow checker's notes walk a user to the cause.

@@ -63,6 +63,7 @@ CODES = {
     "RtProfileLockProtocol": ("NROS-0063", "a shared lock states no protocol, so its blocking has no bound", "state the lock's protocol (`inheritance` or `ceiling`) and its longest hold in the RMW's descriptor, or run the RMW executor-polled so the lock is not shared across priorities"),
     "RtProfilePassLock": ("NROS-0064", "the executor's lock may be held for a whole pass", "run the image's work on one level per core, or build it without `executor.measure_whole_tail`; until the executor states how it holds its lock across a pass tail, accept it for the image"),
     "RtCoresHostDecided": ("NROS-0065", "the host decides the image's cores, so no response bound is a guarantee", "run the image on a board that states its cores for a bound that holds, or accept the note with `[lints] rt-cores-host = \"allow\"`"),
+    "RtObservedAboveBound": ("NROS-0066", "a run observed more than the analysis bounded", "find the fact the bound rests on that the run broke: an execution time stated too small, an interrupt or a load the image's timing profile does not state, or a release faster than the contract says; correct it and rebuild"),
     "E2ePlainSubscription": ("NROS-0067", "a subscription on an E2E-protected topic is not told about refused frames", "subscribe with the safety form (`_with_safety`, or `_validated` in C), whose callback is handed each refusal, or accept the plain form for the image with `[lints] e2e-plain-subscription = \"warn\"`"),
 }
 
