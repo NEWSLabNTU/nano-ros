@@ -1,0 +1,8 @@
+<launch>
+  <!-- A safety island whose contract states a hazard and supervises no
+       deadline; `island.contract.yaml` states it. -->
+  <node pkg="island_demo" exec="hpc" name="hpc"/>
+  <node pkg="island_demo" exec="watch" name="watch"/>
+  <node pkg="island_demo" exec="gate" name="gate"/>
+  <node pkg="island_demo" exec="brake" name="brake"/>
+</launch>
