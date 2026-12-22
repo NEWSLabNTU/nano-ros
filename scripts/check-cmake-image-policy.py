@@ -90,6 +90,11 @@ EXEMPT = {
     # The package config: it is how a consumer REACHES the verbs, not an image
     # path of its own.
     "nano_rosConfig.cmake": "package config, not an image path",
+    # A host test of OSQP's board configuration: its `NanoRos::NanoRosCpp` is
+    # an INTERFACE stand-in over a prebuilt libnros_cpp.a, standing for the
+    # runtime target Findosqp requires; the program it links is a test, not an
+    # image with an ending to claim.
+    "packages/api/nros-cpp/tests/compile/osqp-board/CMakeLists.txt": "test stand-in for the runtime target, not an image",
 }
 
 
