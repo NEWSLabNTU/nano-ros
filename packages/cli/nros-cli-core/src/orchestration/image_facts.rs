@@ -472,6 +472,34 @@ pub fn board_priorities_for_image(
     board_priorities_on(sys, image_id, &catalog)
 }
 
+// GitHub #6307.
+/// How many cores `image_id`'s board says one image's kernel schedules
+/// (`[board.sched] cores`). `None` when the image names no board, or the
+/// board states none.
+pub fn board_cores_on(
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+) -> Option<u16> {
+    let (origin, board) =
+        crate::orchestration::sched_task_resolver::target_board_id(sys, image_id)?;
+    let d = crate::orchestration::image::resolve_board_id(catalog, &origin, &board).ok()?;
+    Some(d.sched?.cores?.get())
+}
+
+// GitHub #6307.
+/// [`board_cores_on`] for a road that holds no board catalog, loaded as
+/// [`board_priorities_for_image`] loads it.
+pub fn board_cores_for_image(
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+) -> Option<u16> {
+    let catalog = crate::cmd::board::catalog_for_dir(nano_ros_root?, bringup_dir).ok()?;
+    board_cores_on(sys, image_id, &catalog)
+}
+
 // GitHub #6852.
 /// Who reads the image's RMW sessions on its build: the backend's
 /// `[[rmw.realtime.rx]]` server rows read with the image's platform port
@@ -983,6 +1011,9 @@ pub fn image_facts_with(
         // GitHub #6820: each road sets it ([`measure_whole_tail_on`]), with
         // the image's knobs this constructor is not handed.
         measure_whole_tail: false,
+        // GitHub #6307: each road sets it ([`board_cores_on`]), with the
+        // image's board this constructor is not handed.
+        board_cores: None,
     }
 }
 

@@ -452,6 +452,8 @@ pub fn run(args: Args) -> Result<()> {
         }),
         written: Default::default(),
         measure_whole_tail: false,
+        // GitHub #6307: this road puts the board's count in the facts.
+        board_cores: None,
     };
 
     // RFC-0151 D7 -- until this bake writes or clears its levels, any there
@@ -913,6 +915,12 @@ pub fn run(args: Args) -> Result<()> {
                 )
             });
             rt.measure_whole_tail = facts.measure_whole_tail;
+            // GitHub #6307 -- the board's core count.
+            facts.board_cores = crate::orchestration::image_facts::board_cores_on(
+                &bringup.system,
+                target.as_deref(),
+                &board_catalog,
+            );
             facts.session_drive = bringup.manifest_path.parent().and_then(|dir| {
                 crate::orchestration::image_facts::session_drive_on(
                     &rmws,
@@ -2553,6 +2561,83 @@ execution:
         for part in ["`high`", "priority 10", "8 priorities"] {
             assert!(why.contains(part), "no {part:?} in: {why}");
         }
+    }
+
+    // GitHub #6307 -- the board's core count reaches the analysis on this
+    // road, not only a Zephyr image's `.config`.
+    /// The same workspace board, stating two cores and stating none: the
+    /// realized level the bake writes records the board's count, and no count
+    /// when the board states none, never an assumed one.
+    #[test]
+    fn a_boards_core_count_reaches_the_realized_level() {
+        crate::test_support::isolate_model_discovery();
+        let bake = |tag: &str, sched: &str| {
+            let dir = scratch_dir(&format!("board_cores_{tag}"));
+            write_sched_task_workspace(&dir);
+            for (file, board) in [("system.toml", true), ("config/system_model.yaml", false)] {
+                let path = dir.join("demo_bringup").join(file);
+                let mut text = fs::read_to_string(&path)
+                    .unwrap()
+                    .replace("posix", "freertos")
+                    .replace("priority = 10", "priority = 3")
+                    .replace("priority: 10", "priority: 3")
+                    .replace("priority = 80", "priority = 10")
+                    .replace("priority: 80", "priority: 10");
+                if board {
+                    text = text.replace("board = \"linux\"", "board = \"vendor-r5f\"");
+                }
+                fs::write(&path, text).unwrap();
+            }
+            fs::write(
+                dir.join("telem_pkg/nros-board.toml"),
+                format!(
+                    "[[board]]\nnames = [\"vendor-r5f\"]\nplatform = \"freertos\"\n\
+                     toolchain = \"stable\"\nentry_kind = \"board-run\"\n\
+                     supported_netstacks = []\n{sched}"
+                ),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("telem_pkg/package.xml"),
+                "<package format=\"3\"><name>telem_pkg</name><version>0.1.0</version>\
+                 <description>d</description><maintainer email=\"a@b.c\">a</maintainer>\
+                 <license>Apache-2.0</license><export>\
+                 <nano_ros_provides kind=\"board\" name=\"vendor-r5f\"/></export></package>",
+            )
+            .unwrap();
+            let levels = dir.join("levels");
+            run(Args {
+                workspace: Some(dir.clone()),
+                bringup: None,
+                target: Some("linux".into()),
+                out: Some(dir.join("build/demo_bringup")),
+                ahead_of_vendor: None,
+                file: None,
+                exec: None,
+                rmw: None,
+                dotconfig: None,
+                levels_dir: Some(levels.clone()),
+                validate_levels: false,
+                model: None,
+                for_entry: None,
+                nano_ros_path: None,
+            })
+            .expect("the bake builds");
+            let rir = fs::read_dir(&levels)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.to_string_lossy().ends_with(".rir.json"))
+                .unwrap_or_else(|| panic!("no realized level under {}", levels.display()));
+            let v: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(&rir).unwrap()).unwrap();
+            v["rir"]["cores"]["n_cores"].clone()
+        };
+        assert_eq!(
+            bake("two", "[board.sched]\ncores = 2\n"),
+            serde_json::json!(2)
+        );
+        assert_eq!(bake("unstated", ""), serde_json::Value::Null);
     }
 
     #[test]
