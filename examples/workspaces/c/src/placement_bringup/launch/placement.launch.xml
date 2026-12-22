@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!-- GitHub #7513: the launch file of placement_bringup. It starts both
+     nodes; system.toml's one [host.placed] block places /talker alone, so
+     the image is built without /listener. Why this form, and only this one,
+     exercises placement: see system.toml. -->
+<launch>
+  <!-- The talker publishes elsewhere, so the protected /chatter (see
+       placement.contract.yaml) is used by the unplaced listener alone. -->
+  <node pkg="talker_pkg" exec="talker" name="talker">
+    <remap from="/chatter" to="/placed_chatter"/>
+  </node>
+  <node pkg="listener_pkg" exec="listener" name="listener"/>
+</launch>

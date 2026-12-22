@@ -301,3 +301,44 @@ fn multihost_bake_emits_only_the_hosts_node() {
         }
     }
 }
+
+/// One `[host.*]` block that lists only some of a launch file's nodes places
+/// those and leaves the rest out of the image (GitHub #7513).
+///
+/// The multi-host rows above never reach this: a launch ARGUMENT drops the
+/// other host's node at resolve time, so each per-host model already holds
+/// only its own nodes and placement has nothing to exclude. Here the model
+/// holds /talker and /listener, and `execution.deploy` names /talker alone,
+/// which is the one SystemModel shape in which a node is in the model and not
+/// on the image (with several governing hosts an unlisted node is an error).
+///
+/// Building the fixture is the first assertion. Its contract E2E-protects
+/// /chatter for the unplaced listener only, and the C/C++ entry road, which
+/// installs no companion table, must refuse such a topic only for the nodes
+/// placed here (GitHub #7458): measured, placing /listener instead makes the
+/// same build refuse. The census asserts the second half, that the image
+/// registers /talker and not /listener.
+#[test]
+fn a_host_listing_some_nodes_places_only_those() {
+    use nros_tests::fixtures::{RequireFixture, build_native_workspace_c_entry_placed};
+    let entry = build_native_workspace_c_entry_placed().require("native c placed entry");
+    let census = nros_tests::census::take(entry, std::time::Duration::from_secs(20));
+    assert!(
+        census.status.success(),
+        "census run of {} exited {}: {}",
+        entry.display(),
+        census.status,
+        census.raw
+    );
+    let nodes = census.node_ids();
+    assert!(
+        nodes.iter().any(|n| n == "talker"),
+        "{} does not register /talker, the node its host places (census nodes: {nodes:?})",
+        entry.display()
+    );
+    assert!(
+        !nodes.iter().any(|n| n == "listener"),
+        "{} registers /listener, which its host does not place (census nodes: {nodes:?})",
+        entry.display()
+    );
+}

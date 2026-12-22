@@ -1,0 +1,30 @@
+# GitHub #7513: the interface of placement.launch.xml. /chatter is
+# E2E-protected and only /listener, which this image does not place
+# (system.toml's [host.placed]), subscribes to it, so the C entry road,
+# which installs no companion table, must not refuse the image.
+nodes:
+  talker:
+    paths:
+      on_timer:
+        trigger: { timer: { rate: 1Hz } }
+        output: [placed_chatter]
+    pub:
+      placed_chatter: {}
+  listener:
+    paths:
+      on_chatter:
+        trigger: { input: [chatter] }
+        output: []
+    sub:
+      chatter: { e2e: required }
+
+topics:
+  /chatter:
+    type: std_msgs/msg/String
+    sub: [listener/chatter]
+    e2e: { data_id: 0x0731 }
+    external: pub  # a talker on another host
+  /placed_chatter:
+    type: std_msgs/msg/String
+    pub: [talker/placed_chatter]
+    external: sub
