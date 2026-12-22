@@ -732,6 +732,18 @@ resolved-seed:
     fi
     ./tests/cmake-resolved-seed-tests.sh
 
+# GitHub #7550 -- a generated cargo root shared by two members (a Zephyr
+# image's `nros/image`, nros-c then nros-cpp) stays on the registry pins: the
+# second member's packages come from the pin set, not a fresh resolve against
+# the index. Script-mode generator runs, no build, ~3 s. A cargo cache without
+# the pinned crates is a REPORTED skip (tests/cmake-seed-cargo-lock-tests.sh).
+[group('needs:cli')]
+[group('needs:cmake')]
+[metadata("topic", "cmake-build")]
+[metadata("guideline", "GL-0153")]
+seed-cargo-lock:
+    @./tests/cmake-seed-cargo-lock-tests.sh
+
 # phase-530 W5 (RFC-0120 D5) -- every hooked host configure runs `nros configure`
 # through ONE helper (`nros_configure_hook`): once per configure, the image the
 # configure builds, no-op for a guest and inside the census host build, FATAL on

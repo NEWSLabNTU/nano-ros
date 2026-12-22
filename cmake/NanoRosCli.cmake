@@ -250,15 +250,47 @@ function(nros_seed_cargo_lock dir)
         # can be shared between build dirs (the image crate's), and reseeding it
         # would put a raw, not yet completed lock under a sibling's `--locked`
         # build for a moment.
+        #
+        # "Already on the pins" means COMPLETE for this root as well (GitHub
+        # #7550). The completion below prunes every pin the root's graph does
+        # not use, so a shared root completed for one member (the image's
+        # nros-c) holds no pin for a package only a later member reaches (its
+        # nros-cpp: zerocopy). `dev lock check` reads the packages present and
+        # passes; cargo then resolved the new member's packages fresh, against
+        # the index, off the pins: `zerocopy 0.8.66` against a pinned 0.8.50,
+        # silently where the cargo cache held it and as an UNSEEDED fallback
+        # where it did not. So a lock that would have to move to resolve this
+        # root (`--locked` refuses) is reseeded like a drifted one.
+        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NanoRosRustTool.cmake")
+        nros_rust_tool(_cargo cargo)
         set(_rc 1)
         if(EXISTS "${dir}/Cargo.lock")
             execute_process(
                 COMMAND "${_SL_TOOL}" dev lock check "${dir}" --nano-ros-path "${_SL_REPO}"
                 WORKING_DIRECTORY "${dir}"
                 RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
+            if(_rc EQUAL 0)
+                execute_process(
+                    COMMAND "${_cargo}" metadata --offline --locked --format-version 1
+                            --manifest-path "${dir}/Cargo.toml"
+                    WORKING_DIRECTORY "${dir}"
+                    RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
+            endif()
         endif()
     endif()
+    set(_prev "")
     if(_SL_TOOL AND EXISTS "${_SL_TOOL}" AND NOT _rc EQUAL 0)
+        # A lock that is here and not BOTH on the pins and complete is seeded
+        # again from the FULL pin set (GitHub #7550). `dev lock seed` leaves a
+        # present lock in place and only moves its drifted entries, so a lock
+        # pruned to an earlier member set kept no pin for what a new member
+        # reaches. The old lock is set aside, not deleted: if the reseeded one
+        # cannot be completed either, it comes back and the root resolves as
+        # it did before.
+        if(EXISTS "${dir}/Cargo.lock")
+            set(_prev "${dir}/Cargo.lock.nros-prev")
+            file(RENAME "${dir}/Cargo.lock" "${_prev}")
+        endif()
         execute_process(
             COMMAND "${_SL_TOOL}" dev lock seed "${dir}" --nano-ros-path "${_SL_REPO}"
             WORKING_DIRECTORY "${dir}"
@@ -278,8 +310,6 @@ function(nros_seed_cargo_lock dir)
         # own working directory, outside the workspace, the lock lacked them,
         # and the `--locked` build refused to add them (#7243, seen on the
         # metadata probe's glue crate in a copied-out template).
-        include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/NanoRosRustTool.cmake")
-        nros_rust_tool(_cargo cargo)
         execute_process(
             COMMAND "${_cargo}" metadata --offline --format-version 1
                     --manifest-path "${dir}/Cargo.toml"
@@ -289,6 +319,13 @@ function(nros_seed_cargo_lock dir)
             set(_ok TRUE)
         else()
             set(_why "the seeded lock does not resolve offline: ${_err}")
+        endif()
+    endif()
+    if(_prev)
+        if(_ok)
+            file(REMOVE "${_prev}")
+        else()
+            file(RENAME "${_prev}" "${dir}/Cargo.lock")
         endif()
     endif()
     if(NOT _ok)
