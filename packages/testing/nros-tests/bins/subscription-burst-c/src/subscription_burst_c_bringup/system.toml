@@ -1,0 +1,12 @@
+# GitHub #7448 -- the C burst probe. The locator and domain stay runtime env
+# on Linux (`NROS_LOCATOR` / `ROS_DOMAIN_ID`).
+
+[system]
+name = "subscription_burst_c"
+rmw = "zenoh"
+domain_id = 0
+
+# Host build: the hand-written main() is the image's owned entry.
+[image.linux]
+board = "linux"
+entry = "subscription_burst_c"

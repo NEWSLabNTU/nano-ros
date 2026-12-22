@@ -3057,6 +3057,28 @@ image = "linux"
 # hands the rows to every cargo build its configure drives.
 # `tests/image_env_cmake_knob.rs` asserts the built binary reports them. One
 # RMW: the knobs are not backend-specific.
+# GitHub #7448 -- four messages published together reach a C subscription of
+# depth 2 (two a pass) and a C++ one whose callback takes a MessageInfo (one a
+# pass), each within 1 s under a 4 s spin budget. Consumed by
+# `tests/subscription_burst_programs.rs`.
+[[workspace_fixture]]
+id = "subscription-burst-c"
+platform = "linux"
+lang = "c"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/bins/subscription-burst-c"
+bringup = "src/subscription_burst_c_bringup"
+image = "linux"
+
+[[workspace_fixture]]
+id = "subscription-burst-cpp"
+platform = "linux"
+lang = "cpp"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/bins/subscription-burst-cpp"
+bringup = "src/subscription_burst_cpp_bringup"
+image = "linux"
+
 [[workspace_fixture]]
 id = "image-env-probe-c"
 platform = "linux"

@@ -1977,6 +1977,12 @@ pub const LOG_ARENA_PROBE_LINE: &str = "log-arena-probe: ";
 /// compile-time ceiling admits INFO / WARN on a logger set to DEBUG.
 pub const IMAGE_ENV_PROBE_LINE: &str = "image-env-probe-c: ";
 
+// GitHub #7448.
+/// The one line `bins/subscription-burst-{c,cpp}` print: `<lang> got=<n>`, the
+/// delivery times in seconds since the first publish, then `s -> PROMPT` or
+/// `s -> LATE`.
+pub const SUBSCRIPTION_BURST_LINE: &str = "BURST ";
+
 /// phase-481 W4 — the workspace twin of [`IMAGE_ENV_PROBE_LINE`]
 /// (`fixtures/image_config_ws`, `probe_pkg`): the same three fields, printed by
 /// a component in a GENERATED workspace entry.
