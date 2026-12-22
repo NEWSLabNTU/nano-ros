@@ -978,4 +978,98 @@ out="$(AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b2" 2>&1 | tr -s ' \n' '  ')" || 
 expect "17. a DIRECTORY with no sources is refused by name" "no source files found in directory" "$out"
 fi  # have_cli (case 17)
 
+# 18. A library nano-ros provides steps aside for the workspace's own copy of it.
+#     L4 vendors OSQP as a workspace package `osqp_vendor` whose CMakeLists
+#     defines `osqp` and creates `osqp::osqp` only if it is not a target yet; a
+#     consumer runs find_package(osqp_vendor), then find_package(osqp). The
+#     package below is that shape. find_package(osqp) is nano-ros's module (no
+#     workspace package is NAMED osqp, so no workspace stub shadows it), and:
+#       - with osqp_vendor configured first, it hands out the workspace's
+#         osqp::osqp, says so once, and builds nothing of its own;
+#       - run before osqp_vendor is configured, it refuses, naming the <depend>
+#         that orders it first (before, it built nano-ros's OSQP, claimed
+#         osqp::osqp, and the workspace package silently skipped its own);
+#       - a configured osqp_vendor with no osqp::osqp is refused by name.
+#     A ported library whose find name IS a workspace package name is shadowed
+#     by that package's stub already: a workspace `angles` wins over the port.
+if [ "$have_cli" -eq 1 ]; then
+w="$WORK/ws-step-aside"
+mkdir -p "$w/src/osqp_vendor" "$w/src/mpc" "$w/src/early" "$w/src/angles/include/angles" "$w/src/user_angles"
+for p in osqp_vendor mpc early angles user_angles; do
+    printf '<package format="3"><name>%s</name><buildtool_depend>ament_cmake</buildtool_depend></package>\n' "$p" \
+        > "$w/src/$p/package.xml"
+done
+: > "$w/src/osqp_vendor/osqp.c"
+cat > "$w/src/osqp_vendor/CMakeLists.txt" <<'CML'
+project(osqp_vendor C)
+find_package(ament_cmake REQUIRED)
+add_library(osqp STATIC osqp.c)
+if(NOT NO_OSQP_TARGET AND NOT TARGET osqp::osqp)
+    add_library(osqp::osqp INTERFACE IMPORTED GLOBAL)
+    target_link_libraries(osqp::osqp INTERFACE osqp)
+endif()
+ament_export_libraries(osqp)
+ament_package()
+CML
+for p in mpc early; do
+cat > "$w/src/$p/CMakeLists.txt" <<CML
+project($p CXX)
+find_package(ament_cmake REQUIRED)
+find_package(osqp REQUIRED)
+get_target_property(_l osqp::osqp INTERFACE_LINK_LIBRARIES)
+message(STATUS "$p osqp::osqp=[\${_l}]")
+if(TARGET nros-osqp)
+    message(STATUS "$p: nano-ros built its own OSQP")
+endif()
+CML
+done
+cat > "$w/src/angles/CMakeLists.txt" <<'CML'
+project(angles CXX)
+find_package(ament_cmake REQUIRED)
+ament_package()
+CML
+cat > "$w/src/user_angles/CMakeLists.txt" <<'CML'
+project(user_angles CXX)
+find_package(ament_cmake REQUIRED)
+find_package(angles REQUIRED)
+if(TARGET nros-angles)
+    message(STATUS "user_angles: the nano-ros port was loaded")
+else()
+    message(STATUS "user_angles: the workspace's angles")
+endif()
+CML
+mksa() {
+    cat > "$w/CMakeLists.txt" <<CML
+cmake_minimum_required(VERSION 3.22)
+project(ws_step_aside C CXX)
+add_library(nros_runtime_stand_in INTERFACE)
+add_library(NanoRos::NanoRosCpp ALIAS nros_runtime_stand_in)
+set(NROS_INTERFACE_SEARCH_PATH "\${CMAKE_SOURCE_DIR}/src")
+include("$ROOT/cmake/NanoRosAmentSurface.cmake")
+$1
+CML
+    rm -rf "$w/b"
+    AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b" "${@:2}" 2>&1 | tr -s ' \n' '  '
+}
+out="$(mksa 'add_subdirectory(src/osqp_vendor)
+add_subdirectory(src/mpc)')" || true
+expect "18. osqp_vendor first: the workspace configures" "Generating done" "$out"
+expect "18. ...find_package(osqp) hands out the workspace's osqp::osqp" "mpc osqp::osqp=[osqp]" "$out"
+expect "18. ...and says so once" "find_package(osqp) uses this workspace's own \`osqp_vendor\` package" "$out"
+refute "18. ...and builds no OSQP of its own" "mpc: nano-ros built its own OSQP" "$out"
+out="$(mksa 'add_subdirectory(src/early)
+add_subdirectory(src/osqp_vendor)')" || true
+expect "18. find_package(osqp) before osqp_vendor is configured is refused" \
+    "find_package(osqp) in early ran before this workspace's own \`osqp_vendor\` package was configured" "$out"
+expect "18. ...naming the <depend> that orders it first" "Add <depend>osqp_vendor</depend> to early's package.xml" "$out"
+refute "18. ...and builds no OSQP" "early: nano-ros built its own OSQP" "$out"
+out="$(mksa 'add_subdirectory(src/osqp_vendor)
+add_subdirectory(src/mpc)' -DNO_OSQP_TARGET=ON)" || true
+expect "18. a configured osqp_vendor with no osqp::osqp is refused by name" \
+    "\`osqp_vendor\` package is configured but defines no \`osqp::osqp\` target" "$out"
+out="$(mksa 'add_subdirectory(src/angles)
+add_subdirectory(src/user_angles)')" || true
+expect "18. a same-name workspace package shadows a ported library" "user_angles: the workspace's angles" "$out"
+fi  # have_cli (case 18)
+
 [ "$fail" -eq 0 ] && echo "cmake-ament-surface: OK" || { echo "cmake-ament-surface: FAILED"; exit 1; }

@@ -28,12 +28,16 @@
 # which autoware_osqp_interface defaults to) every solve allocates and frees
 # again, about 40 KB at a 50-step horizon.
 #
+# A workspace that has its own `osqp_vendor` package (L4 vendors one) gets that
+# package's `osqp::osqp`, not this module's: see `_NrosPortStepAside.cmake`.
+#
 # HOSTED images only, for now. On an RTOS or bare-metal image this module
 # refuses at configure time: how a board image provides the solver's memory is
 # not decided yet.
 
 include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosLocate.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosPlatformFamily.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/_NrosPortStepAside.cmake")
 
 set(osqp_VERSION "0.6.2")
 
@@ -126,6 +130,23 @@ function(_nros_osqp_build _src _qsrc)
     target_compile_options(nros-osqp PRIVATE -w $<$<NOT:$<CONFIG:Debug>>:-O3>)
     target_compile_options(nros-qdldl PRIVATE -w $<$<NOT:$<CONFIG:Debug>>:-O3>)
 endfunction()
+
+_nros_port_step_aside(osqp _nosqp_ws_pkg PACKAGES osqp_vendor)
+if(_nosqp_ws_pkg)
+    if(NOT TARGET osqp::osqp)
+        message(FATAL_ERROR
+            "nano-ros: this workspace's own `${_nosqp_ws_pkg}` package is configured but defines "
+            "no `osqp::osqp` target, which find_package(osqp) hands to its callers. Define it in "
+            "`${_nosqp_ws_pkg}` (Humble's osqp_vendor exports `osqp::osqp`), or remove the package "
+            "to use nano-ros's OSQP.")
+    endif()
+    # The version above is nano-ros's OSQP; the workspace's package is its own,
+    # and a package version is not an OSQP version (Humble's osqp_vendor 0.2.0
+    # carries OSQP 0.6.2), so none is claimed and none is checked.
+    unset(osqp_VERSION)
+    set(osqp_FOUND TRUE)
+    return()
+endif()
 
 if(NOT TARGET osqp::osqp)
     if(DEFINED NROS_PLATFORM AND NOT NROS_PLATFORM STREQUAL "")

@@ -281,7 +281,11 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
   `osqp_update_*` calls allocate nothing. With polishing on
   (`settings->polish = 1`, which autoware_osqp_interface defaults to), every
   solve allocates and frees again. On an RTOS or bare-metal image
-  `find_package(osqp)` is refused for now.
+  `find_package(osqp)` is refused for now. If your workspace has its own
+  `osqp_vendor` package, `find_package(osqp)` hands out that package's
+  `osqp::osqp` instead and builds no OSQP of its own; a package that calls
+  `find_package(osqp)` then needs `<depend>osqp_vendor</depend>`, so the
+  vendor package configures first, or the configure stops saying so.
 - **message_filters** (`<depend>message_filters</depend>`,
   `message_filters::Subscriber`, `Synchronizer` with `ApproximateTime` or
   `ExactTime`, `TimeSynchronizer`) works unchanged on Linux images: ROS 2
