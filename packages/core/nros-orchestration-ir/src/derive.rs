@@ -627,8 +627,17 @@ fn derive_sched_tasks_with_caps(
     let callback_ranks = crate::callback_rank::callback_ranks(&ranked, input, &m1);
     let budget_requests = crate::budget_request::budget_requests(&m1, model);
     let node_ranks = crate::callback_rank::runtime_bound_ranks(&callback_ranks);
+    // GitHub #6307 -- the image's core count: the board's reaches every road
+    // through the facts; a plan that states one (none does yet) keeps it.
+    // Resolved before the early return, so an image with nothing to rank
+    // still records how many cores it has.
+    let cores = crate::cores::Cores {
+        board: priority_plan.cores.board.or(facts.board_cores),
+        build: priority_plan.cores.build,
+    };
     if node_ranks.is_empty() {
         return DerivedSchedule {
+            cores: cores.resolve(),
             degradations: unanalysable,
             refusals,
             callback_records,
@@ -861,11 +870,9 @@ fn derive_sched_tasks_with_caps(
     // The image's core count: the build's, never more than the board's,
     // and a pin it cannot check is a finding (`crate::cores`).
     let pinned_cores: Vec<u32> = pins.values().filter_map(|(_, core, _)| *core).collect();
-    out.cores = priority_plan.cores.resolve();
-    out.degradations.extend(crate::cores::core_findings(
-        priority_plan.cores,
-        &pinned_cores,
-    ));
+    out.cores = cores.resolve();
+    out.degradations
+        .extend(crate::cores::core_findings(cores, &pinned_cores));
     let (max_levels, cap_source) = match priority_plan.max_levels {
         Some(n) => (n, "image"),
         None => (
@@ -2156,6 +2163,50 @@ mod tests {
         (m, g, profile)
     }
 
+    // GitHub #6307.
+    /// The board's core count reaches the derivation through the facts, on
+    /// every road: it is the count when nothing else states one, the build's
+    /// smaller count still wins, and a build that states more than the board
+    /// is a finding and gets the board's.
+    #[test]
+    fn the_boards_core_count_reaches_the_derivation_through_the_facts() {
+        let (m, g, _) = rate_nodes(&[("a", 100.0, 0.3)]);
+        let run = |board: Option<u16>, build: Option<u16>| {
+            let mut plan = island_plan();
+            plan.cores.build = build;
+            derive_sched_tasks_in_plan_with_facts(
+                &m,
+                "zephyr",
+                &g,
+                &plan,
+                &ImageFacts {
+                    board_cores: board,
+                    ..ImageFacts::default()
+                },
+            )
+        };
+        assert_eq!(run(None, None).cores.n_cores, None, "nothing states it");
+        assert_eq!(
+            run(Some(2), None).cores.n_cores,
+            Some(2),
+            "the board's count"
+        );
+        assert_eq!(
+            run(Some(2), Some(1)).cores.n_cores,
+            Some(1),
+            "the build's subset"
+        );
+        let over = run(Some(2), Some(4));
+        assert_eq!(over.cores.n_cores, Some(2));
+        assert!(
+            over.degradations
+                .iter()
+                .any(|d| d.dim == "cores" && d.reason.contains("runs 4 cores")),
+            "{:#?}",
+            over.degradations
+        );
+    }
+
     /// The image's selected WCET profile, carried in its facts, is what
     /// gives each callback its C and suspension on the roads that derive
     /// through the facts; with no profile both stay unstated.
@@ -2306,6 +2357,7 @@ mod tests {
                     session_drive: None,
                     rmw_write: None,
                     measure_whole_tail: false,
+                    board_cores: None,
                 },
             )
         };

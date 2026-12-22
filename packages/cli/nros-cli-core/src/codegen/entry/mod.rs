@@ -1087,6 +1087,8 @@ fn derive_entry_sched_tasks(
     )?;
     // GitHub #6820 -- an image built for measurement is refused.
     facts.measure_whole_tail = rt.measure_whole_tail;
+    // GitHub #6307 -- the board's core count.
+    facts.board_cores = rt.board_cores;
     // GitHub #6713 -- this road generates the entry, so what each node's
     // executor runs is what its component's code set, which the fresh probe
     // sidecars of the workspace the model was synced in state.
@@ -1352,6 +1354,10 @@ pub struct RtRequest {
     /// The image is built for measurement (`executor.measure_whole_tail`),
     /// which the analysis refuses to bound.
     pub measure_whole_tail: bool,
+    // GitHub #6307.
+    /// How many cores the image's board says its kernel schedules
+    /// (`[board.sched] cores`); `None` when nothing states it.
+    pub board_cores: Option<u16>,
 }
 
 impl RtRequest {

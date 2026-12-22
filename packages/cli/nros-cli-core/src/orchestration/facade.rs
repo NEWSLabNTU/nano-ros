@@ -748,6 +748,13 @@ impl AdapterSite<'_> {
                     bringup_dir,
                     crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
                 ),
+                // GitHub #6307 -- the board's core count.
+                board_cores: crate::orchestration::image_facts::board_cores_for_image(
+                    sys,
+                    image_id,
+                    bringup_dir,
+                    crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
+                ),
                 // GitHub #6597 -- the hops a sample takes into this image.
                 transport: crate::orchestration::image_facts::transport_for_image(
                     rmws,

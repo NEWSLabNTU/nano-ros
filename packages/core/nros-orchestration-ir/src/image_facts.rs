@@ -109,6 +109,13 @@ pub struct ImageFacts {
     /// tail, which the probe, built without the knob, does not report. The
     /// real-time analysis refuses such an image rather than bound it.
     pub measure_whole_tail: bool,
+    // GitHub #6307.
+    /// How many cores the image's board says one image's kernel schedules
+    /// (`[board.sched] cores`); `None` when the image names no board or the
+    /// board states none. The derivation takes it as the board's half of
+    /// [`crate::cores::Cores`] when the priority plan has none, so the count
+    /// reaches the analysis on every road, not only a Zephyr image's build.
+    pub board_cores: Option<u16>,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -196,6 +203,9 @@ impl ImageFactsFile {
             }
             if f.measure_whole_tail {
                 out.push_str("measure_whole_tail = true\n");
+            }
+            if let Some(n) = f.board_cores {
+                out.push_str(&format!("board_cores = {n}\n"));
             }
             // A stated empty list is not an absent one.
             if let Some(locks) = &f.rmw_locks {
@@ -334,6 +344,21 @@ impl ImageFactsFile {
                         origin.display()
                     )
                 })?,
+            };
+            // GitHub #6307.
+            let board_cores = match t.get("board_cores") {
+                None => None,
+                Some(v) => Some(
+                    v.as_integer()
+                        .and_then(|n| u16::try_from(n).ok())
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| {
+                            format!(
+                                "{}: `{at}.board_cores` is not a core count",
+                                origin.display()
+                            )
+                        })?,
+                ),
             };
             let timing = match t.get("timing") {
                 None => None,
@@ -516,6 +541,7 @@ impl ImageFactsFile {
                 session_drive,
                 executors,
                 measure_whole_tail,
+                board_cores,
             })
         };
         let mut images = BTreeMap::new();
@@ -650,6 +676,7 @@ mod tests {
             session_drive: None,
             rmw_write: None,
             measure_whole_tail: false,
+            board_cores: None,
         }
     }
 
@@ -742,6 +769,14 @@ mod tests {
             Some("measured".into()),
             ImageFacts {
                 measure_whole_tail: true,
+                ..facts(None)
+            },
+        );
+        // GitHub #6307 -- the board's core count.
+        f.images.insert(
+            Some("dual".into()),
+            ImageFacts {
+                board_cores: Some(2),
                 ..facts(None)
             },
         );
@@ -953,6 +988,7 @@ mod tests {
                 }]),
                 rmw_write: None,
                 measure_whole_tail: false,
+                board_cores: None,
             },
         );
         f.images.insert(
@@ -990,6 +1026,7 @@ mod tests {
                 rmw_tasks: Some(vec![]),
                 rmw_write: None,
                 measure_whole_tail: false,
+                board_cores: None,
             },
         );
         let text = f.render();
