@@ -2652,6 +2652,31 @@ def validate_fixtures(entries):
     return count
 
 
+
+def index_board_name(key, manifest):
+    """The name the SDK index knows a board by, for a row's `board_key`
+    (GitHub #7221).
+
+    A board example's key is the first of its descriptor's names no other
+    board claims, which can be an alias: `mps2-an385-freertos` is listed as
+    `names = ["freertos", "mps2-an385-freertos"]`, so its key is `freertos`,
+    and the index has no `[board.freertos]`. A caller that looks the key up
+    there (`nros_board_tools_missing`, the tier-preconditions probe) then
+    reported a pinned tool missing that `nros setup` could never supply. The
+    answer is the key when the index names it, else the one descriptor name
+    it does; with none, or more than one, the key, so the caller's own
+    refusal names it.
+    """
+    import board_examples as _bx
+    import index_tool as _it
+
+    if _it.board_packages(key) is not None:
+        return key
+    root = Path(manifest).resolve().parents[1]
+    names = next((ex.board.names for ex in _bx.examples(root) if ex.board.key == key), ())
+    known = sorted(n for n in names if _it.board_packages(n) is not None)
+    return known[0] if len(known) == 1 else key
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument(
@@ -2806,13 +2831,13 @@ def main():
             sys.exit("fixtures-manifest: lane-boards needs exactly one of --coords-from FILE "
                      "(a scope's coordinates) or --every-row")
         coords = None if a.every_row else _coords_for(a.coords_from)
-        boards = {
+        keys = {
             e["board_key"]
             for e in load_workspace_fixtures(a.manifest)
             if e.get("derived") and (coords is None or row_in_coords(e, coords))
         }
-        for key in sorted(boards):
-            sys.stdout.write(f"{key}\n")
+        for name in sorted({index_board_name(k, a.manifest) for k in keys}):
+            sys.stdout.write(f"{name}\n")
         return
 
     if a.command == "lane-sources":

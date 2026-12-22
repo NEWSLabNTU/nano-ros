@@ -89,6 +89,24 @@ else
     echo "ok   lane-boards scope (refused without one; --every-row holds every lane's boards)"
 fi
 
+# GitHub #7221 -- every board `lane-boards` names is one the SDK index has a
+# `[board.*]` row for, because the tier-preconditions probe looks each up
+# there and remedies it with `nros setup <board>`. A board example keyed by an
+# alias (`freertos`, for mps2-an385-freertos) used to be named by the alias,
+# which no index row and no setup run could satisfy.
+unknown=""
+for b in $every; do
+    python3 "$ROOT/scripts/lib/index_tool.py" board-packages "$b" >/dev/null 2>&1 || unknown="$unknown $b"
+done
+has_an385=0
+case $'\n'"$every"$'\n' in *$'\nmps2-an385-freertos\n'*) has_an385=1 ;; esac
+if [ -n "$unknown" ] || [ "$has_an385" -eq 0 ]; then
+    echo "FAIL: lane-boards names board(s) the SDK index has no [board.*] for:${unknown:- (none; but mps2-an385-freertos is missing)}" >&2
+    fail=1
+else
+    echo "ok   lane-boards names only boards the SDK index knows (mps2-an385-freertos, not its alias freertos)"
+fi
+
 # GitHub #7047 -- `lane-sources` derives a build's platform sources from its
 # rows. The `linux` module lane builds the compile-check stage unnarrowed, so
 # its `nuttx_env_probe` row needs the NuttX kernel and apps; a lane holding
