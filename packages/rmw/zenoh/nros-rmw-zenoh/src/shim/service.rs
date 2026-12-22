@@ -2,7 +2,6 @@
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 
-use atomic_waker::AtomicWaker;
 use portable_atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use nros_rmw::{ClientTrait, ServiceInfo, ServiceRequest, ServiceTrait, TransportError};
@@ -287,7 +286,7 @@ pub(super) struct ServiceBuffer {
     pub(super) tail: AtomicUsize,
     /// Phase 122.3.c.6.e -- waker registered by event-driven service
     /// servers. Woken by `queryable_callback` after a request lands.
-    pub(super) waker: AtomicWaker,
+    pub(super) waker: super::WakeCell,
     /// phase-328 (issue 0348) -- the owning zpico session pool slot, recorded
     /// at server-registration time. `queryable_callback` reads it back so
     /// `zpico_queryable_take_reply_seq(session, ...)` addresses the correct
@@ -311,7 +310,7 @@ impl ServiceBuffer {
             ring: InboxRing::unbound(),
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
-            waker: AtomicWaker::new(),
+            waker: super::WakeCell::new(),
             session: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
             queryable: core::sync::atomic::AtomicI32::new(-1),
             drops: InboxDrops::new(),
@@ -987,7 +986,9 @@ fn deliver(buffer_index: usize, payload: *const u8, payload_len: usize) {
     // parked server slept out its whole `spin_once` slice before dispatching
     // the request. Measured on native zenoh: every service round trip took one
     // 10 ms slice (p50 10.1 ms).
-    super::wake_entity_or_session(&buffer.waker, super::session_wake_index(session));
+    buffer
+        .waker
+        .wake_or_session(super::session_wake_index(session));
 }
 
 // ============================================================================
@@ -1691,7 +1692,11 @@ impl Drop for ZenohServiceServer {
     /// receiving, and lose any reply they still hold, once it is dropped. A
     /// node's lifecycle servers are one object in `nros-node` and are dropped
     /// together, which is the only shape this serves.
+    ///
+    /// GitHub #7485 -- first, no wake through this server's cell may still be
+    /// running when its host entry is freed.
     fn drop(&mut self) {
+        self.buf.get().waker.disarm();
         if let Some((group, endpoint)) = self.lifecycle {
             let entry = &LIFECYCLE_GROUPS[group];
             let _ = entry.members[endpoint].compare_exchange(
@@ -1904,8 +1909,8 @@ use crate::zpico::ZPICO_MAX_PENDING_GETS;
 /// Registered by `Promise::poll()`, woken from the C shim when a reply arrives
 /// or the channel closes.
 const REPLY_WAKER_COUNT: usize = ZPICO_MAX_SESSIONS * ZPICO_MAX_PENDING_GETS;
-static REPLY_WAKERS: [AtomicWaker; REPLY_WAKER_COUNT] =
-    [const { AtomicWaker::new() }; REPLY_WAKER_COUNT];
+static REPLY_WAKERS: [super::WakeCell; REPLY_WAKER_COUNT] =
+    [const { super::WakeCell::new() }; REPLY_WAKER_COUNT];
 
 /// C callback invoked by zpico.c when a pending get slot gets a reply.
 ///
@@ -1929,7 +1934,7 @@ unsafe extern "C" fn reply_waker_callback(session_index: i32, slot: i32) {
         // channel-close edge too — a timeout is something a waiter must also
         // see. A get the owning executor armed (phase-397 W2) wakes that
         // executor alone.
-        super::wake_entity_or_session(&REPLY_WAKERS[idx], session_index);
+        REPLY_WAKERS[idx].wake_or_session(session_index);
         return;
     }
     super::fire_runtime_wake(session_index);
@@ -2027,7 +2032,16 @@ pub struct ZenohServiceClient {
     /// outstanding request. `REPLY_WAKERS` is keyed per pending get, so a
     /// waker registered before a request exists had nowhere to go; this
     /// keeps it, and `track_outstanding` arms each new get with it.
-    entity_waker: AtomicWaker,
+    entity_waker: super::WakeCell,
+    /// GitHub #7485 -- the `REPLY_WAKERS` slots this client has ever armed, one
+    /// bit per pending-get handle. A running wake re-arms every outstanding
+    /// slot from the read task, so a slot this client already stopped tracking
+    /// can be armed again; drop disarms every slot in the mask, not only the
+    /// ones still tracked.
+    armed_slots: portable_atomic::AtomicU32,
+    /// GitHub #7485 -- set when the client starts dropping, so a wake that is
+    /// still running does not re-arm any cell afterwards.
+    closing: portable_atomic::AtomicBool,
     /// issue 1437 — the profile `qos::admit` GRANTED. One profile for both
     /// directions; see `ZenohServiceServer::granted_qos` for why that is the
     /// honest answer on this backend and not a shortcut.
@@ -2139,7 +2153,9 @@ impl ZenohServiceClient {
             pending_handles: heapless::Vec::new(),
             rmw_gid: [0u8; RMW_GID_SIZE],
             request_seq: AtomicSeqCounter::new(0),
-            entity_waker: AtomicWaker::new(),
+            entity_waker: super::WakeCell::new(),
+            armed_slots: portable_atomic::AtomicU32::new(0),
+            closing: portable_atomic::AtomicBool::new(false),
             granted_qos: nros_rmw::QoSProfile::QOS_PROFILE_UNKNOWN,
             refused_len: None,
             response_info: nros_rmw::ServiceRequestInfo::NOT_REPORTED,
@@ -2172,10 +2188,24 @@ impl ZenohServiceClient {
     /// slot is emptied whenever this client stops tracking the get, and the
     /// callback then finds nothing to wake (it falls back to the session's
     /// runtime wake, which owns nothing of this client's).
+    ///
+    /// GitHub #7485 -- `disarm` also waits out a wake through the slot that is
+    /// already running (see [`super::WakeCell::disarm`]).
     fn disarm(&self, handle: i32) {
         if (handle as usize) < ZPICO_MAX_PENDING_GETS {
             let idx = self.session_index * ZPICO_MAX_PENDING_GETS + handle as usize;
-            drop(REPLY_WAKERS[idx].take());
+            REPLY_WAKERS[idx].disarm();
+        }
+    }
+
+    /// Arm the get in `handle`'s slot with `waker`, and remember the slot
+    /// (GitHub #7485, see `armed_slots`).
+    fn arm(&self, handle: i32, waker: &core::task::Waker) {
+        if (handle as usize) < ZPICO_MAX_PENDING_GETS {
+            // phase-328/#376 — session-scoped slot (matches reply_waker_callback).
+            let idx = self.session_index * ZPICO_MAX_PENDING_GETS + handle as usize;
+            self.armed_slots.fetch_or(1 << handle, Ordering::SeqCst);
+            REPLY_WAKERS[idx].register(waker);
         }
     }
 
@@ -2213,10 +2243,7 @@ impl ZenohServiceClient {
         // the response on its next pass regardless, so it is a late wake, not
         // a lost reply.
         if let Some(waker) = self.entity_waker.take() {
-            if (handle as usize) < ZPICO_MAX_PENDING_GETS {
-                let idx = self.session_index * ZPICO_MAX_PENDING_GETS + handle as usize;
-                REPLY_WAKERS[idx].register(&waker);
-            }
+            self.arm(handle, &waker);
             self.entity_waker.register(&waker);
         }
     }
@@ -2226,10 +2253,33 @@ impl ZenohServiceClient {
 /// session, and closing the session runs their droppers, which call
 /// `reply_waker_callback`. Each slot this client armed is emptied first, so
 /// that callback cannot reach the freed host entry its waker points at.
+///
+/// GitHub #7485 -- and no wake through any of them may still be running when
+/// the host entry is freed. A running wake re-arms every outstanding slot, so
+/// the cells are emptied, then every running wake is waited out, then they are
+/// emptied again; `closing` stops a wake that started before the first pass
+/// from arming anything after the last.
 impl Drop for ZenohServiceClient {
     fn drop(&mut self) {
-        self.forget_gets(|_| false);
-        drop(self.entity_waker.take());
+        self.closing.store(true, Ordering::SeqCst);
+        let base = self.session_index * ZPICO_MAX_PENDING_GETS;
+        let armed = self.armed_slots.load(Ordering::SeqCst);
+        let cells = || {
+            (0..ZPICO_MAX_PENDING_GETS)
+                .filter(move |h| armed & (1 << h) != 0)
+                .map(move |h| &REPLY_WAKERS[base + h])
+                .chain(core::iter::once(&self.entity_waker))
+        };
+        for cell in cells() {
+            drop(cell.take());
+        }
+        for cell in cells() {
+            cell.wait_idle();
+        }
+        for cell in cells() {
+            drop(cell.take());
+        }
+        self.pending_handles.clear();
     }
 }
 
@@ -2237,17 +2287,19 @@ impl ClientTrait for ZenohServiceClient {
     type Error = TransportError;
 
     fn register_waker(&self, waker: &core::task::Waker) -> bool {
+        // GitHub #7485 -- a wake still running while the client drops calls
+        // this from the read task; arming anything now would outlive the
+        // client.
+        if self.closing.load(Ordering::SeqCst) {
+            return true;
+        }
         // Issue 1940 — kept for the gets not yet sent; see `entity_waker`.
         self.entity_waker.register(waker);
         // Wake on any outstanding handle — `rclc_client_call`'s resend
         // can leave several gens in flight; any of them could complete
         // first (see `pending_handles` docs).
         for &(handle, _seq) in &self.pending_handles {
-            if (handle as usize) < ZPICO_MAX_PENDING_GETS {
-                // phase-328/#376 — session-scoped slot (matches reply_waker_callback).
-                let idx = self.session_index * ZPICO_MAX_PENDING_GETS + handle as usize;
-                REPLY_WAKERS[idx].register(waker);
-            }
+            self.arm(handle, waker);
         }
         true
     }
@@ -2713,7 +2765,9 @@ pub(super) mod tests {
             pending_handles,
             rmw_gid: [0u8; RMW_GID_SIZE],
             request_seq: AtomicSeqCounter::new(0),
-            entity_waker: AtomicWaker::new(),
+            entity_waker: crate::shim::WakeCell::new(),
+            armed_slots: portable_atomic::AtomicU32::new(0),
+            closing: portable_atomic::AtomicBool::new(false),
             granted_qos: nros_rmw::QoSProfile::QOS_PROFILE_UNKNOWN,
             refused_len: None,
             response_info: nros_rmw::ServiceRequestInfo::NOT_REPORTED,

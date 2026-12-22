@@ -2,7 +2,6 @@
 
 use core::marker::PhantomData;
 
-use atomic_waker::AtomicWaker;
 use portable_atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use nros_rmw::{Subscription, TransportError};
@@ -87,7 +86,7 @@ pub(super) struct SubscriberBuffer {
     /// Async waker — registered by `Future::poll()`, woken from the
     /// notify callback when data arrives. Enables event-driven
     /// async without busy-polling.
-    pub(super) waker: AtomicWaker,
+    pub(super) waker: super::WakeCell,
     /// Pool index of the session this subscriber was declared on, so its
     /// arrivals wake that session's executor and no other (issue 1929).
     /// Stored before the C subscribe, so the first arrival already sees it.
@@ -133,7 +132,7 @@ impl SubscriberBuffer {
                 recv_ns: core::ptr::null_mut(),
                 att_keep_prefix: ATT_KEEP_PREFIX,
             },
-            waker: AtomicWaker::new(),
+            waker: super::WakeCell::new(),
             session_index: portable_atomic::AtomicI32::new(-1),
         }
     }
@@ -964,7 +963,9 @@ extern "C" fn subscriber_notify_callback(
     // multi-threaded backend this callback runs on the zenoh-pico read task, so
     // it is the only place the transport-arrival wake can be timestamped
     // (`drive_io`'s poll path returns 0 and never fires it). no_std-safe.
-    super::wake_entity_or_session(&buffer.waker, buffer.session_index.load(Ordering::Acquire));
+    buffer
+        .waker
+        .wake_or_session(buffer.session_index.load(Ordering::Acquire));
 }
 
 /// Cumulative count of incoming samples that exceeded
@@ -1250,6 +1251,16 @@ pub struct ZenohSubscriber {
     matched: super::matched::MatchWatch,
     /// Phantom to indicate we don't own the buffer
     _phantom: PhantomData<()>,
+}
+
+/// GitHub #7485 -- no wake through this subscriber's cell may still be running
+/// when its host entry is freed: the read task may have taken the waker just
+/// before the drop. The zenoh subscriber is undeclared after this, as the
+/// fields drop.
+impl Drop for ZenohSubscriber {
+    fn drop(&mut self) {
+        self.buf.get().waker.disarm();
+    }
 }
 
 /// Phase 108.C.zenoh.4 — liveliness-poll state. Owned by the

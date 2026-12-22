@@ -1853,7 +1853,7 @@ impl Session for ZenohSession {
         announce_defrag_drops();
         // GitHub #6832 -- no wake for "the drive did something". A message it
         // delivered has already woken whoever it is for, or the session when
-        // nobody claims it (`wake_entity_or_session`). What is left is link
+        // nobody claims it (`WakeCell::wake_or_session`). What is left is link
         // traffic with nothing in it for a callback, at a rate the peer
         // decides, and the executor must not run a turn for it.
         res.map(|_| ())
@@ -1865,7 +1865,7 @@ impl Session for ZenohSession {
         ctx: *mut core::ffi::c_void,
     ) {
         // Issue #0317 — into this session's row of the wake table, where the
-        // arrival hooks (`wake_entity_or_session`) find it, on the read task or
+        // arrival hooks (`WakeCell::wake_or_session`) find it, on the read task or
         // inside a drive. Keyed by session, not process-global (issue 1929).
         super::set_runtime_wake_cb(super::session_wake_index(self.context.handle()), cb, ctx);
         // phase-521 W6 (RFC-0113 D4) — in CALLER mode nothing reads the link
