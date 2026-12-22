@@ -1036,10 +1036,12 @@ fn derive_entry_sched_tasks(
 ) -> Result<Option<EntryDerivation>> {
     if callback_groups.is_empty() {
         if plan.bringup == "system-model" {
-            eprintln!(
-                "codegen entry: {}",
-                nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups
-            );
+            say_declined(
+                plan,
+                nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups,
+                None,
+                rt,
+            )?;
         }
         return Ok(None);
     }
@@ -1068,7 +1070,7 @@ fn derive_entry_sched_tasks(
     if let Some(why) =
         nros_orchestration_ir::entry_groups::declined(&model, target_rtos, callback_groups)
     {
-        eprintln!("codegen entry: {why}");
+        say_declined(plan, why, Some(&model), rt)?;
         return Ok(None);
     }
 
@@ -1400,6 +1402,36 @@ impl RtRequest {
     }
 }
 
+// GitHub #7058.
+/// Print why this entry did not derive its schedule, and the driver's
+/// `rt-not-analysed` warning when its contract states timing; stop when the
+/// image's `[lints]` table denies it. `model` is the plan's model when the
+/// caller already loaded it.
+fn say_declined(
+    plan: &Plan,
+    why: nros_orchestration_ir::entry_groups::Declined,
+    model: Option<&nros_orchestration_ir::ros_launch_manifest_model::SystemModel>,
+    rt: &RtRequest,
+) -> Result<()> {
+    eprintln!("codegen entry: {why}");
+    let loaded;
+    let model = match model {
+        Some(m) => m,
+        None => {
+            loaded = crate::orchestration::model_ingest::load_model(&plan.launch_file, None)?;
+            &loaded.model
+        }
+    };
+    let report = nros_rt_driver::not_analysed("codegen entry", model, &why, &rt.options);
+    for line in &report.lines {
+        eprintln!("{line}");
+    }
+    match report.error {
+        Some(e) => eyre::bail!("{e}"),
+        None => Ok(()),
+    }
+}
+
 /// [`resolve_plan_sched_in`], returning what the derivation did (if anything)
 /// for the priority record.
 ///
@@ -1461,10 +1493,12 @@ fn resolve_plan_sched_deriving(
         // issue 2432 -- a model-backed entry that reaches no derivation says so,
         // in the line every road prints.
         if plan.bringup == "system-model" {
-            eprintln!(
-                "codegen entry: {}",
-                nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups
-            );
+            say_declined(
+                plan,
+                nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups,
+                None,
+                rt,
+            )?;
         }
         // phase-509 P8 -- a single-executor image is one level.
         check_blocking_calls(plan, None, target_rtos)?;

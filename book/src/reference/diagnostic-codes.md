@@ -60,6 +60,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0049](#NROS-0049) | the contract and a `qos_overrides` parameter disagree about an endpoint's QoS |
 | [NROS-0050](#NROS-0050) | a hazard's FTTI is overrun by the declared latencies, or cannot be checked |
 | [NROS-0051](#NROS-0051) | a contract's fault reaction cannot be baked as stated |
+| [NROS-0052](#NROS-0052) | the contract states timing and no response time was analysed |
 
 <a id="NROS-0001"></a>
 
@@ -1482,5 +1483,46 @@ node path.
 The refusal's `help` line, unless the site gives a more specific one:
 
 > make the contract's `on_violation` and the sched task's `deadline_policy` agree, give nodes that need different reactions their own sched tasks, or name a node path that exists
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0052"></a>
+
+## NROS-0052: the contract states timing and no response time was analysed
+
+The contract states timing: a node path's latency, jitter or supervised
+deadline, an event chain or a hazard. The build analyses response times only
+when it derives the schedule, and this image's build did not:
+
+- no node declares a callback group, so every callback runs on the default
+  sched task and nothing ranks them; or
+- every callback group's sched task has its priority written by hand
+  (`[tasks.<name>.<rtos>]`). Authored priorities are run as written and not
+  analysed yet.
+
+So nothing checked that the image meets the timing its contract states. The
+build goes on: this is a warning, on every image, including one that
+supervises a deadline. The image's real-time levels (`nros rt levels`) are
+empty.
+
+### What to do
+
+To have the response times analysed, declare callback groups and leave their
+priorities to the analysis: remove the `[tasks.<name>.<rtos>]` sub-tables of
+the sched tasks the groups run on. The build then ranks the callbacks,
+allocates their priorities and reports a verdict for each.
+
+To keep hand-written priorities and acknowledge that they are not analysed:
+
+```toml
+[lints]
+rt-not-analysed = "allow"
+```
+
+`deny` stops the build instead.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> declare callback groups and leave their priorities to the analysis (remove the `[tasks.<name>.<rtos>]` sub-tables), so the build ranks and checks them; or accept it with `[lints] rt-not-analysed = "allow"`
 
 [Back to the list of codes](#diagnostic-codes)

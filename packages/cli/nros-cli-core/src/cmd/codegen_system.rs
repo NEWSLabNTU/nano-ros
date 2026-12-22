@@ -764,6 +764,24 @@ pub fn run(args: Args) -> Result<()> {
         // road prints (`entry_groups::declined` asks `placement_is_unauthored`).
         if let Some(why) = &declined {
             eprintln!("codegen-system: {why}");
+            // GitHub #7058 -- and says when the contract states timing that
+            // nothing then analyses.
+            let report = nros_rt_driver::not_analysed(
+                "codegen-system",
+                &model,
+                why,
+                &nros_rt_driver::Options {
+                    lints: nros_rt_driver::lint_table(&bringup.system.lints, "system.toml")
+                        .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
+                    ..Default::default()
+                },
+            );
+            for line in &report.lines {
+                eprintln!("{line}");
+            }
+            if let Some(e) = report.error {
+                eyre::bail!("{e}");
+            }
         }
         if declined.is_none() {
             // phase-495 W2 (rlm design issue 0052) - a node path the model
@@ -2361,6 +2379,58 @@ execution:
 "#,
         )
         .unwrap();
+    }
+
+    // GitHub #7058 -- a bake that declines the derivation says when the
+    // contract states timing it then leaves unanalysed.
+    /// Authored priorities and a stated latency: the bake warns, coded, and a
+    /// `[lints]` row that denies the lint stops it naming the code. With no
+    /// timing stated, the same denial stops nothing.
+    #[test]
+    fn a_declined_bake_reports_the_timing_it_left_unanalysed() {
+        crate::test_support::isolate_model_discovery();
+        let bake = |tag: &str, latency: bool| {
+            let dir = scratch_dir(&format!("not_analysed_{tag}"));
+            write_sched_task_workspace(&dir);
+            let toml = dir.join("demo_bringup/system.toml");
+            let text = fs::read_to_string(&toml).unwrap();
+            fs::write(
+                &toml,
+                format!("{text}\n[lints]\nrt-not-analysed = \"deny\"\n"),
+            )
+            .unwrap();
+            if latency {
+                let yaml = dir.join("demo_bringup/config/system_model.yaml");
+                let text = fs::read_to_string(&yaml).unwrap().replace(
+                    "execution:\n",
+                    "contracts:\n  node_paths:\n    /control_node/ctrl_path:\n      \
+                     output: []\n      max_jitter_ms: 2.0\nexecution:\n",
+                );
+                fs::write(&yaml, text).unwrap();
+            }
+            run(Args {
+                workspace: Some(dir.clone()),
+                bringup: None,
+                target: Some("linux".into()),
+                out: Some(dir.join("build/demo_bringup")),
+                ahead_of_vendor: None,
+                file: None,
+                exec: None,
+                rmw: None,
+                dotconfig: None,
+                levels_dir: None,
+                validate_levels: false,
+                model: None,
+                for_entry: None,
+                nano_ros_path: None,
+            })
+            .map_err(|e| format!("{e:#}"))
+        };
+        bake("quiet", false).expect("no timing stated: nothing to report");
+        let why = bake("stated", true).unwrap_err();
+        for part in ["NROS-0052", "/control_node/ctrl_path", "written by hand"] {
+            assert!(why.contains(part), "no {part:?} in: {why}");
+        }
     }
 
     #[test]

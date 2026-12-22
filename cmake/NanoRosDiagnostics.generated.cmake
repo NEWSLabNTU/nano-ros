@@ -98,6 +98,8 @@ set(_NROS_DIAG_CODE_ContractFttiOverrun "NROS-0050")
 set(_NROS_DIAG_REMEDY_ContractFttiOverrun "the message names the hazard and each term: shorten the monitor window or the reaction path's latency, lengthen the interval if the hazard allows it, or fix the reaction, mode or level the hazard names")
 set(_NROS_DIAG_CODE_ContractFaultReactionDisagreement "NROS-0051")
 set(_NROS_DIAG_REMEDY_ContractFaultReactionDisagreement "make the contract's `on_violation` and the sched task's `deadline_policy` agree, give nodes that need different reactions their own sched tasks, or name a node path that exists")
+set(_NROS_DIAG_CODE_RtNotAnalysed "NROS-0052")
+set(_NROS_DIAG_REMEDY_RtNotAnalysed "declare callback groups and leave their priorities to the analysis (remove the `[tasks.<name>.<rtos>]` sub-tables), so the build ranks and checks them; or accept it with `[lints] rt-not-analysed = \"allow\"`")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})

@@ -18,7 +18,9 @@
 mod contract;
 mod emit;
 pub use contract::{Checked, check_contract};
+mod not_analysed;
 pub use emit::{Emit, Emitted, LevelsTo, SCHEMA_VERSION, render_text};
+pub use not_analysed::not_analysed;
 
 use std::collections::BTreeMap;
 
