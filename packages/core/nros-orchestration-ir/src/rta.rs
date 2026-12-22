@@ -4802,8 +4802,14 @@ mod tests {
             o => panic!("{n}: {o:?}"),
         };
         assert_eq!(r(RECONNECT), 3 * 200_000 + 50_000);
+        // The attempt is rank 0, so it competes with all three: a busy period
+        // starts with none of its jobs waiting, and one released by 650 ms is
+        // all a 1 s re-arm allows (GitHub #7475, rlm's count). It was two
+        // under the unproved count, which let one carry in. The simulator
+        // reaches 650 000 exactly over a sweep of phases (nros-rt-sim's
+        // `a_reopen_attempt_on_a_level_of_three_is_met_once_and_a_run_reaches_its_bound`).
         for n in ["a", "b", "c"] {
-            assert_eq!(r(n), 3 * 200_000 + 2 * 50_000, "{n}: two attempts");
+            assert_eq!(r(n), 3 * 200_000 + 50_000, "{n}: one attempt");
         }
     }
 
