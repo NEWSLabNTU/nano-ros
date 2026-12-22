@@ -25,7 +25,21 @@
 #
 # Bypass wholesale with NROS_SKIP_TIER_PRECONDITIONS=1. Each underlying probe
 # keeps its own bypass too (they are named in the remedies below).
+#
+# `--before-build` (GitHub #7221) asks only what the FIXTURE BUILD needs: on a
+# fresh host the order is setup, this, then `just build-test-fixtures`, and
+# the fixtures cannot be ready before the step that builds them. The fixture
+# probe then prints the build step as the next one instead of counting it as
+# unmet. Without the flag (the head of `just ci`, which runs after the build)
+# fixtures are a precondition like any other.
 set -uo pipefail
+
+before_build=0
+case "${1:-}" in
+    "") ;;
+    --before-build) before_build=1 ;;
+    *) echo "check-tier-preconditions: unknown argument '$1' (expected --before-build or nothing)" >&2; exit 2 ;;
+esac
 
 if [ "${NROS_SKIP_TIER_PRECONDITIONS:-0}" != "0" ]; then
     exit 0
@@ -267,9 +281,16 @@ if [ "$cli_stale" -eq 0 ]; then
         rm -f "$_lane_src_err"
     fi
 fi
-probe "test fixtures not ready for this lane (missing, or stale under the stamp)" \
-    "just build-test-fixtures lane=${_fixture_build_lane}   (bypass: NROS_SKIP_FIXTURE_CHECK=1)" \
+# Under --before-build the fixtures are the NEXT step's output, so this probe
+# passes and the summary names that step instead (GitHub #7221).
+fixtures_note="fixtures not checked: the next step builds them (just build-test-fixtures lane=${_fixture_build_lane})"
+fixtures_ready() {
+    [ "$before_build" -eq 1 ] && return 0
     just _require-fixtures-ready
+}
+probe "test fixtures not ready for this lane (missing, or stale under the stamp)" \
+    "just build-test-fixtures lane=${_fixture_build_lane}   (bypass: NROS_SKIP_FIXTURE_CHECK=1; before the build, run this script with --before-build)" \
+    fixtures_ready
 
 # 5b. `_require-fixtures-ready` is ONE gate over two questions (issue 0681
 #     direction 2): the STAMP ("was a build run covering this lane?") and
@@ -455,7 +476,12 @@ if ! command -v parallel >/dev/null 2>&1; then
 fi
 
 if [ "$failed" -eq 0 ]; then
-    echo "check-tier-preconditions: OK (submodules, CLI, leaf includes, build sources, fixtures, build-output residue)"
+    if [ "$before_build" -eq 1 ]; then
+        echo "check-tier-preconditions: OK for the fixture build (submodules, CLI, leaf includes, build sources, build-output residue)"
+        echo "  $fixtures_note"
+    else
+        echo "check-tier-preconditions: OK (submodules, CLI, leaf includes, build sources, fixtures, build-output residue)"
+    fi
     exit 0
 fi
 
@@ -485,6 +511,10 @@ fi
     echo "  CLI, then fixtures — fixtures key on the CLI's source stamp, so doing"
     echo "  those two the other way round re-stales them all."
     echo
+    if [ "$before_build" -eq 1 ]; then
+        echo "  Not counted: $fixtures_note"
+        echo
+    fi
     echo "  Bypass everything: NROS_SKIP_TIER_PRECONDITIONS=1"
 } >&2
 

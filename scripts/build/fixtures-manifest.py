@@ -2805,14 +2805,38 @@ def main():
         if bool(a.coords_from) == a.every_row:
             sys.exit("fixtures-manifest: lane-boards needs exactly one of --coords-from FILE "
                      "(a scope's coordinates) or --every-row")
+        #
+        # GitHub #7221: printed by the board's INDEX name, the `[board.<name>]`
+        # its tools are read from, never by its key: `freertos` is the
+        # mps2-an385 board's key and also a platform's name, and the index has
+        # no row by it, so the tools probe could never pass. A lane board the
+        # index has no row for is refused here, since nothing can provision it.
+        import board_examples as _bx
+
+        _bx.index_board_name_self_test()
         coords = None if a.every_row else _coords_for(a.coords_from)
-        boards = {
+        keys = {
             e["board_key"]
             for e in load_workspace_fixtures(a.manifest)
             if e.get("derived") and (coords is None or row_in_coords(e, coords))
         }
-        for key in sorted(boards):
-            sys.stdout.write(f"{key}\n")
+        with open(Path(a.manifest).resolve().parents[1] / "nros-sdk-index.toml", "rb") as fh:
+            index_boards = tomllib.load(fh).get("board", {})
+        by_key = {b.key: b for b in _bx.boards(Path(a.manifest).resolve().parents[1])}
+        names, unknown = set(), []
+        for key in sorted(keys):
+            board = by_key.get(key)
+            name = _bx.index_board_name(board, index_boards) if board else None
+            if name is None:
+                unknown.append(key)
+            else:
+                names.add(name)
+        if unknown:
+            sys.exit("fixtures-manifest: lane-boards: no `[board.<name>]` in nros-sdk-index.toml "
+                     f"for board(s) {', '.join(unknown)}, which this lane's rows build; "
+                     "add the index row, or take the rows out of the lane")
+        for name in sorted(names):
+            sys.stdout.write(f"{name}\n")
         return
 
     if a.command == "lane-sources":
