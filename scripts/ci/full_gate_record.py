@@ -48,7 +48,10 @@ queue twice. It does not stop a session that misreports.
   full_gate_record.py --emit --merge SHA --head SHA --verdict green --host 175 \\
                       --session URL [--scope targeted --covers SHA] [--extras ...]
                       [--excepted ...] [--attributed ...] [--batch ...] [--count ...]
-                                    print the block for a gate a host ran (#7497)
+                                    print the block for a gate a host ran (#7497);
+                                    --merge may be a batch's chain of merges
+  Run it from a checkout's scripts/ci, or extract scripts/ whole first
+  (`git archive origin/main scripts | tar -x`): it loads gate-tier.py and scripts/lib.
   full_gate_record.py --self-test   the cases alone
   full_gate_record.py --gate        rule `full-gate-record` of `just check workflow-lint`
 """
@@ -270,22 +273,48 @@ def _git(*args: str, stdin: str | None = None) -> str:
     ).stdout.strip()
 
 
+def merged_chain(merge: str) -> tuple[str, list[str]]:
+    """The main commit a gate's `merge` was built on, and the heads merged on
+    the way. A host builds a batch as a chain: main, then a merge of each pull
+    request in turn, sometimes with a resolution commit between (142, on
+    #7494). So `merge`'s first parents are walked down to the first commit on
+    origin/main; every second parent passed is a head the gate ran."""
+    heads: list[str] = []
+    at = merge
+    while not _git_ok("merge-base", "--is-ancestor", at, "origin/main"):
+        parents = _git("rev-list", "--parents", "-n", "1", at).split()[1:]
+        if not parents:
+            raise ValueError(f"{merge[:10]} reaches no commit of origin/main")
+        heads.extend(parents[1:])
+        at = parents[0]
+    return at, heads
+
+
+def _git_ok(*args: str) -> bool:
+    import subprocess
+
+    return (
+        subprocess.run(["git", *args], capture_output=True, check=False).returncode == 0
+    )
+
+
 def gated_facts(merge: str, head: str) -> dict[str, str]:
-    """What git says about a gate run on `merge`, the pull request's `head`
-    merged onto main: the base (the merge's first parent; `merge` itself when
-    the host ran the head with no merge commit, which is then `head`), the
-    tree it ran, and the head's patch-id against the base."""
+    """What git says about a gate run on `merge` for the pull request's
+    `head`: the base (the main commit the merge, or the chain of merges of a
+    batch, was built on; for a host that ran the head itself, `merge == head`,
+    the head's merge-base with origin/main), the tree it ran, and the head's
+    patch-id against the base."""
     merge = _git("rev-parse", f"{merge}^{{commit}}")
     head = _git("rev-parse", f"{head}^{{commit}}")
-    parents = _git("rev-list", "--parents", "-n", "1", merge).split()[1:]
     if merge == head:
         base = _git("merge-base", head, "origin/main")
-    elif len(parents) == 2 and parents[1] == head:
-        base = parents[0]
     else:
-        raise ValueError(
-            f"{merge[:10]} is not {head[:10]} merged onto main (parents {parents})"
-        )
+        base, heads = merged_chain(merge)
+        if head not in heads:
+            raise ValueError(
+                f"{head[:10]} is not merged in {merge[:10]}: the chain onto main "
+                f"{base[:10]} merges {', '.join(h[:10] for h in heads) or 'nothing'}"
+            )
     # The one bounded spelling for a read of old trees (issue 2442): a gate
     # host's clone is a full one, and a partial clone says so instead of
     # fetching object by object.
@@ -337,6 +366,13 @@ def refuse_self_gated(verdict: str, session: str, messages: list[str]) -> str | 
 # GitHub #7495 -- which pull requests need a record at all.
 
 
+NEEDS_SCRIPTS = (
+    "full_gate_record.py runs from a checkout's scripts/ci: it loads gate-tier.py "
+    "beside it and scripts/lib. Without a current checkout, extract scripts/ whole: "
+    "git archive origin/main scripts | tar -x -C <dir>"
+)
+
+
 def _gate_tier():
     """`scripts/ci/gate-tier.py`, the classifier `just ci gate` picks its tier
     with (GL-0159), loaded by path: its name is not a module name."""
@@ -344,6 +380,8 @@ def _gate_tier():
     from pathlib import Path
 
     path = Path(__file__).resolve().parent / "gate-tier.py"
+    if not path.is_file():
+        sys.exit(f"{path} is missing. {NEEDS_SCRIPTS}")
     spec = importlib.util.spec_from_file_location("gate_tier", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -587,7 +625,11 @@ def main(argv: list[str]) -> int:
         ]
         if need:
             p.error(f"--emit needs --{', --'.join(need)}")
-        fields = gated_facts(a.merge, a.head)
+        try:
+            fields = gated_facts(a.merge, a.head)
+        except ValueError as e:
+            print(f"full_gate_record --emit: {e}", file=sys.stderr)
+            return 1
         why = refuse_self_gated(
             a.verdict, a.session, pr_messages(fields["base"], fields["head"])
         )
