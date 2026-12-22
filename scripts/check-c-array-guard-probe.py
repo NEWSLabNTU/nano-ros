@@ -146,12 +146,14 @@ PROBE_CONTEXT = {
     # Unlike `component_node.hpp` above, this header pulls in only the
     # COMMITTED `nros_cpp_ffi.h` (cbindgen output, checked in) and
     # `rclcpp/result.hpp` — no per-build generated config — so the real TU
-    # compiles from this checkout with one include path.
+    # compiles from this checkout. `nros_cpp_ffi.h` includes nros-c's
+    # `rclc/detail/cpp_*.h` (the declarations the two share, GitHub #7531), so
+    # nros-c's include dir is the second path, as it is for every nros-cpp user.
     "packages/api/nros-cpp/include/rclcpp/node_parameters.hpp": {
         "mode": "compile",
         "cc": "c++",
         "std": "c++14",
-        "includes": ["packages/api/nros-cpp/include"],
+        "includes": ["packages/api/nros-cpp/include", "packages/api/nros-c/include"],
         "defines": [],
     },
     # issue 2024 — the ParameterEventHandler's frame buffer. The header pulls
