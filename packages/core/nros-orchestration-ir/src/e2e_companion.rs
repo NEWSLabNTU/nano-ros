@@ -110,8 +110,14 @@ pub fn companion_rows(
 /// for samples the stock publisher sends only as frames, and a publisher would
 /// send no frame for a protected receiver to check. Carries
 /// [`companion_rows`]' refusals too.
+///
+/// "This image" is the nodes the model places here
+/// ([`crate::overlay::placed_here`]), the same nodes the road builds: a
+/// companion topic only a node placed elsewhere uses is not this road's
+/// refusal.
 pub fn refuse_unwired(model: &SystemModel, road: &str) -> Result<(), ContractRowError> {
-    let rows = companion_rows(model, |_| true)?;
+    // GitHub #7458 -- the nodes this road builds, not the whole system.
+    let rows = companion_rows(model, |n| crate::overlay::placed_here(model, n))?;
     match rows.first() {
         None => Ok(()),
         Some(r) => Err(ContractRowError(format!(
@@ -273,6 +279,39 @@ mod tests {
             .publishers
             .push("/planner/out".into());
         assert!(refuse_unwired(&m, "C entry").is_err());
+    }
+
+    /// A node the model places elsewhere is not this road's: its companion
+    /// topic refuses nothing here, and one placed here still refuses.
+    // GitHub #7458.
+    #[test]
+    fn a_road_without_the_table_refuses_only_for_the_nodes_placed_here() {
+        use ros_launch_manifest_model::Deploy;
+        let mut m = model(Some(E2eCarrier::Companion), true);
+        m.structure
+            .topics
+            .get_mut("/planning/trajectory")
+            .unwrap()
+            .publishers
+            .clear();
+        // The subscriber's node is placed elsewhere: this image has another.
+        m.execution
+            .deploy
+            .insert("/other".into(), Deploy::default());
+        assert!(
+            refuse_unwired(&m, "C entry").is_ok(),
+            "refused for a node placed elsewhere"
+        );
+        // Placed here, it is refused again.
+        m.execution
+            .deploy
+            .insert("/control/controller".into(), Deploy::default());
+        let e = refuse_unwired(&m, "C entry").unwrap_err();
+        assert!(
+            e.0.contains("this image receives or sends 1 topic"),
+            "{}",
+            e.0
+        );
     }
 
     #[test]
