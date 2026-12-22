@@ -583,6 +583,19 @@ fn log_backend_unresolved(other: nros_rmw_cffi::BackendResolution) {
     );
 }
 
+// GitHub #7448.
+#[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
+#[cold]
+#[inline(never)]
+fn log_refusals_stop_the_asking(slot: usize) {
+    nros_log::log_warn!(
+        nros_log::get_logger("nros"),
+        "subscription in slot {slot}: 15 messages in a row were refused (too big for its \
+         buffer, or not decodable); its level stops waking for it until a message is taken \
+         or its queue empties"
+    );
+}
+
 #[cfg(feature = "rmw-cffi")]
 #[cold]
 #[inline(never)]
@@ -10265,7 +10278,14 @@ impl<'s> Executor<'s> {
             let more = !matches!(took, Took::Nothing)
                 && unsafe { (meta.has_data)((self.arena.as_ptr() as *const u8).add(meta.offset)) };
             let ask = match took {
-                Took::Refused if more => tag.count_refusal(),
+                Took::Refused if more => match tag.count_refusal() {
+                    super::types::Refusals::Ask => true,
+                    super::types::Refusals::Stop => {
+                        log_refusals_stop_the_asking(slot);
+                        false
+                    }
+                    super::types::Refusals::Stopped => false,
+                },
                 _ => {
                     tag.forget_refusals();
                     more
