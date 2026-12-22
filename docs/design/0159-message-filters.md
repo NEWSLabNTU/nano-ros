@@ -123,12 +123,21 @@ that stays the right answer until a port needs one.
 
 ### D3 — Test
 
-A gate builds an upstream call site (a node shaped like the spike's, from the
-store, through `find_package(message_filters)`) and runs it against a publisher in
-one process or two, asserting what the spike measured: approximate time pairs
-every message, exact time skips the offset ones. It also asserts the receive-ring
-limit: a burst larger than the ring on one topic loses its tail, and the
-synchronizer pairs only what arrived.
+A compile-tier gate, added with the hosted port, builds nano-ros's C and C++
+libraries, configures a project through `find_package(message_filters)`, and runs
+upstream's synchronizers against them as Autoware drives them: two
+`PassThrough` inputs (each a `SimpleFilter`, as `Subscriber` is), an
+`ApproximateTime` synchronizer, an `ExactTime` synchronizer and a
+`TimeSynchronizer`, callbacks through `std::bind` and a member pointer, and a
+stream of stamp pairs with every fifth one offset. It asserts upstream's
+pairing (approximate time pairs every message, exact time skips the offset
+ones), that a disconnected callback stays silent, and that message_filters'
+`RCUTILS_LOG_WARN_ONCE` reaches nano-ros's log at WARN, read back through a log
+sink. It also requires the board-image refusal.
+
+`Subscriber` over a real transport and the receive-ring limit need a router,
+which the compile tier does not have, so they are a fixture-based cell of their
+own (#7480). Until then the spike above is the evidence for both.
 
 ### D4 — Board images: waiting on a decision
 
@@ -181,3 +190,5 @@ and 100 elsewhere.
 ## Changelog
 
 - 2026-12 — created, from the spike recorded on #7477.
+- 2026-12 — D3 narrowed to what the compile-tier gate tests; the transport and
+  receive-ring checks moved to #7480.
