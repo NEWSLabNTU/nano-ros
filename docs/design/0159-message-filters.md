@@ -1,7 +1,7 @@
 ---
 rfc: 0159
-title: "message_filters for ported C++ packages: upstream unchanged on hosted images, a decision for boards"
-status: Draft
+title: "message_filters for ported C++ packages: upstream unchanged on hosted images, a fixed block on boards"
+status: Accepted
 since: 2026-12
 last-reviewed: 2026-12
 tracked-by: ["#7477"]
@@ -11,7 +11,7 @@ superseded-by: null
 
 # RFC-0159 — message_filters for ported C++ packages
 
-**Status:** Draft
+**Status:** Accepted. D4 ruled by the user on 2026-12-22 (#7477).
 
 ## Summary
 
@@ -23,9 +23,11 @@ version ROS 2 Humble ships) **unchanged** against nano-ros's hosted `rclcpp`, an
 it paired messages exactly as upstream does. So on hosted images the library comes
 from the store unchanged, under RFC-0156 D10, plus the few `rcutils` macros it
 includes. Board images are a different question: upstream keeps every queued
-message in a heap-allocated `std::deque` of `std::shared_ptr`. This RFC asks the
-same question for boards that OSQP's port asks (#7472), so both can be answered
-together.
+message in a heap-allocated `std::deque` of `std::shared_ptr`. On boards the
+user ruled (D4): each synchronizer gets a fixed block sized at build time from
+`queue_size` × each input type's bounded size, with no heap per message, and one
+that does not fit the board, or whose input type has no bound, is refused at
+build time, naming the size it would need.
 
 ## Motivation / problem
 
@@ -139,16 +141,39 @@ sink. It also requires the board-image refusal.
 which the compile tier does not have, so they are a fixture-based cell of their
 own (#7480). Until then the spike above is the evidence for both.
 
-### D4 — Board images: waiting on a decision
+### D4 — Board images: a fixed block per synchronizer, sized at build time
 
-Upstream cannot run on a board as it stands. Each `Subscriber` callback receives
-a fresh heap copy of the message (nano-ros's hosted `shared_ptr` callback shape),
-each policy keeps a `std::deque` of those per input, and the policy holds a
-`std::mutex`. Every one of these allocates at run time. A board port is therefore
-a nano-ros-authored replacement with upstream's API, in RFC-0156's shape. Its
-storage needs deciding first; see Open questions 1 and 2.
+**Decided by the user, 2026-12-22 (#7477).** On a board image, a synchronizer's
+queued messages live in a fixed block sized at build time from `queue_size` × the
+bounded size of each input type, and nothing is allocated per message. A
+synchronizer whose block does not fit the board, or one with an input type that
+has no bound, is refused at build time, and the refusal names the size it would
+need. Hosted images keep upstream's behaviour (D1).
 
-**What it would cost: measured.** A nano-ros message stores its strings and
+What follows from it:
+
+- **A nano-ros-authored replacement on boards, with upstream's API.** Upstream
+  cannot run on a board as it stands: each `Subscriber` callback receives a
+  fresh heap copy of the message (nano-ros's hosted `shared_ptr` callback
+  shape), each policy keeps a `std::deque` of those per input, and the policy
+  holds a `std::mutex`. The board version keeps upstream's spellings
+  (`Subscriber`, `Synchronizer`, `ApproximateTime`, `ExactTime`,
+  `TimeSynchronizer`, `registerCallback`) and its pairing rules, in RFC-0156's
+  shape, and stores messages in the block.
+- **One copy per delivery.** A board callback takes `const M&` with no copy, and
+  a synchronizer must keep a message past its callback, so each delivery is
+  copied into the block. Holding the receive ring's slot instead was the
+  alternative; it would make the ring as deep as the synchronizer's queue, and
+  the block is sized for exactly that queue.
+- **The block's size is a build-time fact.** `queue_size` is a template or
+  constructor constant on a board, and an input type's bounded size is `sizeof`
+  of its generated struct, so the build computes the block and checks it
+  against what the board has. An unbounded input type has no such number, which
+  is why it is refused.
+- **The receive ring is unchanged** and still limits what a synchronizer can
+  pair (D3, #7480).
+
+**What it costs: measured.** A nano-ros message stores its strings and
 sequences inline, up to the bounds the package states, so a message's size is a
 compile-time number: `sizeof` of the generated C++ struct. A synchronizer keeps at
 most `queue_size` messages per input (upstream drops the oldest past that), so
@@ -185,7 +210,7 @@ types, which did not generate in this run; `TrafficLightGroupArray` stands in
 for a traffic-light input (Autoware declares 7 `Subscriber`s of `TrafficLightRoiArray`). A synchronizer over a camera and a lidar is the sum of
 its rows: 7.7 MB at board scale, 99 MB at Autoware scale, at `queue_size` 10.
 The small types (odometry, poses, camera info) cost kilobytes; the sensor types
-are what decides the answer.
+are what decides whether a given synchronizer fits a given board.
 
 ## Alternatives considered
 
@@ -201,29 +226,17 @@ are what decides the answer.
 
 ## Open questions
 
-1. **Board images: where the queued messages live.** The same three options as
-   OSQP's setup heap (#7472, question 1), so one answer can cover both:
-   - (a) a fixed pool per synchronizer, sized at compile time from
-     `queue_size` × inputs × each message's maximum size;
-   - (b) heap from the platform, taken when the synchronizer is constructed and
-     never during a spin;
-   - (c) hosted images only.
-   The costs are D4's table. A note for this choice: of the 27 packages, 23 are
-   perception or sensing.
-   None of the 27 is in L4's trajectory follower, the port that runs on a board
-   today.
-2. **If (a) or (b): the per-message copy.** A board callback today takes
-   `const M&`, with no copy. A synchronizer must keep a message past its callback,
-   so it copies each message into its storage. Is one copy per delivery
-   acceptable on a board, or must the receive ring's slot be held instead (no
-   copy, but the ring then has to be as deep as the synchronizer's queue)?
-3. **Version.** 4.3.20 is Humble's version, and this RFC targets it, as
-   nano-ros's other ports target Humble. A later ROS distribution's
-   `message_filters` would be a new store pin, checked by the same gate.
+None. The board question was ruled (D4), and its per-message-copy question
+follows from that ruling. Version: 4.3.20 is Humble's, as nano-ros's other ports
+target Humble; a later distribution's `message_filters` would be a new store pin,
+checked by the same gate.
 
 ## Changelog
 
 - 2026-12 — created, from the spike recorded on #7477.
 - 2026-12 — D4 gains the measured memory per input type at `queue_size` 10.
+- 2026-12 — Accepted: the user ruled D4 (a fixed block per synchronizer sized
+  at build time, no heap per message, refused at build time when it does not
+  fit or an input is unbounded); the open questions close.
 - 2026-12 — D3 narrowed to what the compile-tier gate tests; the transport and
   receive-ring checks moved to #7480.
