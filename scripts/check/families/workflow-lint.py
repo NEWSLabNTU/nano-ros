@@ -25,6 +25,7 @@ RULES = [
     command_rule("ci-no-fixture-tolerance", "python3", "scripts/check-ci-no-fixture-tolerance.py"),
     command_rule("dist-floors", "python3", "scripts/check-dist-floors.py"),
     command_rule("dist-or-reason", "python3", "scripts/sdk/check-dist-or-reason.py"),
+    command_rule("full-gate-record", "python3", "scripts/ci/full_gate_record.py", "--gate"),
     command_rule("launch-resolve-stamp-locale", "bash", "tests/launch-resolve-stamp-locale-tests.sh"),
     command_rule("one-producer-per-tool", "python3", "scripts/check-one-producer-per-tool.py"),
     command_rule("package-xml-comments", "bash", "packages/testing/nros-tests/tests/package_xml_comment_stripping.sh"),
