@@ -43,6 +43,14 @@ The census half of the snapshot (the NROS_DERIVED_* counts, issue 2886's
 class) needs no listing: `island-shaped-workspace` diffs it against the
 census on every pull request.
 
+This gate reads inputs.txt, so it cannot see a change that ADDS an input:
+such a change touches no listed file (GitHub #7112: #7059 made planning read
+every platform's `nros-platform.toml` and merged green). The CLI's half of
+the input set is the configure stamp's own list, and
+`island-shaped-workspace` step I holds it to inputs.txt on every pull
+request (`knob-delivery-fixture.py diff-stamp-inputs`), with no west
+workspace.
+
 A trailer counts only on a commit that changes files. The merge queue
 rebases a pull request and drops its empty commits, so a trailer on one
 never reaches the queue's run (#5378 and #5397 ejected for that on
