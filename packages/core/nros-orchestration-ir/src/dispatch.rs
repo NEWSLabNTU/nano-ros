@@ -412,8 +412,9 @@ fn unanalysable_reason(r: &CallbackRecord) -> String {
         // GitHub #6812 -- its record's reason is internal to the analysis.
         Rule::S1R7 if r.release_derived_later() => format!(
             "no release bound on {} before the realized-level analysis, which derives it \
-             from its in-image publishers",
-            r.callback
+             from {}",
+            r.callback,
+            r.derived_from()
         ),
         _ => r
             .reason

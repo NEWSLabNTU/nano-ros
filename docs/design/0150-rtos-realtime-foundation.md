@@ -181,8 +181,8 @@ Each step is written in seven parts: input, output, rules, totality, properties,
   k a service client of n,  I = { κ' : carries(κ', p), k ∈ out(p) }
  ───────────────────────────────────────────────────────  [S1.R7]
   build κ = (n, k, client-response),  ρ(κ) = Inherited(I)
-  (Unanalysable if any member of I is, or I is empty; otherwise its arrivals are
-   not derived yet, see the note below)
+  (Unanalysable if any member of I is, or I is empty; otherwise S1 states no
+   release and the fixed point derives one stream per issuer, see the note below)
 
   a an action server or client endpoint of n
  ───────────────────────────────────────────────────────  [S1.R8]
@@ -219,16 +219,33 @@ empty sum would claim it costs nothing.
 
 **The refusal.** On a safety image (one whose contract supervises a deadline: a path carrying `supervise:`), a callback with ρ = Unanalysable refuses the build, naming the callback and the keys that would bound it. On any other image it is reported as a degradation. A release derived later (#6812) is an exception only where the fixed point follows on the same image: a road that derives the schedule runs the real-time driver, whose fixed point bounds it or reports it as an unbounded release. When the fixed point leaves it unbounded on a safety image, the driver re-makes this same refusal, with the same kind and text, among the derivation's refusals every road stops on. It is a refusal, not a lint, so an image's `[lints]` table cannot lower it, and the skip creates no escape; the `rt-unbounded-release` finding stays, and is what a non-safety image sees. A road that does not derive the schedule (no callback group reaches it, or every placement is authored) refuses it here, like any other unanalysable callback. No report of S1 carries a release derived later: the fixed point bounds it or reports it.
 
-**A client response is not given the least period among I (#6813).** The earlier reading of S1.R7, "its
-period is the least among I", is low. The responses are the union of every issuer's stream: two issuers can
-release two responses 0 apart. Each response also comes after its issuer's own response, the request hop,
-the server's response and the reply hop, so its release jitter is at least J + R of the issuer. S1 knows no
-R. An inherited release is therefore a fixed-point fact, never an S1 one. Until the fixed point derives a
-client's response arrivals per issuer (#6814), S1.R7 with every member of I bounded keeps I and the request
-source, states no release, and the analysis **refuses** the client's own verdict: no fact the user can state
-bounds it. Its load on the callbacks it can delay is left without a release, as for any unanalysable
-callback. On an image that supervises a deadline it stops the build, as every unanalysable callback does
-(RFC-0108 D1).
+**A client response is not given the least period among I (#6813); the fixed point derives it (#6814).**
+The earlier reading of S1.R7, "its period is the least among I", is low. The responses are the union of every
+issuer's stream: two issuers can release two responses 0 apart. Each response also comes after its issuer's
+own response, the request hop, the server's response and the reply hop, so its release jitter is at least
+J + R of the issuer. S1 knows no R, so an inherited release is a fixed-point fact, never an S1 one: with every
+member of I bounded, S1.R7 keeps I (`inherited_from`), the request source and the client's servers
+(`service_peers`), and states no release. The fixed point then gives the response one sporadic stream per
+stream of each issuer i, two `after` hops (`Check/Arrivals.lean`):
+
+```
+  T = T_i,   J = J_i + R_i + R_server (+ the session's deferral on each write, when the board states one)
+```
+
+The request and the reply are in-image hops, whose delivery each response time already charges, as for a
+topic; R_server is the worst in-image server's verdict in the same round. A server with no release key of its
+own whose every client is in the image is released the same way: one stream per request stream of each
+client, at (T_i, J_i + R_i), on the server's one dispatch slot. A slot that takes one message per dispatch
+(a server's requests, a client's responses) with more than one stream is **refused** for now: the analysis
+does not yet charge the pass each queued message ahead costs, and the proof does not cover that case
+(#7564), so only a single stream is bounded until it does. A server in another image,
+an issuer or a server with no bounded response, or an absent deferral holder leaves the client's response
+unanalysable, naming the gap; until a stream is bounded the analysis **refuses** the client's own verdict,
+and on an image that supervises a deadline it stops the build (RFC-0108 D1). The streams have the status of a
+subscription's per-publisher streams: the equations are proved (`Streams.check_sound`, the cyclic case for a
+server in the loop), the step from their least fixed point to every run (the trace theorem
+`Check/FixedPoint.lean` names) is not yet. A client that blocks for its reply inside a callback is a mid-run
+wait, and stays refused.
 
 **Totality and determinism.** Every endpoint and every path matches exactly one of S1.R1, S1.R2, S1.R7, S1.R8, S1.R9 or S1.R10. Every callback from S1.R2 gets exactly one release, because S1.R3 to S1.R6 are tried in order and S1.R6 has no premise beyond the failure of the others. D and C are functions of carried(κ). So M1 is a function of M0 and W.
 
@@ -466,7 +483,7 @@ task (S2.R9).
 | callback | rule | ρ | D | C |
 | --- | --- | --- | ---: | ---: |
 | `/mission/tick` | S1.R1 | Periodic(200, J 0) | 200 (implicit) | 0.15 |
-| `/mission/ask` | S1.R7 | Inherited({`/mission/tick`}), not derived (#6813) | undefined | undefined |
+| `/mission/ask` | S1.R7 | Inherited({`/mission/tick`}): one stream at (200, J + R_tick + R_route), derived by the fixed point (#6814) | undefined | undefined |
 | `/router/route` | S1.R2, S1.R4 | Sporadic(200) | 25, its `max_response` under the path's 80 | 6 |
 
 The response callback carries no path, so carried(κ) is empty and C is undefined (see C(κ) above). The tick

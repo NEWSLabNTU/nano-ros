@@ -34,6 +34,7 @@ fn timer_rec(node: &str, t: u64, j: u64, c: u64, d: u64) -> CallbackRecord {
         budget_us: None,
         budget_period_us: None,
         inherited_from: vec![],
+        service_peers: Vec::new(),
         queue_depth: None,
         queue_shared_by: None,
     }
@@ -2004,4 +2005,193 @@ fn a_root_cause_names_its_missing_facts_and_never_quotes_their_reasons() {
         "it has no bound until these are stated: execution-time, release"
     );
     assert_eq!(cause.gaps, ["execution-time", "release"]);
+}
+
+// GitHub #6814 -- a service client's response arrivals, and a server's
+// request arrivals, derived in the fixed point.
+
+/// A service client `<node>/<endpoint>` whose requests the callbacks
+/// `issuers` issue, answered by `servers`: S1 leaves it unanalysable with I.
+fn client_rec(node: &str, endpoint: &str, issuers: &[&str], servers: &[&str]) -> CallbackRecord {
+    CallbackRecord {
+        callback: format!("{node}/{endpoint}"),
+        kind: CallbackKind::ServiceClient,
+        rule: Rule::S1R7,
+        release_rule: None,
+        release: ReleaseKind::Unanalysable,
+        source: ReleaseSource::Request,
+        reason: Some("its response arrivals are not derived yet".into()),
+        period_us: None,
+        jitter_us: None,
+        inherited_from: issuers.iter().map(|s| (*s).to_string()).collect(),
+        service_peers: servers.iter().map(|s| (*s).to_string()).collect(),
+        ..timer_rec(node, 1, 0, 300, 100_000)
+    }
+}
+
+/// A service server `<node>/<endpoint>` of `clients`, released at a stated
+/// minimum distance, or unanalysable (no key) for the fixed point to derive.
+fn server_rec(node: &str, endpoint: &str, clients: &[&str], stated: Option<u64>) -> CallbackRecord {
+    CallbackRecord {
+        callback: format!("{node}/{endpoint}"),
+        kind: CallbackKind::ServiceServer,
+        rule: Rule::S1R2,
+        release_rule: Some(Rule::S1R6),
+        release: if stated.is_some() {
+            ReleaseKind::Sporadic
+        } else {
+            ReleaseKind::Unanalysable
+        },
+        source: ReleaseSource::None,
+        period_us: stated,
+        jitter_us: None,
+        service_peers: clients.iter().map(|s| (*s).to_string()).collect(),
+        ..timer_rec(node, 1, 0, 1_000, 50_000)
+    }
+}
+
+/// A stream record's (T, J, queue sharers, release kind).
+type StreamFacts = (Option<u64>, Option<u64>, Option<u32>, ReleaseKind);
+
+fn streams_of<'a>(fp: &'a FixedPoint, callback: &str) -> Vec<&'a CallbackRecord> {
+    fp.records
+        .iter()
+        .filter(|r| {
+            r.callback == callback || r.callback.starts_with(&format!("{callback}{STREAM}"))
+        })
+        .collect()
+}
+
+/// One issuer: the client's one stream has the issuer's period and a jitter
+/// of the issuer's J + R plus the server's R.
+#[test]
+fn a_client_response_is_released_after_its_issuer_and_the_server() {
+    let ir = ir(
+        vec![
+            timer_rec("/a", 10_000, 200, 500, 10_000),
+            server_rec("/s", "srv", &["/c/cli"], Some(10_000)),
+            client_rec("/c", "cli", &["/a/tick"], &["/s/srv"]),
+        ],
+        &[("/a/tick", "/a/tick")],
+        vec![],
+    );
+    let fp = iterate(&ir).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    let (r_a, r_s) = (r_of(&fp, "/a/tick").unwrap(), r_of(&fp, "/s/srv").unwrap());
+    let s = streams_of(&fp, "/c/cli");
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(s[0].release, ReleaseKind::Sporadic);
+    assert_eq!(s[0].period_us, Some(10_000));
+    assert_eq!(s[0].jitter_us, Some(200 + r_a + r_s), "J_a + R_a + R_s");
+    assert!(
+        r_of(&fp, "/c/cli").is_some(),
+        "the client response is bounded: {fp:?}"
+    );
+}
+
+/// Two issuers would give the client two streams on its one slot, which
+/// takes one response per dispatch: refused, naming it, until the analysis
+/// charges the passes the queued responses ahead cost (never a bound at the
+/// least spacing of the two either).
+#[test]
+fn two_issuers_leave_a_client_response_refused_on_its_shared_slot() {
+    let ir = ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 500, 10_000),
+            timer_rec("/z", 20_000, 0, 700, 20_000),
+            server_rec("/s", "srv", &["/c/cli"], Some(5_000)),
+            client_rec("/c", "cli", &["/a/tick", "/z/tick"], &["/s/srv"]),
+        ],
+        &[("/a/tick", "/a/tick"), ("/z/tick", "/z/tick")],
+        vec![],
+    );
+    let fp = iterate(&ir).expect("built");
+    let s = streams_of(&fp, "/c/cli");
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(s[0].release, ReleaseKind::Unanalysable);
+    let why = s[0].reason.clone().unwrap_or_default();
+    assert!(
+        why.contains("several streams share its one dispatch slot"),
+        "{why}"
+    );
+    assert_eq!(r_of(&fp, "/c/cli"), None);
+}
+
+/// A server in another image, and an issuer with no bounded release, leave
+/// the client unanalysable, naming each.
+#[test]
+fn a_client_with_a_server_in_another_image_is_unanalysable_naming_it() {
+    let ir = ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 500, 10_000),
+            client_rec("/c", "cli", &["/a/tick"], &["/far/srv"]),
+        ],
+        &[("/a/tick", "/a/tick")],
+        vec![],
+    );
+    let fp = iterate(&ir).expect("built");
+    let s = streams_of(&fp, "/c/cli");
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].release, ReleaseKind::Unanalysable);
+    let why = s[0].reason.clone().unwrap_or_default();
+    assert!(
+        why.contains("/far/srv") && why.contains("another image"),
+        "{why}"
+    );
+    assert_eq!(r_of(&fp, "/c/cli"), None);
+}
+
+/// A server with no stated release and one client is released by that
+/// client's issuer stream, at its period and its J + R; the client follows.
+/// Shared by two clients it would take two streams on one slot: refused.
+#[test]
+fn a_keyless_server_takes_its_one_clients_issuer_stream_and_refuses_two() {
+    let one = ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 500, 10_000),
+            server_rec("/s", "srv", &["/c/cli"], None),
+            client_rec("/c", "cli", &["/a/tick"], &["/s/srv"]),
+        ],
+        &[("/a/tick", "/a/tick")],
+        vec![],
+    );
+    let fp = iterate(&one).expect("built");
+    assert!(fp.settled, "{fp:?}");
+    let r_a = r_of(&fp, "/a/tick").unwrap();
+    let s = streams_of(&fp, "/s/srv");
+    let got: Vec<StreamFacts> = s
+        .iter()
+        .map(|r| (r.period_us, r.jitter_us, r.queue_shared_by, r.release))
+        .collect();
+    assert_eq!(
+        got,
+        [(Some(10_000), Some(r_a), None, ReleaseKind::Sporadic)]
+    );
+    let r_s = r_of(&fp, "/s/srv").expect("the server is bounded");
+    assert_eq!(streams_of(&fp, "/c/cli")[0].jitter_us, Some(r_a + r_s));
+
+    let two = ir(
+        vec![
+            timer_rec("/a", 10_000, 0, 500, 10_000),
+            timer_rec("/z", 20_000, 0, 700, 20_000),
+            server_rec("/s", "srv", &["/c/cli", "/d/cli"], None),
+            client_rec("/c", "cli", &["/a/tick"], &["/s/srv"]),
+            client_rec("/d", "cli", &["/z/tick"], &["/s/srv"]),
+        ],
+        &[("/a/tick", "/a/tick"), ("/z/tick", "/z/tick")],
+        vec![],
+    );
+    let fp = iterate(&two).expect("built");
+    let s = streams_of(&fp, "/s/srv");
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].release, ReleaseKind::Unanalysable);
+    assert!(
+        s[0].reason
+            .as_deref()
+            .unwrap_or("")
+            .contains("several streams share"),
+        "{s:?}"
+    );
+    // Each client then names its server's missing response.
+    assert_eq!(r_of(&fp, "/c/cli"), None);
 }

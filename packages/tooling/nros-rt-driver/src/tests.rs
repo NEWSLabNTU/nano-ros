@@ -317,6 +317,7 @@ fn an_allowed_finding_is_not_printed() {
             budget_us: None,
             budget_period_us: None,
             inherited_from: vec![],
+            service_peers: Vec::new(),
             queue_depth: None,
             queue_shared_by: None,
             miss: None,
@@ -465,6 +466,7 @@ fn a_silenced_gap_is_still_in_the_result() {
         budget_us: None,
         budget_period_us: None,
         inherited_from: vec![],
+        service_peers: Vec::new(),
         miss: None,
         queue_depth: None,
         queue_shared_by: None,
@@ -539,6 +541,7 @@ fn timer(callback: &str) -> nros_orchestration_ir::callback_record::CallbackReco
         budget_us: None,
         budget_period_us: None,
         inherited_from: Vec::new(),
+        service_peers: Vec::new(),
         queue_depth: None,
         queue_shared_by: None,
     }

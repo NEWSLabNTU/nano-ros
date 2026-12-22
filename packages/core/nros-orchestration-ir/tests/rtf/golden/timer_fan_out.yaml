@@ -35,6 +35,8 @@ m1:
     budget_us: null
     budget_period_us: null
     inherited_from: []
+    service_peers:
+    - /sensor/ask
   - callback: /logger/log
     node: /logger
     kind: subscription
@@ -70,6 +72,8 @@ m1:
     budget_period_us: null
     inherited_from:
     - /sensor/tick
+    service_peers:
+    - /logger/calibrate
   - callback: /sensor/tick
     node: /sensor
     kind: timer
@@ -172,8 +176,4 @@ m2:
     rule: S2.R5
     dim: no_task_binding
     reason: 'no task binding: group `/sensor/default` names no sched task and the image derives none for it, so it runs on the default sched task'
-s1_degradations:
-- subject: /sensor/ask
-  rule: S1.R7
-  dim: unanalysable
-  reason: 'its response arrivals are not derived yet: they are its issuers'' releases after the request, the server''s response and the reply: this service client has nothing that bounds its arrivals, so it is placed best-effort. To make it analysable, no contract key bounds it yet: the analysis does not derive a service client''s response arrivals from the paths that issue its requests. Until it does, an image that supervises a deadline cannot carry it'
+s1_degradations: []

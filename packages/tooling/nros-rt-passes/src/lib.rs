@@ -283,23 +283,36 @@ pub const FIXED_POINT: Pass = Pass {
         // under the same code, on every image whether or not anything it
         // delays states a requirement. On a safety image the driver also
         // re-makes S1's refusal of it, which no `[lints]` table lowers.
-        for r in fp.records.iter().filter(|r| {
-            r.release == ReleaseKind::Unanalysable
-                && ir
-                    .tir
-                    .callback_records
-                    .iter()
-                    .any(|b| b.callback == r.callback && b.release_derived_later())
+        // GitHub #6814 -- and a service client's response, whose arrivals
+        // follow its issuers and its server.
+        for (r, base) in fp.records.iter().filter_map(|r| {
+            let base = ir
+                .tir
+                .callback_records
+                .iter()
+                .find(|b| b.callback == r.callback && b.release_derived_later())?;
+            (r.release == ReleaseKind::Unanalysable).then_some((r, base))
         }) {
+            let client =
+                base.kind == nros_orchestration_ir::callback_record::CallbackKind::ServiceClient;
             findings.push(Finding {
                 diag: Diag::RtUnboundedRelease,
                 subject: r.callback.clone(),
                 message: format!(
-                    "[unanalysable] this sampled subscription takes its in-image publishers' \
-                     releases, and {}",
+                    "[unanalysable] {}, and {}",
+                    if client {
+                        "this service client's responses follow its issuers' releases, the \
+                         server's response and the reply"
+                    } else {
+                        "this sampled subscription takes its in-image publishers' releases"
+                    },
                     r.reason.as_deref().unwrap_or("its arrivals have no bound")
                 ),
-                help: Some(DERIVED_RELEASE_HELP),
+                help: Some(if client {
+                    DERIVED_RESPONSE_HELP
+                } else {
+                    DERIVED_RELEASE_HELP
+                }),
             });
         }
         Box::new(Some(fp))
@@ -311,6 +324,13 @@ pub const FIXED_POINT: Pass = Pass {
 const DERIVED_RELEASE_HELP: &str = "bound what reaches it: have a path of its node read it, and \
      bound the response of each path that publishes its topic; or declare \
      `arrival_curve: { min_interarrival: <duration> }` (or `max_rate`) on the subscription";
+
+// GitHub #6814.
+/// What bounds a service client's response whose issuers or server reach it
+/// with no bound.
+const DERIVED_RESPONSE_HELP: &str = "bound what reaches it: bound the response of each path \
+     that issues its requests, and run its service's server in this image with a bounded \
+     response (a server in another image is not analysed)";
 
 /// The response time of every callback on every core: the realized level's
 /// task set per core, analysed on the arrivals `fixed-point` settled on. Its

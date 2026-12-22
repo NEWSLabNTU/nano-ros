@@ -139,6 +139,7 @@ fn record(callback: &str, deadline_stated: bool) -> CallbackRecord {
         budget_us: None,
         budget_period_us: None,
         inherited_from: vec![],
+        service_peers: Vec::new(),
         queue_depth: None,
         queue_shared_by: None,
         miss: None,
