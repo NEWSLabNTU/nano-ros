@@ -44,8 +44,10 @@ use serde_json::Value;
 use std::fmt::Write as _;
 
 mod chains;
+mod compare;
 mod html;
 pub use chains::{ChainRoute, ChainStep, ChainTerm, Chains};
+pub use compare::{Check, Compare, CompareRow, OBSERVED_SCHEMA, Run};
 pub use html::report_html;
 
 /// The version of every view's JSON. Raised when a field is renamed, removed

@@ -482,6 +482,54 @@ fn the_waterfall_names_what_a_refused_requirement_lacks() {
     );
 }
 
+/// RFC-0151 M5 acceptance on a real analysis: the fully stated image's
+/// sampling callback has a response-time bound; a run that observed it at
+/// the bound is within it, and one microsecond above is reported as above.
+// GitHub #6329.
+#[test]
+fn an_observation_above_a_real_bound_is_reported() {
+    use nros_rt_driver::Emit;
+    let model = resolve(BOUNDED, "bounded-compare");
+    let c = compile_placed_with(&model, &bounded_facts("stub", &bounded_system_toml()));
+    let report = c.emit_json(Emit::Report);
+    let (cb, r) = report["report"]["rta"]
+        .as_array()
+        .expect("the analysis ran")
+        .iter()
+        .flat_map(|core| core["verdicts"].as_array().expect("verdicts"))
+        .find_map(|v| {
+            let cb = v["callback"].as_str()?;
+            (cb.ends_with("on_sample") && v["outcome"]["kind"] == "meets")
+                .then(|| (cb.to_string(), v["outcome"]["r_us"].as_u64().expect("R")))
+        })
+        .unwrap_or_else(|| panic!("no bounded on_sample: {report:#}"));
+    let levels = nros_rt_views::Levels::from_files(
+        "bounded",
+        &c.emit_json(Emit::Tir),
+        &c.emit_json(Emit::Dir),
+        &c.emit_json(Emit::Rir),
+        &report,
+    )
+    .expect("the levels read back");
+    let run = |r_us: u64| {
+        nros_rt_views::Compare::of(
+            &levels,
+            &serde_json::json!({
+                "schema": nros_rt_views::OBSERVED_SCHEMA,
+                "run": {"image": "bounded", "source": "counters"},
+                "callbacks": [{"callback": cb, "jobs": 1000, "max_response_us": r_us}],
+            }),
+        )
+        .expect("compares")
+    };
+    assert_eq!(run(r).above().count(), 0, "at the bound is within it");
+    let above = run(r + 1);
+    let found: Vec<_> = above.above().collect();
+    assert_eq!(found.len(), 1, "{above:#?}");
+    assert_eq!(found[0].0, cb);
+    assert_eq!(found[0].1.bound_us, Some(r));
+}
+
 /// The sampled 50 Hz and 5 Hz inputs of `sample` inherit the release of the
 /// in-image timers that publish them, so each is analysed on its publisher's
 /// arrivals with an implicit deadline: what stands between it and a bound is

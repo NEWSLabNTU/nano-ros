@@ -70,6 +70,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0063](#NROS-0063) | a shared lock states no protocol, so its blocking has no bound |
 | [NROS-0064](#NROS-0064) | the executor's lock may be held for a whole pass |
 | [NROS-0065](#NROS-0065) | the host decides the image's cores, so no response bound is a guarantee |
+| [NROS-0066](#NROS-0066) | a run observed more than the analysis bounded |
 | [NROS-0067](#NROS-0067) | a subscription on an E2E-protected topic is not told about refused frames |
 
 <a id="NROS-0001"></a>
@@ -1860,6 +1861,42 @@ rt-cores-host = "allow"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > run the image on a board that states its cores for a bound that holds, or accept the note with `[lints] rt-cores-host = "allow"`
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0066"></a>
+
+## NROS-0066: a run observed more than the analysis bounded
+
+`nros rt compare` read a run's observations and found one beyond what the
+real-time analysis bounded for the image:
+
+- a callback's observed response time is above its response-time bound;
+- a callback's observed execution time is above the execution time the
+  analysis used; or
+- a callback missed its deadline, and the analysis said it meets it.
+
+A bound that a run exceeds was not a bound. The observation is not the
+defect: some fact the bound rests on is wrong, and every other bound that
+rests on the same fact is suspect too.
+
+### What to do
+
+Look for the fact the run broke:
+
+- an execution time stated too small (measure it again, under the load the
+  image runs);
+- an interrupt source, a kernel overhead or a background load the board's
+  timing profile does not state;
+- a message or timer arriving faster than the contract states.
+
+Correct the fact, rebuild, and compare again. An observation never replaces a
+bound: raising a bound to the observed value hides the wrong fact instead of
+fixing it.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> find the fact the bound rests on that the run broke: an execution time stated too small, an interrupt or a load the image's timing profile does not state, or a release faster than the contract says; correct it and rebuild
 
 [Back to the list of codes](#diagnostic-codes)
 

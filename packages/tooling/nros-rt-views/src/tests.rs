@@ -487,3 +487,61 @@ fn the_waterfall_shows_a_miss_a_refusal_and_a_gap() {
     let json = serde_json::to_value(&w).expect("serialises");
     assert_eq!(json["schema"], "nros-rt-view-chains");
 }
+
+// GitHub #6329 -- bound against observation.
+fn observed(image: &str, rows: Value) -> Value {
+    json!({"schema": OBSERVED_SCHEMA, "run": {"image": image, "commit": "abc", "source": "counters"},
+           "callbacks": rows})
+}
+
+/// Each observed maximum is put beside its bound: R against the verdict's
+/// R, C against the stated C, and a missed deadline against a verdict that
+/// meets. Above a bound is `above`; no bound is `no bound`, never a pass.
+#[test]
+fn each_observation_is_put_beside_its_bound() {
+    let l = levels();
+    let cmp = Compare::of(
+        &l,
+        &observed(
+            "img",
+            json!([
+                {"callback": "/a/tick", "jobs": 10, "max_response_us": 2_000, "max_exec_us": 2_100,
+                 "missed_deadlines": 1},
+                {"callback": "/c/sub", "jobs": 3, "max_response_us": 7},
+                {"callback": "/zz/gone", "jobs": 1},
+            ]),
+        ),
+    )
+    .expect("compares");
+    let a = &cmp.rows[0];
+    let outcomes: Vec<(&str, &str)> = a.checks.iter().map(|c| (c.what, c.outcome)).collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("response", "within"),
+            ("execution", "above"),
+            ("deadline", "above")
+        ],
+        "{a:#?}"
+    );
+    assert_eq!(cmp.rows[1].jobs, 0, "/b/tick was not observed");
+    assert_eq!(cmp.rows[2].checks[0].outcome, "no bound", "/c/sub has no R");
+    assert_eq!(cmp.unknown, ["/zz/gone"]);
+    assert_eq!(cmp.above().count(), 2);
+    let text = cmp.text();
+    assert!(
+        text.contains("/a/tick: C observed 2100 over 10 job(s), bound 2000: above"),
+        "{text}"
+    );
+    assert!(text.contains("/b/tick: not observed"), "{text}");
+}
+
+/// Observations of another image, or another format, are refused.
+#[test]
+fn observations_of_another_image_or_format_are_refused() {
+    let l = levels();
+    let other = Compare::of(&l, &observed("other", json!([]))).unwrap_err();
+    assert!(other.contains("`other`"), "{other}");
+    let fmt = Compare::of(&l, &json!({"schema": "nros.wcet.measurements/1"})).unwrap_err();
+    assert!(fmt.contains("reads `nros.rt.observed/1`"), "{fmt}");
+}

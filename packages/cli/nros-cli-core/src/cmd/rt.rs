@@ -30,6 +30,11 @@ pub enum Verb {
     /// terms, their sum against the chain's `max_latency`, and whether the
     /// requirement is met, missed or not shown (naming what is missing).
     Chains(ChainsArgs),
+    /// Bound against observation: per callback, the observed maxima of a run
+    /// (response time, execution time, missed deadlines) beside the bounds
+    /// the analysis gave. An observation above its bound is an error: the
+    /// bound was not one, so a fact it rests on is wrong.
+    Compare(CompareArgs),
     /// Write every view and the findings into one self-contained HTML page
     /// that needs no network, for review or to attach to a pull request.
     Report(ReportArgs),
@@ -69,6 +74,17 @@ pub struct ChainsArgs {
     pub chain: Option<String>,
 }
 
+/// The comparison's arguments.
+#[derive(Debug, ClapArgs)]
+pub struct CompareArgs {
+    /// The run's observations: an `nros.rt.observed/1` file of per-callback
+    /// counters.
+    pub observed: PathBuf,
+
+    #[command(flatten)]
+    pub view: ViewArgs,
+}
+
 /// The report's arguments.
 #[derive(Debug, ClapArgs)]
 pub struct ReportArgs {
@@ -106,6 +122,7 @@ pub fn run(verb: Verb) -> Result<()> {
             }
             view(&a.view, |l| (only(l).text(), json(&only(l))))
         }
+        Verb::Compare(a) => compare(&a),
         Verb::Report(a) => {
             let (levels, dir) = load(&a.selection)?;
             let out = a
@@ -117,6 +134,48 @@ pub fn run(verb: Verb) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn compare(a: &CompareArgs) -> Result<()> {
+    let (levels, _) = load(&a.view.selection)?;
+    let text = std::fs::read_to_string(&a.observed)
+        .wrap_err_with(|| format!("reading {}", a.observed.display()))?;
+    let observed: serde_json::Value = serde_json::from_str(&text)
+        .wrap_err_with(|| format!("{} is not JSON", a.observed.display()))?;
+    let cmp = nros_rt_views::Compare::of(&levels, &observed)
+        .map_err(|why| eyre!("nros rt compare: {}: {why}", a.observed.display()))?;
+    print!("{}", if a.view.json { json(&cmp) } else { cmp.text() });
+    let above = above_bounds(&cmp);
+    if !above.is_empty() {
+        return Err(crate::diag::DiagExt::err(
+            crate::diag::Diag::RtObservedAboveBound,
+            format_args!(
+                "{} observation(s) above a bound on `{}`:\n  {}",
+                above.len(),
+                levels.image,
+                above.join("\n  ")
+            ),
+        ));
+    }
+    Ok(())
+}
+
+// GitHub #6329.
+/// Each observation above its bound, in words.
+fn above_bounds(cmp: &nros_rt_views::Compare) -> Vec<String> {
+    cmp.above()
+        .map(|(cb, c)| match c.what {
+            "deadline" => format!(
+                "{cb} missed its deadline {} time(s), and the analysis said it meets it",
+                c.observed
+            ),
+            what => format!(
+                "{cb}: the observed {what} time {} us is above its bound {} us",
+                c.observed,
+                c.bound_us.unwrap_or(0)
+            ),
+        })
+        .collect()
 }
 
 fn json<T: serde::Serialize>(v: &T) -> String {
@@ -322,6 +381,57 @@ mod tests {
         assert!(html.contains("Response-time table"));
         // The page is not a level: the finder still sees four files.
         assert_eq!(rt_levels::find(&root, &Emit::ALL).unwrap().len(), 4);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // GitHub #6329 -- RFC-0151 M5 acceptance: a planted observation above a
+    // bound is an error, naming the callback; one within it is not.
+    #[test]
+    fn an_observation_above_a_bound_is_an_error() {
+        let root = crate::test_support::scratch_dir("nros-rt-compare");
+        let dir = root.join("a/nros/rt");
+        put(&dir, "zephyr");
+        // The golden image states no C, so no callback has a bound: give the
+        // first one a met verdict with R = 1000 us.
+        let report = dir.join(Emit::Report.file_name("zephyr"));
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+        let first = &mut v["report"]["rta"][0]["verdicts"][0];
+        let cb = first["callback"].as_str().unwrap().to_string();
+        first["outcome"] = serde_json::json!({"kind": "meets", "r_us": 1000});
+        std::fs::write(&report, serde_json::to_string(&v).unwrap()).unwrap();
+        let observed = |r_us: u64| {
+            let f = root.join(format!("observed-{r_us}.json"));
+            std::fs::write(
+                &f,
+                serde_json::json!({
+                    "schema": "nros.rt.observed/1",
+                    "run": {"image": "zephyr", "commit": "c", "source": "counters"},
+                    "callbacks": [{"callback": cb, "jobs": 50, "max_response_us": r_us}],
+                })
+                .to_string(),
+            )
+            .unwrap();
+            CompareArgs {
+                observed: f,
+                view: ViewArgs {
+                    selection: sel(&root, None),
+                    json: false,
+                },
+            }
+        };
+        compare(&observed(1000)).expect("an observation at the bound is within it");
+        let err = format!(
+            "{:#}",
+            compare(&observed(1001)).expect_err("above its bound")
+        );
+        assert!(err.contains("NROS-0066"), "{err}");
+        assert!(
+            err.contains(&format!(
+                "{cb}: the observed response time 1001 us is above its bound 1000 us"
+            )),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

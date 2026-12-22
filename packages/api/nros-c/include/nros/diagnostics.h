@@ -112,6 +112,8 @@
 #define NROS_DIAG_RT_PROFILE_PASS_LOCK "NROS-0064"
 /** the host decides the image's cores, so no response bound is a guarantee */
 #define NROS_DIAG_RT_CORES_HOST_DECIDED "NROS-0065"
+/** a run observed more than the analysis bounded */
+#define NROS_DIAG_RT_OBSERVED_ABOVE_BOUND "NROS-0066"
 /** a subscription on an E2E-protected topic is not told about refused frames */
 #define NROS_DIAG_E2E_PLAIN_SUBSCRIPTION "NROS-0067"
 

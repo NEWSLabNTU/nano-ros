@@ -631,6 +631,18 @@ diagnostics! {
         lint: ("rt-cores-host", Warn),
     }
 
+    // GitHub #6329 (RFC-0151 M5): `nros rt compare`.
+    /// A run observed a response time, an execution time or a missed
+    /// deadline beyond what the analysis bounded, so the bound was not one:
+    /// a fact it rests on is wrong.
+    0066 RtObservedAboveBound {
+        title: "a run observed more than the analysis bounded",
+        surfaces: [Cli],
+        remedy: "find the fact the bound rests on that the run broke: an execution time stated \
+                 too small, an interrupt or a load the image's timing profile does not state, or \
+                 a release faster than the contract says; correct it and rebuild",
+    }
+
     // GitHub #7556 follow-up (manager ruling 2026-12-23): a plain
     // subscription on a protected topic.
     /// A subscription on a topic the image receives as E2E companion frames
