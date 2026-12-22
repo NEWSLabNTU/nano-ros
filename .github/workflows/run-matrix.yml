@@ -781,6 +781,11 @@ jobs:
       run:
         shell: bash
         working-directory: ${{ github.workspace }}/../nros-fixture-tree
+    # GitHub #7559 -- consumed by `coverage-matrix-nightly`, which puts it in
+    # its NAME, as `coverage` does for tier 2.
+    outputs:
+      stage_label: ${{ steps.stage.outputs.label }}
+      reached_cells: ${{ steps.stage.outputs.reached_cells }}
     steps:
       # #5203 -- a self-hosted job starts in an EMPTY workspace: `_work` is the
       # runner container's own volume. The first step, always
@@ -810,6 +815,7 @@ jobs:
       # build output kept and NOT trusted — `just build` re-derives freshness
       # and the test half re-probes it. See scripts/ci/fixture-tree.sh.
       - name: Check out the persistent fixture tree at this commit
+        id: tree
         working-directory: ${{ github.workspace }}
         run: scripts/ci/fixture-tree.sh sync
       # phase-596 W4 (#5201): refuse in seconds when the clean workspace cannot
@@ -817,6 +823,7 @@ jobs:
       # during-run guard's floor. On 2026-12-10 tier 1 started 153 GiB short of
       # room and the guard stopped it 40 minutes in (#6177).
       - name: Check free disk against this lane's measured need
+        id: room
         run: scripts/ci/lane-disk-need.sh tier2-nightly
       # Issue 2997 (RFC-0114 D13.3) -- every fixture resolution appends one
       # ledger line (test, row, coordinate), so this run's cells are evidence
@@ -827,6 +834,7 @@ jobs:
       - name: Point the evidence ledger at this run's reports
         run: echo "NROS_TEST_EVIDENCE_DIR=$RUNNER_TEMP/nros-run-reports/nros-evidence" >> "$GITHUB_ENV"
       - name: just setup tier2-nightly
+        id: setup
         run: |
           source ./activate.sh
           just setup tier2-nightly
@@ -850,6 +858,7 @@ jobs:
       # A genuinely mislabeled runner still fails, one step later, and `setup`
       # would have failed on it first.
       - name: Verify this runner's labels are true
+        id: doctor
         run: ./scripts/ci/runner-doctor.sh nros-qemu,nros-sdk-zephyr,nros-big
 
       # Issue 1959 — `just build <lane>` reaches `check::fast`, and with it
@@ -923,7 +932,12 @@ jobs:
         env:
           NROS_TEST_FAILURE_OUTPUT: final
           NROS_FIXTURE_BUILD_LEDGER: ${{ runner.temp }}/failed-rows-tier2-nightly.tsv
+          # GitHub #7559 -- the runner's markers, for the stage reporter below:
+          # `just ci matrix-nightly` runs `_lane-gate` and other preflights
+          # before its cells, so this step's outcome alone cannot say one ran.
+          NROS_LANE_STEP_RECORD: ${{ runner.temp }}/lane-steps-tier2-nightly
         run: |
+          rm -f "$NROS_LANE_STEP_RECORD"
           source ./activate.sh
           just ci matrix-nightly
       # Issue 1991 — the same step run-matrix's tier-1 and tier-2 jobs carry.
@@ -979,6 +993,22 @@ jobs:
         with:
           job: tier 2 nightly (pairwise cover)
           report: ${{ runner.temp }}/nros-run-reports/target/nextest/*/flake-triage.md
+      # GitHub #7559 -- the stage this run reached, as tier 1 and tier 2 report
+      # it: `coverage-matrix-nightly` carries it in its NAME.
+      - name: Which stage did this lane reach?
+        id: stage
+        if: always()
+        uses: ./.github/actions/report-lane-stage
+        with:
+          lane: "tier 2 nightly (pairwise cover)"
+          steps: >-
+            [{"name": "Check out the persistent fixture tree at this commit", "conclusion": "${{ steps.tree.outcome }}"},
+             {"name": "Check free disk against this lane's measured need", "conclusion": "${{ steps.room.outcome }}"},
+             {"name": "just setup tier2-nightly", "conclusion": "${{ steps.setup.outcome }}"},
+             {"name": "Verify this runner's labels are true", "conclusion": "${{ steps.doctor.outcome }}"},
+             {"name": "just build tier2-nightly", "conclusion": "${{ steps.build.outcome }}"},
+             {"name": "just ci matrix-nightly", "conclusion": "${{ steps.cells.outcome }}"}]
+          step-record: ${{ runner.temp }}/lane-steps-tier2-nightly
       - name: Sweep orphans and disk
         if: always()
         run: ./scripts/ci/runner-sweep.sh --provision || true
@@ -1038,7 +1068,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    name: coverage report (did tier 2 nightly run?)
+    name: "tier 2 nightly — ${{ needs.matrix-nightly.outputs.stage_label || (needs.matrix-nightly.result == 'skipped' && 'DID NOT START') || 'NO VERDICT: the job ended before it reported' }}"
     needs: [matrix-nightly]
     if: always()
     runs-on: ubuntu-latest
@@ -1049,4 +1079,4 @@ jobs:
       - name: Report whether the interlocked lane ran
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/ci/report-interlock-coverage.sh "tier 2 nightly (pairwise cover)" "${{ needs.matrix-nightly.result }}" "${{ vars.NROS_SELF_HOSTED_READY }}"
+        run: ./scripts/ci/report-interlock-coverage.sh "tier 2 nightly (pairwise cover)" "${{ needs.matrix-nightly.result }}" "${{ vars.NROS_SELF_HOSTED_READY }}" "${{ needs.matrix-nightly.outputs.stage_label }}"
