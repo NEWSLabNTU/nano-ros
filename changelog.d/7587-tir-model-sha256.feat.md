@@ -1,0 +1,1 @@
+The real-time compiler's tir level (`nros/rt/<image>.tir.json`) now records `model_sha256`: the sha256 of the SystemModel file it was derived from, or `null` when the build read none. `nros rt` text output shows it as `model: sha256 <hex>`. A tool that pairs the levels with a model can now tell whether it has the right one.

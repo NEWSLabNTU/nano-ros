@@ -718,6 +718,7 @@ fn writing_the_levels_twice_leaves_unchanged_files_untouched() {
     let to = LevelsTo {
         dir: dir.join("nros/rt"),
         image: "img".into(),
+        model_sha256: None,
     };
     let c = every_level();
     let paths = c.write_levels(&to).expect("write");
@@ -735,6 +736,43 @@ fn writing_the_levels_twice_leaves_unchanged_files_untouched() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The tir level records the sha256 of the model the levels come from, and
+/// `null` when the road stated none, so a consumer can tell "unknown" from a
+/// missing field of an older file; no other level carries it, and the text
+/// names it (GitHub #7587).
+#[test]
+fn the_tir_level_records_the_models_sha256() {
+    let dir = std::env::temp_dir().join(format!("nros-rt-model-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let hash = "ab".repeat(32);
+    let to = LevelsTo {
+        dir: dir.clone(),
+        image: "img".into(),
+        model_sha256: Some(hash.clone()),
+    };
+    let c = every_level();
+    let paths = c.write_levels(&to).expect("write");
+    let read = |p: &std::path::Path| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+    };
+    let tir = read(&paths[0]);
+    assert_eq!(tir["schema"], "nros-rt-tir");
+    assert_eq!(tir["model_sha256"], serde_json::json!(hash));
+    for p in &paths[1..] {
+        assert!(read(p).get("model_sha256").is_none(), "{}", p.display());
+    }
+    let text = render_text(&tir).expect("renders");
+    assert!(text.contains(&format!("model: sha256 {hash}\n")), "{text}");
+    let unstated: serde_json::Value =
+        serde_json::from_str(&c.level_files("img")[0].contents).unwrap();
+    assert!(unstated["model_sha256"].is_null());
+    assert!(
+        unstated.get("model_sha256").is_some(),
+        "stated as null, not left out"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A run that starts marks the image's levels as pending; writing or
 /// clearing them removes the mark, and a run that stops in between leaves
 /// it, so a reader can tell levels from an earlier run.
@@ -745,6 +783,7 @@ fn a_run_that_stops_before_writing_leaves_its_mark() {
     let to = LevelsTo {
         dir: dir.clone(),
         image: "img".into(),
+        model_sha256: None,
     };
     let mark = dir.join(LevelsTo::pending_file_name("img"));
     let c = every_level();

@@ -1707,3 +1707,21 @@ fn a_sched_contexts_plan_stops_a_safety_image_and_warns_elsewhere() {
     assert_eq!(spawned.refusal(&denied, true), None);
     assert_eq!(spawned.refusal(&analysable, true), None);
 }
+
+/// The model's sha256 the real-time levels record is the file's own, so a
+/// consumer hashing the model it was given compares like with like
+/// (GitHub #7587).
+#[test]
+fn the_levels_model_hash_is_the_files_sha256() {
+    let dir = std::env::temp_dir().join(format!("nros-model-sha-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let model = dir.join("model.yaml");
+    std::fs::write(&model, "abc").unwrap();
+    assert_eq!(
+        super::model_sha256(&model).unwrap(),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let e = super::model_sha256(&dir.join("absent.yaml")).unwrap_err();
+    assert!(e.contains("reading the model"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

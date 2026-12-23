@@ -488,6 +488,19 @@ impl ExecutorReport {
     }
 }
 
+/// The sha256 of the SystemModel file at `path`, lowercase hex: what the
+/// real-time levels record as `model_sha256`, so a consumer that pairs them
+/// with a model can refuse a different one (GitHub #7587).
+pub fn model_sha256(path: &std::path::Path) -> Result<String, String> {
+    use sha2::Digest as _;
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("reading the model `{}`: {e}", path.display()))?;
+    Ok(sha2::Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
 /// Whether the board family has a `run_sched_tasks` runner. ThreadX does not, so a
 /// sched-task ThreadX plan takes the sched-context path in BOTH packs.
 ///

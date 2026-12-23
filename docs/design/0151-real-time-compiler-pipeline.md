@@ -267,6 +267,13 @@ run, never as current; the levels themselves stay, so an unchanged level keeps i
 in each file was considered: printed, it still leaves the reader to tell whether it is current, since the
 renderer has no current digest to compare it with; the mark answers that.)
 
+*Amended 2026-12-24 (#7587).* The tir level records `model_sha256`, the sha256 of the SystemModel file the
+levels were derived from (`null` when the road read none). This is not the rejected input digest: it answers
+another reader's question, "is this the model these levels came from?", and that reader has the model in hand
+to hash. The trace reducer (#7073) joins a capture's handles to callback records through a model, and refuses
+one whose hash is not the levels'. The fact stays on the nano-ros side, so rlm's model needs no image field
+(RFC-0060's 2026-10-10 amendment).
+
 The level files are read outside Rust, so an enum value in them has a wire name of its own, never serde's
 default of the Rust variant name: a value without data is a snake_case string (`"declared"`,
 `"mutually_exclusive"`), and a value with data is an object whose `kind` is its snake_case name
@@ -1338,6 +1345,7 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
 
 ## Changelog
 
+- 2026-12-24: D7 amended: the tir level records the sha256 of the model it was derived from (#7587).
 - 2026-12-24: `nros rt compare` reads a row's `excluded_jobs` (above 0, that row's maxima are lower bounds only)
   and the document's `refused` list, printed with its reasons (#7073).
 - 2026-12-24: D15 gains a ninth restriction, each sched task on its own executor, as the member lint

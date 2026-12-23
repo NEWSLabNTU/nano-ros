@@ -449,6 +449,8 @@ pub fn run(args: Args) -> Result<()> {
                 .clone()
                 .unwrap_or_else(|| out_dir.join("nros").join("rt")),
             image: target.clone().unwrap_or_else(|| bringup.name.clone()),
+            // GitHub #7587: set once the model this bake reads is known.
+            model_sha256: None,
         }),
         written: Default::default(),
         measure_whole_tail: false,
@@ -583,6 +585,13 @@ pub fn run(args: Args) -> Result<()> {
         // `--model` road as well (discovery verified on its ladder above).
         crate::model_gate::verify(model_path, bringup.manifest_path.parent())
             .map_err(|e| eyre::eyre!("codegen-system: {e}"))?;
+        // GitHub #7587 -- the levels record which model they come from.
+        if let Some(l) = rt.levels.as_mut() {
+            l.model_sha256 = Some(
+                crate::codegen::entry::model_sha256(model_path)
+                    .map_err(|e| eyre::eyre!("codegen-system: {e}"))?,
+            );
+        }
         // Issue 2700 -- read for the image this bake is, so the service
         // families its type tables count are that image's.
         let model = crate::orchestration::model_ingest::load_model(model_path, target.as_deref())?;
@@ -3300,6 +3309,17 @@ linux = "x86-1mhz"
         let tir: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(out.join("nros/rt/linux.tir.json")).unwrap())
                 .unwrap();
+        // GitHub #7587: the bake read a model, and its levels say which.
+        let hash = tir["model_sha256"]
+            .as_str()
+            .expect("the tir names its model");
+        assert!(
+            hash.len() == 64
+                && hash
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+            "{hash}"
+        );
         let mut stated = Vec::new();
         let mut unstated = Vec::new();
         find_records(
@@ -3383,6 +3403,7 @@ suspension = "none"
             levels: Some(nros_rt_driver::LevelsTo {
                 dir: levels.clone(),
                 image: "linux".into(),
+                model_sha256: None,
             }),
             ..RtRequest::default()
         };

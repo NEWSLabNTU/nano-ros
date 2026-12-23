@@ -1189,6 +1189,7 @@ fn run_verb(c: &Compilation, image: &str, args: &[&str]) -> (eyre::Result<()>, S
     let to = nros_rt_driver::LevelsTo {
         dir: dir.clone(),
         image: image.to_string(),
+        model_sha256: None,
     };
     c.write_levels(&to).expect("the levels are written");
     let mut argv = vec!["rt"];
