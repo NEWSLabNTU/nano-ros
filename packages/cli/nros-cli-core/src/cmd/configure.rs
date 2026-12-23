@@ -93,6 +93,12 @@ pub struct Outcome {
     /// when anything ran: a configure that must sync twice to converge is a
     /// defect (phase-530 W1, Ruling R10).
     pub sync_passes: usize,
+    /// #7592 -- each model C1 refused, as sync reported it. Its marker
+    /// refuses the model's consumers, so the other images still configure;
+    /// `nros configure` then exits non-zero naming every one ([`run`]),
+    /// while `nros build` / `nros run` ([`ensure_current`]) go on, and an
+    /// image that consumes a refused model is refused at its model door.
+    pub refused_models: Vec<String>,
 }
 
 /// One image to configure: the key its stamp lives under, the name
@@ -104,7 +110,27 @@ struct Target {
 }
 
 pub fn run(args: Args) -> Result<()> {
-    refuse_not_configured(&configure(args)?)
+    let out = configure(args)?;
+    refuse_refused_models(&out.refused_models)?;
+    refuse_not_configured(&out)
+}
+
+/// The exit a C1 that refused a model ends with, once every other model and
+/// image is done: an error naming each refused model. Each was reported in
+/// full as sync reached it; this repeats them so the error a script sees is
+/// complete. A refused model that no image launches still fails `nros sync`
+/// and `nros configure`, but never `nros build` of an image that does not
+/// consume it.
+fn refuse_refused_models(refused: &[String]) -> Result<()> {
+    if refused.is_empty() {
+        return Ok(());
+    }
+    Err(eyre::eyre!(
+        "sync: {} SystemModel(s) refused; images that do not launch them were still \
+         configured:\n\n{}",
+        refused.len(),
+        refused.join("\n\n")
+    ))
 }
 
 /// The exit a configure ends with: an error naming every image it left
@@ -199,8 +225,12 @@ pub fn configure(args: Args) -> Result<Outcome> {
     // check, and a print of what would be written. Neither writes, so neither
     // plans nor records a stamp.
     if args.sync.check || args.sync.dry_run {
+        ws::take_sync_refusals();
         ws::run_sync(args.sync)?;
-        return Ok(Outcome::default());
+        return Ok(Outcome {
+            refused_models: ws::take_sync_refusals(),
+            ..Outcome::default()
+        });
     }
     let named: Vec<String> = args.sync.image.iter().cloned().collect();
     configure_project(
@@ -232,7 +262,9 @@ pub fn bindings_only(mut sync: ws::SyncArgs) -> Result<Outcome> {
     sync.interface_search_path = interface_search_path_for(&project, &sync.sources.base_paths);
     let _lock = lock_exclusive_path(&configure_stamp::lock_path(&project))?;
     let before = ws::sync_runs();
+    ws::take_sync_refusals();
     ws::run_sync(sync)?;
+    refuse_refused_models(&ws::take_sync_refusals())?;
     Ok(Outcome {
         sync_passes: ws::sync_runs() - before,
         ..Outcome::default()
@@ -627,11 +659,16 @@ fn configure_project(
         &sync.sources.base_paths,
         sync.nano_ros_root.as_deref(),
     )?;
+    ws::take_sync_refusals();
     ws::run_sync(sync)?;
+    let refused_models = ws::take_sync_refusals();
     write_points::reach("sync", project)?;
 
     // ---- C2-C6: `nros build` stages 1-4, one image at a time ----------
-    let mut out = Outcome::default();
+    let mut out = Outcome {
+        refused_models,
+        ..Outcome::default()
+    };
     // phase-530 W3 (RFC-0120 D2) — the shared host-configure coordinate each
     // configured image is planned on, by stamp key.
     let mut coordinates: std::collections::BTreeMap<String, build::SharedConfigure> =
@@ -682,7 +719,17 @@ fn configure_project(
     write_points::reach("plan", project)?;
 
     // ---- the stamps: inputs as they are AFTER this configure wrote -----
-    {
+    // #7592 -- a refused model records no stamp, for any image: a stamp would
+    // let the next configure read "up to date" and skip the sync that is the
+    // only place the refusal is reported. So the project configures again on
+    // every run until the model resolves.
+    if !out.refused_models.is_empty() {
+        eprintln!(
+            "nros {verb}: {} SystemModel(s) refused; no configure stamp recorded, so the \
+             next run configures again",
+            out.refused_models.len()
+        );
+    } else {
         let (stamp, moved) =
             configure_stamp::stamp_now(project, &flags)?.unless_inputs_moved(&inputs_at_start);
         if moved {
