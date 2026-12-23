@@ -641,10 +641,164 @@ fn a_qos_deadline_detector_is_charged_its_deadline_its_take_and_the_tick() {
     assert_eq!(d.check.us(), Some(1_000), "the expiry waits for the tick");
     assert_eq!(d.total_us(), Some(900 + 4_000 + 50_000 + 1_000));
 
+    // The executor keeps the deadline and restarts it at the take whatever
+    // the backend's anchor, so an arrival anchor is charged the take too.
     let r = realized_qos(&b, at(DeadlineAnchor::Arrival));
     let d = r.detection.as_ref().unwrap();
-    assert!(matches!(d.take, Fact::NotApplicable { .. }), "{:?}", d.take);
-    assert_eq!(d.total_us(), Some(900 + 50_000 + 1_000));
+    assert_eq!(d.take.us(), Some(4_000), "{:?}", d.take);
+    assert_eq!(d.total_us(), Some(900 + 4_000 + 50_000 + 1_000));
+}
+
+/// GitHub #7573 -- the realized charge is at least what the runtime can take
+/// when several callbacks of the subscriber's level are ready together, with
+/// the verdicts computed by the analysis itself, not stated. The runtime's
+/// worst case: the restart waits behind every other member of the level
+/// (non-preemptive spin, re-armed at the start of the take's dispatch), the
+/// deadline runs, the expiry waits for the tick, then behind every member but
+/// the reaction, then the reaction runs:
+/// `L + B_take + W + tick + B_expiry + C_reaction`.
+#[test]
+fn a_qos_deadline_charge_covers_a_level_of_callbacks_ready_together() {
+    use crate::{
+        ftti_budget::QOS_DEADLINE_RULE,
+        guard_hops::{HopDelay, ResolvedHop},
+        image_facts::{DeadlineAnchor, DeadlineDetection},
+    };
+    let member = |node: &str, rank| LevelMember {
+        node: node.into(),
+        groups: Vec::new(),
+        rank,
+        priority: 0,
+        sched_task: None,
+    };
+    let plans = [LevelPlan {
+        core: Some(0),
+        max_levels: 4,
+        cap_source: "platform",
+        method: LevelMethod::PerRank,
+        levels: vec![Level {
+            index: 0,
+            priority: 0,
+            threshold: 0,
+            members: vec![member("/mon", 0), member("/busy", 1), member("/extra", 2)],
+            sched_tasks: vec![],
+            best_effort: vec![],
+        }],
+        degradations: vec![],
+    }];
+    const NODES3: [&str; 3] = ["/mon", "/busy", "/extra"];
+    let (l_us, w_us, tick_us) = (900, 30_000, 1_000);
+    let costed = |cb: &str, node: &str, kind, release, period_us: u64, c_us: u64| CallbackRecord {
+        period_us: Some(period_us),
+        deadline_us: Some(period_us),
+        exec_us: Some(c_us),
+        ..record(cb, node, kind, release)
+    };
+    // C: the subscription 2 ms, two timers 3 and 4 ms, the reaction 1 ms.
+    let (c_sub, c_busy, c_extra, c_react) = (2_000, 3_000, 4_000, 1_000);
+    let recs = vec![
+        costed(
+            "/mon/g",
+            "/mon",
+            CallbackKind::Subscription,
+            ReleaseKind::Sporadic,
+            100_000,
+            c_sub,
+        ),
+        costed(
+            "/mon/stop",
+            "/mon",
+            CallbackKind::Timer,
+            ReleaseKind::Periodic,
+            w_us,
+            c_react,
+        ),
+        costed(
+            "/busy/tick",
+            "/busy",
+            CallbackKind::Timer,
+            ReleaseKind::Periodic,
+            100_000,
+            c_busy,
+        ),
+        costed(
+            "/extra/tick",
+            "/extra",
+            CallbackKind::Timer,
+            ReleaseKind::Periodic,
+            100_000,
+            c_extra,
+        ),
+    ];
+    let mut o = Overheads::zero();
+    o.tick = stated(tick_us);
+    let tail = crate::rta::stated::pieces(&NODES3);
+    let executors = crate::rta::stated::executors(&NODES3);
+    let v = crate::rta::analyse_levels(
+        &plans,
+        &recs,
+        false,
+        Some(false),
+        &o,
+        1,
+        Default::default(),
+        Some(&executors),
+        &tail,
+        &Default::default(),
+    );
+    for cv in &v {
+        for x in &cv.verdicts {
+            assert!(matches!(x.outcome, Outcome::Meets { .. }), "{x:?}");
+        }
+    }
+    let mut b = budget(QOS_DEADLINE_RULE, 30.0, 500.0);
+    b.levels[0].reaction.as_mut().unwrap().path = "/mon/stop_path".into();
+    let c: BTreeSet<(String, String)> = [("/mon/stop".to_string(), "/mon/stop_path".to_string())]
+        .into_iter()
+        .collect();
+    let hops = [ResolvedHop {
+        topic: "/g".into(),
+        publisher: "/a".into(),
+        subscriber: "/mon/g".into(),
+        delay: HopDelay::Known {
+            dmin_us: 1,
+            dmax_us: l_us,
+            stages: vec!["link".into()],
+        },
+    }];
+    let r = realize(
+        &b,
+        &Inputs {
+            carries: &c,
+            records: &recs,
+            verdicts: &v,
+            plans: &plans,
+            kernel_budget: false,
+            arrival_waits_a_pass: Some(false),
+            deadline_detection: Some(DeadlineDetection {
+                anchor: DeadlineAnchor::Take,
+            }),
+            overheads: &o,
+            n_cores: 1,
+            clock_offsets: &[],
+            rmw: Default::default(),
+            executors: Some(&executors),
+            tail: &tail,
+            reaction_hook: &Default::default(),
+            hops: &hops,
+        },
+    );
+    let d = r.detection.as_ref().unwrap();
+    let take = d.take.us().expect("the take is bounded");
+    let b_take = c_react + c_busy + c_extra;
+    assert!(take > c_extra, "more than the slowest one callback: {take}");
+    assert!(take >= b_take, "R_take {take} < B_take {b_take}");
+    let react = r.levels[0].response.us().expect("the reaction is bounded");
+    let b_expiry = c_sub + c_busy + c_extra;
+    assert!(react >= b_expiry + c_react, "R_reaction {react}");
+    let charged = d.total_us().unwrap() + react;
+    let runtime = l_us + b_take + w_us + tick_us + b_expiry + c_react;
+    assert!(charged >= runtime, "charged {charged} < runtime {runtime}");
 }
 
 /// GitHub #7573 -- every detector of the topic fires, so when the fastest

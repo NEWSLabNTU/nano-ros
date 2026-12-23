@@ -355,14 +355,14 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             why: "a rate row counts the node's own publications".to_string(),
         }
     };
-    // GitHub #7573 -- a QoS deadline restarts at each sample: at its arrival,
-    // or at the call that takes it, later by up to the end of that pass.
+    // GitHub #7573 -- a QoS deadline the analysis charges is one the executor
+    // keeps (a `qos_deadline_handlers` row), and the executor restarts it at
+    // the dispatch that takes a sample, whatever anchor the backend states for
+    // its own deadlines: so the take is charged under either anchor. Only an
+    // unstated anchor stays a premise.
     let qos = d.rule == crate::ftti_budget::QOS_DEADLINE_RULE;
     let qos_take = match (qos, inp.deadline_detection.map(|x| x.anchor)) {
-        (false, _) | (true, Some(crate::image_facts::DeadlineAnchor::Take)) => None,
-        (true, Some(crate::image_facts::DeadlineAnchor::Arrival)) => Some(Fact::NotApplicable {
-            why: "the deadline restarts at the sample's arrival".to_string(),
-        }),
+        (false, _) | (true, Some(_)) => None,
         (true, None) => Some(Fact::Unstated {
             dim: "deadline-detection",
             reason: format!(
