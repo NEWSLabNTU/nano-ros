@@ -509,6 +509,11 @@ pub struct Rir {
     /// Whether the image's RMW makes an arrival wait one more pass of its
     /// level; `None` when nobody states it.
     pub arrival_waits_a_pass: Option<bool>,
+    // GitHub #7573.
+    /// How the image's executor detects a missed QoS deadline; `None` when
+    /// nobody states it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_detection: Option<nros_orchestration_ir::image_facts::DeadlineDetection>,
     /// The board's kernel facts from its timing profile; each unstated term
     /// is `None`.
     pub overheads: Overheads,
@@ -570,6 +575,7 @@ impl Rir {
             cores,
             kernel_budget: false,
             arrival_waits_a_pass: None,
+            deadline_detection: None,
             rmw_locks: None,
             rmw_tasks: None,
             rmw_write: None,
@@ -602,6 +608,17 @@ impl Rir {
         self.arrival_waits_a_pass = arrival_waits_a_pass;
         self.overheads = overheads;
         self.rmw_locks = rmw_locks;
+        self
+    }
+
+    // GitHub #7573.
+    /// The same level, with how its executor detects a missed QoS deadline.
+    #[must_use]
+    pub fn with_deadline_detection(
+        mut self,
+        deadline_detection: Option<nros_orchestration_ir::image_facts::DeadlineDetection>,
+    ) -> Self {
+        self.deadline_detection = deadline_detection;
         self
     }
 

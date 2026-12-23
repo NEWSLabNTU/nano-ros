@@ -116,6 +116,36 @@ pub struct ImageFacts {
     /// [`crate::cores::Cores`] when the priority plan has none, so the count
     /// reaches the analysis on every road, not only a Zephyr image's build.
     pub board_cores: Option<crate::cores::BoardCores>,
+    // GitHub #7573.
+    /// How the image's executor detects a subscription's missed QoS
+    /// deadline: the backend's `[rmw.facts] deadline_anchored_at_arrival`. `None` when
+    /// nobody states it; a hazard whose detector is a QoS deadline then rests
+    /// on an unstated premise (`deadline-detection`).
+    pub deadline_detection: Option<DeadlineDetection>,
+}
+
+// GitHub #7573.
+/// How a missed QoS deadline is detected. The executor arms the deadline as a
+/// timer of period `deadline`, restarted by each sample, so the detection is
+/// released as a timer is (the kernel tick) and runs as a job at the
+/// subscription's level. The backend states only where a restart is anchored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeadlineDetection {
+    /// Where the deadline restarts for each sample.
+    pub anchor: DeadlineAnchor,
+}
+
+// GitHub #7573.
+/// Where a QoS deadline restarts for each sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeadlineAnchor {
+    /// At the sample's arrival, stamped by the backend in the executor's
+    /// clock domain.
+    Arrival,
+    /// At the call that takes the sample: later than its arrival by up to
+    /// the subscription's response, which the detection is charged.
+    Take,
 }
 
 /// The table key for facts that answer when no image claims the adapter.
@@ -534,8 +564,20 @@ impl ImageFactsFile {
                     )
                 })?),
             };
+            // GitHub #7573.
+            let deadline_detection = match t.get("deadline_detection") {
+                None => None,
+                Some(v) => Some(v.clone().try_into().map_err(|e| {
+                    format!(
+                        "{}: `{at}.deadline_detection` is not a deadline detection \
+                         (`{{ anchor = \"arrival\" | \"take\" }}`): {e}",
+                        origin.display()
+                    )
+                })?),
+            };
             Ok(ImageFacts {
                 transport,
+                deadline_detection,
                 arrival_waits_a_pass,
                 timing,
                 wcet,
@@ -670,6 +712,7 @@ mod tests {
 
     fn facts(v: Option<bool>) -> ImageFacts {
         ImageFacts {
+            deadline_detection: None,
             transport: None,
             executors: None,
             arrival_waits_a_pass: v,
@@ -798,6 +841,7 @@ mod tests {
         f.images.insert(
             Some("ticked".into()),
             ImageFacts {
+                deadline_detection: None,
                 transport: Some(crate::guard_hops::TransportFacts {
                     local: vec![
                         crate::guard_hops::HopStage::ServerInPublisher {},
@@ -1008,6 +1052,7 @@ mod tests {
         f.images.insert(
             None,
             ImageFacts {
+                deadline_detection: None,
                 transport: None,
                 session_drive: Some(crate::rta::SessionDrive::Task),
                 // Stated for no node, which is not unstated.
