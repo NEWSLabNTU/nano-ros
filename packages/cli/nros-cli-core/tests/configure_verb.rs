@@ -985,3 +985,74 @@ fn a_configure_interrupted_or_edited_at_any_write_point_never_reads_up_to_date()
         }
     }
 }
+
+/// #7592 -- a refused launch file withholds only its own consumers' stamps.
+///
+/// `multi-node-workspace` with two clean images on separate launch files
+/// (`linux`, `linux_b`), a launch file whose contract the resolver refuses
+/// (`floor`), and an image that launches it (`floor_img`). The configure
+/// fails naming the refusal, and still stamps both clean images, which then
+/// read current to `nros build` / `nros run` (`ensure_current`, the call
+/// both make before they plan) and are located (`nros locate configured`,
+/// the call a host configure and `nros run` make). Before, "no stamp while
+/// any model is refused" left every image of the project unconfigured, so
+/// `nros build --all` stopped at its second image. The consumer of the
+/// refused model reads stale on its own marker, so its next build
+/// configures again and the sync reports the refusal.
+#[test]
+fn a_refused_launch_file_withholds_only_its_consumers_stamps() {
+    setup();
+    let ws = scratch_copy("examples/templates/multi-node-workspace", "refused-stamps");
+    let bringup = ws.join("src/demo_bringup");
+    let launch = bringup.join("launch");
+    let xml = fs::read_to_string(launch.join("system.launch.xml")).unwrap();
+    fs::write(launch.join("second.launch.xml"), &xml).unwrap();
+    fs::write(launch.join("floor.launch.xml"), &xml).unwrap();
+    // An unknown key: the resolver refuses to emit this launch file's model.
+    fs::write(
+        launch.join("floor.contract.yaml"),
+        "nodes:\n  talker:\n    pub:\n      chatter: { qos: { depht: 4 } }\n",
+    )
+    .unwrap();
+    let sys = bringup.join("system.toml");
+    let mut body = fs::read_to_string(&sys).unwrap();
+    body.push_str(
+        "\n[image.linux_b]\nboard = \"linux\"\nlaunch = \"second.launch.xml\"\n\
+         \n[image.floor_img]\nboard = \"linux\"\nlaunch = \"floor.launch.xml\"\n",
+    );
+    fs::write(&sys, body).unwrap();
+    let ws_s = ws.to_str().unwrap();
+
+    let err =
+        nros(&["configure", ws_s]).expect_err("a refused model fails a whole-project configure");
+    assert!(err.contains("SystemModel(s) refused"), "{err}");
+
+    for clean in ["demo_bringup:linux", "demo_bringup:linux_b"] {
+        assert!(
+            stamp_file(&ws, clean).is_file(),
+            "{clean} launches no refused file and is stamped"
+        );
+        let would =
+            configure::ensure_current(&ws, &[clean.to_string()], true, true, "build", None, &[])
+                .unwrap_or_else(|e| panic!("{clean}: {e:?}"));
+        assert!(
+            !would,
+            "{clean} is current: `nros build` / `nros run` do not configure again"
+        );
+        nros(&["locate", "configured", "--image", clean, "--project", ws_s])
+            .unwrap_or_else(|e| panic!("{clean} is located as configured: {e}"));
+    }
+    // The consumer is not current: its next build configures again.
+    let would = configure::ensure_current(
+        &ws,
+        &["demo_bringup:floor_img".to_string()],
+        true,
+        true,
+        "build",
+        None,
+        &[],
+    )
+    .unwrap_or_else(|e| panic!("floor_img: {e:?}"));
+    assert!(would, "the consumer of the refused model reads stale");
+    cleanup(&ws);
+}

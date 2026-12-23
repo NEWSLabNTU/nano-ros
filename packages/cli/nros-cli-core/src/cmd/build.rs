@@ -12451,11 +12451,14 @@ pub(crate) fn name_workspace_target(
 /// model is there.
 ///
 /// [`model_location::model_search_paths`]: nros_orchestration_ir::model_location::model_search_paths
-pub(crate) fn workspace_model_missing(
+/// #7592 -- the bringup directory of workspace image `key`
+/// (`<bringup>:<id>`) and the model it plans from, relative to that
+/// directory, as [`workspace_model_missing`] looks for it. `None` when the
+/// image is unknown or its launch file is not one the bringup carries.
+pub(crate) fn workspace_image_model(
     root: &std::path::Path,
     key: &str,
-    model_dir: Option<&std::path::Path>,
-) -> Result<Option<String>> {
+) -> Result<Option<(std::path::PathBuf, String)>> {
     use nros_orchestration_ir::model_location;
     let members = discover::cargo_members_or_walk(root);
     let found = discover::discover(root, &members).map_err(|e| eyre::eyre!("{e}"))?;
@@ -12482,6 +12485,18 @@ pub(crate) fn workspace_model_missing(
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let Ok(rel) = model_location::launch_to_model_rel(&dir, Some(&launch), &args) else {
+        return Ok(None);
+    };
+    Ok(Some((dir, rel)))
+}
+
+pub(crate) fn workspace_model_missing(
+    root: &std::path::Path,
+    key: &str,
+    model_dir: Option<&std::path::Path>,
+) -> Result<Option<String>> {
+    use nros_orchestration_ir::model_location;
+    let Some((dir, rel)) = workspace_image_model(root, key)? else {
         return Ok(None);
     };
     let mut candidates = model_location::model_search_paths(&dir, &rel);

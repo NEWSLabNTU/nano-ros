@@ -1231,7 +1231,40 @@ fn marker_in_scope(project: &Path, model_dir: Option<&Path>, image: &str, marker
             let bringup = parts.next()?.as_os_str().to_string_lossy().into_owned();
             parts.next().map(|_| bringup)
         });
-    theirs.is_none_or(|theirs| theirs == mine)
+    if theirs.as_deref().is_some_and(|theirs| theirs != mine) {
+        return false;
+    }
+    // #7592 -- within the bringup, the image's own model only. A bringup
+    // resolves every contracted launch file, and one launched by no image
+    // (or by another image) being refused is no input of this one: reading
+    // it kept every image of the bringup stale, so none could record a
+    // stamp and `nros build --all` stopped at the second image. An image
+    // whose model cannot be named here keeps the bringup's scope.
+    // A shared host configure (`@<bringup>:<coordinate>`) reads the models
+    // of the images it covers.
+    let images: Vec<String> = match image.strip_prefix('@') {
+        Some(coord) => {
+            let Some(shared) = crate::cmd::build::SharedConfigure::parse(coord) else {
+                return true;
+            };
+            let dir = crate::cmd::build::coordinate_resolve_dir(project, &shared);
+            match crate::cmd::build::read_coordinate_members(&dir) {
+                Some(m) => m.images,
+                None => return true,
+            }
+        }
+        None => vec![image.to_string()],
+    };
+    let mut own_markers = Vec::new();
+    for i in &images {
+        match crate::cmd::build::workspace_image_model(project, i) {
+            Ok(Some((_, rel))) => own_markers.push(crate::model_gate::marker_path(Path::new(&rel))),
+            _ => return true,
+        }
+    }
+    own_markers
+        .iter()
+        .any(|m| m.file_name() == marker.file_name())
 }
 
 /// The models dir a configure with `flags` wrote into, when it is not the
