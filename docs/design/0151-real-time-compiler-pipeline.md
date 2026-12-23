@@ -475,8 +475,14 @@ callback: jobs, missed deadlines, and the maxima of response and execution time)
 its bound: R against the verdict's R, C against the C the analysis used, and a missed deadline against a
 verdict that meets. Each is **within**, **above** or **no bound** (never a pass). Any **above** stops the
 command with `NROS-0066`, naming the callback, the observed value and the bound. A run of another image is
-refused. Two halves of this section come later: the executor's counters that produce the file, and writing
-the observed maxima into the RFC-0078 profile as evidence.
+refused. Each observed response time says what it was measured from (`response_from`, the executor's
+`ResponseFrom` by name and number: `none` 0, `readiness` 1, `release` 2, `burst_readiness` 3; a name the tool
+does not know, or one whose number disagrees, is refused). From the release, or from readiness on a callback a
+message releases, it is within or above. A timer's response from readiness starts at or after its release, so
+under the bound it says nothing (**lower bound only**) and only above is a finding. Not measured, there is no
+response check. R is the response-time analysis's bound, not end to end: time in transport before the
+executor sees a message is not in it. Two halves of this section come later: the executor's counters that
+produce the file, and writing the observed maxima into the RFC-0078 profile as evidence.
 
 `nros rt why` is the inspection counterpart of `nros explain`: for one number it prints the terms that made
 it (every interfering callback with its count and C, the blocking callback, each hop stage), with each term's
