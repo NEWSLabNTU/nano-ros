@@ -483,8 +483,19 @@ Two differences from nano-ros's own frames, both fixed by the sender:
   apart from a corrupted one: `wrong_data_id` and `crc_mismatch` are separate
   verdicts.
 - **The counter is 8 bits.** A counter one past the expected one is in order;
-  up to 127 past it, the frames between were lost; further on, the frame is
-  old (repeated or reordered) and does not move the expectation. A frame from
+  up to 127 past it, the frames between were lost. Further on (128 to 255
+  past), the counter cannot tell an old frame (repeated or reordered) from the
+  first frame after an outage of 128 or more, and the frame's timestamp breaks
+  the tie: stamped strictly later than the last frame taken, and not further
+  ahead of the receiver's clock than the future-stamp tolerance, it is a
+  re-sync, taken with `gap` set to the fewest frames that can have been lost,
+  and the expectation follows it; otherwise it is old and does not move the
+  expectation. Only a frame taken that is neither late nor stamped too far
+  ahead sets the stamp a re-sync must beat, so a refused, duplicate or
+  far-future frame cannot pin it. The timestamp decides only that tie and never takes a frame
+  the counter alone would refuse. A sender whose clock steps back during the
+  outage, or that stamps 0, reads as old until its counter is back within 127
+  of the expected one (up to 128 frames). A frame from
   another publisher GID starts the sequence again with `publisher_changed` and
   no loss counted. A frame that is refused (below) does not move it either.
 

@@ -37,9 +37,11 @@ pub use crate::companion_layout::{HEADER_LEN, RECEIVE_OVERHEAD_BYTES, UINT8_MULT
 /// The header bytes the CRC covers before the payload: all but the CRC.
 const CRC_COVERED_HEADER: usize = 15;
 
-/// The widest counter gap the 8-bit counter tells apart from a frame from the
-/// past: a counter up to this many past the expected one means the frames
-/// between were lost; further on, it is an old frame (repeated or reordered).
+/// The widest counter gap the 8-bit counter alone tells apart from a frame
+/// from the past: a counter up to this many past the expected one means the
+/// frames between were lost. Further on, the counter cannot tell a jump from
+/// an old frame (repeated or reordered), and the frame's timestamp decides:
+/// see [`CompanionVerifier::verify`].
 const MAX_GAP: u8 = 127;
 
 /// A companion frame's header.
@@ -166,6 +168,10 @@ pub struct CompanionVerifier {
     data_id: u16,
     source: Option<[u8; PUBLISHER_GID_SIZE]>,
     expected: Option<u8>,
+    /// The timestamp of the last frame taken that was neither late nor
+    /// stamped too far ahead, to tell a long outage from an old frame when the
+    /// counter cannot.
+    last_stamp_ns: u64,
 }
 
 impl CompanionVerifier {
@@ -175,6 +181,7 @@ impl CompanionVerifier {
             data_id,
             source: None,
             expected: None,
+            last_stamp_ns: 0,
         }
     }
 
@@ -199,6 +206,22 @@ impl CompanionVerifier {
     /// `late` as for nano-ros's own frames, so a frame whose age cannot be
     /// judged is late under a bound. A frame with no message returns its
     /// [`FrameFault`] and leaves the counter where it was.
+    ///
+    /// The 8-bit counter alone tells a loss of up to 127 frames from an old
+    /// frame. A counter 128 to 255 past the expected one is either a frame
+    /// from the past or the first frame after an outage of 128 or more. The
+    /// frame's timestamp (covered by the CRC) breaks that tie: a frame stamped
+    /// strictly later than the last one taken (of those neither late nor
+    /// stamped further ahead of the receiver than the tolerance), and not
+    /// itself stamped that far ahead, is taken as a re-sync, with
+    /// `gap` set to the fewest frames that can have been lost (the counter
+    /// cannot count whole wraps) and the counter following it; any other is a
+    /// duplicate and leaves the counter where it was. The timestamp decides
+    /// nothing else: a frame the counter alone takes is taken whatever its
+    /// stamp, and a re-synced frame is judged for age and lateness like any
+    /// other. So a sender whose clock steps back during an outage, or that
+    /// stamps 0, reads as duplicate until its counter is back within 127 of
+    /// the expected one, as it would with no tiebreak.
     pub fn verify<'a>(
         &mut self,
         frame: &'a [u8],
@@ -218,6 +241,21 @@ impl CompanionVerifier {
         if source.is_some() {
             self.source = source;
         }
+        // The freshness checks first: a stamp further ahead of the receiver's
+        // clock than the tolerance has no judgeable age, and is never trusted
+        // to break a tie or to become the stamp a re-sync must beat.
+        let stamp = i64::try_from(h.timestamp_ns).unwrap_or(i64::MAX);
+        let judged = IntegrityStatus {
+            gap: 0,
+            duplicate: false,
+            crc_valid: Some(true),
+            publisher_changed: changed,
+            age_ms: frame_age_ms(stamp, now_ns),
+            ahead_ms: stamp_ahead_ms(stamp, now_ns),
+            late: false,
+        }
+        .judged_against(max_latency_ms);
+        let stamp_trusted = !(judged.ahead_ms > 0 && judged.age_ms.is_none());
         let (gap, duplicate) = match self.expected.filter(|_| !changed) {
             None => {
                 self.expected = Some(h.counter.wrapping_add(1));
@@ -232,20 +270,29 @@ impl CompanionVerifier {
                     self.expected = Some(h.counter.wrapping_add(1));
                     (i64::from(missing), false)
                 }
+                // GitHub #7611 -- past the window, a frame stamped after the
+                // last one taken is the first after a long outage: re-sync on
+                // it rather than read every frame as duplicate until the
+                // counter wraps back.
+                missing if stamp_trusted && h.timestamp_ns > self.last_stamp_ns => {
+                    self.expected = Some(h.counter.wrapping_add(1));
+                    (i64::from(missing), false)
+                }
                 _ => (0, true),
             },
         };
-        let stamp = i64::try_from(h.timestamp_ns).unwrap_or(i64::MAX);
         let status = IntegrityStatus {
             gap,
             duplicate,
-            crc_valid: Some(true),
-            publisher_changed: changed,
-            age_ms: frame_age_ms(stamp, now_ns),
-            ahead_ms: stamp_ahead_ms(stamp, now_ns),
-            late: false,
+            ..judged
+        };
+        // Only a frame taken whose stamp passed the freshness checks becomes
+        // the stamp a re-sync must beat: a refused, duplicate, late or
+        // far-ahead frame could otherwise pin it in the future and block every
+        // genuine re-sync.
+        if !duplicate && !status.late && stamp_trusted {
+            self.last_stamp_ns = h.timestamp_ns;
         }
-        .judged_against(max_latency_ms);
         Ok((payload, status))
     }
 }
@@ -463,20 +510,131 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_counter_window_is_127_and_old_frames_do_not_move_it() {
+    /// A verifier for Data ID 1 and a closure that verifies a frame with
+    /// counter `c` stamped `ms` after an hour before `NOW` (the receiver's
+    /// clock), from no named publisher:
+    /// `(gap, duplicate)`.
+    fn counting() -> impl FnMut(u8, i64) -> (i64, bool) {
         let mut v = CompanionVerifier::new(1);
-        let p = [0u8, 1, 0, 0];
-        let mut at = |c: u8| {
-            let h = Header::for_payload(1, c, NOW as u64, &p).unwrap();
+        move |c: u8, ms: i64| {
+            let p = [0u8, 1, 0, 0];
+            let stamp = (NOW + (ms - 3_600_000) * 1_000_000) as u64;
+            let h = Header::for_payload(1, c, stamp, &p).unwrap();
             let (buf, n) = frame(&h, &p);
             let (_, s) = v.verify(&buf[..n], None, NOW, None).unwrap();
+            assert!(!s.publisher_changed, "{s:?}");
             (s.gap, s.duplicate)
+        }
+    }
+
+    #[test]
+    fn the_counter_window_is_127_and_old_frames_do_not_move_it() {
+        let mut at = counting();
+        assert_eq!(at(10, 0), (0, false), "the first frame is the baseline");
+        assert_eq!(at(11, 1), (0, false));
+        assert_eq!(at(12 + 128, 0), (0, true), "128 past, stamped earlier");
+        assert_eq!(at(12 + 127, 2), (127, false), "127 lost is the widest gap");
+        assert_eq!(at(12 + 127, 2), (0, true), "repeated");
+    }
+
+    // GitHub #7611.
+    /// After 200 frames lost from one publisher the next frame, stamped after
+    /// the last one taken, is taken as a re-sync and the counter follows it,
+    /// so the frame after it is in order.
+    #[test]
+    fn a_200_frame_outage_re_syncs_on_the_first_new_frame() {
+        let mut at = counting();
+        for c in 0u8..=20 {
+            assert_eq!(at(c, i64::from(c) * 50), (0, false));
+        }
+        let first = 21u8.wrapping_add(200);
+        let t = 220 * 50;
+        assert_eq!(at(first, t), (200, false), "taken, the loss reported");
+        assert_eq!(
+            at(first.wrapping_add(1), t + 50),
+            (0, false),
+            "then in order"
+        );
+        assert_eq!(at(first.wrapping_add(1), t + 50), (0, true), "a repeat");
+    }
+
+    /// A replay of a frame 100 behind the last one taken, with its own old
+    /// timestamp, is a duplicate and does not move the counter; nor does a
+    /// frame 130 ahead stamped before the last one taken.
+    #[test]
+    fn an_old_frame_past_the_window_stays_a_duplicate() {
+        let mut at = counting();
+        for c in 0u8..=120 {
+            assert_eq!(at(c, i64::from(c) * 50), (0, false));
+        }
+        assert_eq!(at(20, 20 * 50), (0, true), "replayed, 100 behind");
+        assert_eq!(
+            at(121u8.wrapping_add(130), 60 * 50),
+            (0, true),
+            "130 ahead, older"
+        );
+        assert_eq!(
+            at(121u8.wrapping_add(130), 120 * 50),
+            (0, true),
+            "130 ahead, same stamp"
+        );
+        assert_eq!(at(121, 121 * 50), (0, false), "the counter did not move");
+    }
+
+    /// A frame that is refused, a duplicate, or taken with a stamp too far
+    /// ahead of the receiver does not become the stamp a re-sync must beat,
+    /// however late its stamp: a genuine re-sync after a 200-frame outage is
+    /// still taken.
+    #[test]
+    fn only_a_fresh_frame_taken_sets_the_stamp_a_re_sync_must_beat() {
+        let mut v = CompanionVerifier::new(1);
+        let p = [0u8, 1, 0, 0];
+        let ms = |ms: i64| (NOW + (ms - 3_600_000) * 1_000_000) as u64;
+        let far = ms(7_200_000);
+        let mut at = |data_id: u16, c: u8, stamp: u64, corrupt: bool| {
+            let h = Header::for_payload(data_id, c, stamp, &p).unwrap();
+            let (mut buf, n) = frame(&h, &p);
+            if corrupt {
+                buf[n - 1] ^= 1;
+            }
+            v.verify(&buf[..n], None, NOW, None)
+                .map(|(_, s)| (s.gap, s.duplicate))
         };
-        assert_eq!(at(10), (0, false), "the first frame is the baseline");
-        assert_eq!(at(11), (0, false));
-        assert_eq!(at(12 + 128), (0, true), "128 past is a frame from the past");
-        assert_eq!(at(12 + 127), (127, false), "127 lost is the widest gap");
-        assert_eq!(at(12 + 127), (0, true), "repeated");
+        for c in 0u8..=20 {
+            assert_eq!(at(1, c, ms(i64::from(c) * 50), false), Ok((0, false)));
+        }
+        assert_eq!(at(1, 21, far, true), Err(FrameFault::CrcMismatch));
+        assert!(matches!(
+            at(2, 21, far, false),
+            Err(FrameFault::WrongDataId { .. })
+        ));
+        assert_eq!(at(1, 20, far, false), Ok((0, true)), "a repeat");
+        assert_eq!(
+            at(1, 21, far, false),
+            Ok((0, false)),
+            "taken, an hour ahead"
+        );
+        let first = 22u8.wrapping_add(200);
+        assert_eq!(
+            at(1, first, ms(222 * 50), false),
+            Ok((200, false)),
+            "re-synced"
+        );
+        assert_eq!(
+            at(1, first.wrapping_add(1), ms(223 * 50), false),
+            Ok((0, false))
+        );
+    }
+
+    #[test]
+    fn a_small_gap_a_repeat_and_a_reordered_frame_read_as_before() {
+        let mut at = counting();
+        assert_eq!(at(250, 0), (0, false));
+        assert_eq!(at(251, 50), (0, false));
+        assert_eq!(at(251, 50), (0, true), "repeated");
+        assert_eq!(at(255, 250), (3, false), "3 lost");
+        assert_eq!(at(252, 100), (0, true), "3 behind is old");
+        assert_eq!(at(0, 300), (0, false), "255 wraps to 0");
+        assert_eq!(at(254, 200), (0, true), "old across the wrap");
     }
 }
