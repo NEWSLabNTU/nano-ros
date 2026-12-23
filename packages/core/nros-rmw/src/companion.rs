@@ -168,8 +168,8 @@ pub struct CompanionVerifier {
     data_id: u16,
     source: Option<[u8; PUBLISHER_GID_SIZE]>,
     expected: Option<u8>,
-    /// The latest timestamp of the frames taken that were neither late nor
-    /// stamped too far ahead (a high-water mark), to tell a long outage from
+    /// The latest timestamp of the frames taken that were not stamped too far
+    /// ahead (a high-water mark), to tell a long outage from
     /// an old frame when the counter cannot.
     last_stamp_ns: u64,
 }
@@ -211,8 +211,9 @@ impl CompanionVerifier {
     /// frame. A counter 128 to 255 past the expected one is either a frame
     /// from the past or the first frame after an outage of 128 or more. The
     /// frame's timestamp (covered by the CRC) breaks that tie: a frame stamped
-    /// strictly later than every frame taken so far (of those neither late nor
-    /// stamped further ahead of the receiver than the tolerance), and not
+    /// strictly later than every frame taken so far (of those not stamped
+    /// further ahead of the receiver than the tolerance; a late frame counts),
+    /// and not
     /// itself stamped that far ahead, is taken as a re-sync, with
     /// `gap` set to the fewest frames that can have been lost (the counter
     /// cannot count whole wraps) and the counter following it; any other is a
@@ -290,10 +291,12 @@ impl CompanionVerifier {
             duplicate,
             ..judged
         };
-        // Only a frame taken whose stamp passed the freshness checks becomes
-        // the stamp a re-sync must beat: a refused, duplicate, late or
-        // far-ahead frame could otherwise pin it in the future and block every
-        // genuine re-sync.
+        // Only a frame taken whose stamp is not too far ahead moves the stamp a
+        // re-sync must beat: a refused, duplicate or far-ahead frame could
+        // otherwise pin it in the future and block every genuine re-sync. A
+        // late frame does move it (its stamp is in the past, and the max keeps
+        // it from lowering the mark): were it left out, a sender whose every
+        // frame is late would leave the mark at 0 and let any replay re-sync.
         // A high-water mark, never lowered: the stamp is the sender's
         // wall clock, which can step back, and a lowered mark would let a
         // replay of a frame from before the step re-sync.
@@ -304,7 +307,7 @@ impl CompanionVerifier {
         if changed {
             self.last_stamp_ns = 0;
         }
-        if !duplicate && !status.late && stamp_trusted {
+        if !duplicate && stamp_trusted {
             self.last_stamp_ns = self.last_stamp_ns.max(h.timestamp_ns);
         }
         Ok((payload, status))
@@ -697,6 +700,31 @@ mod tests {
             at(0xB, back, 10_100 + 200 * 50),
             (200, false, false, false),
             "B re-syncs after its own outage, under A's stamps"
+        );
+    }
+
+    /// Under a bound so tight that every frame is late, the frames taken still
+    /// move the stamp mark, so a replay of an old frame in the ambiguous half
+    /// is refused.
+    #[test]
+    fn late_frames_still_set_the_stamp_a_re_sync_must_beat() {
+        let mut v = CompanionVerifier::new(1);
+        let p = [0u8, 1, 0, 0];
+        let mut at = |c: u8, ms: i64| {
+            let stamp = (NOW + (ms - 3_600_000) * 1_000_000) as u64;
+            let h = Header::for_payload(1, c, stamp, &p).unwrap();
+            let (buf, n) = frame(&h, &p);
+            let (_, s) = v.verify(&buf[..n], None, NOW, Some(1)).unwrap();
+            (s.gap, s.duplicate, s.late)
+        };
+        for c in 0u8..=120 {
+            assert_eq!(at(c, i64::from(c) * 50), (0, false, true));
+        }
+        assert_eq!(at(20, 20 * 50), (0, true, true), "replayed, 100 behind");
+        assert_eq!(
+            at(121, 121 * 50),
+            (0, false, true),
+            "the counter did not move"
         );
     }
 

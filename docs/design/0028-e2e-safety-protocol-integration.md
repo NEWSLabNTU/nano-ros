@@ -491,8 +491,9 @@ Two differences from nano-ros's own frames, both fixed by the sender:
   re-sync, taken with `gap` set to the fewest frames that can have been lost,
   and the expectation follows it; otherwise it is old and does not move the
   expectation. The stamp a re-sync must beat is a high-water mark of the
-  frames taken that were neither late nor stamped too far ahead: a refused,
-  duplicate or far-future frame cannot pin it, and since it is never lowered,
+  frames taken that were not stamped too far ahead (a late frame counts, so a
+  sender whose every frame is late still sets it): a refused, duplicate or
+  far-future frame cannot pin it, and since it is never lowered,
   a sender's clock stepping back cannot let a replay of an earlier frame
   re-sync. The timestamp decides only that tie: a frame 0 to 127 past is
   taken whatever its stamp, and no frame the counter reads as in order or
