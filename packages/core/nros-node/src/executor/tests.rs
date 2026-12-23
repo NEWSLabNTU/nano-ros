@@ -26747,30 +26747,18 @@ fn install_companion_test_table() {
     use crate::companion::{CompanionTable, CompanionTopic, set_companion_table};
     static TABLE: CompanionTable = CompanionTable {
         topics: &[
-            CompanionTopic {
-                topic: "/companion_test/trajectory",
-                data_id: 0x0101,
-            },
-            CompanionTopic {
-                topic: "/companion_off/trajectory",
-                data_id: 0x0101,
-            },
-            CompanionTopic {
-                topic: "/companion_pub/state",
-                data_id: 0x0202,
-            },
-            CompanionTopic {
-                topic: "/companion_pub/raw",
-                data_id: 0x0203,
-            },
-            CompanionTopic {
-                topic: "/companion_pub/generic",
-                data_id: 0x0204,
-            },
-            CompanionTopic {
-                topic: "/companion_pub/rel",
-                data_id: 0x0205,
-            },
+            CompanionTopic::new("/companion_test/trajectory", 0x0101),
+            CompanionTopic::new("/companion_off/trajectory", 0x0101),
+            CompanionTopic::new("/companion_pub/state", 0x0202),
+            CompanionTopic::new("/companion_pub/raw", 0x0203),
+            CompanionTopic::new("/companion_pub/generic", 0x0204),
+            CompanionTopic::new("/companion_pub/rel", 0x0205),
+            // GitHub #7556 follow-up -- one row per plain-subscription level.
+            CompanionTopic::new("/companion_plain/warn", 0x0301),
+            CompanionTopic::new("/companion_plain/deny", 0x0302)
+                .with_plain(crate::companion::PlainSubscription::Deny),
+            CompanionTopic::new("/companion_plain/allow", 0x0303)
+                .with_plain(crate::companion::PlainSubscription::Allow),
         ],
     };
     set_companion_table(&TABLE);
@@ -26980,6 +26968,64 @@ fn a_companion_topic_is_subscribed_through_its_companion_frames() {
         "the hint is the stated bound plus the wrapper and the header"
     );
     assert_eq!(hint("/companion_test/other"), Some(100));
+}
+
+/// GitHub #7556 follow-up (NROS-0067) -- a PLAIN subscription on a companion
+/// topic is refused where the table's row denies it, and created (on the
+/// companion topic) where it warns or allows. The safety form is created on
+/// every row, a denying one included: the level governs only the form whose
+/// callback is never told about a refused frame.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_plain_subscription_on_a_companion_topic_follows_its_rows_level() {
+    install_companion_test_table();
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    let nid = exec.node_builder("plain").build().unwrap();
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    let plain = |exec: &mut Executor<'_>, topic: &str| {
+        exec.node_mut(nid)
+            .create_generic_subscription_with_qos_and_rx_hint(
+                topic,
+                type_name,
+                "",
+                qos_with_depth(1),
+                Some(100),
+                |_: &[u8]| {},
+            )
+            .map(|_| ())
+    };
+    let denied = plain(&mut exec, "/companion_plain/deny");
+    assert_eq!(denied, Err(NodeError::PlainCompanionSubscription));
+    assert!(
+        exec.session()
+            .created_hash("/si/e2e/companion_plain/deny")
+            .is_none(),
+        "a denied plain subscription opened nothing"
+    );
+    for (topic, companion) in [
+        ("/companion_plain/warn", "/si/e2e/companion_plain/warn"),
+        ("/companion_plain/allow", "/si/e2e/companion_plain/allow"),
+    ] {
+        plain(&mut exec, topic).unwrap_or_else(|e| panic!("{topic}: {e:?}"));
+        assert!(
+            exec.session().created_hash(companion).is_some(),
+            "{topic}: created on its companion topic"
+        );
+    }
+    exec.node_mut(nid)
+        .create_generic_subscription_with_integrity_and_rx_hint(
+            "/companion_plain/deny",
+            type_name,
+            "",
+            Some(100),
+            |_: &[u8], _: &nros_rmw::IntegrityStatus| {},
+        )
+        .expect("the safety form is never denied");
+    assert!(
+        exec.session()
+            .created_hash("/si/e2e/companion_plain/deny")
+            .is_some()
+    );
 }
 
 /// GitHub #7309 -- a type-erased subscription's slot holds the bound its caller

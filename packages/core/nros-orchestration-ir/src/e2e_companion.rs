@@ -37,6 +37,62 @@ pub struct CompanionRow {
     pub topic: String,
     /// The Data ID its frames carry.
     pub data_id: u16,
+    /// A subscriber of this image on the topic states `e2e: required`.
+    pub required: bool,
+    /// What a plain subscription on the topic gets at registration: always
+    /// [`PlainLevel::Deny`] for a [`Self::required`] row, otherwise the
+    /// image's level for `e2e-plain-subscription` once the road applies it
+    /// ([`apply_plain_level`]); [`PlainLevel::Warn`] until then.
+    pub plain: PlainLevel,
+}
+
+/// What a plain subscription on a companion topic gets (one registered without
+/// the safety form, so its callback is never told about a refused frame): the
+/// runtime's `PlainSubscription`, which a generated table states per row.
+// GitHub #7556 follow-up (manager ruling 2026-12-23): NROS-0067.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlainLevel {
+    /// Created; a warning is logged once.
+    #[default]
+    Warn,
+    /// Refused at registration.
+    Deny,
+    /// Created, with nothing logged.
+    Allow,
+}
+
+impl PlainLevel {
+    /// The C table's value (`RCLC_E2E_COMPANION_PLAIN_*`): `0` warn, `1`
+    /// deny, `2` allow.
+    #[must_use]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Warn => 0,
+            Self::Deny => 1,
+            Self::Allow => 2,
+        }
+    }
+
+    /// The runtime's variant name (`PlainSubscription::<name>`).
+    #[must_use]
+    pub const fn rust_variant(self) -> &'static str {
+        match self {
+            Self::Warn => "Warn",
+            Self::Deny => "Deny",
+            Self::Allow => "Allow",
+        }
+    }
+}
+
+/// Set every row a subscriber does not require to `level`, the image's level
+/// for `e2e-plain-subscription` (after its `[lints]` table and the safety
+/// profile). A required row stays denied: the subscriber's own statement is
+/// not a lint the image can lower.
+pub fn apply_plain_level(rows: &mut [CompanionRow], level: PlainLevel) {
+    for r in rows.iter_mut().filter(|r| !r.required) {
+        r.plain = level;
+    }
 }
 
 /// The companion rows of `model` for the image whose nodes `keep` admits (by
@@ -48,6 +104,7 @@ pub fn companion_rows(
     model: &SystemModel,
     keep: impl Fn(&str) -> bool,
 ) -> Result<Vec<CompanionRow>, ContractRowError> {
+    let mut required_topics = std::collections::BTreeSet::new();
     for (ep_ref, c) in &model.contracts.sub_endpoints {
         if !c.e2e_required || !keep(row_node_fqn(ep_ref)) {
             continue;
@@ -68,6 +125,9 @@ pub fn companion_rows(
                 topic.map(|t| format!(" '{t}'")).unwrap_or_default()
             )));
         }
+        if let Some(t) = topic {
+            required_topics.insert(t.to_string());
+        }
     }
     let mut rows = Vec::new();
     for (topic, tc) in &model.contracts.topics {
@@ -84,10 +144,19 @@ pub fn companion_rows(
             continue;
         }
         match e2e.carrier {
-            Some(E2eCarrier::Companion) => rows.push(CompanionRow {
-                topic: topic.clone(),
-                data_id: e2e.data_id,
-            }),
+            Some(E2eCarrier::Companion) => {
+                let required = required_topics.contains(topic);
+                rows.push(CompanionRow {
+                    topic: topic.clone(),
+                    data_id: e2e.data_id,
+                    required,
+                    plain: if required {
+                        PlainLevel::Deny
+                    } else {
+                        PlainLevel::Warn
+                    },
+                });
+            }
             Some(E2eCarrier::Native) => {
                 return Err(ContractRowError(format!(
                     "SystemModel: topic '{topic}' is protected (Data ID {:#06x}) with carrier \
@@ -156,8 +225,17 @@ pub fn render_companion_rs(rows: &[CompanionRow], paths: RenderPaths) -> String 
         "pub static NROS_COMPANION_TOPICS: {c}::CompanionTable = {c}::CompanionTable {{\n    topics: &[\n"
     ));
     for r in rows {
+        // The default level renders bare, so an image with no lint opinion
+        // reads as it always has.
+        let plain = match r.plain {
+            PlainLevel::Warn => String::new(),
+            other => format!(
+                ".with_plain({c}::PlainSubscription::{})",
+                other.rust_variant()
+            ),
+        };
         out.push_str(&format!(
-            "        {c}::CompanionTopic {{ topic: {:?}, data_id: {:#06x} }},\n",
+            "        {c}::CompanionTopic::new({:?}, {:#06x}){plain},\n",
             r.topic, r.data_id
         ));
     }
@@ -217,7 +295,9 @@ mod tests {
             rows,
             vec![CompanionRow {
                 topic: "/planning/trajectory".into(),
-                data_id: 0x0101
+                data_id: 0x0101,
+                required: false,
+                plain: PlainLevel::Warn,
             }]
         );
     }
@@ -232,7 +312,9 @@ mod tests {
             rows,
             vec![CompanionRow {
                 topic: "/planning/trajectory".into(),
-                data_id: 0x0101
+                data_id: 0x0101,
+                required: false,
+                plain: PlainLevel::Warn,
             }]
         );
     }
@@ -358,13 +440,55 @@ mod tests {
         assert!(e.0.contains("e2e: required"), "{}", e.0);
     }
 
+    /// GitHub #7556 follow-up -- a row a kept subscriber requires is denied
+    /// to plain subscriptions whatever the image's lint level; any other row
+    /// takes the level the road applies, and renders it only when it is not
+    /// the default.
+    #[test]
+    fn a_required_row_denies_plain_subscriptions_and_others_take_the_image_level() {
+        let mut m = model(Some(E2eCarrier::Companion), true);
+        let mut rows = companion_rows_all(&m).unwrap();
+        assert_eq!(rows[0].plain, PlainLevel::Warn);
+        assert!(!rows[0].required);
+        assert!(
+            !render_companion_rs(&rows, RenderPaths::NROS).contains("with_plain"),
+            "the default level renders bare"
+        );
+        apply_plain_level(&mut rows, PlainLevel::Allow);
+        assert!(
+            render_companion_rs(&rows, RenderPaths::NROS)
+                .contains(".with_plain(::nros::companion::PlainSubscription::Allow)")
+        );
+
+        m.contracts
+            .sub_endpoints
+            .entry("/control/controller/trajectory".into())
+            .or_default()
+            .e2e_required = true;
+        let mut rows = companion_rows_all(&m).unwrap();
+        assert!(rows[0].required);
+        assert_eq!(rows[0].plain, PlainLevel::Deny);
+        apply_plain_level(&mut rows, PlainLevel::Allow);
+        assert_eq!(
+            rows[0].plain,
+            PlainLevel::Deny,
+            "a lint level cannot lower it"
+        );
+        assert!(
+            render_companion_rs(&rows, RenderPaths::NROS)
+                .contains(".with_plain(::nros::companion::PlainSubscription::Deny)")
+        );
+        assert_eq!(PlainLevel::Deny.as_u8(), 1);
+    }
+
     #[test]
     fn rows_render_a_table_an_assertion_and_an_installer() {
         let rows = companion_rows_all(&model(Some(E2eCarrier::Companion), true)).unwrap();
         let rs = render_companion_rs(&rows, RenderPaths::NROS);
-        assert!(rs.contains(
-            "::nros::companion::CompanionTopic { topic: \"/planning/trajectory\", data_id: 0x0101 }"
-        ), "{rs}");
+        assert!(
+            rs.contains("::nros::companion::CompanionTopic::new(\"/planning/trajectory\", 0x0101)"),
+            "{rs}"
+        );
         assert!(rs.contains("::nros::companion::ENABLED"), "{rs}");
         assert!(
             rs.contains("set_companion_table(&NROS_COMPANION_TOPICS)"),

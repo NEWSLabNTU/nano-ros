@@ -489,6 +489,122 @@ fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: Zeno
     refused_companion_frames_arrive_in_order(&zenohd_unique, listener_cmd, "declarative");
 }
 
+// GitHub #7556 follow-up (NROS-0067).
+/// A PLAIN subscription on a companion topic, on an image whose row warns
+/// (the default off a safety image): it is created with one warning naming
+/// the topic and the safety form, and its callback is handed the intact
+/// frames' messages only. The four broken frames are refused by the backend,
+/// logged (the first, then every 64th) and never reach the callback, which is
+/// not told they existed.
+#[rstest]
+fn a_plain_subscription_on_a_companion_topic_gets_verified_payloads_only(
+    zenohd_unique: ZenohRouter,
+) {
+    use std::process::Command;
+    require_zenohd();
+    let listener_path =
+        build_native_declarative_safety_listener().require("declarative-safety-listener");
+    let talker_path = build_native_e2e_fault_talker().require("e2e fault talker");
+    let locator = zenohd_unique.locator();
+    let mut listener_cmd = Command::new(listener_path);
+    listener_cmd
+        .env("NROS_COMPANION_DATA_ID", "257")
+        .env("NROS_COMPANION_PLAIN", "warn")
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let mut listener = ManagedProcess::spawn_image(listener_cmd, "plain-companion-listener")
+        .expect("start the plain listener");
+    // The warning is logged as the subscription is created, before the
+    // ready line, so it is in this first read and not the second.
+    let startup = listener
+        .wait_for_output_pattern(
+            nros_tests::output::SAFETY_LISTENER_READY_MARKER,
+            Duration::from_secs(10),
+        )
+        .unwrap_or_else(|e| panic!("the plain listener did not start: {e:?}"));
+    let mut talker_cmd = Command::new(talker_path);
+    talker_cmd
+        .arg("companion")
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let _talker = ManagedProcess::spawn_image(talker_cmd, "e2e-companion-talker")
+        .expect("start the companion talker");
+    let output = listener
+        .wait_for_output_pattern("data=17 ", Duration::from_secs(30))
+        .unwrap_or_else(|e| panic!("the plain listener did not receive data 17: {e:?}"));
+    let output = format!("{startup}{output}");
+
+    assert!(
+        output.contains("NROS-0067: a plain subscription on /chatter")
+            && output.contains("`_with_safety`"),
+        "one warning names the topic and the safety form:\n{output}"
+    );
+    assert!(
+        output.contains("E2E companion frame on '/chatter' refused"),
+        "the backend logs the refused frames:\n{output}"
+    );
+    assert!(
+        !output.contains("[SAFETY] REFUSED"),
+        "a plain callback is never told about a refusal:\n{output}"
+    );
+    let received: Vec<i64> = output
+        .lines()
+        .filter_map(|l| {
+            // A message line: `data=<n>` and the subscription's verdict.
+            if !l.contains("NO-INTEGRITY") {
+                return None;
+            }
+            let i = l.find("data=")? + "data=".len();
+            l[i..].split_whitespace().next()?.parse().ok()
+        })
+        .collect();
+    let from = received
+        .iter()
+        .position(|d| *d == 9)
+        .unwrap_or_else(|| panic!("no message for data 9:\n{output}"));
+    assert_eq!(
+        received[from..].iter().take(5).copied().collect::<Vec<_>>(),
+        [9, 11, 13, 15, 17],
+        "the intact frames' messages only, in order:\n{output}"
+    );
+}
+
+// GitHub #7556 follow-up (NROS-0067).
+/// A plain subscription on a companion topic whose row denies it (a safety
+/// image, or a subscriber that states `e2e: required`) is refused when the
+/// image starts, and the log line names the topic, the code and the safety
+/// form, so the boot failure explains itself.
+#[rstest]
+fn a_denied_plain_subscription_on_a_companion_topic_is_refused_at_boot(zenohd_unique: ZenohRouter) {
+    use std::process::Command;
+    require_zenohd();
+    let listener_path =
+        build_native_declarative_safety_listener().require("declarative-safety-listener");
+    let mut listener_cmd = Command::new(listener_path);
+    listener_cmd
+        .env("NROS_COMPANION_DATA_ID", "257")
+        .env("NROS_COMPANION_PLAIN", "deny")
+        .env("NROS_LOCATOR", zenohd_unique.locator())
+        .env("RUST_LOG", "info");
+    let mut listener = ManagedProcess::spawn_image(listener_cmd, "denied-plain-listener")
+        .expect("start the plain listener");
+    let output = listener
+        .wait_for_output_pattern(
+            "register declarative safety listener",
+            Duration::from_secs(10),
+        )
+        .unwrap_or_else(|e| panic!("the denied registration was not reported: {e:?}"));
+    assert!(
+        output.contains("NROS-0067: refused a plain subscription on /chatter")
+            && output.contains("`_with_safety`"),
+        "the refusal names the topic, the code and the safety form:\n{output}"
+    );
+    assert!(
+        !output.contains("Plain subscriber created"),
+        "nothing was created:\n{output}"
+    );
+}
+
 // GitHub #7556.
 /// A mixed C++/Rust image built by a generated C++ entry, whose contract
 /// carries /chatter as E2E companion frames (Data ID 0x0101), installs the

@@ -1346,8 +1346,9 @@ fn a_companion_table_is_baked_and_installed_before_the_runner() {
             plan("linux", vec![c_node("c_talker_pkg", "talker")])
         };
         let rows = vec![
-            ("/chatter".to_string(), 0x0101u16),
-            ("/planning/trajectory".to_string(), 0x0731u16),
+            // GitHub #7556 follow-up -- each row states its plain level.
+            ("/chatter".to_string(), 0x0101u16, 0u8),
+            ("/planning/trajectory".to_string(), 0x0731u16, 1u8),
         ];
         let (src, lowered) = super::emit::emit_typed_image_companions_lowered(
             lang,
@@ -1366,8 +1367,8 @@ fn a_companion_table_is_baked_and_installed_before_the_runner() {
         assert!(
             src.contains("#include <rclc/e2e_companion.h>")
                 && src.contains("__nros_companion_topics[2] = {")
-                && src.contains(r#"{"/chatter", 257u},"#)
-                && src.contains(r#"{"/planning/trajectory", 1841u},"#),
+                && src.contains(r#"{"/chatter", 257u, 0u},"#)
+                && src.contains(r#"{"/planning/trajectory", 1841u, 1u},"#),
             "{lang:?}: the table is baked:\n{src}"
         );
         assert!(

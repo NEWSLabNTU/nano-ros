@@ -957,6 +957,13 @@ pub enum NodeError {
     /// apart. Refused rather than merged; the log line written before it
     /// names both nodes. Rename either node.
     NodeIdentityCollision,
+    /// A plain subscription (one without the safety form) on a topic the
+    /// image receives as E2E companion frames, which the image's companion
+    /// table denies (NROS-0067): a plain subscription is never told about a
+    /// refused frame. Nothing was created; the log line written before it
+    /// names the topic. Subscribe with the safety form (`_with_safety`, or
+    /// `_validated` in C).
+    PlainCompanionSubscription,
 }
 
 // The callers' own gate: `executor::spin` is compiled for a backend or a test,
@@ -1122,6 +1129,11 @@ impl core::fmt::Display for NodeError {
             NodeError::NodeIdentityCollision => f.write_str(
                 "the node's identity hash equals another node's in this executor, so their \
                  callback groups could not be told apart; rename either node",
+            ),
+            NodeError::PlainCompanionSubscription => f.write_str(
+                "NROS-0067: a plain subscription on an E2E-protected topic, which this image \
+                 denies because it would never be told about a refused frame; subscribe with \
+                 `_with_safety` (`_validated` in C) -- the log line above names the topic",
             ),
         }
     }

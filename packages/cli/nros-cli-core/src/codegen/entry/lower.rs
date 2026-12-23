@@ -91,9 +91,10 @@ pub struct LowerOptions<'a> {
     /// (`nros_orchestration_ir::rmw_config`), handed to the packs as
     /// [`LoweredEntry::session_properties`].
     pub session_properties: &'a [(String, String)],
-    /// GitHub #7556 -- the image's companion topics, `(topic, Data ID)`, handed
+    /// GitHub #7556 -- the image's companion topics, `(topic, Data ID, plain
+    /// level)`, handed
     /// to the packs as [`LoweredEntry::companions`].
-    pub companions: &'a [(String, u16)],
+    pub companions: &'a [(String, u16, u8)],
 }
 
 /// phase-462 W4c -- how one executor names the sched context a sched task runs

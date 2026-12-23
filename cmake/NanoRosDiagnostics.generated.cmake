@@ -118,6 +118,8 @@ set(_NROS_DIAG_CODE_RtProfilePassLock "NROS-0064")
 set(_NROS_DIAG_REMEDY_RtProfilePassLock "run the image's work on one level per core, or build it without `executor.measure_whole_tail`; until the executor states how it holds its lock across a pass tail, accept it for the image")
 set(_NROS_DIAG_CODE_RtCoresHostDecided "NROS-0065")
 set(_NROS_DIAG_REMEDY_RtCoresHostDecided "run the image on a board that states its cores for a bound that holds, or accept the note with `[lints] rt-cores-host = \"allow\"`")
+set(_NROS_DIAG_CODE_E2ePlainSubscription "NROS-0067")
+set(_NROS_DIAG_REMEDY_E2ePlainSubscription "subscribe with the safety form (`_with_safety`, or `_validated` in C), whose callback is handed each refusal, or accept the plain form for the image with `[lints] e2e-plain-subscription = \"warn\"`")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})

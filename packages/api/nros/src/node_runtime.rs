@@ -4203,6 +4203,12 @@ fn capability_reason(e: &nros_node::NodeError) -> &'static str {
              inventory does not allow, or an init endpoint missing at the first spin -- the \
              log line above names it)"
         }
+        // GitHub #7556 follow-up.
+        NodeError::PlainCompanionSubscription => {
+            "PlainCompanionSubscription (NROS-0067: a plain subscription on an E2E-protected \
+             topic, which this image denies; subscribe with `_with_safety` -- the log line \
+             above names the topic)"
+        }
         // GitHub #6877.
         NodeError::NodeIdentityCollision => {
             "NodeIdentityCollision (this node's identity hash equals another node's in the \

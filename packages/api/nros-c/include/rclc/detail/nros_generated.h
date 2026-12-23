@@ -176,6 +176,22 @@ struct rclc_goal_uuid_t;
 #define RCLC_ACTION_FEEDBACK_PAYLOAD_OFFSET 20
 
 /**
+ * A plain subscription on the topic is created, and a warning is logged
+ * once.
+ */
+#define RCLC_E2E_COMPANION_PLAIN_WARN 0
+
+/**
+ * A plain subscription on the topic is refused (`RCLC_RET_REJECTED`).
+ */
+#define RCLC_E2E_COMPANION_PLAIN_DENY 1
+
+/**
+ * A plain subscription on the topic is created, with nothing logged.
+ */
+#define RCLC_E2E_COMPANION_PLAIN_ALLOW 2
+
+/**
  * Live registrations, process-wide, across both the C and C++ APIs. Nine
  * event kinds carry a slot: up to four per publisher, five
  * per subscription. See the module doc for why 16.
@@ -2287,6 +2303,14 @@ typedef struct rclc_e2e_companion_topic_t {
    * The Data ID its frames carry.
    */
   uint16_t data_id;
+  /**
+   * What a plain subscription on this topic gets (one registered without
+   * the `_validated` form, so never told about a refused frame):
+   * `RCLC_E2E_COMPANION_PLAIN_WARN` (0, a row that leaves it out),
+   * `RCLC_E2E_COMPANION_PLAIN_DENY` or `RCLC_E2E_COMPANION_PLAIN_ALLOW`.
+   * A generated entry sets it from the image's lint level (NROS-0067).
+   */
+  uint8_t plain;
 } rclc_e2e_companion_topic_t;
 
 /**
@@ -5856,15 +5880,16 @@ rcl_ret_t rclc_polling_action_server_set_get_result_wake_callback(struct rclc_po
 
 /**
  * Set the topics this image receives as E2E companion frames: `count` rows
- * of `topics`, each a fully resolved topic and the Data ID its frames carry.
- * `count == 0` clears the table.
+ * of `topics`, each a fully resolved topic, the Data ID its frames carry and
+ * what a plain subscription on it gets. `count == 0` clears the table.
  *
  * The array and its strings are not copied: keep them for the life of the
  * process (a `static` array of string literals). Call it before creating
  * any subscription; one created earlier is not affected.
  *
  * Returns `RCL_RET_INVALID_ARGUMENT` for a NULL array with rows, or a row
- * whose topic is NULL or not absolute (`/...`), and `RCL_RET_UNSUPPORTED`
+ * whose topic is NULL or not absolute (`/...`) or whose `plain` is not one of
+ * the three `RCLC_E2E_COMPANION_PLAIN_*` values, and `RCL_RET_UNSUPPORTED`
  * without the `safety-e2e` capability.
  *
  * ```c

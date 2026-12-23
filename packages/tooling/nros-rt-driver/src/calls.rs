@@ -58,10 +58,73 @@ pub fn check_calls(model: &SystemModel, levels: &ImageLevels, opts: &Options) ->
     }
 }
 
+/// The image's level for `e2e-plain-subscription` (NROS-0067), lowered to
+/// what a generated companion table states per row: the image's `[lints]` row
+/// first, then the safety profile (deny on an image that supervises a
+/// deadline), then the lint's default (warn). The road applies it to every row
+/// no subscriber requires ([`nros_orchestration_ir::e2e_companion::apply_plain_level`]).
+// GitHub #7556 follow-up (manager ruling 2026-12-23).
+#[must_use]
+pub fn plain_subscription_level(
+    model: &SystemModel,
+    opts: &Options,
+) -> nros_orchestration_ir::e2e_companion::PlainLevel {
+    let safety = !nros_orchestration_ir::derive::supervised_nodes(model).is_empty();
+    plain_subscription_level_for(safety, opts)
+}
+
+/// [`plain_subscription_level`] for a road that already knows whether the
+/// image is a safety image (it supervises a deadline).
+#[must_use]
+pub fn plain_subscription_level_for(
+    safety: bool,
+    opts: &Options,
+) -> nros_orchestration_ir::e2e_companion::PlainLevel {
+    use nros_orchestration_ir::e2e_companion::PlainLevel;
+    let deny: &[&str] = if safety { SAFETY_DENY } else { &[] };
+    let table: Vec<(&str, crate::Level)> =
+        opts.lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
+    match nros_diagnostic_codes::level(Diag::E2ePlainSubscription.entry(), &table, deny) {
+        crate::Level::Allow => PlainLevel::Allow,
+        crate::Level::Warn => PlainLevel::Warn,
+        crate::Level::Deny | crate::Level::Forbid => PlainLevel::Deny,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Level;
+
+    /// GitHub #7556 follow-up -- a plain image warns, a safety image denies,
+    /// and the image's own `[lints]` row wins over both.
+    #[test]
+    fn a_plain_subscription_is_warned_on_a_plain_image_and_denied_on_a_safety_one() {
+        use nros_orchestration_ir::e2e_companion::PlainLevel;
+        let none = Options::default();
+        assert_eq!(
+            plain_subscription_level(&model("", false), &none),
+            PlainLevel::Warn
+        );
+        assert_eq!(
+            plain_subscription_level(&model("", true), &none),
+            PlainLevel::Deny
+        );
+        assert_eq!(
+            plain_subscription_level(
+                &model("", true),
+                &lints("e2e-plain-subscription", Level::Warn)
+            ),
+            PlainLevel::Warn
+        );
+        assert_eq!(
+            plain_subscription_level(
+                &model("", false),
+                &lints("e2e-plain-subscription", Level::Allow)
+            ),
+            PlainLevel::Allow
+        );
+    }
 
     /// `/c` calls `/add`, served by `/srv`, with the client contract
     /// `client`; `supervised` adds a `supervise:` path on `/c`.

@@ -29,6 +29,71 @@ pub struct CompanionTopic {
     pub topic: &'static str,
     /// The Data ID its frames carry.
     pub data_id: u16,
+    /// What a plain subscription on this topic gets ([`PlainSubscription`]).
+    pub plain: PlainSubscription,
+}
+
+impl CompanionTopic {
+    /// A row whose plain subscriptions are warned about, the default.
+    #[must_use]
+    pub const fn new(topic: &'static str, data_id: u16) -> Self {
+        Self {
+            topic,
+            data_id,
+            plain: PlainSubscription::Warn,
+        }
+    }
+
+    /// This row, with plain subscriptions on it handled as `plain` says.
+    #[must_use]
+    pub const fn with_plain(self, plain: PlainSubscription) -> Self {
+        Self { plain, ..self }
+    }
+}
+
+/// What a PLAIN subscription on a companion topic gets: one registered without
+/// the safety form, so its callback is handed verified payloads and never told
+/// that a frame was refused.
+///
+/// The build decides it per topic, from the image's lint level for
+/// `e2e-plain-subscription` (NROS-0067): a safety image denies it, others warn,
+/// the image's `[lints]` table may change either, and a subscriber that states
+/// `e2e: required` denies it on every image. A subscription with the safety
+/// form is never affected.
+// GitHub #7556 follow-up (manager ruling 2026-12-23).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PlainSubscription {
+    /// Created, and a warning naming the topic is logged once.
+    #[default]
+    Warn = 0,
+    /// Refused: creating it fails with
+    /// [`NodeError::PlainCompanionSubscription`](crate::executor::NodeError::PlainCompanionSubscription).
+    Deny = 1,
+    /// Created, with nothing logged.
+    Allow = 2,
+}
+
+impl PlainSubscription {
+    /// The level a C table row states (`0` warn, `1` deny, `2` allow); any
+    /// other value denies, the strict reading of a value nothing wrote.
+    #[must_use]
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            0 => Self::Warn,
+            2 => Self::Allow,
+            _ => Self::Deny,
+        }
+    }
+}
+
+/// What the table says about one topic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompanionRow {
+    /// The Data ID its frames carry.
+    pub data_id: u16,
+    /// What a plain subscription on it gets.
+    pub plain: PlainSubscription,
 }
 
 /// The topics an image receives as companion frames.
@@ -55,7 +120,7 @@ pub fn set_companion_table(table: &'static CompanionTable) {
 
 /// A companion table held elsewhere, asked by topic: what a C or C++ image
 /// registers, over its own static array, so no row is copied.
-pub type CompanionLookup = fn(&str) -> Option<u16>;
+pub type CompanionLookup = fn(&str) -> Option<CompanionRow>;
 
 static LOOKUP: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
@@ -72,13 +137,22 @@ pub fn set_companion_lookup(lookup: Option<CompanionLookup>) {
 /// The Data ID `topic` (fully resolved) is received with as companion frames,
 /// `None` when it is received as itself.
 pub fn companion_data_id(topic: &str) -> Option<u16> {
+    companion_row(topic).map(|row| row.data_id)
+}
+
+/// The table's row for `topic` (fully resolved), `None` when it is received
+/// as itself.
+pub fn companion_row(topic: &str) -> Option<CompanionRow> {
     let p = TABLE.load(Ordering::Acquire);
     if !p.is_null() {
         // SAFETY: only `set_companion_table` stores here, and only a `'static`
         // reference.
         let table = unsafe { &*p };
         if let Some(row) = table.topics.iter().find(|row| row.topic == topic) {
-            return Some(row.data_id);
+            return Some(CompanionRow {
+                data_id: row.data_id,
+                plain: row.plain,
+            });
         }
     }
     let f = LOOKUP.load(Ordering::Acquire);
