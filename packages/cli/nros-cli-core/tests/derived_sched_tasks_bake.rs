@@ -555,6 +555,7 @@ fn the_bake_emits_every_level_and_two_bakes_write_the_same_bytes() {
             levels: Some(nros_rt_driver::LevelsTo {
                 dir: into.to_path_buf(),
                 image: "zephyr".into(),
+                model_sha256: None,
             }),
             ..Default::default()
         };
@@ -645,6 +646,7 @@ fn a_safety_bake_writes_its_unchecked_assumption() {
         levels: Some(nros_rt_driver::LevelsTo {
             dir: into.clone(),
             image: "zephyr".into(),
+            model_sha256: None,
         }),
         ..Default::default()
     };

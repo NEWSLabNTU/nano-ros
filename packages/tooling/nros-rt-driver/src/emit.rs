@@ -130,6 +130,12 @@ pub struct LevelsTo {
     pub dir: std::path::PathBuf,
     /// The image the files are named after.
     pub image: String,
+    /// The sha256 of the SystemModel file the levels are derived from,
+    /// lowercase hex, when the road read one. The tir level records it as
+    /// `model_sha256` (`null` when unknown), so a consumer that pairs the
+    /// levels with a model (the trace reducer) can refuse a different one.
+    // GitHub #7587.
+    pub model_sha256: Option<String>,
 }
 
 impl LevelsTo {
@@ -185,7 +191,7 @@ impl Compilation {
     pub fn write_levels(&self, to: &LevelsTo) -> std::io::Result<Vec<std::path::PathBuf>> {
         std::fs::create_dir_all(&to.dir)?;
         let mut paths = Vec::new();
-        for f in self.level_files(&to.image) {
+        for f in self.level_files_from(&to.image, to.model_sha256.as_deref()) {
             let path = to.dir.join(&f.file_name);
             if std::fs::read(&path).ok().as_deref() != Some(f.contents.as_bytes()) {
                 std::fs::write(&path, &f.contents)?;
@@ -223,13 +229,25 @@ impl Compilation {
     }
 
     /// The JSON file of every emission, named after `image`, in lowering
-    /// order.
+    /// order, from no stated model.
     #[must_use]
     pub fn level_files(&self, image: &str) -> Vec<Emitted> {
+        self.level_files_from(image, None)
+    }
+
+    /// [`Self::level_files`] for levels derived from the SystemModel file
+    /// whose sha256 is `model_sha256`: the tir level records it, `null` when
+    /// unknown (GitHub #7587).
+    #[must_use]
+    pub fn level_files_from(&self, image: &str, model_sha256: Option<&str>) -> Vec<Emitted> {
         Emit::ALL
             .into_iter()
             .map(|e| {
-                let mut json = serde_json::to_string_pretty(&self.emit_json(e))
+                let mut v = self.emit_json(e);
+                if e == Emit::Tir {
+                    v["model_sha256"] = model_sha256.map_or(Value::Null, |h| json!(h));
+                }
+                let mut json = serde_json::to_string_pretty(&sorted(v))
                     .expect("a JSON value always serialises");
                 json.push('\n');
                 Emitted {
@@ -334,6 +352,9 @@ pub fn render_text(value: &Value) -> Result<String, String> {
         what.name()
     );
     out.push_str(&format!("safety: {}\n", scalar(&value["safety"])));
+    if let Some(h) = value["model_sha256"].as_str() {
+        out.push_str(&format!("model: sha256 {h}\n"));
+    }
     match &value[what.name()] {
         Value::Null => out.push_str("not built: the level above it stopped with an error\n"),
         body => write_text(&mut out, &sorted(body.clone()), 0),

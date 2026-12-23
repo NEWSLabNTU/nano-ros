@@ -558,7 +558,17 @@ fn entry_levels_to(args: &EntryArgs) -> nros_rt_driver::LevelsTo {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "entry".to_string()),
     };
-    nros_rt_driver::LevelsTo { dir, image }
+    // GitHub #7587 -- the levels record which model they come from; a model
+    // that cannot be read is refused where it is loaded, so none is stated.
+    let model_sha256 = args
+        .model
+        .as_deref()
+        .and_then(|m| entry_codegen::model_sha256(m).ok());
+    nros_rt_driver::LevelsTo {
+        dir,
+        image,
+        model_sha256,
+    }
 }
 
 fn run_entry(args: EntryArgs) -> Result<()> {
