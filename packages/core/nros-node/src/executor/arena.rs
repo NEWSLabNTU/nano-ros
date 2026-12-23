@@ -109,6 +109,11 @@ pub(crate) enum EntryKind {
     /// A device event source (a job device's completion, or a source's
     /// frame), signalled through a [`Completion`](super::device::Completion).
     Device,
+    /// A subscription's requested deadline, kept by the executor: its
+    /// handler runs when the subscription has taken no message for a whole
+    /// deadline period ([`DeadlineEntry`]).
+    // GitHub #7573.
+    Deadline,
 }
 
 /// What a registration site calls the callback it is registering.
@@ -586,6 +591,48 @@ pub(crate) struct SrvRawEntry<
     /// when the context is not a capture, which is every C caller.
     pub(crate) capture: CaptureGuard,
 }
+
+// GitHub #7573.
+/// The type-erased head of a [`DeadlineEntry`]: what the park scan and the
+/// re-arm after a take read without knowing the handler's type.
+///
+/// The deadline is kept on the executor's own clock (`clock`, the executor's
+/// `clock_us_fn`), never by the RMW backend: a backend's own deadline event
+/// runs inline in its readiness poll, unranked, and its detection waits for
+/// whatever next wakes the loop. Here the expiry ends the park like a timer's
+/// does, and the handler runs as an ordinary job at its slot's level.
+#[repr(C)]
+pub(crate) struct DeadlineHeader {
+    /// When the deadline expires, in the clock's microseconds; re-armed to
+    /// `take + deadline_us` by each take of the subscription. Never 0 once
+    /// armed (0 would read as "not armed").
+    pub(crate) due_us: u64,
+    /// The requested deadline period, in microseconds; never 0.
+    pub(crate) deadline_us: u64,
+    /// The executor's clock, copied at registration.
+    pub(crate) clock: fn() -> u64,
+    /// Deadline periods missed over the entry's lifetime.
+    pub(crate) total: u32,
+    /// The subscription's entry slot, whose takes re-arm this deadline.
+    pub(crate) sub_slot: u16,
+}
+
+// GitHub #7573.
+/// A subscription's requested deadline and its handler, stored inline in the
+/// arena: no allocation, whatever the handler captures.
+#[repr(C)]
+pub(crate) struct DeadlineEntry<F> {
+    pub(crate) header: DeadlineHeader,
+    pub(crate) callback: F,
+}
+
+// A deadline entry is priced on the arena model's guard-condition row
+// (`GUARD_CONDITION_FIXED` in `build.rs`, 32 bytes before the callback), and
+// the census counts it as a guard condition, so its fixed part must fit there.
+const _: () = assert!(
+    core::mem::size_of::<DeadlineEntry<()>>() <= 32,
+    "a deadline entry outgrew the guard-condition row the arena model prices it on"
+);
 
 /// Concrete device entry stored in the arena. The signal is first, at a fixed
 /// address, because every `Completion` handed out points at it.
@@ -4574,6 +4621,53 @@ pub(crate) unsafe fn guard_has_data<F>(ptr: *const u8) -> bool {
 pub(crate) unsafe fn device_has_data<F>(ptr: *const u8) -> bool {
     let entry = unsafe { &*(ptr as *const DeviceEntry<F>) };
     entry.sampled || entry.signal.flag.load(portable_atomic::Ordering::Acquire)
+}
+
+// GitHub #7573.
+/// Run a deadline entry's handler when its deadline has expired: once per
+/// call, reporting every period missed since the last report, and re-armed one
+/// period (or as many as were missed) on, so it fires again while the topic
+/// stays silent.
+///
+/// # Safety
+/// `ptr` must point to a valid, aligned `DeadlineEntry<F>`.
+pub(crate) unsafe fn deadline_try_process<F>(
+    ptr: *mut u8,
+    _delta_us: u64,
+    _desc_idx: u8,
+) -> Result<bool, TransportError>
+where
+    F: FnMut(nros_rmw::CountStatus),
+{
+    let entry = unsafe { &mut *(ptr as *mut DeadlineEntry<F>) };
+    let h = &mut entry.header;
+    let now = (h.clock)();
+    if h.due_us == 0 || now < h.due_us {
+        return Ok(false);
+    }
+    let missed = (now - h.due_us) / h.deadline_us + 1;
+    h.due_us = h
+        .due_us
+        .saturating_add(missed.saturating_mul(h.deadline_us));
+    let change = u32::try_from(missed).unwrap_or(u32::MAX);
+    h.total = h.total.saturating_add(change);
+    let status = nros_rmw::CountStatus {
+        total_count: h.total,
+        total_count_change: change,
+    };
+    (entry.callback)(status);
+    Ok(true)
+}
+
+// GitHub #7573.
+/// Whether a deadline entry's deadline has expired.
+///
+/// # Safety
+/// `ptr` must point to a valid `DeadlineEntry<F>` (its head is a
+/// [`DeadlineHeader`]).
+pub(crate) unsafe fn deadline_has_data(ptr: *const u8) -> bool {
+    let h = unsafe { &*(ptr as *const DeadlineHeader) };
+    h.due_us != 0 && (h.clock)() >= h.due_us
 }
 
 /// Timers and action entries are always considered ready.

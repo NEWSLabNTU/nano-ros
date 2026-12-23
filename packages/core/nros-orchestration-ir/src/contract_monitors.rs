@@ -1229,6 +1229,10 @@ pub struct RenderPaths {
     /// Path of the module holding the E2E companion table
     /// (`CompanionTable`, `CompanionTopic`, `ENABLED`, `set_companion_table`).
     pub companion: &'static str,
+    /// Path of the module holding the deadline-released reactions table
+    /// (`QosDeadlineTable`, `QosDeadlineRow`, `set_qos_deadline_table`).
+    // GitHub #7573.
+    pub qos_deadline: &'static str,
 }
 
 impl RenderPaths {
@@ -1237,12 +1241,14 @@ impl RenderPaths {
         monitor: "::nros_node::executor::monitor",
         executor: "::nros_node::executor::Executor",
         companion: "::nros_node::companion",
+        qos_deadline: "::nros_node::qos_deadline",
     };
     /// The `nros` umbrella's re-exports — the `nros::main!` expansion.
     pub const NROS: Self = Self {
         monitor: "::nros::monitor",
         executor: "::nros::Executor",
         companion: "::nros::companion",
+        qos_deadline: "::nros::qos_deadline",
     };
 }
 

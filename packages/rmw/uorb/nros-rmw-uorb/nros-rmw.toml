@@ -85,6 +85,12 @@ services = false
 # (`reprobe_each_callback` off); with re-probing on, `true` over-charges one
 # pass, which is the safe side.
 arrival_waits_a_pass = true
+# GitHub #7573 -- `deadline_anchored_at_arrival`: does a subscription's
+# requested deadline, which the executor keeps, restart from each sample's
+# ARRIVAL? `false`: it restarts from the dispatch that took the sample, and
+# the analysis adds the subscription's response bound to the detection. This backend hands the
+# executor no per-sample arrival time on its clock.
+deadline_anchored_at_arrival = false
 
 # phase-601 W11 (RFC-0150 §6.3, §6.4): how this backend realizes each QoS
 # policy per link class, and the components a hop runs. Not written yet, so

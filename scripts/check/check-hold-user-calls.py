@@ -144,6 +144,8 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "open_with_rmw_in", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "restart_timing", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "set_service_call_deadline", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
+    (SPIN, "register_subscription_deadline", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`), arming a subscription deadline"),
+    (SPIN, "pass", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`), anchoring a subscription deadline at the dispatch that takes its message (GitHub #7573)"),
     (SPIN, "route_next_due_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "since_last_spin_end_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "pass", "c"): ("chore", 3, "the board's clock hook, timing a job"),
@@ -175,6 +177,11 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (E("arena.rs"), "as_raw_for_each_active_goal", "f"): ("callback", 1, "the caller's closure, from inside a callback"),
     (E("arena.rs"), "call", "(self.callback)"): ("callback", 1, "a callback's dispatch"),
     (E("arena.rs"), "device_try_process", "(entry.callback)"): ("callback", 1, "a device callback's dispatch"),
+    # GitHub #7573 -- a subscription's executor-kept deadline: its handler is a
+    # callback dispatched as a job; the clock reads are the board's clock hook.
+    (E("arena.rs"), "deadline_try_process", "(entry.callback)"): ("callback", 1, "a subscription deadline's handler"),
+    (E("arena.rs"), "deadline_try_process", "(h.clock)"): ("chore", 1, "the board's clock hook (`clock_us_fn`), judging the deadline's expiry"),
+    (E("arena.rs"), "deadline_has_data", "(h.clock)"): ("chore", 1, "the board's clock hook (`clock_us_fn`), the deadline's readiness probe"),
     (E("arena.rs"), "dispatch_feedback", "on_feedback"): ("callback", 1, "an action client's feedback callback"),
     (E("arena.rs"), "guard_try_process", "(entry.callback)"): ("callback", 1, "a guard condition's callback"),
     (E("arena.rs"), "observe_stamp", "epoch"): ("chore", 1, "the board's wall-clock hook"),

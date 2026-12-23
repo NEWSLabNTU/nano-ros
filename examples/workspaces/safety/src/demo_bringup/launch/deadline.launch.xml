@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- GitHub #7573: the launch file of demo_bringup's linux_deadline image. The
+     listener's contract (deadline.contract.yaml) reacts to a missed requested
+     deadline on /chatter; the talker is outside the image. -->
+<launch>
+  <node pkg="rust_deadline_listener_pkg" exec="deadline_listener" name="deadline_listener"/>
+</launch>

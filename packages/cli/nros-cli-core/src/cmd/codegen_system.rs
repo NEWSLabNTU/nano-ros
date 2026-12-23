@@ -880,6 +880,10 @@ pub fn run(args: Args) -> Result<()> {
                     target.as_deref(),
                 ),
             )?;
+            // GitHub #7573 -- a system this road generates installs no table
+            // of the contract's deadline-released reactions, so its executor
+            // keeps no such deadline (see `codegen entry`; GitHub #7582).
+            facts.deadline_detection = None;
             // GitHub #6713 -- this bake generates the entry, so what each
             // node's executor runs is what its component's code set, which
             // the workspace's fresh probe sidecars state.

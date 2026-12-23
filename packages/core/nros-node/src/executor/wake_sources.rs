@@ -208,6 +208,8 @@ pub const fn classify(id: WakeSourceId) -> Option<&'static WakeSource> {
         WakeSourceId::MonitorWindow => Some(&MONITOR_WINDOW),
         // #7437 -- a call's timeout releases the client's reply callback.
         WakeSourceId::CallDeadline => None,
+        // GitHub #7573 -- a deadline's expiry releases its handler.
+        WakeSourceId::SubscriptionDeadline => None,
     }
 }
 
@@ -225,6 +227,7 @@ mod tests {
             WakeSourceId::RouteDeadline,
             WakeSourceId::MonitorWindow,
             WakeSourceId::CallDeadline,
+            WakeSourceId::SubscriptionDeadline,
         ];
         for id in ids {
             if let Some(s) = classify(id) {

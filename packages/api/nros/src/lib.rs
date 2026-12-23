@@ -1036,6 +1036,9 @@ pub use nros_node::rosout;
 // GitHub #7325 -- the topics an image receives as E2E companion frames; the
 // `nros::main!` expansion installs a contract's table through this path.
 pub use nros_node::companion;
+// GitHub #7573 -- the deadline-released reactions a generated entry installs.
+#[doc(hidden)]
+pub use nros_node::qos_deadline;
 
 // The QoS vocabulary a node author states. RFC-0071 D12 (phase-506 W1, issue
 // 1789): the RMW SEAM — `Session`, `Rmw`, `Transport`, `TopicInfo`, the

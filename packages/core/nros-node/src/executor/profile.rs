@@ -159,6 +159,7 @@ fn kind_name(kind: EntryKind) -> &'static str {
         EntryKind::ActionClient => "action_client",
         EntryKind::GuardCondition => "guard_condition",
         EntryKind::Device => "device",
+        EntryKind::Deadline => "deadline",
     }
 }
 

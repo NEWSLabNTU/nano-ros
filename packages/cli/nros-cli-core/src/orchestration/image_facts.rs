@@ -25,6 +25,11 @@ pub type SelectedWcet<'a> = (&'a str, &'a WcetProfile);
 /// The `[rmw.facts]` key for whether an arrival waits one more pass.
 pub const ARRIVAL_WAITS_A_PASS: &str = "arrival_waits_a_pass";
 
+// GitHub #7573.
+/// The `[rmw.facts]` key for whether a subscription's QoS deadline restarts
+/// from each sample's arrival (`true`) or from the call that takes it.
+pub const DEADLINE_ANCHORED_AT_ARRIVAL: &str = "deadline_anchored_at_arrival";
+
 /// The facts for an image on `rmw`, resolved through `rmws`, with the
 /// timing profile it selects ([`timing_profile`]): its tick and kernel
 /// overheads; and the WCET profile it selects ([`wcet_profile`]): each
@@ -130,9 +135,36 @@ pub fn image_facts(
             discovery_us,
             lifecycle_activation_us,
         },
+        // GitHub #7573.
+        deadline_detection: deadline_detection_with(rmw, |name| {
+            rmws.resolve(name)
+                .ok()?
+                .states_fact(DEADLINE_ANCHORED_AT_ARRIVAL)
+        }),
         ..image_facts_with(rmw, |name| {
             rmws.resolve(name).ok()?.states_fact(ARRIVAL_WAITS_A_PASS)
         })
+    })
+}
+
+// GitHub #7573.
+/// How the image's executor detects a missed QoS deadline, from the backend's
+/// `[rmw.facts] deadline_anchored_at_arrival` (`lookup`): the executor keeps
+/// the deadline either way, and the backend states only where it restarts.
+/// `None` when the image's RMW is unknown or does not state it, which the
+/// analysis reports as an unstated premise.
+pub fn deadline_detection_with(
+    rmw: Option<&str>,
+    lookup: impl Fn(&str) -> Option<bool>,
+) -> Option<nros_orchestration_ir::image_facts::DeadlineDetection> {
+    use nros_orchestration_ir::image_facts::{DeadlineAnchor, DeadlineDetection};
+    let at_arrival = rmw.filter(|r| !r.is_empty()).and_then(lookup)?;
+    Some(DeadlineDetection {
+        anchor: if at_arrival {
+            DeadlineAnchor::Arrival
+        } else {
+            DeadlineAnchor::Take
+        },
     })
 }
 
@@ -998,6 +1030,8 @@ pub fn image_facts_with(
 ) -> ImageFacts {
     ImageFacts {
         arrival_waits_a_pass: rmw.filter(|r| !r.is_empty()).and_then(arrival_waits_a_pass),
+        // GitHub #7573: `image_facts` sets it ([`deadline_detection_with`]).
+        deadline_detection: None,
         timing: None,
         wcet: None,
         wcet_profile: None,
@@ -1019,9 +1053,6 @@ pub fn image_facts_with(
         // GitHub #6307: each road sets it ([`board_cores_on`]), with the
         // image's board this constructor is not handed.
         board_cores: None,
-        // GitHub #7573: no backend states `deadline_anchored_at_arrival` yet, so a QoS
-        // deadline detector rests on an unstated premise.
-        deadline_detection: None,
     }
 }
 
@@ -1193,6 +1224,46 @@ mod tests {
             ]
             .into()
         );
+    }
+
+    /// GitHub #7573 -- the anchor follows the backend's fact; an unknown RMW
+    /// or an unstated fact is no detection, never either anchor.
+    #[test]
+    fn the_deadline_anchor_follows_the_backend_fact() {
+        use nros_orchestration_ir::image_facts::{DeadlineAnchor, DeadlineDetection};
+        assert_eq!(
+            deadline_detection_with(Some("zenoh"), |_| Some(false)),
+            Some(DeadlineDetection {
+                anchor: DeadlineAnchor::Take
+            })
+        );
+        assert_eq!(
+            deadline_detection_with(Some("acme"), |_| Some(true)),
+            Some(DeadlineDetection {
+                anchor: DeadlineAnchor::Arrival
+            })
+        );
+        assert_eq!(deadline_detection_with(Some("acme"), |_| None), None);
+        assert_eq!(deadline_detection_with(None, |_| Some(false)), None);
+        assert_eq!(deadline_detection_with(Some(""), |_| Some(false)), None);
+    }
+
+    /// GitHub #7573 -- every in-tree backend states where its deadline
+    /// restarts, and none claims an arrival anchor yet (no backend stamps
+    /// arrivals on the executor's monotonic clock).
+    #[test]
+    fn every_in_tree_backend_states_a_take_anchor() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        for rmw in ["zenoh", "xrce", "cyclonedds", "uorb"] {
+            let p = root.join(format!("packages/rmw/{rmw}/nros-rmw-{rmw}/nros-rmw.toml"));
+            let doc: toml::Value = toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            assert_eq!(
+                doc["rmw"]["facts"].get(DEADLINE_ANCHORED_AT_ARRIVAL),
+                Some(&toml::Value::Boolean(false)),
+                "{}",
+                p.display()
+            );
+        }
     }
 
     #[test]

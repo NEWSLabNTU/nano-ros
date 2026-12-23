@@ -2353,6 +2353,7 @@ mod tests {
                 &mapper_input_from_model(&m),
                 &caps,
                 &ImageFacts {
+                    deadline_detection: None,
                     transport: None,
                     executors: None,
                     arrival_waits_a_pass: waits,
@@ -2367,7 +2368,6 @@ mod tests {
                     rmw_write: None,
                     measure_whole_tail: false,
                     board_cores: None,
-                    deadline_detection: None,
                 },
             )
         };

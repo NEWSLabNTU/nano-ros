@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::register_subscription_deadline",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "GitHub #7573 -- keeps a subscription's requested deadline in the executor, on its own clock: the park ends at the expiry (`WakeSourceId::SubscriptionDeadline`) and the handler runs as a job at the subscription's level, re-armed by each take; heap-free, the handler stored in the arena. rclrs has no executor-kept deadline: a deadline-missed event there is the middleware's, delivered through its event callback."
+}

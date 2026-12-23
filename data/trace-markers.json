@@ -204,7 +204,8 @@
     {"code": 2, "kinds": ["service", "service-client"]},
     {"code": 3, "kinds": ["action-server", "action-client"]},
     {"code": 4, "kinds": ["guard-condition"]},
-    {"code": 5, "kinds": ["device"]}
+    {"code": 5, "kinds": ["device"]},
+    {"code": 6, "kinds": ["deadline"]}
   ],
   "endpoints": [
     {"endpoint": "publisher", "meaning": "the contract key of the publisher endpoint the rule watches, `<node FQN>/<endpoint>`"},
