@@ -1019,3 +1019,81 @@ fn a_row_with_excluded_jobs_gives_only_lower_bounds_and_refusals_say_why() {
     let e = Compare::of(&l, &bad).unwrap_err();
     assert!(e.contains("refused[0] gives no `reason`"), "{e}");
 }
+
+// GitHub #6330 -- the AMALTHEA export.
+
+/// The fixture with releases stated and one chain route.
+fn levels_with_a_chain() -> Levels {
+    let base = levels();
+    let mut tir = base.tir.clone();
+    for r in tir["callback_records"].as_array_mut().unwrap() {
+        r["release"] = json!("periodic");
+    }
+    tir["callback_records"][1]["jitter_us"] = json!(300);
+    tir["routes"] = json!([{
+        "chain": "c", "input_route_index": 0, "max_latency_us": 9000,
+        "steps": [{"node": "/a", "callback": "tick"}, {"node": "/c", "callback": "sub"}],
+        "hops": [{"topic": "/x", "kind": "triggering"}]
+    }]);
+    Levels { tir, ..base }
+}
+
+/// Validate `model` against the AMALTHEA XMI schema `NROS_AMALTHEA_XSD`
+/// names, with `xmllint`; NOT VERIFIED when either is absent.
+fn validates(model: &str) {
+    let Some(xsd) = std::env::var_os("NROS_AMALTHEA_XSD") else {
+        eprintln!("NOT VERIFIED: NROS_AMALTHEA_XSD is not set, so the model was not validated");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("nros-amalthea-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("model.amxmi");
+    std::fs::write(&file, model).unwrap();
+    let out = std::process::Command::new("xmllint")
+        .args(["--noout", "--schema"])
+        .arg(&xsd)
+        .arg(&file)
+        .output();
+    let _ = std::fs::remove_dir_all(&dir);
+    let Ok(out) = out else {
+        eprintln!("NOT VERIFIED: xmllint is not installed, so the model was not validated");
+        return;
+    };
+    assert!(
+        out.status.success(),
+        "the model does not validate: {}\n{model}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Every callback is a runnable with its C in ticks of a 1 MHz core, called
+/// by its own task at its level's priority, released by its period and
+/// jitter; a chain is an event chain with its reaction constraint; a C no
+/// record states is not written.
+#[test]
+fn the_amalthea_model_carries_tasks_priorities_releases_and_chains() {
+    let m = export_amalthea(&levels_with_a_chain());
+    for want in [
+        &format!("xmlns:am=\"{AMALTHEA_NS}\"") as &str,
+        "<runnables name=\"/a/tick\" callback=\"true\">",
+        "<default xsi:type=\"am:DiscreteValueConstant\" value=\"2000\"/>",
+        "<tasks name=\"task /a/tick\" tags=\"core0%20level%200?type=Tag\"",
+        "runnable=\"%2Fa%2Ftick?type=Runnable\"",
+        "<recurrence value=\"20000\" unit=\"us\"/>",
+        "<value value=\"300\" unit=\"us\"/>",
+        "<defaultValue value=\"1.0\" unit=\"MHz\"/>",
+        "<value xsi:type=\"am:IntegerObject\" value=\"6\"/>",
+        "<eventChains name=\"c route 0\"",
+        "type=\"Reaction\" scope=\"c%20route%200?type=EventChain\"",
+        "<maximum value=\"9000\" unit=\"us\"/>",
+    ] {
+        assert!(m.contains(want), "missing {want} in:\n{m}");
+    }
+    // /c/sub states no C: its runnable has no execution need.
+    assert!(
+        m.contains("<runnables name=\"/c/sub\" callback=\"true\">\n    </runnables>"),
+        "{m}"
+    );
+    validates(&m);
+    validates(&export_amalthea(&levels()));
+}

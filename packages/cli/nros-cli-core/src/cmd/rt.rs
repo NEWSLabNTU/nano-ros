@@ -40,8 +40,9 @@ pub enum Verb {
     /// bound was not one, so a fact it rests on is wrong.
     Compare(CompareArgs),
     /// Export the image's levels for other tools: `json` (the four levels in
-    /// one versioned document) or `dot` (a Graphviz graph: the levels, the
-    /// topics, or the event chains).
+    /// one versioned document), `dot` (a Graphviz graph: the levels, the
+    /// topics, or the event chains) or `amalthea` (an Eclipse APP4MC model
+    /// for a third-party timing tool).
     Export(ExportArgs),
     /// Write every view and the findings into one self-contained HTML page
     /// that needs no network, for review or to attach to a pull request.
@@ -100,6 +101,9 @@ pub enum ExportFormat {
     Json,
     /// A Graphviz graph (`--graph`).
     Dot,
+    /// An Eclipse APP4MC AMALTHEA model (XMI, `.amxmi`): cores, tasks,
+    /// runnables, priorities, activations and event chains.
+    Amalthea,
 }
 
 /// Which Graphviz graph `--format dot` draws.
@@ -256,6 +260,7 @@ fn export(out: &mut dyn std::io::Write, a: &ExportArgs) -> Result<()> {
                 ExportGraph::Chains => nros_rt_views::Graph::Chains,
             },
         ),
+        ExportFormat::Amalthea => nros_rt_views::export_amalthea(&levels),
     };
     match &a.out {
         Some(path) => {
@@ -557,6 +562,12 @@ mod tests {
         let dot = run(ExportFormat::Dot, ExportGraph::Levels, "x.dot");
         assert!(dot.starts_with("digraph \"zephyr levels\""), "{dot}");
         assert!(dot.contains("/mrm_emergency_stop_operator/"), "{dot}");
+        let am = run(ExportFormat::Amalthea, ExportGraph::Levels, "x.amxmi");
+        assert!(am.contains(nros_rt_views::AMALTHEA_NS), "{am}");
+        assert!(
+            am.contains("<runnables name=\"/mrm_emergency_stop_operator/"),
+            "{am}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }
