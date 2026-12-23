@@ -41,6 +41,15 @@ cargo metadata --format-version 1 --manifest-path <entry-dir>/Cargo.toml \
 That lists every crate cargo resolved, build-time ones included. None of
 them is a fork: every crate comes from crates.io or from this repository.
 
+## Test data
+
+Files the test suites read, which no image compiles in and no published crate
+ships.
+
+| Component | Used by | License | Upstream | Patches |
+| --- | --- | --- | --- | --- |
+| AMALTHEA XMI schema (`amalthea-xmi.xsd`, APP4MC 3.3.0) | the `nros-rt-views` tests that validate `nros rt export --format amalthea` | EPL-2.0 | [eclipse-app4mc](https://projects.eclipse.org/projects/automotive.app4mc) | none; kept unmodified in `packages/tooling/nros-rt-views/tests/data/amalthea/`, whose README gives its origin and checksum |
+
 ## Forks
 
 nano-ros builds some of these from a patch branch on its own fork rather than

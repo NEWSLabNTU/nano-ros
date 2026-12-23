@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A minimal schema for the OMG XMI attributes the AMALTHEA XMI schema imports
+  (`xmi:id`, `xmi:version`, `xmi:type`, `xmi:Extension`), written for
+  nano-ros's tests. It stands in for EMF's `platform:/plugin/
+  org.eclipse.emf.ecore/model/XMI.xsd`, which is not available outside
+  Eclipse. SPDX-License-Identifier: MIT OR Apache-2.0
+-->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" targetNamespace="http://www.omg.org/XMI" xmlns:xmi="http://www.omg.org/XMI" attributeFormDefault="qualified">
+  <xsd:attribute name="id" type="xsd:ID"/>
+  <xsd:attribute name="version" type="xsd:string"/>
+  <xsd:attributeGroup name="ObjectAttribs">
+    <xsd:attribute name="uuid" type="xsd:string" use="optional"/>
+    <xsd:attribute name="type" type="xsd:QName" use="optional"/>
+    <xsd:attribute ref="xmi:version" use="optional"/>
+  </xsd:attributeGroup>
+  <xsd:element name="Extension"><xsd:complexType><xsd:sequence><xsd:any processContents="lax" minOccurs="0" maxOccurs="unbounded"/></xsd:sequence><xsd:anyAttribute processContents="lax"/></xsd:complexType></xsd:element>
+</xsd:schema>

@@ -480,8 +480,9 @@ kernel priority, with its level as a tag (the executor runs one level on one wor
 inside it, which AMALTHEA's task does not express, so a tool that ignores the tag under-estimates blocking
 inside a level, never interference); a periodic stimulus per periodic or sporadic release with its stated
 jitter; a fixed-priority scheduler per core; an event chain per chain input route with a reaction constraint
-at its `max_latency`. An unstated fact is left out, never written as 0. Cheddar and MAST are not planned in
-M6.
+at its `max_latency`. An unstated fact is left out, never written as 0. The tests validate the model against
+APP4MC's own XMI schema with `xmllint`; the schema is test data, kept unmodified and out of the published crate.
+Cheddar and MAST are not planned in M6.
 
 *Amended 2026-12-23 (M6, #6330): the sensitivity view.* The report level carries `sensitivity`, one entry per
 core: for each callback with a stated C whose own verdict holds, the largest C that keeps every verdict that
