@@ -2993,6 +2993,10 @@ pub struct Executor<'s> {
     /// `Instant` through a separate field instead, which is how "what time is
     /// it" had two answers in one crate.
     pub(crate) clock_us_fn: Option<fn() -> u64>,
+    /// GitHub #7573 -- how many deadline entries were registered, so the
+    /// park scan and the re-arm after a take cost nothing in an image with
+    /// none. Never decremented: a stale count only costs a scan.
+    pub(crate) deadline_entries: u16,
 
     /// Consecutive `drive_io` failures on the PRIMARY session (issue 0324).
     ///
@@ -3376,6 +3380,7 @@ impl<'s> Executor<'s> {
             // is gone.
             last_spin_end_us: default_clock_us_fn().map(|clock| clock()),
             clock_us_fn: default_clock_us_fn(),
+            deadline_entries: 0,
             consecutive_io_failures: 0,
             session_lost: false,
             // RFC-0052 W3b.5 — a build with a wall clock gets one by default so
@@ -3647,6 +3652,10 @@ pub enum WakeSourceId {
     /// even on an entry that does not tick. Like a timer it releases a member:
     /// the client's reply callback.
     CallDeadline,
+    /// GitHub #7573 -- the earliest expiry of a subscription's requested
+    /// deadline. The park ends there so a silent topic is detected on time,
+    /// like a timer's release. It releases a member: the deadline's handler.
+    SubscriptionDeadline,
 }
 
 /// How many platform sources one executor can carry. A plain const, not a
@@ -5922,6 +5931,58 @@ impl<'s> Executor<'s> {
         Some(due.saturating_sub(now))
     }
 
+    // GitHub #7573.
+    /// Re-arm every deadline of the subscription in `sub_slot` to expire one
+    /// deadline period after `take_us`, the instant the dispatch that took its
+    /// message began.
+    pub(crate) fn rearm_subscription_deadlines(&mut self, sub_slot: usize, take_us: u64) {
+        let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
+        for meta in self.entries.iter().flatten() {
+            if !matches!(meta.kind, EntryKind::Deadline) {
+                continue;
+            }
+            // SAFETY: every deadline entry starts with `DeadlineHeader`; this
+            // is the only reference to it.
+            let h =
+                unsafe { &mut *(arena_ptr.add(meta.offset) as *mut super::arena::DeadlineHeader) };
+            if usize::from(h.sub_slot) == sub_slot {
+                // 0 is "not armed", so an expiry that lands on it moves by 1 us.
+                h.due_us = take_us.saturating_add(h.deadline_us).max(1);
+            }
+        }
+    }
+
+    // GitHub #7573.
+    /// How long until the earliest requested deadline of this worker's band
+    /// expires, in microseconds from now; `None` when none is armed.
+    pub(crate) fn subscription_deadline_next_due_us(&self) -> Option<u64> {
+        if self.deadline_entries == 0 {
+            return None;
+        }
+        let mask = self.band_slots(self.worker.level, self.worker.band);
+        let arena_ptr = self.arena.as_ptr() as *const u8;
+        let mut soonest: Option<u64> = None;
+        for (i, meta) in self.entries.iter().enumerate() {
+            let Some(meta) = meta else { continue };
+            if !matches!(meta.kind, EntryKind::Deadline) {
+                continue;
+            }
+            if i < MAX_CALLBACK_SLOTS && !mask.test(i) {
+                continue;
+            }
+            // SAFETY: every deadline entry starts with `DeadlineHeader`.
+            let due = unsafe {
+                (*(arena_ptr.add(meta.offset) as *const super::arena::DeadlineHeader)).due_us
+            };
+            if due != 0 {
+                soonest = Some(soonest.map_or(due, |s: u64| s.min(due)));
+            }
+        }
+        let due = soonest?;
+        let now = (self.clock_us_fn?)();
+        Some(due.saturating_sub(now))
+    }
+
     // GitHub #7437.
     /// Give the service call just sent through the client in
     /// `entry_index` a deadline `timeout` from now, or none. The executor parks
@@ -6202,6 +6263,14 @@ impl<'s> Executor<'s> {
             && due_us < best.0
         {
             best = (due_us, WakeSourceId::CallDeadline);
+        }
+
+        // GitHub #7573 -- and so is a subscription's requested deadline: the
+        // park ends at its expiry, through the same round-up as a timer's.
+        if let Some(due_us) = self.subscription_deadline_next_due_us()
+            && due_us < best.0
+        {
+            best = (due_us, WakeSourceId::SubscriptionDeadline);
         }
 
         for (i, slot) in self.worker.wake_sources.iter().enumerate() {
@@ -14366,6 +14435,143 @@ impl<'s> Executor<'s> {
         }
     }
 
+    // GitHub #7573.
+    /// Keep a requested deadline for `subscription`: `callback` runs when the
+    /// subscription has taken no message for `deadline`, and again for each
+    /// further period it stays silent. Its argument counts the periods missed
+    /// in total and since the last call (`total_count_change` is above 1 when
+    /// several passed before the handler could run).
+    ///
+    /// The deadline is kept by the executor, on its own clock, not by the RMW
+    /// backend, so it behaves the same on every backend:
+    ///
+    /// * it expires one `deadline` after the start of the dispatch that took
+    ///   the subscription's last message (or after this call, before the
+    ///   first), and the executor's park ends there, as it does for a timer;
+    /// * the expiry only marks the handler ready: it runs as a job in its
+    ///   slot, at the subscription's own level, band and sched context, never
+    ///   inside the readiness poll.
+    ///
+    /// No allocation: the handler is stored inline in the arena, whatever it
+    /// captures. The slot is counted as a guard condition by the image's
+    /// census and arena model.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::InvalidArgument`] for a handle that is not a live
+    /// subscription, or a zero deadline; [`TransportError::Unsupported`] on an
+    /// executor with no clock, which could not bound the detection;
+    /// [`NodeError::ExecutorFull`] or an arena error when no slot is left.
+    pub fn register_subscription_deadline<F>(
+        &mut self,
+        subscription: HandleId,
+        deadline: core::time::Duration,
+        callback: F,
+    ) -> Result<HandleId, NodeError>
+    where
+        F: FnMut(nros_rmw::CountStatus) + 'static,
+    {
+        let sub_slot = self.live_slot(subscription);
+        let is_subscription = matches!(
+            self.entries.get(sub_slot),
+            Some(Some(meta)) if matches!(meta.kind, EntryKind::Subscription)
+        );
+        let deadline_us = deadline.as_micros().min(u64::MAX as u128) as u64;
+        let (true, Ok(sub_slot_u16), true) =
+            (is_subscription, u16::try_from(sub_slot), deadline_us != 0)
+        else {
+            return Err(NodeError::Transport(TransportError::InvalidArgument));
+        };
+        let Some(clock) = self.clock_us_fn else {
+            return Err(NodeError::Transport(TransportError::Unsupported));
+        };
+        // Priced and counted as a guard condition (its fixed part fits that
+        // row; see `DeadlineEntry`).
+        #[cfg(any(
+            feature = "registration-observer",
+            all(any(has_rmw, test), feature = "profile-mode")
+        ))]
+        let slot_seq = next_callback_slot_seq();
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::observe_callback_slot(
+            super::registration_observer::ObservedCallbackSlot {
+                kind: super::registration_observer::CallbackSlotKind::GuardCondition,
+                period_ms: None,
+                seq: slot_seq,
+            },
+        );
+        let slot = self.next_entry_slot()?;
+        let offset = self.arena_alloc::<super::arena::DeadlineEntry<F>>()?;
+        // SAFETY: `offset` was just allocated for a `DeadlineEntry<F>`.
+        unsafe {
+            let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
+            core::ptr::write(
+                arena_ptr.add(offset) as *mut super::arena::DeadlineEntry<F>,
+                super::arena::DeadlineEntry {
+                    header: super::arena::DeadlineHeader {
+                        due_us: clock().saturating_add(deadline_us).max(1),
+                        deadline_us,
+                        clock,
+                        total: 0,
+                        sub_slot: sub_slot_u16,
+                    },
+                    callback,
+                },
+            );
+        }
+        let meta = CallbackMeta {
+            offset,
+            kind: EntryKind::Deadline,
+            arena_len: super::arena::ArenaLen::UNRECORDED,
+            try_process: super::arena::deadline_try_process::<F>,
+            has_data: super::arena::deadline_has_data,
+            pre_sample: no_pre_sample,
+            invocation: InvocationMode::OnNewData,
+            drop_fn: drop_entry::<super::arena::DeadlineEntry<F>>,
+        };
+        self.emplace_entry(slot, meta, TraceName::Slot("deadline", slot));
+        #[cfg(all(any(has_rmw, test), feature = "profile-mode"))]
+        super::profile::label_last(&alloc::format!("guard{slot_seq}"));
+        // The handler runs where its subscription runs: same group, rank and
+        // sched context, so the same level and band.
+        if let Some((rank, group_node, group)) = self
+            .slot_tags
+            .get(sub_slot)
+            .map(|t| (t.rank, t.group_node, t.group))
+            && let Some(tag) = self.slot_tags.get_mut(slot)
+        {
+            tag.rank = rank;
+            tag.group_node = group_node;
+            tag.group = group;
+        }
+        if let Some(&sc) = self.sched_context_bindings.get(sub_slot) {
+            self.sched_context_bindings[slot] = sc;
+        }
+        self.join_group_level(slot);
+        self.deadline_entries = self.deadline_entries.saturating_add(1);
+        Ok(self.handle_for(slot))
+    }
+
+    // GitHub #7573.
+    /// The image's deadline-released reaction for a subscription of `node` on
+    /// `topic_name` (resolved against the node's namespace), if its
+    /// contract table ([`crate::qos_deadline`]) names one.
+    pub fn qos_deadline_row_for(
+        &self,
+        node: super::node_record::NodeId,
+        topic_name: &str,
+    ) -> Option<&'static crate::qos_deadline::QosDeadlineRow> {
+        let (name, ns, _) = self.entity_identity(Some(node)).ok()?;
+        let mut fqn = heapless::String::<160>::new();
+        core::fmt::write(
+            &mut fqn,
+            format_args!("{}/{}", ns.trim_end_matches('/'), name),
+        )
+        .ok()?;
+        let topic = crate::companion::resolved_topic(&ns, topic_name);
+        crate::qos_deadline::qos_deadline_row(&fqn, &topic)
+    }
+
     /// Register a device event source on no particular node: a fixed slot whose
     /// `callback` (the continuation) runs when a port signals the returned
     /// [`Completion`](super::device::Completion).
@@ -15919,7 +16125,7 @@ impl<'s> Executor<'s> {
                     | EntryKind::ActionServer
                     | EntryKind::ActionClient => result.services_handled += 1,
                     EntryKind::Timer => result.timers_fired += 1,
-                    EntryKind::GuardCondition | EntryKind::Device => {}
+                    EntryKind::GuardCondition | EntryKind::Device | EntryKind::Deadline => {}
                 },
                 Ok(false) => {}
                 Err(e) => {
@@ -15935,7 +16141,10 @@ impl<'s> Executor<'s> {
                         | EntryKind::ServiceClient
                         | EntryKind::ActionServer
                         | EntryKind::ActionClient => result.service_errors += 1,
-                        EntryKind::Timer | EntryKind::GuardCondition | EntryKind::Device => {}
+                        EntryKind::Timer
+                        | EntryKind::GuardCondition
+                        | EntryKind::Device
+                        | EntryKind::Deadline => {}
                     }
                 }
             }
@@ -16148,6 +16357,15 @@ impl<'s> Executor<'s> {
                 // running mark (`begin_dispatch`) keeps every other pass off
                 // the entry and defers its release, and `rec` names this
                 // thread as the one running it. `s` is derived again after.
+                // GitHub #7573 -- a subscription's take re-arms its deadline
+                // from the instant this dispatch began, which is never later
+                // than the take itself. Read only when a deadline exists.
+                let deadline_anchor_us =
+                    if matches!(meta.kind, EntryKind::Subscription) && s.deadline_entries != 0 {
+                        s.clock_us_fn.map(|clock| clock())
+                    } else {
+                        None
+                    };
                 let mut rec = super::exec_lock::Running {
                     slot: i,
                     thread: window_thread,
@@ -16203,6 +16421,12 @@ impl<'s> Executor<'s> {
                 // SAFETY: the lock (if any) is held again; nothing borrowed
                 // from the executor before the callback is used after it.
                 s = unsafe { &mut *this };
+                // GitHub #7573 -- after each call that took a message, not once
+                // per burst: a burst's first message would otherwise anchor
+                // late by the rest of the burst.
+                if did_work && let Some(at) = deadline_anchor_us {
+                    s.rearm_subscription_deadlines(i, at);
+                }
                 let elapsed_us: Option<u32> = start_us
                     .zip(end_us)
                     .map(|(t0, t1)| t1.saturating_sub(t0))

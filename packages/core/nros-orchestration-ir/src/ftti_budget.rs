@@ -1061,6 +1061,29 @@ pub fn budgets_by_hazard(budgets: &[HazardBudget]) -> BTreeMap<&str, &HazardBudg
     budgets.iter().map(|b| (b.hazard.as_str(), b)).collect()
 }
 
+// GitHub #7573.
+/// The subscribers that ask for a QoS-deadline-detected reaction
+/// ([`qos_deadline_handlers`]' rule) whose reaction path is on another node,
+/// so no executor can run it: each as `(subscriber endpoint, reaction path)`,
+/// for the road to report. A deadline kept by the subscriber's executor runs
+/// only its own node's callbacks.
+#[must_use]
+pub fn qos_deadline_unwired(model: &SystemModel) -> Vec<(String, String)> {
+    let node_of = |r: &str| r.rsplit_once('/').map(|(n, _)| n.to_string());
+    model
+        .contracts
+        .sub_endpoints
+        .iter()
+        .filter_map(|(sub, c)| {
+            let v = c.on_violation.as_ref()?;
+            c.qos.as_ref()?.deadline_ms?;
+            let covers = v.on.is_empty() || v.on.contains(&FaultKind::Omission);
+            (v.mechanism == DetectMechanism::Qos && covers && node_of(&v.reaction) != node_of(sub))
+                .then(|| (sub.clone(), v.reaction.clone()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1551,5 +1574,47 @@ pub(crate) mod tests {
             "\n",
         ));
         assert!(check_model(&m).expect("nothing to check").is_empty());
+    }
+}
+
+// GitHub #7573.
+#[cfg(test)]
+mod qos_deadline_unwired_tests {
+    use super::*;
+    use ros_launch_manifest_model::{OnViolationContract, Qos};
+
+    fn model(reaction: &str) -> SystemModel {
+        let mut m = SystemModel::default();
+        let c = m
+            .contracts
+            .sub_endpoints
+            .entry("/watch/heartbeat".into())
+            .or_default();
+        c.qos = Some(Qos {
+            deadline_ms: Some(30.0),
+            ..Default::default()
+        });
+        c.on_violation = Some(OnViolationContract {
+            on: vec![],
+            reaction: reaction.into(),
+            within_ms: None,
+            mechanism: DetectMechanism::Qos,
+        });
+        m
+    }
+
+    /// A reaction on the subscriber's own node is a handler row and not
+    /// unwired; one on another node is the reverse. The two never overlap.
+    #[test]
+    fn a_reaction_on_another_node_is_unwired_and_no_handler() {
+        let own = model("/watch/stop");
+        assert_eq!(qos_deadline_handlers(&own).len(), 1);
+        assert!(qos_deadline_unwired(&own).is_empty());
+        let other = model("/safety/stop");
+        assert!(qos_deadline_handlers(&other).is_empty());
+        assert_eq!(
+            qos_deadline_unwired(&other),
+            [("/watch/heartbeat".to_string(), "/safety/stop".to_string())]
+        );
     }
 }

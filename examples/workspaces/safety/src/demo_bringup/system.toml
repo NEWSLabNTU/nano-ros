@@ -63,6 +63,12 @@ pkg = "rust_companion_listener_pkg"
 class = "rust_companion_listener_pkg::CompanionListener"
 name = "companion_listener"
 
+# GitHub #7573 -- a listener whose contract reacts to a missed deadline.
+[[component]]
+pkg = "rust_deadline_listener_pkg"
+class = "rust_deadline_listener_pkg::DeadlineListener"
+name = "deadline_listener"
+
 
 # Issue 0951 — the implicit machine this system runs on. A host says WHERE a
 # node runs; what it is built as comes from `[image.*]`. Unscoped and with no
@@ -96,6 +102,10 @@ out    = "rust_safety_talker_model.yaml"
 [[model]]
 launch = "companion.launch.xml"
 out    = "companion_model.yaml"
+
+[[model]]
+launch = "deadline.launch.xml"
+out    = "deadline_model.yaml"
 
 
 # --- phase-383 W9 (RFC-0065 D6) — images are the buildable unit.
@@ -141,6 +151,12 @@ launch = "rust_safety_talker.launch.xml"
 [image.linux_companion]
 board = "linux"
 launch = "companion.launch.xml"
+
+# GitHub #7573 -- the image keeps its contract's requested deadline on /chatter
+# and runs the reaction when the topic stays silent for it.
+[image.linux_deadline]
+board = "linux"
+launch = "deadline.launch.xml"
 
 # phase-470 W5.b2 (issue 1288) — its entry and the west application around it
 # are GENERATED, under `build/<coord>/zephyr_rust_safety_entry/`. Deleting the

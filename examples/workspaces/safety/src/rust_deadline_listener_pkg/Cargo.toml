@@ -1,0 +1,24 @@
+[package]
+name = "rust_deadline_listener_pkg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Node pkg — a subscription on /chatter whose contract reacts to a missed requested deadline."
+
+[lib]
+path = "src/lib.rs"
+# A workspace Rust node is always bundled into the image's runtime staticlib,
+# so `rlib` only (see examples/workspaces/mixed/src/rust_heartbeat_pkg).
+crate-type = ["rlib"]
+
+[package.metadata.nros.node]
+class = "rust_deadline_listener_pkg::DeadlineListener"
+name = "deadline_listener"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = [
+    "alloc",
+    "rmw-cffi",
+    "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+log = { version = "0.4", default-features = false }

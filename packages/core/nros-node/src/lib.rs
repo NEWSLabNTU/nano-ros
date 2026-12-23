@@ -123,10 +123,12 @@ pub mod names;
 // present, so a contract's generated code can name it and refuse at compile
 // time (`companion::ENABLED`) rather than fail to resolve a path.
 pub mod companion;
+// GitHub #7573.
 mod node;
 mod node_options;
 mod primitive_options;
 mod publisher;
+pub mod qos_deadline;
 pub mod ros_args;
 #[cfg(any(has_rmw, test))]
 pub mod session;

@@ -2126,7 +2126,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                 if shape == DeclaredSubscriptionShape::BufferedRawInfo {
                     let cell_i = self.cell.clone();
                     let cb_i = cb_id_owned.clone();
-                    executor
+                    let handle = executor
                         .node_mut(node)
                         .create_generic_subscription_with_info_and_rx_hint(
                             entity_name,
@@ -2139,7 +2139,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                             },
                         )
                         .map_err(decl_err_from_node)?;
-                    return Ok(());
+                    return arm_qos_deadline(executor, node, entity_name, handle, &self.cell);
                 }
                 // Phase 250 (Wave 2b) — a `.safety()` subscription registers via
                 // the integrity-aware generic path so `CallbackCtx::integrity()`
@@ -2152,7 +2152,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                     let cb_s = cb_id_owned.clone();
                     // GitHub #7383 -- the topic a refusal names.
                     let topic_s = id_str(entity_name)?;
-                    executor
+                    let handle = executor
                         .node_mut(node)
                         .create_generic_subscription_with_integrity_events_and_rx_hint(
                             entity_name,
@@ -2181,14 +2181,14 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                             },
                         )
                         .map_err(decl_err_from_node)?;
-                    return Ok(());
+                    return arm_qos_deadline(executor, node, entity_name, handle, &self.cell);
                 }
                 // `DeclaredSubscriptionShape::BufferedRaw` — the only shape
                 // left, named so the gate can see that this arm handles it.
                 //
                 // Issue 0306 — same as the publisher branch: honour the
                 // node's declared profile instead of defaulting it.
-                executor
+                let handle = executor
                     .node_mut(node)
                     // Issue 2208 -- with the type's bound the declaration
                     // recorded, so the backend gets the same `rx_buffer_hint`
@@ -2204,7 +2204,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         },
                     )
                     .map_err(decl_err_from_node)?;
-                Ok(())
+                arm_qos_deadline(executor, node, entity_name, handle, &self.cell)
             }),
             EntityKind::Timer => out_of_line(|| {
                 let cb_id = metadata
@@ -2757,6 +2757,47 @@ fn dispatch_timer_into_cell(cell: &dyn CellView, cb_id: &str, info: &nros_node::
     #[cfg(feature = "param-store")]
     ctx.set_param_server(cell.view_param_server(), cell.view_param_node());
     cell.try_with_slot_mut(&mut |slot| slot.dispatch(cb_id, &mut ctx));
+}
+
+// GitHub #7573.
+/// Dispatch a missed requested deadline into the component's `on_callback`:
+/// the reaction callback the contract names, with no message, the count read
+/// as `CallbackCtx::deadline_missed()`.
+fn dispatch_deadline_into_cell(cell: &dyn CellView, cb_id: &str, status: nros_rmw::CountStatus) {
+    cell.note_dispatch(false);
+    let resolver = CellResolver { cell };
+    let mut ctx = CallbackCtx::new(&[], &resolver);
+    ctx.set_deadline_missed(status);
+    #[cfg(feature = "param-store")]
+    ctx.set_param_server(cell.view_param_server(), cell.view_param_node());
+    cell.try_with_slot_mut(&mut |slot| slot.dispatch(cb_id, &mut ctx));
+}
+
+// GitHub #7573.
+/// Keep the requested deadline the image's contract states for the
+/// subscription `sub` of `node` on `topic`, if it states one
+/// ([`nros_node::qos_deadline`]): the executor runs the row's reaction
+/// callback on the node when the subscription stays silent for a deadline.
+fn arm_qos_deadline(
+    executor: &mut Executor<'static>,
+    node: nros_node::executor::NodeId,
+    topic: &str,
+    sub: nros_node::HandleId,
+    cell: &CellHandle,
+) -> NodeResult<()> {
+    let Some(row) = executor.qos_deadline_row_for(node, topic) else {
+        return Ok(());
+    };
+    let reaction = row.reaction;
+    let cell = cell.clone();
+    executor
+        .register_subscription_deadline(
+            sub,
+            core::time::Duration::from_micros(row.deadline_us),
+            move |status| dispatch_deadline_into_cell(cell.view(), reaction, status),
+        )
+        .map_err(decl_err_from_node)?;
+    Ok(())
 }
 
 /// Phase 250 (Wave 2b) — dispatch a `.safety()` subscription message into the

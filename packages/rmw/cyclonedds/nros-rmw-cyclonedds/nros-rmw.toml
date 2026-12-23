@@ -163,6 +163,12 @@ request_source_timestamp = true
 # backend queues an arrival where the level's worker, which re-picks after
 # every callback, finds it in the same pass, so no extra pass is charged.
 arrival_waits_a_pass = false
+# GitHub #7573 -- `deadline_anchored_at_arrival`: does a subscription's
+# requested deadline, which the executor keeps, restart from each sample's
+# ARRIVAL? `false`: it restarts from the dispatch that took the sample, and
+# the analysis adds the subscription's response bound to the detection. This backend hands the
+# executor no per-sample arrival time on its clock.
+deadline_anchored_at_arrival = false
 
 # RFC-0109 D8 (phase-514 W3) — this backend's own configuration file, found by
 # convention beside a `system.toml`: the XML `CYCLONEDDS_URI` names. Its bytes

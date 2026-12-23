@@ -1537,28 +1537,43 @@ pub struct ViolationRow {
 /// - `reaction` names no node path -- raised by
 ///   [`nros_orchestration_ir::violation_agreement::node_actions`], which is
 ///   where the same join is made for the sched task lowering.
-/// - the endpoint declares `on_violation` and no `max_outage_ms`. Then nothing
-///   can DETECT the violation: the outage watchdog has no window, so the
-///   declared reaction would never fire and the image would carry the promise
-///   with none of the behaviour. The contract must say how long is too long.
+/// - the endpoint declares `on_violation` and no `max_outage_ms`, and its
+///   requested deadline does not detect it either (GitHub #7573: a
+///   `qos.deadline_ms` with `mechanism: qos`, which the executor keeps). Then
+///   nothing can DETECT the violation: the outage watchdog has no window, so
+///   the declared reaction would never fire and the image would carry the
+///   promise with none of the behaviour. The contract must say how long is
+///   too long.
 pub fn violation_rows(model: &SystemModel) -> Result<Vec<ViolationRow>> {
     use nros_orchestration_ir::violation_agreement::{ViolationAction, node_actions};
 
     // The join and its refusal live in ONE place; this reads the result per
     // endpoint rather than walking `node_paths` a second time.
     let by_node = node_actions(model).map_err(|e| eyre::eyre!("{e}"))?;
+    // GitHub #7573 -- a subscriber whose reaction its requested deadline
+    // detects (`qos.deadline_ms`, `mechanism: qos`) has a detector with no
+    // outage window: the executor keeps the deadline and runs the reaction.
+    let deadline_detected: std::collections::BTreeSet<String> =
+        nros_orchestration_ir::ftti_budget::qos_deadline_handlers(model)
+            .into_iter()
+            .map(|h| h.sub_endpoint)
+            .collect();
     let mut rows = Vec::new();
     for (ep_ref, sub) in &model.contracts.sub_endpoints {
         let Some(on_violation) = sub.on_violation.as_ref() else {
             continue;
         };
+        if sub.max_outage_ms.is_none() && deadline_detected.contains(ep_ref) {
+            continue;
+        }
         let Some(outage) = sub.max_outage_ms else {
             bail!(
                 "SystemModel: endpoint `{ep_ref}` declares a fault reaction (the contract's \
                  `fault_reaction:`, reaction `{}`) but no `max_outage_ms` -- nothing would \
                  detect the violation the reaction answers, so the image would carry the \
                  promise and never run it. Declare the outage bound the reaction is owed \
-                 against (the endpoint's `max_outage`).",
+                 against (the endpoint's `max_outage`), or a requested deadline that \
+                 detects it (`qos.deadline`).",
                 on_violation.reaction
             );
         };
@@ -1886,6 +1901,23 @@ mod monitor_tests {
         let err = violation_rows(&m).unwrap_err().to_string();
         assert!(err.contains("max_outage_ms"), "{err}");
         assert!(err.contains("/perception/detector/scan"), "{err}");
+    }
+
+    /// GitHub #7573 -- a requested deadline that detects the omission is the
+    /// detector: no outage window needed, and no watchdog row, since the
+    /// executor keeps the deadline itself.
+    #[test]
+    fn a_deadline_detected_reaction_needs_no_outage_bound() {
+        let mut m = model_with_on_violation(None, None);
+        m.contracts
+            .sub_endpoints
+            .get_mut("/perception/detector/scan")
+            .unwrap()
+            .qos = Some(ros_launch_manifest_model::Qos {
+            deadline_ms: Some(30.0),
+            ..Default::default()
+        });
+        assert!(violation_rows(&m).expect("rows").is_empty());
     }
 
     #[test]

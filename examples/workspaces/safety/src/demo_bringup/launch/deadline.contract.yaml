@@ -1,0 +1,27 @@
+# GitHub #7573: the interface of deadline.launch.xml. /chatter comes from a
+# publisher outside this image at 1 Hz. Its subscriber requests a 1.5 s
+# deadline and reacts to a missed one with `on_chatter_lost` (`fault_reaction`), detected by that
+# deadline (`mechanism: qos`, the default, which a platform file may change):
+# the image keeps the deadline and runs the
+# reaction when the topic stays silent for it.
+nodes:
+  deadline_listener:
+    sub:
+      chatter:
+        qos: { deadline: 1500ms }
+        fault_reaction:
+          on: [omission]
+          reaction: on_chatter_lost
+    paths:
+      on_chatter:
+        trigger: { input: [chatter] }
+        output: []
+      on_chatter_lost:
+        trigger: { input: [chatter] }
+        output: []
+
+topics:
+  /chatter:
+    type: std_msgs/msg/String
+    sub: [deadline_listener/chatter]
+    external: pub

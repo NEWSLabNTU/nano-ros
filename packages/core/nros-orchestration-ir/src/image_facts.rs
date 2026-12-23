@@ -231,6 +231,16 @@ impl ImageFactsFile {
             if let Some(v) = f.arrival_waits_a_pass {
                 out.push_str(&format!("arrival_waits_a_pass = {v}\n"));
             }
+            // GitHub #7573 -- an inline table, as the parser reads it.
+            if let Some(d) = f.deadline_detection {
+                let anchor = match d.anchor {
+                    DeadlineAnchor::Arrival => "arrival",
+                    DeadlineAnchor::Take => "take",
+                };
+                out.push_str(&format!(
+                    "deadline_detection = {{ anchor = \"{anchor}\" }}\n"
+                ));
+            }
             if f.measure_whole_tail {
                 out.push_str("measure_whole_tail = true\n");
             }
@@ -837,6 +847,19 @@ mod tests {
                 ..facts(None)
             },
         );
+        // GitHub #7573 -- both anchors.
+        for (id, anchor) in [
+            ("take", DeadlineAnchor::Take),
+            ("arrival", DeadlineAnchor::Arrival),
+        ] {
+            f.images.insert(
+                Some(id.into()),
+                ImageFacts {
+                    deadline_detection: Some(DeadlineDetection { anchor }),
+                    ..facts(None)
+                },
+            );
+        }
         f.images.insert(Some("odd id".into()), facts(Some(false)));
         f.images.insert(
             Some("ticked".into()),

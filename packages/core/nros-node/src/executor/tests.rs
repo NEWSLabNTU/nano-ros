@@ -27617,6 +27617,156 @@ mod rta_bound {
     }
 }
 
+private_test_clock!(sub_deadline_clock);
+
+/// GitHub #7573 -- a subscription's requested deadline is kept by the
+/// executor: its expiry ends the park (as a timer's release does), the handler
+/// runs as a job of the pass after it, once per silent period, and a take
+/// re-arms it from when the dispatch that took the message began.
+#[test]
+fn a_subscription_deadline_ends_the_park_and_runs_its_handler_as_a_job() {
+    static FIRED: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+    static LAST_TOTAL: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+    static LAST_CHANGE: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+    use portable_atomic::Ordering::SeqCst;
+    sub_deadline_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), sub_deadline_clock::now_us);
+    let nid = exec.node_builder("watch").build().unwrap();
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    let sub = exec
+        .node_mut(nid)
+        .create_generic_subscription_with_qos_and_rx_hint(
+            "/heartbeat",
+            type_name,
+            "",
+            qos_with_depth(1),
+            Some(64),
+            |_: &[u8]| {},
+        )
+        .unwrap();
+    let idle_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    assert_ne!(
+        exec.next_wake_bound_attributed_us(idle_us, None).1,
+        super::spin::WakeSourceId::SubscriptionDeadline,
+        "no deadline yet"
+    );
+
+    exec.register_subscription_deadline(sub, core::time::Duration::from_millis(100), |s| {
+        FIRED.fetch_add(1, SeqCst);
+        LAST_TOTAL.store(s.total_count, SeqCst);
+        LAST_CHANGE.store(s.total_count_change, SeqCst);
+    })
+    .expect("deadline");
+    assert_eq!(
+        exec.next_wake_bound_attributed_us(idle_us, None),
+        (100_000, super::spin::WakeSourceId::SubscriptionDeadline),
+        "the park ends at the deadline's expiry"
+    );
+
+    // Not yet expired: a pass runs nothing.
+    sub_deadline_clock::set_us(1_099_999);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(FIRED.load(SeqCst), 0, "fired before its deadline");
+
+    // Expired: the handler runs once, as a job of this pass, and the deadline
+    // moves one period on.
+    sub_deadline_clock::set_us(1_100_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(FIRED.load(SeqCst), 1);
+    assert_eq!((LAST_TOTAL.load(SeqCst), LAST_CHANGE.load(SeqCst)), (1, 1));
+    assert_eq!(
+        exec.next_wake_bound_attributed_us(idle_us, None),
+        (100_000, super::spin::WakeSourceId::SubscriptionDeadline),
+        "re-armed one period on while the topic stays silent"
+    );
+
+    // Three periods silent before the next pass: one call, reporting three.
+    sub_deadline_clock::set_us(1_450_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(FIRED.load(SeqCst), 2);
+    assert_eq!((LAST_TOTAL.load(SeqCst), LAST_CHANGE.load(SeqCst)), (4, 3));
+
+    // A message is taken: the deadline restarts from that dispatch.
+    let sub_slot = sub.slot();
+    let meta = exec.entries[sub_slot].as_ref().unwrap();
+    let arena_ptr = exec.arena.as_ptr() as *const u8;
+    let mock = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
+    let mut frame = [0u8; 256];
+    frame[..8].copy_from_slice(&[0, 1, 0, 0, 7, 0, 0, 0]);
+    mock.load(frame, 8);
+    sub_deadline_clock::set_us(1_460_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        FIRED.load(SeqCst),
+        2,
+        "a pass that takes a message is not a miss"
+    );
+    assert_eq!(
+        exec.next_wake_bound_attributed_us(idle_us, None),
+        (100_000, super::spin::WakeSourceId::SubscriptionDeadline),
+        "re-armed one deadline after the take"
+    );
+}
+
+private_test_clock!(sub_deadline_refusal_clock);
+
+/// GitHub #7573 -- a deadline needs a live subscription, a non-zero period
+/// and a clock; anything else is refused, not kept loosely.
+#[test]
+fn a_subscription_deadline_is_refused_without_what_it_needs() {
+    let mut no_clock: Executor =
+        Executor::from_session_with(MockSession::new(), &ExecutorConfig::default());
+    let nid = no_clock.node_builder("watch").build().unwrap();
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    let sub = no_clock
+        .node_mut(nid)
+        .create_generic_subscription_with_qos_and_rx_hint(
+            "/heartbeat",
+            type_name,
+            "",
+            qos_with_depth(1),
+            Some(64),
+            |_: &[u8]| {},
+        )
+        .unwrap();
+    if no_clock.clock_us_fn.is_none() {
+        assert_eq!(
+            no_clock
+                .register_subscription_deadline(sub, core::time::Duration::from_millis(100), |_| {})
+                .err(),
+            Some(NodeError::Transport(TransportError::Unsupported))
+        );
+    }
+
+    sub_deadline_refusal_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), sub_deadline_refusal_clock::now_us);
+    let nid = exec.node_builder("watch").build().unwrap();
+    let sub = exec
+        .node_mut(nid)
+        .create_generic_subscription_with_qos_and_rx_hint(
+            "/heartbeat",
+            type_name,
+            "",
+            qos_with_depth(1),
+            Some(64),
+            |_: &[u8]| {},
+        )
+        .unwrap();
+    assert_eq!(
+        exec.register_subscription_deadline(sub, core::time::Duration::ZERO, |_| {})
+            .err(),
+        Some(NodeError::Transport(TransportError::InvalidArgument)),
+        "a zero deadline"
+    );
+    let (guard, _) = exec.register_guard_condition(|| {}).unwrap();
+    assert_eq!(
+        exec.register_subscription_deadline(guard, core::time::Duration::from_millis(5), |_| {})
+            .err(),
+        Some(NodeError::Transport(TransportError::InvalidArgument)),
+        "not a subscription"
+    );
+}
+
 private_test_clock!(call_deadline_clock);
 
 /// #7437 -- a service call waiting for its reply bounds the park, so a client
