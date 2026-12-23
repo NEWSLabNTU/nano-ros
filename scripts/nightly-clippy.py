@@ -33,6 +33,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -153,7 +154,12 @@ def dep_info_for(filename):
     for name in (p.name.split(".")[0], p.parent.name):
         h = name.rsplit("-", 1)[-1]
         if "-" in name and len(h) == 16 and all(c in "0123456789abcdef" for c in h):
-            return sorted(p.parent.glob(f"*-{h}.d"))
+            # A directory that is missing or unreadable holds no dep-info we
+            # can use; `Path.glob` raises on the latter (#7624).
+            try:
+                return sorted(p.parent.glob(f"*-{h}.d"))
+            except OSError:
+                return []
     return []
 
 
@@ -320,7 +326,27 @@ def self_test(quiet=False):
     assert unexplained == ["b.rs"], unexplained
     new, _, _ = diff({"a.rs", "d.rs"}, scope, {"a.rs": "r"})
     assert new == ["d.rs"], new
-    assert dep_info_for("/nonexistent/deps/libfoo-0123456789abcdef.rmeta") == []
+    # #7624: paths under a directory this test makes, never a fixed absolute
+    # path -- `/nonexistent` is `nobody`'s home on Debian/Ubuntu, and where it
+    # exists (mode 700) globbing under it raised PermissionError.
+    with tempfile.TemporaryDirectory() as tmp:
+        deps = Path(tmp) / "deps"
+        art = "libfoo-0123456789abcdef.rmeta"
+        assert dep_info_for(str(deps / art)) == [], "a missing directory"
+        deps.mkdir()
+        (deps / "foo-0123456789abcdef.d").write_text("", encoding="utf8")
+        (deps / "foo-fedcba9876543210.d").write_text("", encoding="utf8")
+        assert dep_info_for(str(deps / art)) == [deps / "foo-0123456789abcdef.d"]
+        # The 142 shape: a missing directory under one we may not search.
+        # Searching it raises PermissionError, not FileNotFoundError, so the
+        # check fails before glob reads anything. Root may search it anyway.
+        locked = Path(tmp) / "locked"
+        locked.mkdir()
+        locked.chmod(0)
+        try:
+            assert dep_info_for(str(locked / "deps" / art)) == []
+        finally:
+            locked.chmod(0o700)
     assert pass_args(["{host_uncheckable}", "-p"], ["--exclude", "x"]) == [
         "--exclude",
         "x",
