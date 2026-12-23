@@ -504,7 +504,10 @@ is a lower bound, under the bound it says nothing (**lower bound only**) and onl
 response check. R is the response-time analysis's bound, not end to end: time in transport before the
 executor sees a message is not in it. A run that lost records (`run.lost_records`, a count of 0 or more: a
 ring that overwrote, a gap in a trace capture) above 0 may have missed a larger maximum, so every observation
-under its bound is **lower bound only**; a count that is not one is refused. Only the executor's counters may
+under its bound is **lower bound only**; a count that is not one is refused. A callback whose row counts
+`excluded_jobs` above 0 (jobs the producer saw and could not measure, such as a trace's job cut off by the end of
+the capture) gets the same rule for that row alone, and a callback in the document's `refused` list is printed
+with its reason instead of as not observed. Only the executor's counters may
 leave out the missed-deadline count to mean none; any other source that leaves it out did not count them, and
 the comparison says **not measured** (#7073). A producer rounds every time upward (to its clock's resolution, to
 whole µs), so an observation over its bound by no more than the run's `rounding_margin_us` (1 µs when unstated)
@@ -1335,6 +1338,8 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
 
 ## Changelog
 
+- 2026-12-24: `nros rt compare` reads a row's `excluded_jobs` (above 0, that row's maxima are lower bounds only)
+  and the document's `refused` list, printed with its reasons (#7073).
 - 2026-12-24: D15 gains a ninth restriction, each sched task on its own executor, as the member lint
   `rt-profile-split-node` (#7061): the analysable profile stops on a node whose callback groups span sched tasks,
   as the user ruled on 2026-12-18. The "As built" paragraph also names `rt-profile-reaction` (#7291).
