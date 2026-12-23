@@ -1037,7 +1037,7 @@ pub(crate) fn stream_set_parameters_atomically(
         // min/max/step, and issue 1151's undeclared refusal — without
         // applying it. One predicate, so the pre-check cannot pass a value the
         // apply would then refuse.
-        if !fits || !server.check_apply(node, name, staged).is_ok() {
+        if !fits || server.check_apply(node, name, staged).is_err() {
             can_set_all = false;
         }
     }
