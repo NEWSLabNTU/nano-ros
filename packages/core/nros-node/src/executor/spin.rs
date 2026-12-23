@@ -11151,6 +11151,12 @@ impl<'s> Executor<'s> {
                     format_args!("{}{}", nros_rmw::companion::TOPIC_PREFIX, resolved),
                 )
                 .map_err(|_| NodeError::NameTooLong)?;
+                // The topic and type the code declared, kept beside the
+                // companion pair for whatever reports what this image
+                // declares: the recording backend (a census) and the
+                // registration observer below. Read before they are replaced.
+                let (declared_name, declared_type) = (topic.name, topic.type_name);
+                topic = topic.with_companion_of(declared_name, declared_type);
                 topic.name = &companion_name;
                 topic.type_name = crate::companion::COMPANION_TYPE_NAME;
                 topic.type_hash = crate::companion::COMPANION_TYPE_HASH;
@@ -11225,10 +11231,17 @@ impl<'s> Executor<'s> {
         // nothing — a row for a subscription that does not exist would raise the
         // probe's count, and an over-count of subscriptions is a real cost in
         // every pool that derives from it.
+        //
+        // The topic and type the code declared: for a subscription moved onto
+        // its companion topic, the original pair and not the companion one,
+        // which no contract names.
+        #[cfg(feature = "registration-observer")]
+        let (declared_topic, declared_type) =
+            topic.companion_of.unwrap_or((topic.name, topic.type_name));
         #[cfg(feature = "registration-observer")]
         super::registration_observer::observe(super::registration_observer::ObservedRegistration {
-            topic: topic.name,
-            type_name: topic.type_name,
+            topic: declared_topic,
+            type_name: declared_type,
             in_place_capable: req.in_place_capable,
             // Issue 1648 -- the slot this registration is about to claim, read
             // off the request rather than inferred: `DEFAULT_RX_BUF_SIZE`
@@ -11243,8 +11256,8 @@ impl<'s> Executor<'s> {
         super::registration_observer::note_pending(
             slot,
             super::registration_observer::GroupedCallback::Subscription {
-                topic: topic.name,
-                type_name: topic.type_name,
+                topic: declared_topic,
+                type_name: declared_type,
             },
         );
         Ok(SubscriptionOpen {

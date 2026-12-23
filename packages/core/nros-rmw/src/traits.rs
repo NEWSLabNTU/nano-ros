@@ -77,6 +77,18 @@ pub struct TopicInfo<'a> {
     /// private. Every transport ignores it: the wire name is always
     /// [`Self::name`].
     pub source_name: Option<&'a str>,
+    /// The topic and type the code asked for, `(name, type_name)`, when the
+    /// runtime moved a subscription onto its E2E companion topic: then
+    /// [`Self::name`] and [`Self::type_name`] name the companion topic and
+    /// the companion message, and this keeps what the code declared. `None`
+    /// for every other endpoint.
+    ///
+    /// Read by the recording backend only, which reports what a component
+    /// declares, so it files the subscription under the original topic and
+    /// type and not under the companion pair. Every transport ignores it:
+    /// the wire name and type are always [`Self::name`] and
+    /// [`Self::type_name`].
+    pub companion_of: Option<(&'a str, &'a str)>,
     /// The Data ID of an endpoint's E2E companion frames (the `companion`
     /// module, with `safety-e2e`); `None` for every other endpoint.
     ///
@@ -121,6 +133,7 @@ impl<'a> TopicInfo<'a> {
             on_demand: false,
             runtime_created: false,
             source_name: None,
+            companion_of: None,
             companion_data_id: None,
             data_id: 0,
         }
@@ -188,6 +201,13 @@ impl<'a> TopicInfo<'a> {
     /// State the name as the code wrote it: see [`Self::source_name`].
     pub const fn with_source_name(mut self, source_name: &'a str) -> Self {
         self.source_name = Some(source_name);
+        self
+    }
+
+    /// State the topic and type the code declared, for a subscription moved
+    /// onto its companion topic: see [`Self::companion_of`].
+    pub const fn with_companion_of(mut self, name: &'a str, type_name: &'a str) -> Self {
+        self.companion_of = Some((name, type_name));
         self
     }
 

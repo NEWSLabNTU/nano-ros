@@ -103,7 +103,7 @@ use status_report::{StatusSite, status_ok};
 // The written spelling of an endpoint name, carried past the vtable to the
 // recording backend; see the module.
 pub mod written_name;
-pub use written_name::WrittenNameScope;
+pub use written_name::{CompanionOfScope, WrittenNameScope};
 
 // Phase 249 P4b.1 — `.init_array` ctor self-registration
 // (`nros_rmw_register_backend!` macro lives here).
@@ -3524,6 +3524,9 @@ impl Session for CffiSession {
         // The written spelling, for a recording backend behind the vtable; see
         // `written_name`. Staged only for the call.
         let _written = WrittenNameScope::enter_if(topic.source_name, topic.name);
+        // The topic and type the code declared, for a subscription moved onto
+        // its companion topic; read by a recording backend only.
+        let _companion_of = CompanionOfScope::enter(topic.name, topic.companion_of);
         let ret = unsafe {
             (self
                 .vtable

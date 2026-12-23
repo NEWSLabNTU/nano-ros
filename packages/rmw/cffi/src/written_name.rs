@@ -18,6 +18,16 @@
 //!   creates five endpoints under `<action>/_action/<x>`, so a staged action
 //!   name also answers for those, with the same suffix on the written name.
 //!
+//! A subscription the runtime moved onto its E2E companion topic crosses the
+//! vtable under the companion topic and the companion message type, so the
+//! topic and type the code declared (`TopicInfo::companion_of`) would be lost
+//! on the way to the recorder. [`crate::CffiSession`]'s `create_subscription`
+//! stages that pair for the duration of the vtable call
+//! ([`CompanionOfScope::enter`]), keyed by the companion topic, and the
+//! adapter puts it back ([`companion_of`]). It has its own slot: a binding's
+//! written-name stage is usually already held around that call, and the two
+//! never nest.
+//!
 //! Only an image that links the recorder (`recorder-slot`) keeps the slot.
 //! Everywhere else staging is a no-op and the adapter reports `None`, so a
 //! transport build pays nothing and can never be handed a spelling.
@@ -66,6 +76,17 @@ mod slot {
         pub written_len: usize,
         pub resolved: [u8; LEN],
         pub resolved_len: usize,
+        /// The companion pair's own stage (`super::CompanionOfScope`):
+        /// held, by which thread, under which wire name, and the declared
+        /// topic and type.
+        pub companion_occupied: bool,
+        pub companion_owner: usize,
+        pub companion_wire: [u8; LEN],
+        pub companion_wire_len: usize,
+        pub companion_name: [u8; LEN],
+        pub companion_name_len: usize,
+        pub companion_type: [u8; LEN],
+        pub companion_type_len: usize,
     }
 
     static SLOT: Mutex<Slot> = Mutex::new(Slot {
@@ -76,6 +97,14 @@ mod slot {
         written_len: 0,
         resolved: [0; LEN],
         resolved_len: 0,
+        companion_occupied: false,
+        companion_owner: 0,
+        companion_wire: [0; LEN],
+        companion_wire_len: 0,
+        companion_name: [0; LEN],
+        companion_name_len: 0,
+        companion_type: [0; LEN],
+        companion_type_len: 0,
     });
 
     /// Run `f` on the slot under its lock. `f` copies bytes and returns; it
@@ -274,6 +303,116 @@ pub fn lookup<'b>(resolved: &str, out: &'b mut [u8; LOOKUP_LEN]) -> Option<&'b s
             Some(total)
         })?;
         core::str::from_utf8(&out[..len]).ok()
+    }
+    #[cfg(not(feature = "recorder-slot"))]
+    {
+        None
+    }
+}
+
+/// A staged companion pair, cleared when dropped: the topic and type the code
+/// declared for a subscription the runtime moved onto its companion topic.
+///
+/// Hold it across the call that creates the subscription. Like
+/// [`WrittenNameScope`] it owns no borrow, and it is a no-op without the
+/// recorder.
+#[must_use = "the companion pair is staged only while the scope is alive"]
+pub struct CompanionOfScope {
+    #[cfg(feature = "recorder-slot")]
+    owns: bool,
+}
+
+impl CompanionOfScope {
+    /// Stage `original`, the declared `(topic, type)`, for the subscription
+    /// about to be created under the companion topic `wire`. Stages nothing
+    /// when `original` is `None`, when the slot is held, or when a name is
+    /// longer than the slot. Another thread meeting the held slot marks it
+    /// [`contended`], as a written-name stage does.
+    pub fn enter(wire: &str, original: Option<(&str, &str)>) -> Self {
+        #[cfg(feature = "recorder-slot")]
+        {
+            let Some((name, type_name)) = original else {
+                return Self { owns: false };
+            };
+            let (w, n, t) = (wire.as_bytes(), name.as_bytes(), type_name.as_bytes());
+            if w.len() > slot::LEN || n.len() > slot::LEN || t.len() > slot::LEN {
+                return Self { owns: false };
+            }
+            let me = current_thread();
+            let owns = slot::with(|s| {
+                if s.companion_occupied {
+                    if s.companion_owner != me {
+                        s.contended = true;
+                    }
+                    return false;
+                }
+                s.companion_owner = me;
+                s.companion_wire[..w.len()].copy_from_slice(w);
+                s.companion_wire_len = w.len();
+                s.companion_name[..n.len()].copy_from_slice(n);
+                s.companion_name_len = n.len();
+                s.companion_type[..t.len()].copy_from_slice(t);
+                s.companion_type_len = t.len();
+                s.companion_occupied = true;
+                true
+            });
+            Self { owns }
+        }
+        #[cfg(not(feature = "recorder-slot"))]
+        {
+            let _ = (wire, original);
+            Self {}
+        }
+    }
+}
+
+impl Drop for CompanionOfScope {
+    fn drop(&mut self) {
+        #[cfg(feature = "recorder-slot")]
+        if self.owns {
+            slot::with(|s| {
+                s.companion_occupied = false;
+                s.companion_wire_len = 0;
+                s.companion_name_len = 0;
+                s.companion_type_len = 0;
+            });
+        }
+    }
+}
+
+/// The declared `(topic, type)` of the subscription the backend is about to
+/// create under the companion topic `wire`, copied into `name_out` and
+/// `type_out`, if one is staged for it ([`CompanionOfScope`]).
+#[cfg_attr(not(feature = "recorder-slot"), allow(unused_variables))]
+pub fn companion_of<'b>(
+    wire: &str,
+    name_out: &'b mut [u8; LOOKUP_LEN],
+    type_out: &'b mut [u8; LOOKUP_LEN],
+) -> Option<(&'b str, &'b str)> {
+    #[cfg(feature = "recorder-slot")]
+    {
+        let me = current_thread();
+        let (name_len, type_len) = slot::with(|s| {
+            if !s.companion_occupied {
+                return None;
+            }
+            // A read from another thread may be about another subscription
+            // with the same companion topic.
+            if s.companion_owner != me {
+                s.contended = true;
+                return None;
+            }
+            if &s.companion_wire[..s.companion_wire_len] != wire.as_bytes() {
+                return None;
+            }
+            let (n, t) = (s.companion_name_len, s.companion_type_len);
+            name_out[..n].copy_from_slice(&s.companion_name[..n]);
+            type_out[..t].copy_from_slice(&s.companion_type[..t]);
+            Some((n, t))
+        })?;
+        let name = core::str::from_utf8(&name_out[..name_len]).ok()?;
+        let type_name = core::str::from_utf8(&type_out[..type_len]).ok()?;
+        Some((name, type_name))
     }
     #[cfg(not(feature = "recorder-slot"))]
     {

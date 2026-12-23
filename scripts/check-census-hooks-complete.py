@@ -563,8 +563,8 @@ def self_test(files: dict[str, str]) -> None:
     drop_once(
         BACKEND,
         m,
-        "        qos: nros_rmw::QoSProfile,\n    ) -> Result<Self::SubscriptionHandle, Self::Error> {\n        let row = record(\n            EntityKind::Subscription,\n            topic.source_name.unwrap_or(topic.name),\n            topic.type_name,\n            qos,\n",
-        "        _qos: nros_rmw::QoSProfile,\n    ) -> Result<Self::SubscriptionHandle, Self::Error> {\n        let row = record(\n            EntityKind::Subscription,\n            topic.source_name.unwrap_or(topic.name),\n            topic.type_name,\n            Default::default(),\n",
+        "        qos: nros_rmw::QoSProfile,\n    ) -> Result<Self::SubscriptionHandle, Self::Error> {\n        let row = record(\n            EntityKind::Subscription,\n            declared_name(topic),\n            declared_type(topic),\n            qos,\n",
+        "        _qos: nros_rmw::QoSProfile,\n    ) -> Result<Self::SubscriptionHandle, Self::Error> {\n        let row = record(\n            EntityKind::Subscription,\n            declared_name(topic),\n            declared_type(topic),\n            Default::default(),\n",
     )
     red("subscription QoS dropped", m, "drops the QoS")
 

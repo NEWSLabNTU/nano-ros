@@ -938,6 +938,9 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         // The written spelling a binding staged, for a recording backend;
         // see `written_name`.
         source_name: crate::written_name::lookup(name, &mut written_buf),
+        // A publisher keeps its own topic and type; only a subscription is
+        // moved onto a companion topic.
+        companion_of: None,
         // GitHub #7382 -- the present bit plus the Data ID, from the same struct.
         companion_data_id: unsafe { options.as_ref() }
             .and_then(|o| crate::e2e_companion_from_c(o.e2e_companion)),
@@ -1145,6 +1148,22 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         return NROS_RMW_RET_ERROR;
     }
     let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
+    // The topic and type the code declared, when the runtime moved this
+    // subscription onto its companion topic; see `written_name`.
+    let mut companion_name_buf = [0u8; crate::written_name::LOOKUP_LEN];
+    let mut companion_type_buf = [0u8; crate::written_name::LOOKUP_LEN];
+    let companion_of =
+        crate::written_name::companion_of(name, &mut companion_name_buf, &mut companion_type_buf);
+    // A binding stages the written spelling under the topic it registered,
+    // which is the original one when the runtime then moved the subscription
+    // onto its companion topic.
+    let mut companion_written_buf = [0u8; crate::written_name::LOOKUP_LEN];
+    let source_name = match crate::written_name::lookup(name, &mut written_buf) {
+        Some(written) => Some(written),
+        None => companion_of.and_then(|(original, _)| {
+            crate::written_name::lookup(original, &mut companion_written_buf)
+        }),
+    };
     let topic = TopicInfo {
         name,
         type_name: unsafe { cstr_to_str(type_name) },
@@ -1165,7 +1184,8 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         runtime_created: false,
         // The written spelling a binding staged, for a recording backend;
         // see `written_name`.
-        source_name: crate::written_name::lookup(name, &mut written_buf),
+        source_name,
+        companion_of,
         // GitHub #7325 -- the present bit plus the Data ID, from the same struct.
         companion_data_id: opts.and_then(|o| crate::e2e_companion_from_c(o.e2e_companion)),
         // GitHub #6038 -- the C RMW ABI carries no Data ID: no backend
