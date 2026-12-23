@@ -22,8 +22,8 @@ pub enum Gap {
     /// The arrivals and response times did not settle within the fixed
     /// point's round cap, so this term kept growing.
     Unsettled,
-    /// The step's response-time analysis gives no bound: it misses its
-    /// deadline, or its own analysis has no rule for it. `why` is that
+    /// The step's response-time analysis gives no bound: it is not shown
+    /// to meet its deadline, or its own analysis has no rule for it. `why` is that
     /// analysis's reason.
     Step {
         /// The step.

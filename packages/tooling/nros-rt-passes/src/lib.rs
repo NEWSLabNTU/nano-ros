@@ -230,7 +230,7 @@ pub const OUT_OF_ANALYSIS: Pass = Pass {
 /// states no merge runs one round.
 ///
 /// A path whose release becomes unbounded in the iteration (an upstream path
-/// misses or has no bound, or a synchronised release lacks a fact only the
+/// is not shown to meet its deadline or has no bound, or a synchronised release lacks a fact only the
 /// iteration needs) is `RtPremiseUnstated` under `merge-release`, naming each
 /// fact that would bound it, where a callback that runs it carries a
 /// requirement. One already unbounded on the timing level is reported there,
@@ -682,7 +682,7 @@ pub const FTTI_REALIZED: Pass = Pass {
 /// image with a requirement (a stated deadline or a miss tolerance): the
 /// horizon is the onset of a guarantee, and an image that asks for none has
 /// nothing to begin. The horizon itself is in the result either way. A
-/// callback without a bounded verdict (it misses, is unbounded or refused, or has no
+/// callback without a bounded verdict (it is not shown to meet its deadline, is unbounded or refused, or has no
 /// verdict at all) leaves a horizon unbounded, and is named under the same
 /// dimension, so a horizon is never silently missing. A callback that runs
 /// once is out of the analysis by design, and neither horizon counts it.
@@ -756,7 +756,7 @@ pub const HORIZONS: Pass = Pass {
 
 /// What to do when a horizon is unbounded by one callback's verdict.
 const HORIZON_VERDICT_HELP: &str = "bound the callback the reason names: its own response-time \
-     verdict says what it misses or lacks (a stated release, an execution time, a level that \
+     verdict says why it is not shown to meet its deadline or what it lacks (a stated release, an execution time, a level that \
      places its node); a callback that runs only at start-up can be declared to run once";
 
 /// One level's realized terms, µs, in breakdown order.
@@ -1009,7 +1009,7 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
         "merge-release" => {
             "state the facts the reason names: each input's rate or arrival bound in the \
              contract (`rate`, `arrival_curve: { min_interarrival }`, `max_rate`, `min_rate`), \
-             or the path's `sync:` settings; a publisher that misses its deadline releases \
+             or the path's `sync:` settings; a publisher not shown to meet its deadline releases \
              nothing bounded downstream, so bound it first"
         }
         "topic-rate" => {
@@ -1050,8 +1050,9 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
              with a stated margin, or name the tool that bounded it"
         }
         "execution-time-headroom" => {
-            "bound the execution time the reason names, or make it cheaper, or give the \
-             callback that misses first a longer deadline or a more urgent level"
+            "bound the execution time the reason names, or make it cheaper, or give a \
+             longer deadline or a more urgent level to the callback first not shown to meet \
+             its deadline"
         }
         "transport-delay" => {
             // #6597: the hop's components come from the RMW profile and the

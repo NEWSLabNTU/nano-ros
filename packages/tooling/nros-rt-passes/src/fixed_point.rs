@@ -397,7 +397,8 @@ fn stated_rate_covers(stated: u64, periods: impl Iterator<Item = u64> + Clone) -
 }
 
 /// A bounded response time, with the evidence of the execution times it rests
-/// on; `None` when the verdict gives no bound, or misses its deadline (then
+/// on; `None` when the verdict gives no bound, or is not shown to meet its
+/// deadline (then
 /// nothing downstream is bounded either, RFC-0154 D7 step 4).
 fn bounded_response(v: &Verdict) -> Option<Premised> {
     match v.outcome {
@@ -574,7 +575,7 @@ pub(crate) fn describe(a: &Absent) -> String {
 /// refused it, and its reason. `None` when it is bounded.
 fn cause_of_verdict(v: &Verdict) -> Option<Cause> {
     // The gaps that stopped it: an unbounded verdict's missing facts, or the
-    // gaps that carry a refusal's construct (or a miss's reason) as theirs;
+    // gaps that carry a refusal's construct (or a `Misses` verdict's reason) as theirs;
     // the others are every verdict's (an unstated kernel term, say) and
     // explain nothing.
     let carrying = |text: &str| -> Vec<String> {
@@ -587,7 +588,7 @@ fn cause_of_verdict(v: &Verdict) -> Option<Cause> {
     let (reason, mut gaps) = match &v.outcome {
         Outcome::Meets { .. } | Outcome::MeetsWeaklyHard { .. } => return None,
         Outcome::Misses { why, .. } => {
-            let reason = format!("it misses its deadline: {why}");
+            let reason = format!("it is not shown to meet its deadline: {why}");
             let gaps = carrying(&reason);
             (reason, gaps)
         }

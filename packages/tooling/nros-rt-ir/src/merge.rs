@@ -69,7 +69,7 @@ pub struct Cause {
     /// The callback, as its verdict names it.
     pub callback: String,
     /// The dimensions of the gaps that refused its verdict (`rmw-lock-io`,
-    /// ...), sorted; empty when none did (it misses its deadline, say).
+    /// ...), sorted; empty when none did (it is not shown to meet its deadline, say).
     pub gaps: Vec<String>,
     /// Why its verdict has no bound.
     pub reason: String,

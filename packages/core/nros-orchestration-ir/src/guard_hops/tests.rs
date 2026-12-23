@@ -520,7 +520,10 @@ fn a_missing_publisher_is_an_unbounded_hop() {
     let HopDelay::Unbounded { why } = &r[0].delay else {
         panic!("{:?}", r[0].delay)
     };
-    assert!(why.contains("`/pub/tick` misses its deadline"), "{why}");
+    assert!(
+        why.contains("`/pub/tick` is not shown to meet its deadline"),
+        "{why}"
+    );
 
     let r = resolve_hops(&[hop(vec![link()])], &core(vec![]));
     assert!(

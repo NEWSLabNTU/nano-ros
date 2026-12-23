@@ -121,7 +121,7 @@ fn response(cores: &[CoreVerdicts], callback: &str) -> Fact {
 fn outcome_word(o: &Outcome) -> &'static str {
     match o {
         Outcome::Meets { .. } => "meets",
-        Outcome::Misses { .. } => "misses",
+        Outcome::Misses { .. } => "not shown to meet its deadline",
         Outcome::MeetsWeaklyHard { .. } => "meets only weakly-hard",
         Outcome::Unbounded { .. } => "unbounded",
         Outcome::Refused { .. } => "refused",

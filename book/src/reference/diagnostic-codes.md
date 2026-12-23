@@ -893,13 +893,14 @@ The refusal's `help` line, unless the site gives a more specific one:
 
 A callback meets its deadline, but only just: an execution time behind the
 response-time bound can grow by less than a fifth of itself before some
-callback misses its deadline.
+callback is not shown to meet its deadline.
 
 For each callback with an execution time, the build finds the largest
 execution time that keeps every deadline that is met today, holding every
 other execution time where it is. The difference is that callback's
 headroom. The reason names the callback, its execution time, its headroom,
-and the callback that misses first when the headroom is used up.
+and the callback first not shown to meet its deadline when the headroom is
+used up.
 
 A small headroom matters most when the execution time was stated by hand.
 Such a number is routinely wrong by more than a fifth, and then the deadline
@@ -913,8 +914,8 @@ Any one of these clears it:
   target with a stated margin or bounded by a named tool, so the number the
   headroom is measured from can be trusted;
 - make the callback cheaper;
-- give the callback that misses first a longer deadline, or a more urgent
-  level, so the others' work no longer reaches it.
+- give a longer deadline, or a more urgent level, to the callback first not
+  shown to meet its deadline, so the others' work no longer reaches it.
 
 This finding is a warning on every image. To silence it on this image, or
 to refuse to build with it:
@@ -926,7 +927,7 @@ rt-headroom = "allow"   # or "deny"
 
 The refusal's `help` line, unless the site gives a more specific one:
 
-> bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give the callback that misses first a longer deadline or a more urgent level
+> bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give a longer deadline or a more urgent level to the callback first not shown to meet its deadline
 
 [Back to the list of codes](#diagnostic-codes)
 

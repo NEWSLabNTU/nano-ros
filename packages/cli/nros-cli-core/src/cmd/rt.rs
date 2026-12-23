@@ -31,8 +31,8 @@ pub enum Verb {
     /// requirement is met, missed or not shown (naming what is missing).
     Chains(ChainsArgs),
     /// Sensitivity: per callback with a stated C, how far that C can grow
-    /// before a verdict that holds today is lost, and which callback misses
-    /// first.
+    /// before a verdict that holds today is lost, and which callback is first
+    /// not shown to meet its deadline.
     Sensitivity(ViewArgs),
     /// Bound against observation: per callback, the observed maxima of a run
     /// (response time, execution time, missed deadlines) beside the bounds

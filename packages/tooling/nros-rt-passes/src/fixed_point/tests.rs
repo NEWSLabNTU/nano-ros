@@ -508,7 +508,9 @@ fn an_unbounded_release_names_its_root_cause_at_every_hop() {
         let cause = facts[0].cause.as_ref().expect("a root cause");
         assert_eq!(cause.callback, "/a/tick", "{p:?}");
         assert!(
-            cause.reason.starts_with("it misses its deadline"),
+            cause
+                .reason
+                .starts_with("it is not shown to meet its deadline"),
             "{cause:?}"
         );
         assert!(cause.gaps.is_empty(), "a miss is refused by no gap");
@@ -516,7 +518,7 @@ fn an_unbounded_release_names_its_root_cause_at_every_hop() {
     for sub in ["/b/sub_x", "/c/sub_y"] {
         let reason = unbounded_reason(&fp, sub);
         assert!(
-            reason.contains("`/a/tick` has no bound: it misses its deadline"),
+            reason.contains("`/a/tick` has no bound: it is not shown to meet its deadline"),
             "{sub}: {reason}"
         );
     }

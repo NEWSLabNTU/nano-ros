@@ -791,8 +791,8 @@ fn with_sensitivity(sens: Value) -> Levels {
 }
 
 /// Each row puts C, its evidence, the largest C that keeps every verdict,
-/// the headroom and the callback that misses first side by side; a headroom
-/// under a fifth of C is tight; a C nothing depends on says so.
+/// the headroom and the callback first not shown to meet its deadline side by
+/// side; a headroom under a fifth of C is tight; a C nothing depends on says so.
 #[test]
 fn the_sensitivity_view_states_each_cs_headroom_and_what_misses_first() {
     let s = Sensitivity::of(&with_sensitivity(json!([{"core": null, "rows": [
@@ -816,11 +816,11 @@ fn the_sensitivity_view_states_each_cs_headroom_and_what_misses_first() {
     let text = s.text();
     assert!(
         text.contains(
-            "/a/tick: C 2000 (measured) can grow to 5000 (+3000, 150%) before `/b/tick` misses"
+            "/a/tick: C 2000 (measured) can grow to 5000 (+3000, 150%) before `/b/tick` is not shown to meet its deadline"
         ),
         "{text}"
     );
-    assert!(text.contains("/b/tick: C 9000 (measured) can grow to 9500 (+500, 5%) before `/b/tick` misses: tight, under 20% of C"), "{text}");
+    assert!(text.contains("/b/tick: C 9000 (measured) can grow to 9500 (+500, 5%) before `/b/tick` is not shown to meet its deadline: tight, under 20% of C"), "{text}");
     assert!(
         text.contains("/c/sub: C 10: no verdict depends on it below one hour"),
         "{text}"
