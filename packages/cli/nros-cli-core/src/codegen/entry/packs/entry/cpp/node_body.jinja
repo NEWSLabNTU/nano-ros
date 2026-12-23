@@ -76,7 +76,10 @@
         };
 {%- endif %}
         int32_t crc = __nros_component_{{ n.pkg | pkg_ident }}_install(nullptr, __rexec, nullptr, {% if n.params %}__nros_params_{{ idx }}, {{ n.params | length }}{% else %}nullptr, 0{% endif %}, {% if n.launch_name %}"{{ n.launch_name | c_str }}"{% else %}nullptr{% endif %}, {% if n.launch_namespace %}"{{ n.launch_namespace | c_str }}"{% else %}nullptr{% endif %}, {% if n.remaps %}__nros_remaps_{{ idx }}, {{ n.remaps | length }}{% else %}nullptr, 0{% endif %});
-        if (crc != 0) return crc;
+        if (crc != 0) {
+            ::nros_cpp_report_setup_failure(nullptr, "{{ n.name|c_str }}", crc);
+            return crc;
+        }
 {%- elif n.kind == "rclcpp" %}
 {%- if n.qos_overrides %}
         static const ::nros_cpp_qos_override_t __nros_qos_{{ idx }}[] = {
@@ -126,7 +129,10 @@
         /* NULL: every instance of this C component is taken; create said so. */
         if (self == NULL) return static_cast<int32_t>(NROS_CPP_RET_FULL);
         int32_t crc = __nros_c_component_{{ n.pkg | pkg_ident }}_configure(__nros_node_{{ idx }}.ffi_handle(), __nros_node_{{ idx }}.executor_handle(), self);
-        if (crc != 0) return crc;
+        if (crc != 0) {
+            ::nros_cpp_report_setup_failure(nullptr, "{{ n.name|c_str }}", crc);
+            return crc;
+        }
 {%- else %}
 {%- if n.declared_callback_groups %}
         /* phase-459 W6 -- the registration's CALLBACK_GROUPS, held against the code. */

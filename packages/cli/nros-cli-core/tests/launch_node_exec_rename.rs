@@ -16,9 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nros_cli_core::entity_inventory::{
-    ComponentEntities, Declaration, Derivation, EntityInventory,
-};
+use nros_cli_core::entity_inventory::{ComponentEntities, Declaration, EntityInventory};
 use ros_launch_manifest_model::SystemModel;
 
 /// The registered component, as `nros-metadata.json` gives it: named, and
@@ -56,16 +54,29 @@ fn an_executable_named_component_takes_its_launch_nodes_contract() {
     );
 }
 
+/// GitHub #7629 -- one executable launched as two nodes is two instances.
+/// Each node keeps its own contract row (the publisher's depth is 1 on
+/// `left` and 4 on `right`), and the pools derive over both.
 #[test]
-fn an_executable_two_launch_nodes_run_refuses_naming_both() {
+fn an_executable_two_launch_nodes_run_is_one_instance_per_node() {
     let merged = registered("op_pkg", "op_node").merged_per_kind_max(&contract("twice"));
-    match merged.derive() {
-        Derivation::Refused { reason } => assert!(
-            reason.contains("op_pkg::op_node is run by 2 launch nodes (left, right)"),
-            "{reason}"
-        ),
-        other => panic!("an ambiguous pairing must refuse: {other:?}"),
-    }
+    let d = merged.derive();
+    assert!(d.knobs().is_some(), "two instances derive: {d:?}");
+    let depth = |node: &str| -> Vec<Option<u32>> {
+        merged
+            .components()
+            .into_iter()
+            .find(|c| c.component == node)
+            .unwrap_or_else(|| panic!("an instance row for `{node}`"))
+            .declaration
+            .entities()
+            .iter()
+            .filter(|e| e.kind == nros_cli_core::entity_inventory::EntityKind::Publisher)
+            .map(|e| e.depth)
+            .collect()
+    };
+    assert_eq!(depth("left"), vec![Some(1)]);
+    assert_eq!(depth("right"), vec![Some(4)]);
 }
 
 fn resolve(stem: &str) -> SystemModel {
