@@ -75,13 +75,19 @@ gen() { # <root> <flavor> <log>
         "-DNROS_IMAGE_API_FEATURES=platform-zephyr" \
         -P "$ROOT/cmake/NanoRosImageCrate.cmake" > "$3" 2>&1
 }
-unseeded() { grep -q 'builds UNSEEDED' "$1"; }
+# CMake wraps a WARNING's text to a fixed width, so where the line breaks
+# depends on the length of the root's path: under a checkout at
+# `/__w/nano-ros/nano-ros` (the hosted runner) it fell between "builds" and
+# "UNSEEDED", a line-based grep missed the warning, and an unprovisioned cache
+# read as a seeded root. Match across any whitespace.
+flat() { tr -s ' \n' '  ' < "$1"; }
+unseeded() { flat "$1" | grep -q 'builds UNSEEDED'; }
 
 # 1 -- the cache probe.
 r1="$WORK/one"
 if ! gen "$r1" cpp "$WORK/1.log" || unseeded "$WORK/1.log"; then
     nros_check_skip seed-cargo-lock \
-        "NOT VERIFIED -- a fresh nros-cpp image root cannot be seeded here (is the cargo cache provisioned? \`nros setup --crates\`): $(grep -m1 -A3 'UNSEEDED' "$WORK/1.log" | tr '\n' ' ')"
+        "NOT VERIFIED -- a fresh nros-cpp image root cannot be seeded here (is the cargo cache provisioned? \`nros setup --crates\`): $(flat "$WORK/1.log" | grep -o 'builds UNSEEDED.\{0,240\}')"
     exit 0
 fi
 got="$(version_of "$r1/Cargo.lock" zerocopy)"
@@ -105,6 +111,7 @@ got="$(version_of "$r2/Cargo.lock" zerocopy)"
     || bad "2: a set-aside Cargo.lock.nros-prev was left behind"
 
 # 3 -- a complete lock on the pins is not rewritten.
+[ -f "$r2/Cargo.lock" ] || bad "3: the shared root holds no Cargo.lock to compare"
 before="$(stat -c %Y.%s "$r2/Cargo.lock")"
 sleep 1
 gen "$r2" cpp "$WORK/3.log" || bad "3: the repeat generation failed"
