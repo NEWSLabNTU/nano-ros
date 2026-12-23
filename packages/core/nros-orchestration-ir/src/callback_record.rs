@@ -101,6 +101,12 @@ pub enum Rule {
     S1R9,
     #[serde(rename = "S1.R10")]
     S1R10,
+    // GitHub #7573.
+    /// A QoS deadline the executor detects is one callback carrying its
+    /// reaction path, released by the kernel's timer at most once per
+    /// deadline.
+    #[serde(rename = "S1.R11")]
+    S1R11,
     #[serde(rename = "S2.R1")]
     S2R1,
     #[serde(rename = "S2.R2")]
@@ -141,6 +147,7 @@ impl Rule {
             Rule::S1R8 => "S1.R8",
             Rule::S1R9 => "S1.R9",
             Rule::S1R10 => "S1.R10",
+            Rule::S1R11 => "S1.R11",
             Rule::S2R1 => "S2.R1",
             Rule::S2R2 => "S2.R2",
             Rule::S2R3 => "S2.R3",
@@ -220,6 +227,10 @@ pub enum CallbackKind {
     /// A path fired by something the model does not name: an `aperiodic` or
     /// `unclassified` trigger (S1.R10).
     External,
+    // GitHub #7573.
+    /// A subscriber's QoS deadline the executor detects: its handler, which
+    /// runs the reaction path when the deadline expires (S1.R11).
+    QosDeadline,
 }
 
 impl CallbackKind {
@@ -233,6 +244,7 @@ impl CallbackKind {
             CallbackKind::ActionClient => "action client",
             CallbackKind::Once => "one-shot path",
             CallbackKind::External => "externally triggered path",
+            CallbackKind::QosDeadline => "QoS deadline handler",
         }
     }
 }
@@ -262,6 +274,10 @@ pub enum ReleaseSource {
     Publishers,
     /// A `once` trigger.
     Once,
+    // GitHub #7573.
+    /// A subscriber's QoS `deadline_ms`: its handler fires at most once per
+    /// deadline.
+    QosDeadline,
     /// Nothing: the callback is unanalysable.
     None,
 }
@@ -879,6 +895,37 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
         }
     }
 
+    // GitHub #7573 -- S1.R11: a subscriber's QoS deadline the executor detects
+    // (`ftti_budget::qos_deadline_handlers`, the same rows the runtime makes
+    // its deadline slots from) is one callback carrying its reaction path, so
+    // its C is that path's boundary and its D the path's. It fires at most
+    // once per deadline, only while the topic is silent, and the kernel's
+    // timer releases it: periodic at T = deadline bounds it, since a sporadic
+    // release with that minimum spacing comes no more often.
+    for h in crate::ftti_budget::qos_deadline_handlers(model) {
+        let key = format!("{}#deadline", h.reaction_path);
+        built.insert(
+            key.clone(),
+            Built {
+                kind: CallbackKind::QosDeadline,
+                rule: Rule::S1R11,
+                release: Release {
+                    kind: ReleaseKind::Periodic,
+                    source: ReleaseSource::QosDeadline,
+                    rule: None,
+                    reason: None,
+                    period_ms: Some(h.deadline_ms),
+                    jitter_ms: Some(0.0),
+                    budget_ms: None,
+                    budget_period_ms: None,
+                    inherited_ms: None,
+                },
+                inherited_from: Vec::new(),
+            },
+        );
+        carries.insert((key, h.reaction_path));
+    }
+
     // RFC-0150 S1.R7 - a service client's response inherits the release of
     // I, the callbacks that carry the paths issuing its requests: the least
     // spacing among them, unanalysable if I is empty or any member is.
@@ -1141,7 +1188,12 @@ pub fn callback_records(model: &SystemModel, wcet: Option<&WcetProfile>) -> Vec<
     s1(model, wcet)
         .callbacks
         .into_iter()
-        .filter(|r| matches!(r.rule, Rule::S1R1 | Rule::S1R2 | Rule::S1R7 | Rule::S1R8))
+        .filter(|r| {
+            matches!(
+                r.rule,
+                Rule::S1R1 | Rule::S1R2 | Rule::S1R7 | Rule::S1R8 | Rule::S1R11
+            )
+        })
         .collect()
 }
 
@@ -1197,7 +1249,10 @@ pub fn missing_keys(m1: &M1, t: &CallbackRecord) -> Vec<String> {
         }
         CallbackKind::Timer => vec![format!("nodes.{node}.paths.{local}.trigger.timer.rate")],
         CallbackKind::External => vec![format!("nodes.{node}.paths.{local}.trigger")],
-        CallbackKind::ActionServer | CallbackKind::ActionClient | CallbackKind::Once => Vec::new(),
+        CallbackKind::ActionServer
+        | CallbackKind::ActionClient
+        | CallbackKind::Once
+        | CallbackKind::QosDeadline => Vec::new(),
     }
 }
 
@@ -1286,6 +1341,8 @@ pub fn fix_for(t: &CallbackRecord) -> String {
              `trigger: {{ input: [...] }}`) on `nodes.{node}.paths.{ep}`"
         ),
         CallbackKind::Once => unreachable!("a one-shot path is never unanalysable"),
+        // GitHub #7573 -- its release is the stated deadline, always bounded.
+        CallbackKind::QosDeadline => unreachable!("a QoS deadline handler is never unanalysable"),
     }
 }
 
@@ -1382,6 +1439,41 @@ mod tests {
         Contracts, PathContract, ServiceWiring, SrvContract, Structure, SubContract,
         SuperviseContract, SuperviseMechanism, TopicContract, TopicWiring,
     };
+
+    /// GitHub #7573 -- a QoS deadline handler is one S1.R11 callback per
+    /// `qos_deadline_handlers` row: periodic at T = deadline (tick-released),
+    /// carrying its reaction path, on the subscriber's node. No row, no
+    /// record: the runtime makes no slot either.
+    #[test]
+    fn a_qos_deadline_handler_is_one_periodic_callback_carrying_its_reaction() {
+        use crate::ftti_budget::tests::{HAZARD, model_yaml, parse};
+        const QOS_40: &str = "      qos:\n        deadline_ms: 40.0\n      on_violation:\n        \
+                              on: [omission]\n        reaction: /handler/stop_path\n";
+        let m1 = s1(&parse(&model_yaml(QOS_40, "", HAZARD, "")), None);
+        let h: Vec<&CallbackRecord> = m1
+            .callbacks
+            .iter()
+            .filter(|r| r.rule == Rule::S1R11)
+            .collect();
+        assert_eq!(h.len(), 1, "{:?}", m1.callbacks);
+        let h = h[0];
+        assert_eq!(h.callback, "/handler/stop_path#deadline");
+        assert_eq!(h.node, "/handler");
+        assert_eq!(h.kind, CallbackKind::QosDeadline);
+        assert_eq!(
+            (h.release, h.period_us),
+            (ReleaseKind::Periodic, Some(40_000))
+        );
+        assert!(h.tick_released(), "the kernel's timer releases it");
+        assert!(
+            m1.carries
+                .contains(&(h.callback.clone(), "/handler/stop_path".to_string()))
+        );
+
+        let late = QOS_40.replace("on: [omission]", "on: [late]");
+        let m1 = s1(&parse(&model_yaml(&late, "", HAZARD, "")), None);
+        assert!(m1.callbacks.iter().all(|r| r.rule != Rule::S1R11));
+    }
 
     fn s(v: &str) -> String {
         v.to_string()
