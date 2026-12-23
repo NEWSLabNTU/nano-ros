@@ -47,9 +47,9 @@ WHAT THIS REFUSES
    And timers and guard conditions, DERIVED rather than listed (#5778): a
    callback slot the RMW never sees is counted where it is WRITTEN, not where
    a route asks for it. Every `nros-node` function that writes a
-   `kind: EntryKind::Timer` / `EntryKind::GuardCondition` slot must call
-   `observe_callback_slot`, nothing else may call it, and no node API records
-   a timer or guard itself -- so each route (C, C++, declarative and imperative
+   `kind: EntryKind::Timer` / `EntryKind::GuardCondition` / `EntryKind::Deadline`
+   slot must call `observe_callback_slot`, nothing else may call it, and no
+   node API records a timer or guard itself -- so each route (C, C++, declarative and imperative
    Rust, a Rust caller of the public `Executor::register_*` forms) is counted
    once. Issue 2985's per-route rows had missed every Rust `Node` method, and
    then a direct caller of the primitives.
@@ -163,7 +163,10 @@ ENTRY_HOOKS: tuple[tuple[str, str, str], ...] = (
 # one of those writers, so a writer that reports counts every route once; a
 # route that ALSO recorded would count its slots twice. Rule 5 finds the
 # writers itself, so a new one is held to it the day it is written.
-SLOT_WRITER = re.compile(r"\bkind\s*:\s*EntryKind::(?:Timer|GuardCondition)\b")
+# GitHub #7573 -- a subscription's executor-kept deadline (`EntryKind::Deadline`)
+# is the same class: its slot never reaches the RMW, its writer reports it (as a
+# guard condition, the row its fixed part is priced in), and nothing else does.
+SLOT_WRITER = re.compile(r"\bkind\s*:\s*EntryKind::(?:Timer|GuardCondition|Deadline)\b")
 SLOT_OBSERVER = "observe_callback_slot("
 SLOT_OBSERVER_CALL = re.compile(r"(?<!fn )\bobserve_callback_slot\s*\(")
 # The hook the observer is routed to, and the per-route hooks it retired. Only
@@ -471,8 +474,8 @@ def check(files: dict[str, str]) -> tuple[list[str], dict[str, int]]:
         stats["entry_points"] += 1
         if not SLOT_OBSERVER_CALL.search(bodies[rel][name]):
             errs.append(
-                f"{rel}:{line_of(stripped[rel], f'fn {name}')}: `{name}` writes a timer or "
-                f"guard-condition slot and never calls `{SLOT_OBSERVER})` -- the census would "
+                f"{rel}:{line_of(stripped[rel], f'fn {name}')}: `{name}` writes a timer, "
+                f"guard-condition or deadline slot and never calls `{SLOT_OBSERVER})` -- the census would "
                 "be one callback slot short for every route that reaches it"
             )
     writer_set = set(writers)
