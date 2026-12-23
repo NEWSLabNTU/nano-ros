@@ -25,7 +25,7 @@ use nros_cli_core::{
     codegen::entry::{plan_from_model, resolve_plan_sched},
 };
 use nros_orchestration_ir::{
-    CallbackGroupDecl, callback_record::FixedPointFollows, derive::ImageFacts,
+    CallbackGroupDecl, callback_record::FixedPointFollows, cores::BoardCores, derive::ImageFacts,
 };
 use nros_rt_driver::{Compilation, Inputs, Level, Options, Target, check_contract, compile};
 use ros_launch_manifest_model::{
@@ -170,6 +170,68 @@ fn one_supervised_path_makes_it_a_safety_image() {
     assert!(compiled(&m, "zephyr").report("road").error.is_some());
 }
 
+// GitHub #6307 -- drafted by the nros 175 session, fixed on gate host 243.
+/// A board that states no core count: the `core-count` premise is named on
+/// every image, a warning where nothing is supervised and an error that stops
+/// a safety image, naming the core count; a stated count leaves no finding.
+/// The finding's lint, `rt-premise`, is shared with other premises, so it is
+/// matched by its own subject and tag.
+#[test]
+fn an_unstated_core_count_warns_and_stops_only_a_safety_image() {
+    let core_count = |c: &Compilation| -> Vec<Level> {
+        c.diagnostics
+            .iter()
+            .filter(|d| d.subject == "[board.sched] cores" && d.message.starts_with("[core-count]"))
+            .map(|d| d.level)
+            .collect()
+    };
+    let unstated = ImageFacts::default();
+    let stated = ImageFacts {
+        board_cores: Some(BoardCores::Count(1)),
+        ..Default::default()
+    };
+    let plain = load(&scratch("cores-plain").join("system_model.yaml"));
+    let mut safe = load(&scratch("cores-safe").join("system_model.yaml"));
+    safe.contracts
+        .node_paths
+        .get_mut("/gate/close")
+        .unwrap()
+        .supervise = Some(SuperviseContract {
+        route_deadline_ms: 30.0,
+        reaction: "/gate/close".into(),
+        mechanism: SuperviseMechanism::Timer,
+    });
+    for rtos in ["freertos", "zephyr"] {
+        let p = compiled_with(&plain, rtos, &unstated);
+        let s = compiled_with(&safe, rtos, &unstated);
+        let counted = compiled_with(&safe, rtos, &stated);
+        assert!(
+            !p.safety && s.safety,
+            "{rtos}: the supervise key decides safety"
+        );
+        let pf = core_count(&p);
+        assert!(
+            !pf.is_empty() && pf.iter().all(|l| *l == Level::Warn),
+            "{rtos}: a non-safety image only warns: {pf:?}"
+        );
+        assert_eq!(p.report("road").error, None, "{rtos}: and stops nothing");
+        let sf = core_count(&s);
+        assert!(
+            sf.iter().any(|l| *l > Level::Warn),
+            "{rtos}: a safety image's core-count is an error: {sf:?}"
+        );
+        let err = s.report("road").error.expect("a safety image stops");
+        assert!(
+            err.contains("how many cores"),
+            "{rtos}: naming the core count: {err}"
+        );
+        assert!(
+            core_count(&counted).is_empty(),
+            "{rtos}: a stated count leaves no core-count finding"
+        );
+    }
+}
+
 /// The entry road plans it and derives its schedule.
 #[test]
 fn the_entry_road_builds_it() {
@@ -219,6 +281,11 @@ fn the_system_road_builds_it() {
 
 /// The driver on `m` with one callback group per node, so it derives.
 fn compiled(m: &SystemModel, rtos: &str) -> Compilation {
+    compiled_with(m, rtos, &ImageFacts::default())
+}
+
+/// [`compiled`], with the image facts `facts`.
+fn compiled_with(m: &SystemModel, rtos: &str, facts: &ImageFacts) -> Compilation {
     let group: CallbackGroupDecl = toml::from_str("id = \"main\"").expect("a group");
     let groups: BTreeMap<String, Vec<CallbackGroupDecl>> = m
         .structure
@@ -230,7 +297,7 @@ fn compiled(m: &SystemModel, rtos: &str) -> Compilation {
         &Inputs {
             model: m,
             callback_groups: &groups,
-            facts: &ImageFacts::default(),
+            facts,
         },
         &Target {
             rtos,
