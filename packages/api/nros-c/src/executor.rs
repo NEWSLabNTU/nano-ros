@@ -3280,7 +3280,25 @@ unsafe fn add_timer_inner(
             executor.timer_count += 1;
             Ok(())
         }
-        Err(_) => Err(RCL_RET_ERROR),
+        // GitHub #7629 -- the timer route was the one issue 2304 missed: a
+        // full callback table (`ExecutorFull`, sized by NROS_EXECUTOR_MAX_CBS)
+        // came back as a bare RCL_RET_ERROR with nothing printed, so a C
+        // component's configure ended the image at "setup failed with code
+        // -1" and no line said why. Say which timer and why, and return the
+        // mapped code.
+        Err(e) => Err(crate::support::report_node_refusal(
+            match group {
+                Some(_) => "rclc_executor_add_timer_in_group",
+                None => "rclc_executor_add_timer",
+            },
+            format_args!(
+                "timer (period {} us{}{})",
+                period_us,
+                if group.is_some() { ", group " } else { "" },
+                group.unwrap_or("")
+            ),
+            e,
+        )),
     }
 }
 

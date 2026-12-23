@@ -45,7 +45,10 @@ static int32_t __nros_entry_setup(void* executor) {
         /* NULL: every instance of this C component is taken; create said so. */
         if (self == NULL) return (int32_t)NROS_CPP_RET_FULL;
         int32_t crc = __nros_c_component_c_slow_pkg_configure(&__nros_node_0, executor, self);
-        if (crc != 0) return crc;
+        if (crc != 0) {
+            nros_cpp_report_setup_failure(NULL, "slow", crc);
+            return crc;
+        }
     }
     {
         {
@@ -58,7 +61,10 @@ static int32_t __nros_entry_setup(void* executor) {
         /* NULL: every instance of this C component is taken; create said so. */
         if (self == NULL) return (int32_t)NROS_CPP_RET_FULL;
         int32_t crc = __nros_c_component_c_mid_pkg_configure(&__nros_node_1, executor, self);
-        if (crc != 0) return crc;
+        if (crc != 0) {
+            nros_cpp_report_setup_failure(NULL, "mid", crc);
+            return crc;
+        }
     }
     {
         {
@@ -71,7 +77,10 @@ static int32_t __nros_entry_setup(void* executor) {
         /* NULL: every instance of this C component is taken; create said so. */
         if (self == NULL) return (int32_t)NROS_CPP_RET_FULL;
         int32_t crc = __nros_c_component_c_fast_pkg_configure(&__nros_node_2, executor, self);
-        if (crc != 0) return crc;
+        if (crc != 0) {
+            nros_cpp_report_setup_failure(NULL, "fast", crc);
+            return crc;
+        }
     }
     return 0;
 }

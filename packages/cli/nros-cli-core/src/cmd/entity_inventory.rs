@@ -1001,10 +1001,24 @@ fn narrow_to_component(inv: &EntityInventory, want: &str) -> Result<EntityInvent
         .into_iter()
         .filter(|c| format!("{}::{}", c.pkg, c.component) == want || c.component == want)
         .collect();
+    // GitHub #7629 -- a component a launch tree starts under several node
+    // names has no row of its own: each instance is keyed by its node. Its
+    // TU's table is the union of those instances' rows.
+    let (hits, instances) = match want.split_once("::") {
+        Some((pkg, component)) if hits.is_empty() => (inv.instances_of(pkg, component), true),
+        _ => (hits, false),
+    };
     match hits.len() {
         1 => {
             let mut narrowed = EntityInventory::new(format!("{} [{}]", inv.source, want));
             narrowed.insert(hits[0].clone());
+            Ok(narrowed)
+        }
+        n if instances && n > 1 => {
+            let mut narrowed = EntityInventory::new(format!("{} [{}]", inv.source, want));
+            for c in hits {
+                narrowed.insert(c.clone());
+            }
             Ok(narrowed)
         }
         0 => bail!(

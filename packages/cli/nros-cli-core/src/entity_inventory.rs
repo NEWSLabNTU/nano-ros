@@ -1134,8 +1134,11 @@ pub struct ComponentEntities {
 enum LaunchPairing<'a> {
     /// The row name to look up.
     Name(&'a str),
-    /// Every launch node that could be it, when more than one.
-    Ambiguous(Vec<&'a str>),
+    /// GitHub #7629 -- every launch node that runs it, when more than one.
+    /// Each is an INSTANCE of the one executable, so the component's
+    /// declaration describes every one of them and each node's own contract
+    /// row describes that node: it pairs with all of them, one row per node.
+    Each(Vec<&'a str>),
 }
 
 /// One launch node as a contract row sees it: the row's name (the node name)
@@ -1250,10 +1253,6 @@ pub struct EntityInventory {
     /// `Node("foo")`), so this is how [`Self::merged_per_kind_max`] pairs the
     /// two when the names differ.
     node_launch: Vec<NodeLaunch>,
-    /// Registered components that more than one launch node could be (same
-    /// package and executable, different node names), each with the reason.
-    /// Pairing either would be a guess, so the derivation refuses.
-    ambiguous_launch: Vec<String>,
     /// Issue 2650 -- what the probe saw of the code's parameter descriptions.
     param_prose: ParamProse,
     /// Issue 2768 -- the parameters each launched node's code DECLARED while
@@ -4237,7 +4236,6 @@ impl EntityInventory {
             bridge_backends: std::collections::BTreeSet::new(),
             unresolved_bridges: Vec::new(),
             node_launch: Vec::new(),
-            ambiguous_launch: Vec::new(),
             param_prose: ParamProse::NotConsulted,
             recorded_params: None,
             recorded_params_whole: false,
@@ -5560,20 +5558,6 @@ impl EntityInventory {
     pub fn merged_per_kind_max(&self, model: &EntityInventory) -> EntityInventory {
         use std::collections::BTreeMap;
 
-        fn by_kind_without_parts(
-            d: &Declaration,
-            actions: &[(EntityKind, String)],
-        ) -> BTreeMap<EntityKind, Vec<EntityDecl>> {
-            let mut m: BTreeMap<EntityKind, Vec<EntityDecl>> = BTreeMap::new();
-            for e in d.entities() {
-                if is_part_of_declared_action(e, actions) {
-                    continue;
-                }
-                m.entry(e.kind).or_default().push(e.clone());
-            }
-            m
-        }
-
         let model_rows: BTreeMap<&str, &ComponentEntities> = model
             .components
             .iter()
@@ -5671,12 +5655,6 @@ impl EntityInventory {
                 out.node_launch.push(l.clone());
             }
         }
-        out.ambiguous_launch = self.ambiguous_launch.clone();
-        for a in &model.ambiguous_launch {
-            if !out.ambiguous_launch.contains(a) {
-                out.ambiguous_launch.push(a.clone());
-            }
-        }
         let mut seen: Vec<&str> = Vec::new();
 
         for decl_row in &self.components {
@@ -5704,22 +5682,22 @@ impl EntityInventory {
             // package is the pairing -- if exactly one does.
             let key: &str = match model.launch_node_for(decl_row, &model_rows) {
                 LaunchPairing::Name(k) => k,
-                LaunchPairing::Ambiguous(nodes) => {
-                    let why = format!(
-                        "{}::{} is run by {} launch nodes ({}); which contract row \
-                         describes it cannot be told, so give each launch node its \
-                         own executable or name the component after the node",
-                        decl_row.pkg,
-                        decl_row.component,
-                        nodes.len(),
-                        nodes.join(", ")
-                    );
-                    if !out.ambiguous_launch.contains(&why) {
-                        out.ambiguous_launch.push(why);
+                // GitHub #7629 -- one executable under N launch names is N
+                // instances (the ordinary ROS shape). Each instance's row is
+                // its own node's contract row floored by the component's
+                // declaration, keyed by the NODE name so the instances stay
+                // apart and every pool counts all of them.
+                LaunchPairing::Each(nodes) => {
+                    for node in nodes {
+                        let model_row = model_rows[node];
+                        seen.push(node);
+                        out.insert(merged_instance(
+                            decl_row,
+                            model_row,
+                            &model_row.component,
+                            &decl_row.component,
+                        ));
                     }
-                    let mut row = decl_row.clone();
-                    row.declaration = Declaration::Absent;
-                    out.insert(row);
                     continue;
                 }
             };
@@ -5761,51 +5739,12 @@ impl EntityInventory {
                 continue;
             };
             seen.push(key);
-
-            // A component the declaration says nothing about is NOT a zero, so
-            // the model simply stands. `Declaration::None` IS a zero and the
-            // max still holds.
-            // Issue 2926 -- an action is ONE entity. A C or C++ action
-            // registration reaches the probe as its parts (the server's three
-            // services and two publishers, the client's three service clients
-            // and feedback subscription), while a contract states the action
-            // itself. Per kind they never meet, so the max kept both and every
-            // pool counted the action twice: measured +8,960 bytes of arena on
-            // a server image and +16,036 on a client, with the claim unchanged.
-            // Once either side declares the action, its parts are dropped from
-            // both, and the action prices them once.
-            let actions = declared_actions(&decl_row.declaration, &model_row.declaration);
-            let decl_kinds = by_kind_without_parts(&decl_row.declaration, &actions);
-            let model_kinds = by_kind_without_parts(&model_row.declaration, &actions);
-
-            let mut merged: Vec<EntityDecl> = Vec::new();
-            let mut kinds: Vec<EntityKind> = decl_kinds
-                .keys()
-                .chain(model_kinds.keys())
-                .copied()
-                .collect();
-            kinds.sort_by_key(|k| k.tag());
-            kinds.dedup();
-            for k in kinds {
-                let d = decl_kinds.get(&k).map(Vec::as_slice).unwrap_or(&[]);
-                let m = model_kinds.get(&k).map(Vec::as_slice).unwrap_or(&[]);
-                let mut rows = floor_by_declaration(m, d);
-                if k == EntityKind::ServiceClient {
-                    adopt_probe_facts(&mut rows, d);
-                }
-                merged.extend(rows);
-            }
-
-            out.insert(ComponentEntities {
-                pkg: decl_row.pkg.clone(),
-                component: decl_row.component.clone(),
-                class: decl_row.class.clone(),
-                declaration: if merged.is_empty() {
-                    decl_row.declaration.clone()
-                } else {
-                    Declaration::Stated(merged)
-                },
-            });
+            out.insert(merged_instance(
+                decl_row,
+                model_row,
+                &decl_row.component,
+                &decl_row.class,
+            ));
         }
 
         for (name, row) in &model_rows {
@@ -5826,7 +5765,7 @@ impl EntityInventory {
     /// The contract row a registered component pairs with. Its own name when
     /// the contract has a row by that name; else the one launch node that runs
     /// its executable from its package; else its own name, which then finds
-    /// no row. More than one such launch node is [`LaunchPairing::Ambiguous`].
+    /// no row. More than one such launch node is [`LaunchPairing::Each`].
     fn launch_node_for<'a>(
         &'a self,
         decl_row: &'a ComponentEntities,
@@ -5851,7 +5790,7 @@ impl EntityInventory {
         match via.as_slice() {
             [] => LaunchPairing::Name(own),
             [one] => LaunchPairing::Name(one),
-            _ => LaunchPairing::Ambiguous(via),
+            _ => LaunchPairing::Each(via),
         }
     }
 
@@ -5863,6 +5802,25 @@ impl EntityInventory {
     /// changes nothing else -- and those four fields are private, deliberately,
     /// so that a caller cannot assemble an inventory that says one thing in its
     /// rows and another in its provenance.
+    /// GitHub #7629 -- the rows of `pkg`'s registered component `component`:
+    /// its own row when it has one, else every instance a launch tree started
+    /// under another node name (each recorded with the component in `class`).
+    #[must_use]
+    pub fn instances_of(&self, pkg: &str, component: &str) -> Vec<&ComponentEntities> {
+        let own: Vec<&ComponentEntities> = self
+            .components
+            .iter()
+            .filter(|c| c.pkg == pkg && c.component == component)
+            .collect();
+        if !own.is_empty() {
+            return own;
+        }
+        self.components
+            .iter()
+            .filter(|c| c.pkg == pkg && c.class == component)
+            .collect()
+    }
+
     #[must_use]
     pub fn with_components(&self, components: Vec<ComponentEntities>) -> Self {
         Self {
@@ -5975,11 +5933,6 @@ impl EntityInventory {
             };
         }
 
-        if !self.ambiguous_launch.is_empty() {
-            return Derivation::Refused {
-                reason: self.ambiguous_launch.join("\n"),
-            };
-        }
         // Issue 1402 -- `NotLaunched` is deliberately NOT in this filter. It is
         // the half of the old `Absent` that says "this image does not run it",
         // and refusing on it voided the sizing of every component the image DOES
@@ -6968,16 +6921,32 @@ impl EntityInventory {
         // one key, so each kind is folded into its own list by the same rule.
         let table_for = |kind: EntityKind| {
             let mut merged: BTreeMap<(String, String), DeclaredQosHeaderRow> = BTreeMap::new();
+            // GitHub #7629 -- a component's TU table can cover several
+            // instances (one executable under several launch names). Their
+            // rows may disagree on one `(type, topic)`; a call site compiled
+            // once cannot equal both, so a disagreement asserts nothing rather
+            // than holding the code to whichever instance came last.
+            let mut split: std::collections::BTreeSet<(String, String)> = Default::default();
             for r in depth_rows
                 .iter()
                 .filter(|r| r.kind == kind)
                 .filter(|r| r.source == DepthSource::Stated)
             {
-                merged
-                    .entry((r.type_name.clone(), r.topic.clone()))
-                    .or_insert_with(|| blank(&r.type_name, &r.topic))
-                    .depth = Some(r.depth);
+                let key = (r.type_name.clone(), r.topic.clone());
+                let row = merged
+                    .entry(key.clone())
+                    .or_insert_with(|| blank(&r.type_name, &r.topic));
+                if row.depth.is_some_and(|d| d != r.depth) {
+                    split.insert(key);
+                }
+                row.depth = Some(r.depth);
             }
+            for key in &split {
+                if let Some(row) = merged.get_mut(key) {
+                    row.depth = None;
+                }
+            }
+            let mut seen_policy: std::collections::BTreeSet<(String, String)> = Default::default();
             for p in policies.iter().filter(|p| p.kind == kind) {
                 // `system_default` says "the middleware chooses", which no call
                 // site can disagree with -- it is not a column value.
@@ -6996,11 +6965,25 @@ impl EntityInventory {
                 if reliability.is_none() && durability.is_none() {
                     continue;
                 }
+                let key = (p.type_name.clone(), p.topic.clone());
+                let first = !seen_policy.contains(&key);
+                seen_policy.insert(key.clone());
                 let row = merged
-                    .entry((p.type_name.clone(), p.topic.clone()))
+                    .entry(key)
                     .or_insert_with(|| blank(&p.type_name, &p.topic));
-                row.reliability = reliability;
-                row.durability = durability;
+                // The same rule as the depth: instances that disagree on a
+                // policy leave it undeclared.
+                if first {
+                    row.reliability = reliability;
+                    row.durability = durability;
+                } else {
+                    if row.reliability != reliability {
+                        row.reliability = None;
+                    }
+                    if row.durability != durability {
+                        row.durability = None;
+                    }
+                }
             }
             merged.into_values().collect::<Vec<_>>()
         };
@@ -8517,6 +8500,81 @@ fn is_part_of_declared_action(e: &EntityDecl, actions: &[(EntityKind, String)]) 
                 .strip_prefix(action.as_str())
                 .is_some_and(|rest| rest.starts_with("/_action/"))
     })
+}
+
+/// A declaration's entities by kind, without the parts of an action either
+/// side declares whole (issue 2926).
+fn by_kind_without_parts(
+    d: &Declaration,
+    actions: &[(EntityKind, String)],
+) -> std::collections::BTreeMap<EntityKind, Vec<EntityDecl>> {
+    let mut m: std::collections::BTreeMap<EntityKind, Vec<EntityDecl>> =
+        std::collections::BTreeMap::new();
+    for e in d.entities() {
+        if is_part_of_declared_action(e, actions) {
+            continue;
+        }
+        m.entry(e.kind).or_default().push(e.clone());
+    }
+    m
+}
+
+/// One instance's row: the contract row `model_row` (one launch node) floored
+/// by the component's declaration `decl_row`, recorded under `component` with
+/// `class`. An instance keyed by its NODE name records the registered
+/// component in `class`, the convention a probe-stated model already uses
+/// (phase-517 W5), so a per-component consumer can find every instance of it
+/// ([`EntityInventory::instances_of`]).
+fn merged_instance(
+    decl_row: &ComponentEntities,
+    model_row: &ComponentEntities,
+    component: &str,
+    class: &str,
+) -> ComponentEntities {
+    // A component the declaration says nothing about is NOT a zero, so
+    // the model simply stands. `Declaration::None` IS a zero and the
+    // max still holds.
+    // Issue 2926 -- an action is ONE entity. A C or C++ action
+    // registration reaches the probe as its parts (the server's three
+    // services and two publishers, the client's three service clients
+    // and feedback subscription), while a contract states the action
+    // itself. Per kind they never meet, so the max kept both and every
+    // pool counted the action twice: measured +8,960 bytes of arena on
+    // a server image and +16,036 on a client, with the claim unchanged.
+    // Once either side declares the action, its parts are dropped from
+    // both, and the action prices them once.
+    let actions = declared_actions(&decl_row.declaration, &model_row.declaration);
+    let decl_kinds = by_kind_without_parts(&decl_row.declaration, &actions);
+    let model_kinds = by_kind_without_parts(&model_row.declaration, &actions);
+
+    let mut merged: Vec<EntityDecl> = Vec::new();
+    let mut kinds: Vec<EntityKind> = decl_kinds
+        .keys()
+        .chain(model_kinds.keys())
+        .copied()
+        .collect();
+    kinds.sort_by_key(|k| k.tag());
+    kinds.dedup();
+    for k in kinds {
+        let d = decl_kinds.get(&k).map(Vec::as_slice).unwrap_or(&[]);
+        let m = model_kinds.get(&k).map(Vec::as_slice).unwrap_or(&[]);
+        let mut rows = floor_by_declaration(m, d);
+        if k == EntityKind::ServiceClient {
+            adopt_probe_facts(&mut rows, d);
+        }
+        merged.extend(rows);
+    }
+
+    ComponentEntities {
+        pkg: decl_row.pkg.clone(),
+        component: component.to_string(),
+        class: class.to_string(),
+        declaration: if merged.is_empty() {
+            decl_row.declaration.clone()
+        } else {
+            Declaration::Stated(merged)
+        },
+    }
 }
 
 #[cfg(test)]
@@ -15679,27 +15737,163 @@ contracts:
         );
     }
 
+    /// GitHub #7629 -- one executable launched under two node names is two
+    /// INSTANCES of it, not a guess between two rows. The component's
+    /// declaration describes the binary, so it applies to both; each node's
+    /// contract row describes that node only. Here the two rows disagree (the
+    /// same subscription at depth 3 on `left` and 9 on `right`) and each
+    /// instance must carry its OWN row's depth, never the other's, while the
+    /// declaration's 40 timers count once per instance.
     #[test]
-    fn a_component_two_launch_nodes_run_refuses_as_ambiguous() {
-        // One executable launched twice under two node names, each with its own
-        // contract: which row describes the registered component is a guess.
-        let m = renamed_model(&[
-            ("left", "op_pkg", "op_node"),
-            ("right", "op_pkg", "op_node"),
-        ]);
+    fn a_component_two_launch_nodes_run_is_one_instance_per_node() {
+        let y = r#"
+meta: { version: 1 }
+structure:
+  nodes:
+    /left:
+      { scope: system.launch.xml, pkg: op_pkg, exec: op_node, node_name: left }
+    /right:
+      { scope: system.launch.xml, pkg: op_pkg, exec: op_node, node_name: right }
+  topics:
+    /left_in:
+      type: std_msgs/msg/Int32
+      sub: [/left/in]
+    /right_in:
+      type: std_msgs/msg/Int32
+      sub: [/right/in]
+contracts:
+  sub_endpoints:
+    /left/in:
+      qos: { depth: 3 }
+    /right/in:
+      qos: { depth: 9 }
+"#;
+        let m: SystemModel = serde_yaml_ng::from_str(y).expect("model fixture parses");
         let contract = EntityInventory::from_model(
             "contract",
             &nros_orchestration_ir::overlay::LoadedModel::bare(m),
         )
         .expect("a contract");
-        let merged = registered("op_pkg", "op_node").merged_per_kind_max(&contract);
-        match merged.derive() {
-            Derivation::Refused { reason } => assert!(
-                reason.contains("op_pkg::op_node is run by 2 launch nodes (left, right)"),
-                "{reason}"
+        let mut metadata = EntityInventory::new("nros-metadata.json");
+        metadata.insert(ComponentEntities {
+            pkg: "op_pkg".into(),
+            component: "op_node".into(),
+            class: "op_node".into(),
+            declaration: Declaration::Stated(EntityDecl::parse("timer*40").expect("spec parses")),
+        });
+        let merged = metadata.merged_per_kind_max(&contract);
+        let Derivation::Derived(k) = merged.derive() else {
+            panic!(
+                "two instances of one executable derive: {:?}",
+                merged.derive()
+            )
+        };
+        assert_eq!(
+            (
+                k.per_kind[EntityKind::Timer.tag()],
+                k.per_kind[EntityKind::Subscription.tag()]
             ),
-            other => panic!("an ambiguous pairing must refuse: {other:?}"),
-        }
+            (80, 2),
+            "every instance's 40 timers and its own subscription are counted"
+        );
+        assert!(k.max_cbs >= 82, "and each holds a slot: {}", k.max_cbs);
+
+        let depths = |node: &str| -> Vec<Option<u32>> {
+            merged
+                .components()
+                .into_iter()
+                .find(|c| c.component == node)
+                .unwrap_or_else(|| panic!("an instance row for `{node}`"))
+                .declaration
+                .entities()
+                .iter()
+                .filter(|e| e.kind == EntityKind::Subscription)
+                .map(|e| e.depth)
+                .collect()
+        };
+        assert_eq!(depths("left"), vec![Some(3)], "left carries its own row");
+        assert_eq!(depths("right"), vec![Some(9)], "right carries its own row");
+        assert!(
+            merged.components().iter().all(|c| c.component != "op_node"),
+            "the executable's name is no instance of its own"
+        );
+    }
+
+    /// GitHub #7629 -- the executable's TU is compiled once for every
+    /// instance, so its declared-QoS table is the union of the instances'
+    /// rows, found through `instances_of`. Where the instances agree on a
+    /// `(type, topic)` the depth is asserted; where they disagree no single
+    /// call site can equal both, so the depth asserts nothing.
+    #[test]
+    fn one_executables_instances_share_a_table_that_asserts_only_what_they_agree_on() {
+        let model = |left: u32, right: u32| -> EntityInventory {
+            let y = format!(
+                r#"
+meta: {{ version: 1 }}
+structure:
+  nodes:
+    /left:
+      {{ scope: system.launch.xml, pkg: op_pkg, exec: op_node, node_name: left }}
+    /right:
+      {{ scope: system.launch.xml, pkg: op_pkg, exec: op_node, node_name: right }}
+  topics:
+    /in:
+      type: std_msgs/msg/Int32
+      sub: [/left/in, /right/in]
+contracts:
+  sub_endpoints:
+    /left/in:
+      qos: {{ depth: {left} }}
+    /right/in:
+      qos: {{ depth: {right} }}
+"#
+            );
+            let m: SystemModel = serde_yaml_ng::from_str(&y).expect("model fixture parses");
+            let contract = EntityInventory::from_model(
+                "contract",
+                &nros_orchestration_ir::overlay::LoadedModel::bare(m),
+            )
+            .expect("a contract");
+            let mut metadata = EntityInventory::new("nros-metadata.json");
+            metadata.insert(ComponentEntities {
+                pkg: "op_pkg".into(),
+                component: "op_node".into(),
+                class: "op_node".into(),
+                declaration: Declaration::Absent,
+            });
+            let merged = metadata.merged_per_kind_max(&contract);
+            let instances = merged.instances_of("op_pkg", "op_node");
+            assert_eq!(
+                instances
+                    .iter()
+                    .map(|c| c.component.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["left", "right"],
+                "both instances are found from the executable"
+            );
+            let mut narrowed = EntityInventory::new("narrowed");
+            for c in instances {
+                narrowed.insert(c.clone());
+            }
+            narrowed
+        };
+        let asserted_depth = |inv: &EntityInventory| -> Option<u32> {
+            let DeclaredQosHeaderTable::Resolved { rows, .. } = inv.declared_qos_header_table()
+            else {
+                panic!("the table resolves")
+            };
+            rows.iter().find(|r| r.topic == "/in").and_then(|r| r.depth)
+        };
+        assert_eq!(
+            asserted_depth(&model(5, 5)),
+            Some(5),
+            "agreeing instances assert"
+        );
+        assert_eq!(
+            asserted_depth(&model(3, 9)),
+            None,
+            "disagreeing instances assert nothing"
+        );
     }
 
     #[test]

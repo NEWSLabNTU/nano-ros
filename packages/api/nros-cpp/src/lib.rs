@@ -10703,14 +10703,22 @@ pub unsafe extern "C" fn nros_cpp_report_setup_failure(
     node: *const c_char,
     rc: i32,
 ) {
-    let sched_task = unsafe { cstr_to_str(sched_task) }.unwrap_or("?");
-    match unsafe { cstr_to_str(node) } {
-        Some(node) => {
-            cpp_diag!("setup of sched task `{sched_task}` failed at node `{node}` (rc={rc})")
+    // GitHub #7629 -- a NULL `sched_task` is the image's one setup (no sched
+    // task table): the generated entry names the node whose component's
+    // configure failed, which until then ended the boot at "component setup
+    // failed with code N" with no line saying which component.
+    let node = unsafe { cstr_to_str(node) };
+    match (unsafe { cstr_to_str(sched_task) }, node) {
+        (Some(task), Some(node)) => {
+            cpp_diag!("setup of sched task `{task}` failed at node `{node}` (rc={rc})")
         }
-        None => {
-            cpp_diag!("setup of sched task `{sched_task}` failed before its first node (rc={rc})")
+        (Some(task), None) => {
+            cpp_diag!("setup of sched task `{task}` failed before its first node (rc={rc})")
         }
+        (None, Some(node)) => {
+            cpp_diag!("setup failed at node `{node}`: its component's configure returned {rc}")
+        }
+        (None, None) => cpp_diag!("setup failed (rc={rc})"),
     }
 }
 

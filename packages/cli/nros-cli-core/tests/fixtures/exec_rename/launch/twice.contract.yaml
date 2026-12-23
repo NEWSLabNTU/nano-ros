@@ -1,4 +1,5 @@
-# Both launch nodes run `op_pkg/op_node`, and the contract describes each.
+# Both launch nodes run `op_pkg/op_node`, and the contract describes each,
+# differently (GitHub #7629): each instance keeps its own row.
 
 nodes:
   left:
@@ -6,7 +7,7 @@ nodes:
       out: { qos: { depth: 1 } }
   right:
     pub:
-      out: { qos: { depth: 1 } }
+      out: { qos: { depth: 4 } }
 
 topics:
   /left_out:
