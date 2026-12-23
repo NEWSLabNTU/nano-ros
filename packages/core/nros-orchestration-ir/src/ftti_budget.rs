@@ -86,7 +86,7 @@ use ros_launch_manifest_derive::levels::{self, Role, Row};
 /// a reader of [`HazardBudget::binding`] needs no rlm dependency of its own).
 pub use ros_launch_manifest_derive::levels::{Deadline, Judgement};
 use ros_launch_manifest_model::{
-    FaultKind, HazardContract, LevelRole, ModeContract, PathContract, SystemModel,
+    DetectMechanism, FaultKind, HazardContract, LevelRole, ModeContract, PathContract, SystemModel,
 };
 use ros_launch_manifest_sched::EffectiveTrigger;
 
@@ -101,6 +101,67 @@ pub struct Detector {
     pub endpoint: String,
     /// Worst-case detection latency, ms.
     pub bound_ms: f64,
+    // GitHub #7573.
+    /// The topic's other detectors, slower by their declared bounds. Each
+    /// fires too, so the first to fire detects the fault: the realized check
+    /// falls back on them when this one has no bound.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<Detector>,
+}
+
+// GitHub #7573.
+/// The detector rule of a subscriber's QoS deadline it reacts to
+/// (`mechanism: qos`, rlm's default): the executor arms the deadline as a
+/// timer restarted by each sample and runs the reaction when it expires.
+pub const QOS_DEADLINE_RULE: &str = "qos-deadline";
+
+// GitHub #7573.
+/// One subscriber whose missed QoS deadline the executor detects and reacts
+/// to: the analysis's detector and the runtime's deadline slot are both made
+/// from these rows ([`qos_deadline_handlers`]), so one exists exactly when the
+/// other does.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct QosDeadlineHandler {
+    /// The subscriber endpoint, `<node_fqn>/<endpoint>`.
+    pub sub_endpoint: String,
+    /// The subscriber's node: the slot shares its executor.
+    pub node_fqn: String,
+    /// The reaction path (a `node_paths` key), run as the handler's job.
+    pub reaction_path: String,
+    /// The QoS deadline, ms.
+    pub deadline_ms: f64,
+}
+
+// GitHub #7573.
+/// Every subscriber endpoint whose QoS deadline is a detector: it states
+/// `qos.deadline_ms` and an `on_violation` with `mechanism: qos` (rlm's
+/// default) whose `on` covers omission (an empty `on` means the default
+/// classes, which do), and its reaction path is on its own node. A reaction
+/// on another node has no slot to run in, so it is no row (the runtime
+/// reports it unwired).
+#[must_use]
+pub fn qos_deadline_handlers(model: &SystemModel) -> Vec<QosDeadlineHandler> {
+    let node_of = |r: &str| r.rsplit_once('/').map(|(n, _)| n.to_string());
+    model
+        .contracts
+        .sub_endpoints
+        .iter()
+        .filter_map(|(sub, c)| {
+            let v = c.on_violation.as_ref()?;
+            let deadline_ms = c.qos.as_ref()?.deadline_ms?;
+            let covers = v.on.is_empty() || v.on.contains(&FaultKind::Omission);
+            let node_fqn = node_of(sub)?;
+            (v.mechanism == DetectMechanism::Qos
+                && covers
+                && node_of(&v.reaction).as_deref() == Some(node_fqn.as_str()))
+            .then(|| QosDeadlineHandler {
+                sub_endpoint: sub.clone(),
+                node_fqn,
+                reaction_path: v.reaction.clone(),
+                deadline_ms,
+            })
+        })
+        .collect()
 }
 
 /// The reaction term of a level: the path it runs.
@@ -478,12 +539,8 @@ impl std::error::Error for FttiBudgetError {}
 /// The fastest detector this image bakes for `kind` on `topic`.
 fn detector(model: &SystemModel, topic: &str, kind: FaultKind) -> Option<Detector> {
     let wiring = model.structure.topics.get(topic)?;
-    let mut best: Option<Detector> = None;
-    let mut offer = |d: Detector| {
-        if best.as_ref().is_none_or(|b| d.bound_ms < b.bound_ms) {
-            best = Some(d);
-        }
-    };
+    let mut offers: Vec<Detector> = Vec::new();
+    let mut offer = |d: Detector| offers.push(d);
     let age_rule = match kind {
         FaultKind::Omission | FaultKind::Loss | FaultKind::Late => Some("silence-runtime"),
         // rlm v0.3.13's communication classes need the previous stamp of
@@ -514,10 +571,31 @@ fn detector(model: &SystemModel, topic: &str, kind: FaultKind) -> Option<Detecto
                 rule,
                 endpoint: sub.clone(),
                 bound_ms: age.max(1.0),
+                also: Vec::new(),
+            });
+        }
+        // GitHub #7573 -- a subscriber whose QoS deadline the executor
+        // detects (one row per deadline slot) detects the same silence: no
+        // sample within `deadline` of the last.
+        for h in qos_deadline_handlers(model)
+            .into_iter()
+            .filter(|h| wiring.subscribers.contains(&h.sub_endpoint))
+        {
+            offer(Detector {
+                topic: topic.to_string(),
+                rule: QOS_DEADLINE_RULE,
+                endpoint: h.sub_endpoint,
+                bound_ms: h.deadline_ms.max(1.0),
+                also: Vec::new(),
             });
         }
     }
-    best
+    // The fastest by its declared bound; the others ride along, in order.
+    offers.sort_by(|a, b| a.bound_ms.total_cmp(&b.bound_ms));
+    let mut offers = offers.into_iter();
+    let mut best = offers.next()?;
+    best.also = offers.collect();
+    Some(best)
 }
 
 /// What would give `topic` an executor-side detector (rlm register K16): a
@@ -1048,6 +1126,63 @@ pub(crate) mod tests {
         assert_eq!(b.total_ms(), Some(130.0));
         assert!(!b.misses_a_deadline());
         check_model(&m).expect("130 ms fits a 500 ms FTTI");
+    }
+
+    /// GitHub #7573 -- a subscriber reacting to its QoS deadline (`mechanism:
+    /// qos`, the default) is a detector of the guard's silence, charged its
+    /// deadline. A silence monitor on the same topic rides along for the
+    /// realized check. Another mechanism is no QoS deadline detector.
+    #[test]
+    fn a_reacting_qos_deadline_is_a_detector() {
+        const QOS_40: &str = "      qos:\n        deadline_ms: 40.0\n      on_violation:\n        \
+                              on: [omission]\n        reaction: /handler/stop_path\n";
+        let m = parse(&model_yaml(QOS_40, "", &hazard_with_ftti("500.0"), ""));
+        let d = hazard_budgets(&m).expect("resolves")[0]
+            .detection
+            .clone()
+            .expect("observed");
+        assert_eq!((d.rule, d.bound_ms), (QOS_DEADLINE_RULE, 40.0));
+        assert!(d.also.is_empty());
+
+        let both = format!("      max_outage_ms: 100.0\n{QOS_40}");
+        let m = parse(&model_yaml(&both, "", &hazard_with_ftti("500.0"), ""));
+        let d = hazard_budgets(&m).expect("resolves")[0]
+            .detection
+            .clone()
+            .expect("observed");
+        assert_eq!(
+            d.rule, QOS_DEADLINE_RULE,
+            "the faster by its declared bound"
+        );
+        let also: Vec<_> = d.also.iter().map(|a| (a.rule, a.bound_ms)).collect();
+        assert_eq!(also, [("silence-runtime", 100.0)]);
+
+        // No deadline slot, so no detector: another mechanism, an `on` that
+        // does not cover omission.
+        for other in [
+            QOS_40.replace(
+                "on: [omission]",
+                "on: [omission]\n        mechanism: application",
+            ),
+            QOS_40.replace("on: [omission]", "on: [late]"),
+        ] {
+            let m = parse(&model_yaml(&other, "", &hazard_with_ftti("500.0"), ""));
+            assert!(
+                hazard_budgets(&m).expect("resolves")[0].detection.is_none(),
+                "{other}"
+            );
+            assert!(qos_deadline_handlers(&m).is_empty(), "{other}");
+        }
+        let m = parse(&model_yaml(QOS_40, "", &hazard_with_ftti("500.0"), ""));
+        assert_eq!(
+            qos_deadline_handlers(&m),
+            [QosDeadlineHandler {
+                sub_endpoint: "/handler/scan".into(),
+                node_fqn: "/handler".into(),
+                reaction_path: "/handler/stop_path".into(),
+                deadline_ms: 40.0,
+            }]
+        );
     }
 
     /// The negative control: the same image with an FTTI below the sum

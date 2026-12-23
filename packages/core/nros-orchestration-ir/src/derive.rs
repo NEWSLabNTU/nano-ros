@@ -2365,6 +2365,7 @@ mod tests {
                     rmw_write: None,
                     measure_whole_tail: false,
                     board_cores: None,
+                    deadline_detection: None,
                 },
             )
         };

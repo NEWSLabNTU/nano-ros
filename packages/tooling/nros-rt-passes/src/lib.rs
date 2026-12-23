@@ -610,6 +610,7 @@ pub const FTTI_REALIZED: Pass = Pass {
             plans: &dir.levels,
             kernel_budget: rir.kernel_budget,
             arrival_waits_a_pass: rir.arrival_waits_a_pass,
+            deadline_detection: rir.deadline_detection,
             overheads: &rir.overheads,
             n_cores: rir.cores.n_cores.unwrap_or(1),
             rmw: rir.rmw(),
@@ -843,6 +844,7 @@ pub fn lower(
         facts.rmw_locks.clone(),
     )
     .with_rmw_tasks(facts.rmw_tasks.clone())
+    .with_deadline_detection(facts.deadline_detection)
     .with_rmw_write(facts.rmw_write.clone())
     // GitHub #6861: costed by the board's timing profile, as the overheads are.
     .with_session_drive(facts.session_drive_costed())
@@ -939,6 +941,13 @@ pub fn help_for(dim: &str) -> Option<&'static str> {
         "wake-rate" => {
             "state the period of the wake source the reason names, where its requester is \
              configured (the RMW's polling or keepalive knob, or the monitor row's period)"
+        }
+        // GitHub #7573.
+        "deadline-detection" => {
+            "state where the RMW backend restarts a subscription's QoS deadline, \
+             `deadline_anchored_at_arrival = true` (stamped at arrival in the executor's \
+             clock) or `false` (restarted at the take) under `[rmw.facts]` in its \
+             `nros-rmw.toml`, or accept the gap for this image"
         }
         "tick" => {
             "state the kernel's tick period, `tick_us`, in the timing profile this image \
@@ -1102,9 +1111,8 @@ pub fn diag_for(dim: &str) -> Option<Diag> {
         | "message-burst" | "slot-rmw" | "floating-work" | "served-release" | "merge-release"
         | "topic-rate" | "rmw-locks" | "rmw-lock-io" | "queue-depth" | "level-order" | "tick"
         | "transport-delay" | "wake-granularity" | "monitor-check-cost" | "clock-offset"
-        | "startup" | "mode-change" | "wake-rate" | "session-reconnect" | "core-count" => {
-            Diag::RtPremiseUnstated
-        }
+        | "startup" | "mode-change" | "wake-rate" | "session-reconnect" | "core-count"
+        | "deadline-detection" => Diag::RtPremiseUnstated,
         // GitHub #6307: the host board's count is its machine's.
         "cores-host" => Diag::RtCoresHostDecided,
         // GitHub #6327 (RFC-0151 D15): the analysable profile's restrictions,
