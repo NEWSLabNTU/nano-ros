@@ -12158,6 +12158,125 @@ fn a_job_that_waits_past_its_deadline_and_runs_briefly_is_reported_missed() {
     assert_eq!(executor.callback_counters()[h_brief.slot()], brief);
 }
 
+private_test_clock!(counters_burst_clock);
+
+/// GitHub #7561 -- each message of a burst is judged as its own job, from the
+/// instant the executor first found the subscription ready, so a response is
+/// never short and a miss cannot hide. A slow service runs first, 5 ms; then
+/// two messages of 1 ms each. The second is done 7 ms after the slot was found
+/// ready, past its 6.5 ms deadline, and is reported; the first, done at 6 ms,
+/// is not. Timed from its own call the second would read 1 ms and pass.
+#[test]
+fn a_later_message_of_a_burst_that_misses_its_deadline_is_reported() {
+    counters_burst_clock::claim_at_us(1_000_000);
+    use crate::executor::{
+        ResponseFrom,
+        sched_context::{DeadlineAction, OptUs, SchedContext},
+    };
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_burst_clock::now_us);
+    let nid = executor.node_builder("burst").build().unwrap();
+    let h_slow = executor
+        .node_mut(nid)
+        .create_service::<TestService, _>("/slow", move |req: &TestServiceRequest| {
+            counters_burst_clock::advance_ms(5);
+            TestServiceReply { sum: req.a }
+        })
+        .unwrap();
+    let h_sub = executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/burst", move |_m: &TestMsg| {
+            counters_burst_clock::advance_ms(1);
+        })
+        .unwrap();
+    let sc = executor
+        .create_sched_context(SchedContext {
+            deadline_us: OptUs::from_us(6_500),
+            deadline_action: DeadlineAction::Warn,
+            ..Default::default()
+        })
+        .unwrap();
+    executor.bind_handle_to_sched_context(h_sub, sc).unwrap();
+
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let (d, n) = encode_test_msg(1);
+    let off = executor.entries[h_slow.slot()].as_ref().unwrap().offset;
+    unsafe { &*(arena_ptr.add(off) as *const MockServiceServer) }.load(d, n);
+    let off = executor.entries[h_sub.slot()].as_ref().unwrap().offset;
+    for v in [2, 3] {
+        let (d, n) = encode_test_msg(v);
+        unsafe { &*(arena_ptr.add(off) as *const MockSubscriber) }.load(d, n);
+    }
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+
+    let mut misses = alloc::vec::Vec::new();
+    executor.drain_violations(|v| {
+        if v.rule == "deadline-miss-runtime" {
+            misses.push((v.measured, v.declared));
+        }
+    });
+    assert_eq!(misses.len(), 1, "the second message only: {misses:?}");
+    assert!(misses[0].0 >= 7_000 && misses[0].1 == 6_500, "{misses:?}");
+    let c = executor.callback_counters()[h_sub.slot()];
+    assert_eq!((c.jobs, c.missed), (2, 1), "{c:?}");
+    assert!(c.resp_max_us >= 7_000, "{c:?}");
+    assert!(
+        c.exec_max_us < 2_000,
+        "one message's execution, not the burst's: {c:?}"
+    );
+    assert_eq!(c.response_from, ResponseFrom::BurstReadiness, "{c:?}");
+}
+
+/// GitHub #7561 -- running a burst one message per call leaves the drain as
+/// it was: a pass runs the messages that waited when its dispatch began, in
+/// order, and a message that arrives during the burst waits for the next
+/// pass. Counted once in `subscriptions_processed`, one job per message in
+/// the callback's counters.
+#[test]
+fn a_burst_runs_the_same_messages_in_the_same_order_as_one_call_did() {
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    let nid = executor.node_builder("order").build().unwrap();
+    let seen = alloc::sync::Arc::new(std::sync::Mutex::new(alloc::vec::Vec::new()));
+    let late = alloc::sync::Arc::new(core::sync::atomic::AtomicUsize::new(0));
+    let (seen_cb, late_cb) = (seen.clone(), late.clone());
+    let h = executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/order", move |m: &TestMsg| {
+            seen_cb.lock().unwrap().push(m.data);
+            // The first message brings a fourth into the transport.
+            let addr = late_cb.load(core::sync::atomic::Ordering::Relaxed);
+            if m.data == 1 && addr != 0 {
+                let (d, n) = encode_test_msg(4);
+                unsafe { &*(addr as *const MockSubscriber) }.load(d, n);
+            }
+        })
+        .unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let off = executor.entries[h.slot()].as_ref().unwrap().offset;
+    let sub = unsafe { arena_ptr.add(off) } as *const MockSubscriber;
+    late.store(sub as usize, core::sync::atomic::Ordering::Relaxed);
+    for v in [1, 2, 3] {
+        let (d, n) = encode_test_msg(v);
+        unsafe { &*sub }.load(d, n);
+    }
+    let first = executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [1, 2, 3],
+        "the pass runs what waited"
+    );
+    assert_eq!(first.subscriptions_processed, 1, "one dispatch");
+    let second = executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [1, 2, 3, 4],
+        "the late one, next pass"
+    );
+    assert_eq!(second.subscriptions_processed, 1);
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!(c.jobs, 4, "one job per message: {c:?}");
+}
+
 private_test_clock!(counters_timer_release_clock);
 
 /// #6572 -- a steady-clock timer's release is its due instant, exactly: a
@@ -23052,8 +23171,13 @@ fn a_deferred_subscription_is_queued_by_the_spin_and_run_by_the_host() {
     // #6328 -- the drain is a dispatch path: the job counts there, timed,
     // and its response runs from when the first spin found it ready.
     let c = executor.callback_counters()[id.slot()];
-    assert_eq!((c.jobs, c.timed_jobs), (1, 1), "{c:?}");
-    assert_eq!(c.response_from, crate::executor::ResponseFrom::Readiness);
+    // GitHub #7561: one job per message, so the burst of two is two jobs,
+    // the second measured from the slot's first readiness too.
+    assert_eq!((c.jobs, c.timed_jobs), (2, 2), "{c:?}");
+    assert_eq!(
+        c.response_from,
+        crate::executor::ResponseFrom::BurstReadiness
+    );
     assert!(c.resp_max_us >= c.exec_max_us, "{c:?}");
 
     // Nothing new arrived: the next spin queues nothing.

@@ -29,6 +29,18 @@
 //!     a LOWER BOUND on the real one ([`ResponseFrom::Readiness`]). An
 //!     observed maximum above an analysed bound is still a real miss; one
 //!     below it is no counterexample, never a proof.
+//!   - each later message of a burst one dispatch runs: the
+//!     same instant, the subscription's first readiness, not the message's
+//!     own turn ([`ResponseFrom::BurstReadiness`]). Measuring it from the
+//!     dispatch start would read short and could hide a miss.
+//!
+//!   **This is not end-to-end.** Every subscription response, a burst's or
+//!   not, starts when the executor first saw the subscription ready. Time a
+//!   message spent in the transport before that scan (the network, the RMW's
+//!   own queue) is not in it, so neither the counters nor the deadline rule
+//!   see it. The response-time analysis takes its release from the same
+//!   instant, so the two agree; the transport's share belongs to the path's
+//!   latency budget, not to a callback's deadline.
 //! * **Missed** counts the jobs the runtime deadline rule
 //!   (`deadline-miss-runtime`) judged late: a response above the bound
 //!   SchedContext's `deadline_us`. The rule judges the same lower-bound
@@ -53,6 +65,13 @@ pub enum ResponseFrom {
     /// From the job's release itself (a steady-clock timer's due instant):
     /// the response exactly, to the clock's resolution.
     Release = 2,
+    // GitHub #7561.
+    /// A later message of a burst, from the instant the
+    /// executor first found its subscription ready. No later message was
+    /// first seen before that, so this over-states the response from its own
+    /// first sighting: a deadline judged on it can raise a false alarm, never
+    /// hide a miss.
+    BurstReadiness = 3,
 }
 
 /// One callback slot's counters. Read-only to a user; the executor fills it.
@@ -84,6 +103,10 @@ pub struct CallbackCounters {
     // the running job's exact release (`ready_exact`).
     ready_at_us: Option<u64>,
     ready_exact: bool,
+    // GitHub #7561.
+    /// The stamp is the slot's first readiness, standing for a
+    /// later message of a burst ([`ResponseFrom::BurstReadiness`]).
+    ready_burst: bool,
 }
 
 impl Default for CallbackCounters {
@@ -101,6 +124,7 @@ impl Default for CallbackCounters {
             response_from: ResponseFrom::None,
             ready_at_us: None,
             ready_exact: false,
+            ready_burst: false,
         }
     }
 }
@@ -127,6 +151,24 @@ impl CallbackCounters {
         if self.ready_at_us.is_none() {
             self.ready_at_us = Some(now_us);
         }
+    }
+
+    /// The readiness stamp standing now, if any: the instant the slot was
+    /// first found ready since its last job.
+    #[cfg_attr(not(any(has_rmw, test)), allow(dead_code))]
+    pub(crate) fn ready_at(&self) -> Option<u64> {
+        self.ready_at_us
+    }
+
+    // GitHub #7561.
+    /// The next job is a later message of a burst whose slot
+    /// was first found ready at `stamp_us`: its response is measured from
+    /// there, never from its own dispatch, so it is never short.
+    #[cfg_attr(not(any(has_rmw, test)), allow(dead_code))]
+    pub(crate) fn mark_burst_ready(&mut self, stamp_us: u64) {
+        self.ready_at_us = Some(stamp_us);
+        self.ready_exact = false;
+        self.ready_burst = true;
     }
 
     /// The job now dispatching was released at `release_us`, exactly (a
@@ -166,16 +208,20 @@ impl CallbackCounters {
         let Some((start, end)) = span_us else {
             self.ready_at_us = None;
             self.ready_exact = false;
+            self.ready_burst = false;
             return;
         };
         let resp = self.response_us(start, end);
         let from = if self.ready_exact {
             ResponseFrom::Release
+        } else if self.ready_burst {
+            ResponseFrom::BurstReadiness
         } else {
             ResponseFrom::Readiness
         };
         self.ready_at_us = None;
         self.ready_exact = false;
+        self.ready_burst = false;
         let exec = clamp_us(end.saturating_sub(start));
         self.timed_jobs = self.timed_jobs.saturating_add(1);
         self.exec_min_us = self.exec_min_us.min(exec);

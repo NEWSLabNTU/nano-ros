@@ -340,6 +340,11 @@ impl OpenHandoff for DefaultHandoff {
 /// # Safety
 /// `backing` came from `default_backing`, and `exec` is the executor opened
 /// over it.
+// GitHub #7561 -- how many jobs of one burst the dispatch loop times
+// separately; the rest of a longer burst is counted with its last job. The
+// in-place bound, so an in-place burst is always timed message by message.
+const BURST_JOB_SPANS: usize = super::arena::IN_PLACE_DRAIN_LIMIT;
+
 #[cfg(all(feature = "alloc", feature = "rmw-cffi"))]
 unsafe fn take_default_backing(exec: &mut Executor<'_>, backing: *mut [MaybeUninit<u64>]) {
     // SAFETY: forwarded from this fn's contract.
@@ -2638,6 +2643,10 @@ pub struct Executor<'s> {
     /// Issue 2146 -- deferred slots queued by a spin and not yet run by
     /// `run_deferred` / `run_deferred_handle`.
     pub(crate) deferred_pending: super::slot_mask::SlotMask,
+    /// GitHub #7561 -- subscription slots whose dispatch runs a burst (a
+    /// ring-buffered or in-place subscription): the pass calls the entry once
+    /// per message, so each message ends its own job. One bit per slot.
+    pub(crate) burst_mask: super::slot_mask::SlotMask,
     /// Issue 2146 -- the host's `(notifier, ctx)`, called once per queueing.
     pub(crate) defer_notify: Option<(super::types::DeferNotify, *mut core::ffi::c_void)>,
     /// Phase 104.C.3 — extra sessions opened by `node_builder.rmw()`
@@ -3278,6 +3287,7 @@ impl<'s> Executor<'s> {
             component_slots,
             deferred_mask: super::slot_mask::SlotMask::EMPTY,
             deferred_pending: super::slot_mask::SlotMask::EMPTY,
+            burst_mask: super::slot_mask::SlotMask::EMPTY,
             defer_notify: None,
             extra_sessions,
             extra_session_ids,
@@ -10096,6 +10106,7 @@ impl<'s> Executor<'s> {
         }
         // Issue 2146 -- the slot's next occupant starts inline and unqueued.
         self.forget_deferred(index);
+        self.burst_mask.clear(index);
         let Some(meta) = self.entries[index].take() else {
             return false;
         };
@@ -10677,6 +10688,9 @@ impl<'s> Executor<'s> {
         #[cfg(feature = "profile-mode")]
         super::profile::on_register(self.arena.as_ptr() as usize, slot, meta.kind, name);
         self.entries[slot] = Some(meta);
+        // GitHub #7561 -- a slot starts as no burst; a draining
+        // registration marks it after this call.
+        self.burst_mask.clear(slot);
         // Issue 2018 -- the registering level's own context (0, the default,
         // when it has none); a node or group binding still overrides it.
         if let Some(b) = self.sched_context_bindings.get_mut(slot) {
@@ -11344,6 +11358,8 @@ impl<'s> Executor<'s> {
                 drop_fn: drop_entry::<SubInplaceEntry<M, F>>,
             };
             self.emplace_entry(slot, meta, TraceName::Text(topic_name));
+            // GitHub #7561 -- an in-place dispatch runs a burst.
+            self.burst_mask.set(slot);
             // phase-397 W2 — this entry's arrivals mark its slot and wake this executor.
             // SAFETY: a `SubInplaceEntry<M, F>` was written at `entry_offset` just above.
             unsafe {
@@ -11394,6 +11410,10 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<Entry<M, F>>,
         };
         self.emplace_entry(slot, meta, TraceName::Text(topic_name));
+        // GitHub #7561 -- a ring (depth above one) runs a burst.
+        if qos.depth > 1 {
+            self.burst_mask.set(slot);
+        }
         // phase-397 W2 — this entry's arrivals mark its slot and wake this executor.
         // SAFETY: a `Entry<M, F>` was written at `entry_offset` just above.
         unsafe {
@@ -11516,6 +11536,8 @@ impl<'s> Executor<'s> {
             // Same trace name as the buffered arm, so a trace reads the same
             // whichever dispatch the backend chose.
             self.emplace_entry(slot, meta, TraceName::Slot("sub", slot));
+            // GitHub #7561 -- an in-place dispatch runs a burst.
+            self.burst_mask.set(slot);
             // phase-397 W2 — this entry's arrivals mark its slot and wake this executor.
             // SAFETY: a `Entry<F>` was written at `entry_offset` just above.
             unsafe {
@@ -11968,6 +11990,10 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<Entry<F>>,
         };
         self.emplace_entry(slot, meta, TraceName::Slot("sub", slot));
+        // GitHub #7561 -- a ring (depth above one) runs a burst.
+        if qos.depth > 1 {
+            self.burst_mask.set(slot);
+        }
         // phase-397 W2 — this entry's arrivals mark its slot and wake this executor.
         // SAFETY: a `Entry<F>` was written at `entry_offset` just above.
         unsafe {
@@ -12991,6 +13017,8 @@ impl<'s> Executor<'s> {
                 drop_fn: drop_entry::<super::arena::SubInplaceRawCEntry>,
             };
             self.emplace_entry(slot, meta, TraceName::Text(topic_name));
+            // GitHub #7561 -- an in-place dispatch runs a burst.
+            self.burst_mask.set(slot);
             // phase-397 W2 — this entry's arrivals mark its slot and wake this executor.
             // SAFETY: a `super::arena::SubInplaceRawCEntry` was written at `entry_offset` just above.
             unsafe {
@@ -13050,6 +13078,10 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<SubBufferedRawCEntry>,
         };
         self.emplace_entry(slot, meta, TraceName::Text(topic_name));
+        // GitHub #7561 -- a ring (depth above one) runs a burst.
+        if qos.depth > 1 {
+            self.burst_mask.set(slot);
+        }
         // phase-397 W2 — this entry's arrivals mark its slot and wake this executor.
         // SAFETY: a `SubBufferedRawCEntry` was written at `entry_offset` just above.
         unsafe {
@@ -13187,6 +13219,10 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<SubBufferedTypedCEntry>,
         };
         self.emplace_entry(slot, meta, TraceName::Text(topic_name));
+        // GitHub #7561 -- a ring (depth above one) runs a burst.
+        if qos.depth > 1 {
+            self.burst_mask.set(slot);
+        }
         // phase-397 W2 — this entry's arrivals mark its slot and wake this executor.
         // SAFETY: a `SubBufferedTypedCEntry` was written at `entry_offset` just above.
         unsafe {
@@ -15850,7 +15886,9 @@ impl<'s> Executor<'s> {
             // because the 141 acceptance is specifically
             // wake-to-subscription-dispatch latency.
             #[cfg(feature = "wake-latency-probe")]
-            if matches!(meta.kind, EntryKind::Subscription) {
+            if matches!(meta.kind, EntryKind::Subscription)
+                && super::arena::burst_taken(delta_us).is_none()
+            {
                 super::wake_probe::on_dispatch();
             }
             let data_ptr = unsafe { arena_ptr.add(meta.offset) };
@@ -15872,6 +15910,9 @@ impl<'s> Executor<'s> {
             let took = Took::of(&processed);
             match processed {
                 Ok(true) => match meta.kind {
+                    // GitHub #7561 -- a burst's later calls are the same
+                    // dispatch: it is counted once, as before.
+                    EntryKind::Subscription if super::arena::burst_taken(delta_us).is_some() => {}
                     EntryKind::Subscription => result.subscriptions_processed += 1,
                     EntryKind::Service
                     | EntryKind::ServiceClient
@@ -16115,10 +16156,45 @@ impl<'s> Executor<'s> {
                 // #6379 -- link, then window; see the timer sweep above.
                 // SAFETY: the pass holds the lock; `s` is not used again
                 // until it is derived afresh below.
+                // GitHub #7561 -- read before the window opens: `s` is not
+                // used again until it is derived afresh after the callback.
+                let bursts = matches!(meta.kind, EntryKind::Subscription) && s.burst_mask.test(i);
                 let link = window_lock.map(|_| unsafe { Self::link_window(this, &mut rec) });
                 let window = window_lock.map(super::exec_lock::Window::open);
-                let took = dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
-                let did_work = matches!(took, Took::Work);
+                let mut took = dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
+                // GitHub #7561 -- a burst runs one message per call, so each
+                // message ends its own job: where one ends and the next begins
+                // is stamped here, and each is judged and counted below, once
+                // the window has closed. Which messages run, and in what
+                // order, is the drain's as before: the entry answers a later
+                // call (`BURST_NEXT`) from what its first call buffered (a
+                // ring), or up to its bound (in place).
+                let mut job_ends: heapless::Vec<u64, BURST_JOB_SPANS> = heapless::Vec::new();
+                let mut later_jobs = 0usize;
+                if bursts && matches!(took, Took::Work) {
+                    loop {
+                        let end = start_us.map(|_| read_us());
+                        let next = super::arena::BURST_NEXT | (later_jobs as u64 + 1);
+                        match dispatch_one(&meta, i, arena_ptr, next, &mut result) {
+                            Took::Work => {
+                                if let Some(end) = end {
+                                    // Full: the rest of the burst is counted
+                                    // with its last job, a longer job and
+                                    // never a shorter one.
+                                    let _ = job_ends.push(end);
+                                }
+                                later_jobs += 1;
+                            }
+                            Took::Nothing => break,
+                            Took::Refused => {
+                                // As one call that failed part-way answered.
+                                took = Took::Refused;
+                                break;
+                            }
+                        }
+                    }
+                }
+                let did_work = matches!(took, Took::Work) || later_jobs > 0;
                 let end_us = start_us.map(|_| read_us());
                 drop(window);
                 drop(link);
@@ -16185,14 +16261,63 @@ impl<'s> Executor<'s> {
                 // zero response, the most optimistic value there is.
                 let span = start_us.zip(end_us).filter(|_| mon_clock.is_some());
                 let release = Self::timer_release_us(timer_pre, delta_us, now_us_this_spin);
-                s.finish_job(
-                    i,
-                    did_work,
-                    span,
-                    release,
-                    &mut deadline_misses,
-                    &mut skipped_scs,
-                );
+                if later_jobs == 0 {
+                    s.finish_job(
+                        i,
+                        did_work,
+                        span,
+                        release,
+                        &mut deadline_misses,
+                        &mut skipped_scs,
+                    );
+                } else if let (Some(start), Some(end)) = (start_us, end_us) {
+                    // GitHub #7561 -- one job per message of the burst. Each
+                    // later message is measured from the instant the slot was
+                    // first found ready, never from its own call or the
+                    // dispatch start, which would make it look short and could
+                    // hide a miss. With no stamp (no scan saw it), the first
+                    // job's own rule: its start.
+                    let stamp = s
+                        .callback_counters
+                        .get(i)
+                        .and_then(|c| c.ready_at())
+                        .unwrap_or(start);
+                    let mut from = start;
+                    for (k, to) in job_ends.iter().copied().chain([end]).enumerate() {
+                        if k > 0
+                            && let Some(c) = s.callback_counters.get_mut(i)
+                        {
+                            c.mark_burst_ready(stamp);
+                        }
+                        s.finish_job(
+                            i,
+                            true,
+                            mon_clock.is_some().then_some((from, to)),
+                            None,
+                            &mut deadline_misses,
+                            &mut skipped_scs,
+                        );
+                        from = to;
+                    }
+                } else {
+                    // No clock: the jobs are counted, untimed.
+                    for _ in 0..=later_jobs {
+                        s.finish_job(i, true, None, None, &mut deadline_misses, &mut skipped_scs);
+                    }
+                }
+                // Past the stamps kept: counted, and spanned by the last
+                // timed job above (a longer job, never a shorter one).
+                if start_us.zip(end_us).is_some() {
+                    for _ in job_ends.len()..later_jobs {
+                        s.finish_job(i, true, None, None, &mut deadline_misses, &mut skipped_scs);
+                    }
+                }
+                // What one call of the whole burst would have answered.
+                let took = if matches!(took, Took::Refused) || !did_work {
+                    took
+                } else {
+                    Took::Work
+                };
                 s.finish_dispatch(i, took);
             }
             if repick {

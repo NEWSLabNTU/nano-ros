@@ -196,7 +196,38 @@ impl<'s> Executor<'s> {
         // `try_process` was registered for, and nothing else runs it (the slot
         // is marked dispatching). `delta_us` is only read by a timer, which
         // cannot be deferred, so 0 is never observed.
-        let processed = unsafe { try_process(data_ptr, 0, slot as u8) };
+        let mut processed = unsafe { try_process(data_ptr, 0, slot as u8) };
+        // GitHub #7561 -- a burst runs one message per call, as in the spin's
+        // dispatch: each message ends its own job. The entry answers a later
+        // call from what its first call buffered, or up to its bound.
+        let mut job_ends: heapless::Vec<u64, { super::arena::IN_PLACE_DRAIN_LIMIT }> =
+            heapless::Vec::new();
+        let mut later_jobs = 0usize;
+        if self.burst_mask.test(slot)
+            && matches!(kind, EntryKind::Subscription)
+            && matches!(processed, Ok(true))
+        {
+            loop {
+                let end = start_us.and(clock).map(|c| c());
+                let next = super::arena::BURST_NEXT | (later_jobs as u64 + 1);
+                // SAFETY: as the first call above.
+                match unsafe { try_process(data_ptr, next, slot as u8) } {
+                    Ok(true) => {
+                        if let Some(end) = end {
+                            // Full: the rest is counted with its last job.
+                            let _ = job_ends.push(end);
+                        }
+                        later_jobs += 1;
+                    }
+                    Ok(false) => break,
+                    Err(e) => {
+                        // As one call that failed part-way answered.
+                        processed = Err(e);
+                        break;
+                    }
+                }
+            }
+        }
         let end_us = start_us.and(clock).map(|c| c());
         // #6572 -- judged on its response, from when the spin first found it
         // ready (it was judged on nothing before). A deferred job is never a
@@ -207,14 +238,41 @@ impl<'s> Executor<'s> {
             { super::monitor::MAX_VIOLATIONS },
         > = heapless::Vec::new();
         let mut skip = 0u64;
-        self.finish_job(
-            slot,
-            matches!(processed, Ok(true)),
-            start_us.zip(end_us),
-            None,
-            &mut misses,
-            &mut skip,
-        );
+        if later_jobs == 0 {
+            self.finish_job(
+                slot,
+                matches!(processed, Ok(true)),
+                start_us.zip(end_us),
+                None,
+                &mut misses,
+                &mut skip,
+            );
+        } else {
+            // Each later message from the slot's first readiness, never
+            // from its own call: a response is never short.
+            let stamp = self
+                .callback_counters
+                .get(slot)
+                .and_then(|c| c.ready_at())
+                .or(start_us);
+            let mut from = start_us;
+            let ends = job_ends.iter().copied().map(Some).chain([end_us]);
+            for (k, to) in ends.take(later_jobs + 1).enumerate() {
+                if k > 0
+                    && let (Some(c), Some(stamp)) = (self.callback_counters.get_mut(slot), stamp)
+                {
+                    c.mark_burst_ready(stamp);
+                }
+                self.finish_job(slot, true, from.zip(to), None, &mut misses, &mut skip);
+                from = to;
+            }
+            // Messages with no end stamp of their own (no clock, or past
+            // the stamps kept): counted, and spanned by the last timed job.
+            for _ in job_ends.len()..later_jobs {
+                self.finish_job(slot, true, None, None, &mut misses, &mut skip);
+            }
+        }
+
         for v in misses {
             self.violations.record(v);
         }

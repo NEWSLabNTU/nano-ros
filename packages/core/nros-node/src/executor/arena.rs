@@ -1699,7 +1699,7 @@ unsafe fn drain_into_buffer<M, F>(
 /// `ptr` must point to a valid, aligned `SubBufferedEntry<M, F>`.
 pub(crate) unsafe fn sub_buffered_try_process<M, F>(
     ptr: *mut u8,
-    _delta_us: u64,
+    delta_us: u64,
     desc_idx: u8,
 ) -> Result<bool, TransportError>
 where
@@ -1712,7 +1712,11 @@ where
     // Issue 0757 — let a transport error OUT, exactly as issue 0737 does for
     // the C copy below. Anything already buffered from an earlier spin is still
     // dispatched on the next call.
-    unsafe { drain_into_buffer(entry)? };
+    // GitHub #7561 -- a later call of the burst takes what this dispatch's
+    // first call buffered, and nothing that arrived since, as one call did.
+    if burst_taken(delta_us).is_none() {
+        unsafe { drain_into_buffer(entry)? };
+    }
 
     // Phase 2: dispatch from buffer → user callback
     match &entry.buffer {
@@ -1720,6 +1724,8 @@ where
         // `try_process`, and none at all when `reader_acquire` is empty.
         // The two deserialization `?`s sit BEFORE the start hook, so a
         // malformed sample returns early without opening a span.
+        // A triple buffer never bursts: a later call finds nothing.
+        BufferStrategy::Triple(_) if burst_taken(delta_us).is_some() => Ok(false),
         BufferStrategy::Triple(tb) => match tb.reader_acquire() {
             Some((data, len)) => {
                 observe_age::<M>(&data[..len], &entry.age_mon);
@@ -1735,12 +1741,12 @@ where
             }
             None => Ok(false),
         },
-        // Phase 8 — hooked INSIDE the loop: a ring drains N queued messages
-        // per `try_process` and fires the callback once per message, so N
-        // messages must produce N spans, not one.
+        // Phase 8 — hooked per message. GitHub #7561: a call takes one
+        // message of the ring; the executor calls again for the rest of the
+        // burst (`BURST_NEXT`), so N messages are N calls and N spans.
         BufferStrategy::Ring(ring) => {
             let mut did_work = false;
-            while let Some((data, len)) = ring.try_pop() {
+            if let Some((data, len)) = ring.try_pop() {
                 observe_age::<M>(&data[..len], &entry.age_mon);
                 let mut reader = CdrReader::new_with_header(&data[..len])
                     .map_err(|_| TransportError::DeserializationError)?;
@@ -1792,22 +1798,34 @@ pub(crate) unsafe fn sub_buffered_has_data<M, F>(ptr: *const u8) -> bool {
 /// configured deeper still makes progress, a spin at a time.
 pub(crate) const IN_PLACE_DRAIN_LIMIT: usize = 64;
 
-/// Run one in-place `step` (one `process_raw_in_place`) until it reports no
-/// sample or [`IN_PLACE_DRAIN_LIMIT`] samples have been taken. The one
-/// spelling of the in-place drain, so no shape can fall back to "until
-/// empty". Returns whether any sample was dispatched.
+/// GitHub #7561 -- the executor runs a subscription's burst one message per
+/// call, so it can end one job per message. The first call of a dispatch
+/// passes the caller's `delta_us`; each later call of the same burst passes
+/// `BURST_NEXT | n`, where `n` is how many messages the burst has taken. A
+/// subscription ignores `delta_us` otherwise (only a timer reads it, and a
+/// timer never bursts).
+pub(crate) const BURST_NEXT: u64 = 1 << 63;
+
+/// How many messages this burst has already taken, when `delta_us` marks a
+/// later call of a burst ([`BURST_NEXT`]); `None` on a dispatch's first call.
+#[inline]
+pub(crate) fn burst_taken(delta_us: u64) -> Option<usize> {
+    (delta_us & BURST_NEXT != 0).then_some((delta_us & !BURST_NEXT) as usize)
+}
+
+/// One in-place `step` (one `process_raw_in_place`) of a burst, unless the
+/// burst has already taken [`IN_PLACE_DRAIN_LIMIT`] samples. The one
+/// spelling of the in-place drain's bound, so no shape can fall back to
+/// "until empty"; the executor repeats the call until it reports no sample.
 #[inline]
 pub(crate) fn drain_in_place(
-    mut step: impl FnMut() -> Result<bool, TransportError>,
+    delta_us: u64,
+    step: impl FnOnce() -> Result<bool, TransportError>,
 ) -> Result<bool, TransportError> {
-    let mut did_work = false;
-    for _ in 0..IN_PLACE_DRAIN_LIMIT {
-        if !step()? {
-            break;
-        }
-        did_work = true;
+    if burst_taken(delta_us).is_some_and(|n| n >= IN_PLACE_DRAIN_LIMIT) {
+        return Ok(false);
     }
-    Ok(did_work)
+    step()
 }
 
 /// In-place typed subscription entry — **no arena buffer**.
@@ -1836,7 +1854,7 @@ pub(crate) struct SubInplaceEntry<M, F> {
 /// `ptr` must point to a valid, aligned `SubInplaceEntry<M, F>`.
 pub(crate) unsafe fn sub_inplace_try_process<M, F>(
     ptr: *mut u8,
-    _delta_us: u64,
+    delta_us: u64,
     desc_idx: u8,
 ) -> Result<bool, TransportError>
 where
@@ -1851,7 +1869,7 @@ where
         age_mon,
         ..
     } = entry;
-    drain_in_place(|| {
+    drain_in_place(delta_us, || {
         let mut deser_err = false;
         // Phase 8 — hooked inside the `Ok(msg)` arm of the borrow closure,
         // which the drain loop re-enters once per pending message: N
@@ -1885,24 +1903,45 @@ where
 mod in_place_drain_tests {
     use super::*;
 
+    /// A burst as the executor runs one (GitHub #7561): the first call with
+    /// the dispatch's `delta_us`, each later one marked `BURST_NEXT | n`,
+    /// until a call takes nothing or fails. Returns the last answer and how
+    /// many samples were taken.
+    fn burst(
+        mut step: impl FnMut() -> Result<bool, TransportError>,
+    ) -> (Result<bool, TransportError>, usize) {
+        let mut taken = 0usize;
+        loop {
+            let delta = if taken == 0 {
+                0
+            } else {
+                BURST_NEXT | taken as u64
+            };
+            match drain_in_place(delta, &mut step) {
+                Ok(true) => taken += 1,
+                other => return (other.map(|_| taken > 0), taken),
+            }
+        }
+    }
+
     /// Issue 1956 — a ring a higher-priority task keeps refilling is never
-    /// empty at the check. The drain has to come back anyway.
+    /// empty at the check. The burst has to end anyway, at the bound.
     #[test]
     fn a_ring_that_never_empties_still_returns() {
-        let mut taken = 0usize;
-        let r = drain_in_place(|| {
-            taken += 1;
+        let mut calls = 0usize;
+        let (r, taken) = burst(|| {
+            calls += 1;
             Ok(true)
         });
         assert_eq!(r, Ok(true));
-        assert_eq!(taken, IN_PLACE_DRAIN_LIMIT);
+        assert_eq!((taken, calls), (IN_PLACE_DRAIN_LIMIT, IN_PLACE_DRAIN_LIMIT));
     }
 
     #[test]
     fn an_emptied_ring_stops_the_drain_early() {
         let mut left = 3usize;
         let mut calls = 0usize;
-        let r = drain_in_place(|| {
+        let (r, taken) = burst(|| {
             calls += 1;
             Ok(if left == 0 {
                 false
@@ -1912,14 +1951,18 @@ mod in_place_drain_tests {
             })
         });
         assert_eq!(r, Ok(true));
-        assert_eq!(calls, 4, "three samples, then the empty check");
-        assert_eq!(drain_in_place(|| Ok(false)), Ok(false));
+        assert_eq!(
+            (taken, calls),
+            (3, 4),
+            "three samples, then the empty check"
+        );
+        assert_eq!(burst(|| Ok(false)), (Ok(false), 0));
     }
 
     #[test]
     fn a_failed_take_ends_the_drain_with_its_error() {
         let mut calls = 0usize;
-        let r = drain_in_place(|| {
+        let (r, taken) = burst(|| {
             calls += 1;
             if calls == 2 {
                 Err(TransportError::DeserializationError)
@@ -1928,7 +1971,18 @@ mod in_place_drain_tests {
             }
         });
         assert_eq!(r, Err(TransportError::DeserializationError));
-        assert_eq!(calls, 2);
+        assert_eq!((taken, calls), (1, 2));
+    }
+
+    /// A dispatch's first call is never refused by the bound, whatever its
+    /// `delta_us`; a later call past the bound takes nothing.
+    #[test]
+    fn the_bound_counts_the_burst_not_the_call() {
+        assert_eq!(drain_in_place(0, || Ok(true)), Ok(true));
+        assert_eq!(drain_in_place(BURST_NEXT | 63, || Ok(true)), Ok(true));
+        assert_eq!(drain_in_place(BURST_NEXT | 64, || Ok(true)), Ok(false));
+        assert_eq!(burst_taken(5), None);
+        assert_eq!(burst_taken(BURST_NEXT | 5), Some(5));
     }
 }
 
@@ -1995,7 +2049,7 @@ unsafe fn drain_into_buffer_raw<F>(
 /// `ptr` must point to a valid, aligned `SubBufferedRawEntry<F>`.
 pub(crate) unsafe fn sub_buffered_raw_try_process<F>(
     ptr: *mut u8,
-    _delta_us: u64,
+    delta_us: u64,
     desc_idx: u8,
 ) -> Result<bool, TransportError>
 where
@@ -2005,11 +2059,17 @@ where
 
     // Issue 0757 — see `drain_into_buffer`; the error reaches `spin_once`'s
     // `subscription_errors` instead of vanishing.
-    unsafe { drain_into_buffer_raw(entry)? };
+    // GitHub #7561 -- a later call of the burst takes what this dispatch's
+    // first call buffered, and nothing that arrived since, as one call did.
+    if burst_taken(delta_us).is_none() {
+        unsafe { drain_into_buffer_raw(entry)? };
+    }
 
     match &entry.buffer {
         // Phase 8 — hooked. Triple-buffered: one invocation per
         // `try_process` at most, none when `reader_acquire` is empty.
+        // A triple buffer never bursts: a later call finds nothing.
+        BufferStrategy::Triple(_) if burst_taken(delta_us).is_some() => Ok(false),
         BufferStrategy::Triple(tb) => match tb.reader_acquire() {
             Some((data, len)) => {
                 trace_take(desc_idx, &data[..len], None);
@@ -2020,11 +2080,12 @@ where
             }
             None => Ok(false),
         },
-        // Phase 8 — hooked INSIDE the loop: one span per drained message,
-        // not one per `try_process`.
+        // Phase 8 — hooked per message. GitHub #7561: a call takes one
+        // message of the ring; the executor calls again for the rest of the
+        // burst (`BURST_NEXT`), so N messages are N calls and N spans.
         BufferStrategy::Ring(ring) => {
             let mut did_work = false;
-            while let Some((data, len)) = ring.try_pop() {
+            if let Some((data, len)) = ring.try_pop() {
                 trace_take(desc_idx, &data[..len], None);
                 trace_cb_start(desc_idx);
                 (entry.callback)(&data[..len]);
@@ -2600,7 +2661,7 @@ pub(crate) struct SubInplaceRawCEntry {
 /// `ptr` must point to a valid, aligned [`SubInplaceRawCEntry`].
 pub(crate) unsafe fn sub_inplace_raw_c_try_process(
     ptr: *mut u8,
-    _delta_us: u64,
+    delta_us: u64,
     desc_idx: u8,
 ) -> Result<bool, TransportError> {
     let entry = unsafe { &mut *(ptr as *mut SubInplaceRawCEntry) };
@@ -2615,7 +2676,7 @@ pub(crate) unsafe fn sub_inplace_raw_c_try_process(
     let context = *context;
     let callback = *callback;
     let age_mon = *age_mon;
-    drain_in_place(|| {
+    drain_in_place(delta_us, || {
         // Phase 8 — hooked INSIDE the borrow closure, which the drain loop
         // re-enters once per pending sample, so N samples produce N spans. The
         // pair is fully contained in the closure, so the `?` below can never
@@ -2670,13 +2731,13 @@ pub(crate) struct SubInplaceRawEntry<F> {
 /// `ptr` must point to a valid, aligned [`SubInplaceRawEntry<F>`].
 pub(crate) unsafe fn sub_inplace_raw_try_process<F: FnMut(&[u8])>(
     ptr: *mut u8,
-    _delta_us: u64,
+    delta_us: u64,
     desc_idx: u8,
 ) -> Result<bool, TransportError> {
     let entry = unsafe { &mut *(ptr as *mut SubInplaceRawEntry<F>) };
     // Split-borrow the handle from the callback (disjoint fields).
     let SubInplaceRawEntry { handle, callback } = entry;
-    drain_in_place(|| {
+    drain_in_place(delta_us, || {
         // Hooked INSIDE the borrow closure, which the drain loop re-enters once
         // per pending sample, so N samples produce N spans and the `?` below
         // can never fire between a start and its end.
@@ -2738,19 +2799,25 @@ unsafe fn drain_into_buffer_raw_c(entry: &mut SubBufferedRawCEntry) -> Result<()
 /// `ptr` must point to a valid, aligned `SubBufferedRawCEntry`.
 pub(crate) unsafe fn sub_buffered_raw_c_try_process(
     ptr: *mut u8,
-    _delta_us: u64,
+    delta_us: u64,
     desc_idx: u8,
 ) -> Result<bool, TransportError> {
     let entry = unsafe { &mut *(ptr as *mut SubBufferedRawCEntry) };
 
     // Issue 0737 — drain first, and let a transport error OUT. Anything already
     // buffered from an earlier spin is still dispatched below on the next call.
-    unsafe { drain_into_buffer_raw_c(entry)? };
+    // GitHub #7561 -- a later call of the burst takes what this dispatch's
+    // first call buffered, and nothing that arrived since, as one call did.
+    if burst_taken(delta_us).is_none() {
+        unsafe { drain_into_buffer_raw_c(entry)? };
+    }
 
     match &entry.buffer {
         // Phase 8 — hooked. Triple-buffered: at most one invocation per
         // `try_process`, so exactly one start/end pair, and none at all when
         // `reader_acquire` comes back empty.
+        // A triple buffer never bursts: a later call finds nothing.
+        BufferStrategy::Triple(_) if burst_taken(delta_us).is_some() => Ok(false),
         BufferStrategy::Triple(tb) => match tb.reader_acquire() {
             Some((data, len)) => {
                 observe_age_raw(&data[..len], &entry.age_mon);
@@ -2762,14 +2829,12 @@ pub(crate) unsafe fn sub_buffered_raw_c_try_process(
             }
             None => Ok(false),
         },
-        // Phase 8 — hooked INSIDE the loop, deliberately. A ring drains N
-        // queued messages per `try_process` and fires the user callback once
-        // per message; a pair outside the loop would report N invocations as
-        // one, which is the granularity failure that ruled out hooking the
-        // `try_process` boundary in the first place.
+        // Phase 8 — hooked per message. GitHub #7561: a call takes one
+        // message of the ring; the executor calls again for the rest of the
+        // burst (`BURST_NEXT`), so N messages are N calls and N spans.
         BufferStrategy::Ring(ring) => {
             let mut did_work = false;
-            while let Some((data, len)) = ring.try_pop() {
+            if let Some((data, len)) = ring.try_pop() {
                 observe_age_raw(&data[..len], &entry.age_mon);
                 trace_take(desc_idx, &data[..len], None);
                 trace_cb_start(desc_idx);
@@ -2931,14 +2996,20 @@ pub(crate) fn typed_deserialize_failures() -> u32 {
 /// `ptr` must point to a valid, aligned [`SubBufferedTypedCEntry`].
 pub(crate) unsafe fn sub_buffered_typed_c_try_process(
     ptr: *mut u8,
-    _delta_us: u64,
+    delta_us: u64,
     desc_idx: u8,
 ) -> Result<bool, TransportError> {
     let entry = unsafe { &mut *(ptr as *mut SubBufferedTypedCEntry) };
 
-    unsafe { drain_into_buffer_typed_c(entry)? };
+    // GitHub #7561 -- a later call of the burst takes what this dispatch's
+    // first call buffered, and nothing that arrived since, as one call did.
+    if burst_taken(delta_us).is_none() {
+        unsafe { drain_into_buffer_typed_c(entry)? };
+    }
 
     match &entry.buffer {
+        // A triple buffer never bursts: a later call finds nothing.
+        BufferStrategy::Triple(_) if burst_taken(delta_us).is_some() => Ok(false),
         BufferStrategy::Triple(tb) => match tb.reader_acquire() {
             Some((data, len)) => {
                 if unsafe { typed_dispatch_one(entry, data.as_ptr(), len, desc_idx) } {
@@ -2956,7 +3027,7 @@ pub(crate) unsafe fn sub_buffered_typed_c_try_process(
         // are dispatched on the next spin — the ring is not cleared.
         BufferStrategy::Ring(ring) => {
             let mut did_work = false;
-            while let Some((data, len)) = ring.try_pop() {
+            if let Some((data, len)) = ring.try_pop() {
                 let ok = unsafe { typed_dispatch_one(entry, data.as_ptr(), len, desc_idx) };
                 ring.commit_pop();
                 if !ok {
