@@ -4,7 +4,7 @@ title: "Unified sched-context binding via callback groups — code-declared grou
 status: Draft
 area: workspace-system-model
 since: 2026-07
-last-reviewed: 2026-11-13
+last-reviewed: 2026-12-23
 implements-tracked-by: [phase-272, phase-273]
 supersedes: []
 superseded-by: null
@@ -160,6 +160,27 @@ Unchanged from phase-272: this RFC governs **binding** (which sched-context a ca
 > + `system.toml group_tasks`. Net: the *binding* half of sched-task binding is superseded by gating under Model
 > 1; the group *declaration + config* half is the permanent user model.
 
+### A node whose groups span sched tasks (ruled 2026-12-18, #7061)
+
+A node may bind its callback groups to more than one sched task (`[[component]] group_tasks = { a = "p0",
+b = "p3" }`). Model 1 runs whole nodes per sched task, so no entry road runs such a node with one thread
+per task. **The user ruled on 2026-12-18:**
+
+- **The C, C++ and mixed entries keep the single-executor fallback, warned and recorded.** The plan runs on
+  ONE executor with the tasks as priority contexts (`Plan::executor_shape()` = `SchedContexts`). No task
+  thread is started for the node, and no task preempts another. The entry warns, naming the node and its
+  tasks, and records `executor_shape = "sched_contexts"` in `nros_priority_plan.json` (#7060).
+- **Under RFC-0151's analysable and safety profiles, the shape stops the build.** The fallback runs the
+  node's tasks at one executor's priority, so the per-task priorities the response-time analysis assumes
+  are not the ones the image runs. A C++ image this breaks under those profiles is accepted as broken; its
+  author splits the node, or binds its groups to one task.
+- **Rust `nros::main!` keeps refusing the shape** (`split_node_refusal`, #6664). A sched-task executor
+  builds whole nodes, so the node would be registered once per task.
+
+Per-group dispatch across task executors (one node shared across task threads) was not chosen. It stays
+the way to honour such a binding on every road, if one is needed later. Each entry road's behaviour has a
+test (#7061).
+
 ## Alternatives considered
 
 - **Per-node table only (phase-272 as the end state).** Rejected as the *final* design — it can't
@@ -210,6 +231,9 @@ Question 1 is the only one still open. The C++ API already accepts a `CallbackGr
   [About Executors](https://docs.ros.org/en/foxy/Concepts/About-Executors.html).
 
 ## Changelog
+- 2026-12-23 — records the user's ruling of 2026-12-18 (#7061): a node whose callback groups span sched
+  tasks keeps the warned, recorded single-executor fallback on the C, C++ and mixed entries, stops the
+  build under RFC-0151's analysable and safety profiles, and stays refused on `nros::main!`.
 - 2026-11-13 (phase-555 W2 review) — Open questions 2-4 marked answered from the code; back-pointer
   to RFC-0063. No design change.
 - 2026-07 (a) — created (Draft): node-name → sched-context table at `node_builder`, per-node binding.

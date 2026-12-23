@@ -70,6 +70,10 @@ superseded-by: null
 > mechanism under Model 1 (the *sched task* is), but an **optional intra-sched-task fine-
 > scheduling knob** (sporadic-server / per-callback priority *within* one sched task,
 > RFC-0017) + the single-`Executor`/no-sched-task fallback — kept, re-homed, not removed.
+> **One exception (ruled 2026-12-18, #7061):** a node whose callback groups span sched tasks is
+> not split across task executors. The C/C++ entries run it on the single-`Executor` fallback,
+> warned and recorded. The build stops under RFC-0151's analysable and safety profiles, and
+> `nros::main!` refuses it. RFC-0047 §"A node whose groups span sched tasks" has the details.
 > **RTOS integration:** a sched task = one RTOS task (native `std::thread`, FreeRTOS
 > `xTaskCreate`, Zephyr `k_thread`, NuttX task, ThreadX `tx_thread`, RTIC task),
 > reusing the RFC-0016 0–31→native priority mappers + the one-shared-session
