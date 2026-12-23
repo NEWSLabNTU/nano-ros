@@ -4282,7 +4282,15 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                 let kept = crate::model_gate::quarantine(&model, check, &input)
                     .wrap_err_with(|| format!("sync: quarantine {}", model.display()))?;
                 let marker = crate::model_gate::marker_path(&model);
-                eyre::bail!(
+                // #7592 -- a refusal refuses this model's consumers, and only
+                // those: the marker is what makes every door refuse it. So
+                // record the refusal, report it now, and resolve the package's
+                // other launch files, which images that never launch this one
+                // still need. `nros sync` / `nros configure` exit non-zero
+                // naming every refusal once they are done; `nros build` goes
+                // on, and an image that consumes this model is refused at its
+                // own model door.
+                let refusal = format!(
                     "sync: nros-launch-resolve failed for `{}` ({}):\n{}\n{}",
                     pkg.name,
                     launch.display(),
@@ -4301,6 +4309,9 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                         ),
                     },
                 );
+                eprintln!("{refusal}");
+                SYNC_REFUSALS.with(|r| r.borrow_mut().push(refusal));
+                continue;
             }
             // issue 0409 direction 3 — assert the resolver actually PERFORMED the
             // params projection before promoting the staged file. Everything
@@ -5061,6 +5072,22 @@ thread_local! {
     /// configure` reports the delta, so a configure that needs a second C1 to
     /// converge is visible (phase-530 W1).
     static SYNC_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
+    /// #7592 -- each model a resolve refused on this thread since the last
+    /// [`take_sync_refusals`], as the message sync printed for it.
+    static SYNC_REFUSALS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The models refused since the last call, as sync reported them, and
+/// forget them. A refused model has a marker that refuses its consumers, so
+/// sync goes on past it; the caller decides whether a refusal fails the
+/// command (`nros sync`, `nros configure`) or only the images that consume
+/// the model (`nros build`, `nros run`).
+pub(crate) fn take_sync_refusals() -> Vec<String> {
+    SYNC_REFUSALS.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
 /// [`run_sync`] calls started on this thread so far.
