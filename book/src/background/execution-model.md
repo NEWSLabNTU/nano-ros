@@ -277,7 +277,8 @@ The queue under `Deferred` is the executor's own, and you can use it without
 the macros: `set_deferred` marks a callback, `set_defer_notifier` says which
 one is queued, and `run_deferred` or `run_deferred_handle` runs it from a
 task whose priority nano-ros owns. The queue is one bit per callback slot,
-so it allocates nothing, and a timer cannot be deferred.
+so it allocates nothing. Timers and subscriptions with a requested
+deadline cannot be deferred.
 
 ## What nano-ros does not run on
 

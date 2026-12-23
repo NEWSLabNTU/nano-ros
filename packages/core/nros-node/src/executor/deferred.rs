@@ -49,8 +49,12 @@ impl<'s> Executor<'s> {
     /// host calls [`run_deferred`](Self::run_deferred) or
     /// [`run_deferred_handle`](Self::run_deferred_handle).
     ///
-    /// Returns `false`, changing nothing, when `id` names no live callback or
-    /// names a timer (see the module docs). Turning deferral OFF also drops
+    /// Returns `false`, changing nothing, when `id` names no live callback,
+    /// names a timer (see the module docs), or names a subscription with a
+    /// requested deadline ([`register_subscription_deadline`](Self::register_subscription_deadline)):
+    /// the deadline restarts at each take, and a take in a host task happens
+    /// at a time nothing states, so no analysis of the image could bound when
+    /// the deadline fires. Turning deferral OFF also drops
     /// the callback from the queue; it stays ready, so the next spin runs it
     /// inline.
     ///
@@ -65,6 +69,17 @@ impl<'s> Executor<'s> {
             return false;
         };
         if matches!(meta.kind, EntryKind::Timer) {
+            return false;
+        }
+        // GitHub #7573 -- the deadline restarts at each take; deferred, the
+        // take moves into a host task with no stated timing.
+        if deferred && self.has_kept_deadline(slot) {
+            nros_log::log_error!(
+                nros_log::get_logger("nros_node"),
+                "refused to defer a subscription with a requested deadline: the host task \
+                 would take its messages at a time nothing states, so the deadline's \
+                 restart could not be bounded; keep the subscription inline"
+            );
             return false;
         }
         if deferred {
