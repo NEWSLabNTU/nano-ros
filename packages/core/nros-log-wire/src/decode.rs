@@ -596,7 +596,7 @@ pub fn format_printf(fmt: &str, args: &[Arg]) -> String {
             out.push_str(&" ".repeat(width - len));
         } else if zero
             && numeric
-            && !(precision.is_some() && !matches!(conv, b'f' | b'F' | b'e' | b'E' | b'g' | b'G'))
+            && (precision.is_none() || matches!(conv, b'f' | b'F' | b'e' | b'E' | b'g' | b'G'))
         {
             let signs = body
                 .chars()
