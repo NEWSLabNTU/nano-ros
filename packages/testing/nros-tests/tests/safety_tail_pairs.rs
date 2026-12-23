@@ -17,7 +17,9 @@
 
 use nros_tests::fixtures::{RequireFixture, ZenohRouter, or_unmet, require_compile_check_bin};
 use std::{
+    io::{BufRead, BufReader, Read},
     process::{Command, Stdio},
+    sync::mpsc,
     time::Duration,
 };
 
@@ -34,15 +36,49 @@ fn router() -> ZenohRouter {
     or_unmet(ZenohRouter::start_unique())
 }
 
+/// How long the receiver may take to declare its subscription.
+const READY_WITHIN: Duration = Duration::from_secs(30);
+
 /// Run `receiver` against `sender` through `locator`; the receiver's summary.
+///
+/// The sender starts once the receiver says `ready` (its subscription is
+/// declared), never after a fixed sleep: under a loaded runner a fixed 1 s was
+/// sometimes not enough, and the receiver's own window ran out before the
+/// last frames (GitHub #6223, #5363).
 fn pair(sender: &str, receiver: &str, locator: &str) -> String {
-    let sub = Command::new(bin(receiver))
+    let mut sub = Command::new(bin(receiver))
         .args(["sub", locator])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("start the receiver");
-    std::thread::sleep(Duration::from_secs(1));
+    // stderr is read on a thread for the whole run, so the receiver never
+    // blocks on a full pipe; the first `ready` line is signalled.
+    let stderr = sub.stderr.take().expect("the receiver's stderr");
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let errs = std::thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut seen = String::new();
+        let mut line = String::new();
+        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            if line.trim() == "ready" {
+                let _ = ready_tx.send(());
+                break;
+            }
+            seen.push_str(&line);
+            line.clear();
+        }
+        let _ = reader.read_to_string(&mut seen);
+        seen
+    });
+    if ready_rx.recv_timeout(READY_WITHIN).is_err() {
+        let _ = sub.kill();
+        let _ = sub.wait();
+        panic!(
+            "{receiver} receiver never said `ready` within {READY_WITHIN:?}: {}",
+            errs.join().unwrap_or_default()
+        );
+    }
     let sent = Command::new(bin(sender))
         .args(["pub", locator])
         .output()
@@ -53,11 +89,8 @@ fn pair(sender: &str, receiver: &str, locator: &str) -> String {
         String::from_utf8_lossy(&sent.stderr)
     );
     let out = sub.wait_with_output().expect("the receiver finishes");
-    assert!(
-        out.status.success(),
-        "{receiver} receiver failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let stderr = errs.join().unwrap_or_default();
+    assert!(out.status.success(), "{receiver} receiver failed: {stderr}");
     let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
     eprintln!("{sender} -> {receiver}: {line}");
     line

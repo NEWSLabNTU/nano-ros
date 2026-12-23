@@ -1,0 +1,1 @@
+The safety tail cross-version test no longer loses frames on a loaded machine. Its receiver now says when its subscription is ready, and the sender starts only then, instead of after a fixed one-second sleep. The receiver also waits up to ten seconds after each frame rather than ten seconds from its own start, which ran out while the sender was still sending.

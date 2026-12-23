@@ -2,8 +2,16 @@
 //!
 //!   tailpair pub <locator>   publish 60 std_msgs/Int32 CDR frames on
 //!                            /safety_tail_pair, 50 ms apart, after 2 s
-//!   tailpair sub <locator>   take until all 60 arrived (plus 300 ms for any
-//!                            extra) or 10 s passed, then print one summary line
+//!   tailpair sub <locator>   print `ready` on stderr once its subscription is
+//!                            declared, then take until all 60 arrived (plus
+//!                            300 ms for any extra), or no frame came for 10 s
+//!                            (30 s before the first), then print one summary
+//!                            line on stdout
+//!
+//! The receiver's patience is counted from its last frame, not from its start
+//! (GitHub #6223, #5363): a fixed window from start ran out under a loaded
+//! runner while the sender was still sending, and the summary read as frames
+//! lost (`received=41`). The test starts the sender only after `ready`.
 //!
 //! Built three times by `build.sh`: against the previous release (old wire
 //! format) and this tree, both with `safety-e2e` (`--features safety`), and
@@ -56,7 +64,12 @@ fn main() {
     let mut sub = s
         .create_subscription(&topic, QoSProfile::default())
         .expect("subscription");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let _ = s.drive_io(10);
+    eprintln!("ready");
+    // How long to wait for the next frame: 30 s for the first (the sender
+    // starts after `ready`, waits 2 s and may be slow to open), 10 s after
+    // each one.
+    let mut deadline = Instant::now() + Duration::from_secs(30);
     let mut buf = [0u8; 64];
     // Once all 60 arrived, 300 ms more, so a duplicate would still be counted.
     let mut all_at: Option<Instant> = None;
@@ -73,6 +86,7 @@ fn main() {
             }
             while let Ok(Some((_, st))) = sub.take_validated(&mut buf) {
                 n += 1;
+                deadline = Instant::now() + Duration::from_secs(10);
                 gaps += st.gap as i64;
                 match st.crc_valid {
                     Some(true) => ok += 1,
@@ -93,6 +107,7 @@ fn main() {
             }
             while let Ok(Some((_, info))) = sub.take_serialized_with_info(&mut buf) {
                 n += 1;
+                deadline = Instant::now() + Duration::from_secs(10);
                 if info.is_some_and(|i| i.publication_sequence_number() > 0) {
                     with_seq += 1;
                 }
