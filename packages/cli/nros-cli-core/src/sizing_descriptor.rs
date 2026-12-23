@@ -730,8 +730,8 @@ pub fn transient_local_publishers_from_decls(
 fn tl_rows(
     decls: &[crate::entity_inventory::EntityDecl],
 ) -> impl Iterator<Item = nros_sizing_descriptor::TlRow<'_>> {
-    decls.iter().filter_map(|d| {
-        endpoint_kind(d.kind).map(|kind| nros_sizing_descriptor::TlRow {
+    decls.iter().flat_map(|d| {
+        let row = endpoint_kind(d.kind).map(|kind| nros_sizing_descriptor::TlRow {
             kind,
             durability: match d.durability.and_then(map_durability) {
                 Some(v) => nros_sizing_descriptor::Fact::Stated(v),
@@ -739,7 +739,13 @@ fn tl_rows(
             },
             topic: d.topic().unwrap_or("<unnamed>"),
             type_name: d.type_name.as_deref().unwrap_or("<untyped>"),
-        })
+        });
+        // A companion-carried publisher opens a second publisher, with the
+        // same QoS, on the companion topic: a second row for the rule, so a
+        // transient-local one is two caches.
+        let twice = d.kind == EntityKind::Publisher && d.companion_overhead.is_some();
+        let second = row.clone().filter(|_| twice);
+        row.into_iter().chain(second)
     })
 }
 
@@ -855,12 +861,33 @@ fn endpoint_row(
     // wrapped, so its receive region is sized for the wrapper too: the same
     // `bound + overhead` the registration claims at run time.
     let bound = match (bound, d.companion_overhead) {
-        (Some(b), Some(k)) => {
+        (Some(b), Some(k)) if kind == EndpointKind::Subscription => {
             ep.set_wire_bound_bytes(Some(b + k));
             Some(b + k)
         }
         (b, _) => b,
     };
+    // GitHub #7603 follow-up -- a publisher on a companion topic also opens
+    // the companion topic's publisher, which sends each sample as a frame:
+    // the row says so, and how large a frame is.
+    if kind == EndpointKind::Publisher
+        && let Some(k) = d.companion_overhead
+    {
+        match bound {
+            Some(b) => {
+                ep.set_companion_frame_bytes(Some(b + k));
+            }
+            None => {
+                ep.refuse(
+                    "companion_frame_bytes",
+                    format!(
+                        "publisher {topic} is carried as E2E companion frames and its type has \
+                         no wire bound, so a frame has none either"
+                    ),
+                );
+            }
+        }
+    }
 
     // phase-457 W3 — ONE composer, on every road, because the path is no longer
     // one answer per image.
@@ -4067,6 +4094,70 @@ mod tests {
         assert!(
             row("/b").wire_bound_bytes().get().is_some(),
             "a refused reply does not refuse the request beside it"
+        );
+    }
+
+    /// GitHub #7603 follow-up -- a publisher on a companion topic states the
+    /// frame its companion publisher sends (the type's bound plus the frame's
+    /// overhead) and keeps its own bound; a subscription on one is priced at
+    /// the bound plus the overhead, as before. One with no bound refuses the
+    /// frame, and the row still marks the companion publisher.
+    #[test]
+    fn a_companion_publisher_row_states_its_frame() {
+        let k = nros_orchestration_ir::e2e_companion::RECEIVE_OVERHEAD_BYTES;
+        let carried = |kind, ty: &str, topic: &str| EntityDecl {
+            companion_overhead: Some(k),
+            durability: Some(
+                nros_orchestration_ir::qos_override::QoSDurabilityPolicy::TransientLocal,
+            ),
+            ..EntityDecl::bare(kind, Some(ty.into()), Some(topic.into()))
+        };
+        let inv = inventory(vec![
+            carried(EntityKind::Publisher, "p/msg/M", "/pub"),
+            carried(EntityKind::Subscription, "p/msg/M", "/sub"),
+            carried(EntityKind::Publisher, "p/msg/Open", "/open"),
+            EntityDecl {
+                durability: Some(
+                    nros_orchestration_ir::qos_override::QoSDurabilityPolicy::Volatile,
+                ),
+                ..EntityDecl::bare(
+                    EntityKind::Publisher,
+                    Some("p/msg/M".into()),
+                    Some("/plain".into()),
+                )
+            },
+        ]);
+        let mut inputs = base(&inv);
+        inputs.bounds = vec![bounded("p/msg/M", 24)];
+        let desc = build(&inputs);
+        let row = |topic: &str| {
+            desc.endpoints
+                .iter()
+                .find(|e| e.topic == topic)
+                .unwrap_or_else(|| panic!("no row for {topic}"))
+        };
+        assert_eq!(
+            row("/pub").wire_bound_bytes(),
+            nros_sizing_descriptor::Fact::Stated(24)
+        );
+        assert_eq!(
+            row("/pub").companion_frame_bytes(),
+            nros_sizing_descriptor::Fact::Stated(24 + k)
+        );
+        assert!(row("/pub").opens_companion_publisher());
+        assert_eq!(
+            row("/sub").wire_bound_bytes(),
+            nros_sizing_descriptor::Fact::Stated(24 + k)
+        );
+        assert!(!row("/sub").opens_companion_publisher());
+        assert!(row("/open").opens_companion_publisher());
+        assert!(row("/open").companion_frame_bytes().refusal().is_some());
+        assert!(!row("/plain").opens_companion_publisher());
+        // Two transient-local companion publishers, two caches each; the
+        // volatile one none.
+        assert_eq!(
+            nros_sizing_descriptor::transient_local_publishers_bound(&desc),
+            Some(4)
         );
     }
 

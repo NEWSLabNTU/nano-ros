@@ -327,6 +327,7 @@ pub struct Endpoint {
     wire_bound_bytes: Option<usize>,
     reply_bound_bytes: Option<usize>,
     arrival_rate_mhz: Option<u32>,
+    companion_frame_bytes: Option<usize>,
     #[serde(default)]
     refused: BTreeMap<String, String>,
 }
@@ -342,6 +343,7 @@ impl Endpoint {
         "wire_bound_bytes",
         "reply_bound_bytes",
         "arrival_rate_mhz",
+        "companion_frame_bytes",
     ];
 
     /// A row that states nothing but its identity.
@@ -359,6 +361,7 @@ impl Endpoint {
             wire_bound_bytes: None,
             reply_bound_bytes: None,
             arrival_rate_mhz: None,
+            companion_frame_bytes: None,
             refused: BTreeMap::new(),
         }
     }
@@ -531,6 +534,35 @@ impl Endpoint {
         fact(&self.arrival_rate_mhz, "arrival_rate_mhz", &self.refused)
     }
 
+    /// The wire bound of one E2E companion frame of this PUBLISHER's topic,
+    /// when the topic is carried as companion frames: the backend then opens
+    /// a second publisher, with this row's QoS, on the companion topic, and
+    /// sends every sample there as a frame of this many bytes at most.
+    /// `Fact::Absent` for every endpoint that sends no companion frames; a
+    /// refusal still marks a companion publisher, whose frame size nothing
+    /// could bound.
+    ///
+    /// ADDITIVE, like `reply_bound_bytes`: a file written before it has no
+    /// such key and reads `Absent`, the true answer for every image that
+    /// could not yet carry a companion topic, so the schema version did not
+    /// move.
+    // GitHub #7603 follow-up.
+    pub fn companion_frame_bytes(&self) -> Fact<usize> {
+        fact(
+            &self.companion_frame_bytes,
+            "companion_frame_bytes",
+            &self.refused,
+        )
+    }
+
+    /// Whether the backend opens a companion publisher beside this one (see
+    /// [`companion_frame_bytes`](Self::companion_frame_bytes)): stated or
+    /// refused, never absent.
+    pub fn opens_companion_publisher(&self) -> bool {
+        self.kind == EndpointKind::Publisher
+            && !matches!(self.companion_frame_bytes(), Fact::Absent)
+    }
+
     /// Builder setters. Each takes `Option` so a caller that has no answer
     /// leaves the field absent by writing what it actually knows.
     pub fn set_history(&mut self, v: Option<History>) -> &mut Self {
@@ -569,6 +601,10 @@ impl Endpoint {
         self.arrival_rate_mhz = v;
         self
     }
+    pub fn set_companion_frame_bytes(&mut self, v: Option<usize>) -> &mut Self {
+        self.companion_frame_bytes = v;
+        self
+    }
 
     /// Record that `field` could not be derived, and why.
     pub fn refuse(&mut self, field: &str, reason: impl Into<String>) -> &mut Self {
@@ -595,6 +631,7 @@ impl Endpoint {
             "wire_bound_bytes" => self.wire_bound_bytes?.to_string(),
             "reply_bound_bytes" => self.reply_bound_bytes?.to_string(),
             "arrival_rate_mhz" => self.arrival_rate_mhz?.to_string(),
+            "companion_frame_bytes" => self.companion_frame_bytes?.to_string(),
             _ => return None,
         })
     }
@@ -615,6 +652,10 @@ impl Endpoint {
                 ("wire_bound_bytes", self.wire_bound_bytes.is_some()),
                 ("reply_bound_bytes", self.reply_bound_bytes.is_some()),
                 ("arrival_rate_mhz", self.arrival_rate_mhz.is_some()),
+                (
+                    "companion_frame_bytes",
+                    self.companion_frame_bytes.is_some(),
+                ),
             ],
         )
     }

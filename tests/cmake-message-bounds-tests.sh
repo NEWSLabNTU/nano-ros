@@ -1210,6 +1210,45 @@ check
 # priced from the same bound tables.
 
 # ---------------------------------------------------------------------------
+# GitHub #7603 follow-up -- a transient-local publisher carried as E2E companion
+# frames opens a second transient-local publisher, which retains FRAMES: the
+# inventory counts it twice (NROS_DERIVED_TL_PUBLISHERS 2 for one durability
+# row) and names it in NROS_ENTITY_COMPANION_PUBLISHERS with the frame's
+# overhead, so the slot is the bound plus that overhead -- not a refusal over
+# a row count that disagrees, and not the bare bound.
+log_header "S -- a companion transient-local publisher's slot holds its frame"
+printf '%s\n' "p/msg/Latched|bounded|40|48|" | frag "$T/s-p.cmake" p
+s_entity() {
+    {
+        echo "set(NROS_ENTITY_INVENTORY_SCHEMA_VERSION 6)"
+        echo "set(NROS_ENTITY_INVENTORY_STATUS \"resolved\")"
+        echo "set(NROS_ENTITY_INVENTORY_COMPONENT_COUNT 1)"
+        echo "set(NROS_ENTITY_SUBSCRIBED_TYPES_STATUS \"resolved\")"
+        echo "set(NROS_ENTITY_SUBSCRIBED_TYPES \"\")"
+        echo "set(NROS_ENTITY_SUBSCRIBED_TYPE_COUNTS \"\")"
+        echo "set(NROS_DERIVED_TL_PUBLISHERS $1)"
+        echo "set(NROS_ENTITY_COUNT_ACTION_SERVER 0)"
+        echo "set(NROS_ENTITY_DECLARED_DURABILITY_PUBLISHER \"p/msg/Latched|/latched=transient_local\")"
+        echo "set(NROS_ENTITY_COMPANION_PUBLISHERS \"$2\")"
+    } > "$T/s-entity-$1.cmake"
+}
+s_entity 2 "p/msg/Latched|/latched=35"
+OUT="$(derive "$T/s-p.cmake" -DNROS_BOUNDS_ENTITY_INVENTORY="$T/s-entity-2.cmake" -DNROS_BOUNDS_OUTPUT="$T/s-out.cmake")"
+check
+if ! nros_grep_q -q 'set(NROS_DERIVED_TL_RETAIN_BYTES 75)' "$T/s-out.cmake"; then
+    fail "S: the slot of a companion transient-local publisher is not 40 + 35:"
+    cat "$T/s-out.cmake"
+fi
+# The plain publisher, for contrast: one row, one slot, the bare bound.
+s_entity 1 ""
+OUT="$(derive "$T/s-p.cmake" -DNROS_BOUNDS_ENTITY_INVENTORY="$T/s-entity-1.cmake" -DNROS_BOUNDS_OUTPUT="$T/s-out1.cmake")"
+check
+if ! nros_grep_q -q 'set(NROS_DERIVED_TL_RETAIN_BYTES 40)' "$T/s-out1.cmake"; then
+    fail "S: a plain transient-local publisher's slot is not its bound:"
+    cat "$T/s-out1.cmake"
+fi
+
+# ---------------------------------------------------------------------------
 # Issue 2093 -- the transient-local retention slot is a ZENOH knob
 # (`NROS_ZENOH_TL_RETAIN_BYTES`), so its "not derived" line is reported only to
 # an image that IS zenoh, or that has not said which backend it is. It printed
