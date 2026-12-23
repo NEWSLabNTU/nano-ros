@@ -172,6 +172,7 @@ NROS_DIAG_RT_PREMISE_UNSTATED	NROS_DIAG_RT_PREMISE_UNSTATED	build	a diagnostic c
 NROS_DIAG_RT_PROFILE_INTERRUPTS	NROS_DIAG_RT_PROFILE_INTERRUPTS	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_PROFILE_LOCK_PROTOCOL	NROS_DIAG_RT_PROFILE_LOCK_PROTOCOL	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_PROFILE_PASS_LOCK	NROS_DIAG_RT_PROFILE_PASS_LOCK	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_RT_PROFILE_REACTION	NROS_DIAG_RT_PROFILE_REACTION	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_PROFILE_SUSPENSION	NROS_DIAG_RT_PROFILE_SUSPENSION	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_SAFETY_UNBOUNDED	NROS_DIAG_RT_SAFETY_UNBOUNDED	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_RT_SAFETY_UNREALIZED	NROS_DIAG_RT_SAFETY_UNREALIZED	build	a diagnostic code, generated from the code list (RFC-0129 D4)

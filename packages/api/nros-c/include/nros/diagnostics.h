@@ -116,5 +116,7 @@
 #define NROS_DIAG_RT_OBSERVED_ABOVE_BOUND "NROS-0066"
 /** a subscription on an E2E-protected topic is not told about refused frames */
 #define NROS_DIAG_E2E_PLAIN_SUBSCRIPTION "NROS-0067"
+/** a fault reaction's hop is not bounded, so `within` is not shown */
+#define NROS_DIAG_RT_PROFILE_REACTION "NROS-0068"
 
 #endif /* NROS_DIAGNOSTICS_H */

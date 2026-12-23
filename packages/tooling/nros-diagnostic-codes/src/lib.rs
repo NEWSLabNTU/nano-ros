@@ -186,6 +186,8 @@ pub const ANALYSABLE: LintGroup = LintGroup {
         "rt-profile-suspension",
         "rt-profile-lock-protocol",
         "rt-profile-pass-lock",
+        // GitHub #7291: every fault reaction's hop bounded.
+        "rt-profile-reaction",
     ],
     met: &[
         (

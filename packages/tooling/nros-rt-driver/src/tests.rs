@@ -1505,9 +1505,12 @@ mod analysable_group {
             assert_eq!(got, Some(lint), "{dim}");
             assert!(ANALYSABLE.members.contains(&lint), "{lint}");
         }
+        // GitHub #7291 added the eighth: every fault reaction's hop bounded,
+        // raised by `check_calls`, not by a pass dimension.
+        assert!(ANALYSABLE.members.contains(&"rt-profile-reaction"));
         assert_eq!(
             ANALYSABLE.members.len() + ANALYSABLE.met.len() + ANALYSABLE.unseen.len(),
-            7
+            8
         );
         for (restriction, issue) in ANALYSABLE.unseen {
             assert!(issue.contains("GitHub #"), "{restriction}: {issue}");

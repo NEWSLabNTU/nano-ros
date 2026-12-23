@@ -661,4 +661,20 @@ diagnostics! {
                  `[lints] e2e-plain-subscription = \"warn\"`",
         lint: ("e2e-plain-subscription", Warn),
     }
+
+    // GitHub #7291 (rlm owner's ruling on #7295): a fault reaction whose hop
+    // the build cannot bound is a premise gap of the analysable profile.
+    /// The analysable profile's restriction "every fault reaction's hop is
+    /// bounded" is not shown: a term of the hop is not stated (a timer's
+    /// release jitter, a path's `max_latency`, or the wait of a path that
+    /// `reads:` the input), so the hop's floor fits `within` and nothing
+    /// shows the hop does.
+    0068 RtProfileReaction {
+        title: "a fault reaction's hop is not bounded, so `within` is not shown",
+        surfaces: [Cli, BuildScript],
+        remedy: "state the missing term: the timer's release jitter in the target's platform \
+                 file, the path's `max_latency`, or a `max_outage` on the input that triggers a \
+                 reading path",
+        lint: ("rt-profile-reaction", Warn),
+    }
 }

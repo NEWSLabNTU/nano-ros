@@ -2,7 +2,9 @@
 //! D8.3, RFC-0151 D6).
 //!
 //! A blocking call whose server cannot run before the client, an async client
-//! with no timeout, and a call the rule cannot judge. The levels they judge are
+//! with no timeout, and a call the rule cannot judge. Here too, since it is
+//! levelled by the same `[lints]` table and safety profile: a fault reaction
+//! whose hop is not bounded (`rt-profile-reaction`, the analysable profile). The levels they judge are
 //! the sched task table the road bakes, which exists only once the road has
 //! applied the derived or the authored schedule, so the road builds the
 //! [`ImageLevels`] and calls [`check_calls`] with them; it prints the result
@@ -12,6 +14,7 @@
 
 use nros_orchestration_ir::{
     blocking_calls::{self, ImageLevels},
+    fault_reaction,
     ros_launch_manifest_model::SystemModel,
 };
 
@@ -51,6 +54,22 @@ pub fn check_calls(model: &SystemModel, levels: &ImageLevels, opts: &Options) ->
         blocking_calls::unbounded_calls(model, levels)
             .iter()
             .map(|f| coded(Diag::RtCallUnbounded, &f.client, f.render())),
+    );
+    // GitHub #7291 -- a reaction whose hop is unknown and whose floor fits
+    // `within`: nothing shows it holds (rlm owner's ruling on #7295). A floor
+    // over `within` is a refusal of `check_contract`'s, not this.
+    diagnostics.extend(
+        fault_reaction::reaction_hops(model)
+            .iter()
+            .filter(|h| h.within_ms.is_some() && !h.exceeds_within())
+            .filter_map(|h| {
+                let why = h.unknown()?;
+                Some(coded(
+                    Diag::RtProfileReaction,
+                    &h.endpoint,
+                    format!("{h}; {why}"),
+                ))
+            }),
     );
     Checked {
         safety,
@@ -206,6 +225,77 @@ mod tests {
         for supervised in [false, true] {
             let c = check_calls(
                 &model(bounded, supervised),
+                &one_level(),
+                &Options::default(),
+            );
+            assert_eq!(codes(&c), []);
+        }
+    }
+
+    /// `/c/x`'s fault reaction is `/c/tick`, a 10 Hz timer path with
+    /// `max_latency` 5 ms and `within` 500 ms; `jitter` states its release
+    /// jitter or leaves it unstated, and `supervised` adds a `supervise:` path.
+    fn reaction_model(jitter: Option<f64>, supervised: bool) -> SystemModel {
+        let supervise = if supervised {
+            "      supervise:\n        route_deadline_ms: 30.0\n        reaction: /c/beat\n        \
+             mechanism: timer\n"
+        } else {
+            ""
+        };
+        let jitter = jitter.map_or(String::new(), |j| format!("      timer_jitter_ms: {j}\n"));
+        SystemModel::from_yaml_str(&format!(
+            "meta:\n  version: 1\nstructure:\n  scopes:\n    /: {{}}\n  nodes:\n    /c:\n      \
+             scope: /\n      pkg: p\n      exec: c\nexecution: {{}}\ncontracts:\n  sub_endpoints:\n    \
+             /c/x:\n      max_outage_ms: 200.0\n      on_violation:\n        on: [omission]\n        \
+             reaction: /c/tick\n        within_ms: 500.0\n  node_paths:\n    /c/beat:\n      \
+             output: [/c/y]\n{supervise}    /c/tick:\n      output: [/c/y]\n      trigger:\n        \
+             kind: timer\n        value:\n          rate_hz: 10.0\n{jitter}      max_latency_ms: 5.0\n"
+        ))
+        .expect("the fixture parses")
+    }
+
+    /// GitHub #7291 -- a fault reaction whose hop is not bounded (an unstated
+    /// jitter, its floor 105 ms within 500 ms) warns on a plain image, stops a
+    /// safety image unless its `[lints]` accepts it, and a stated jitter clears
+    /// it on both.
+    #[test]
+    fn an_unbounded_reaction_hop_warns_and_stops_a_safety_image() {
+        let plain = check_calls(
+            &reaction_model(None, false),
+            &one_level(),
+            &Options::default(),
+        );
+        assert_eq!(codes(&plain), [(Diag::RtProfileReaction, Level::Warn)]);
+        assert!(
+            plain.diagnostics[0]
+                .message
+                .contains("at least 105.00 ms, from the period and max_latency; jitter unstated"),
+            "{}",
+            plain.diagnostics[0].message
+        );
+        assert_eq!(plain.report("r").error, None);
+
+        let safety = check_calls(
+            &reaction_model(None, true),
+            &one_level(),
+            &Options::default(),
+        );
+        assert_eq!(codes(&safety), [(Diag::RtProfileReaction, Level::Deny)]);
+        let why = safety.report("r").error.expect("a safety image stops");
+        assert!(why.contains("NROS-0068"), "{why}");
+        for row in ["rt-profile-reaction", "nros::analysable"] {
+            let raw = [(row.to_string(), "warn".to_string())].into();
+            let opts = Options {
+                lints: crate::lint_table(&raw, "system.toml").expect("a known row"),
+                ..Options::default()
+            };
+            let accepted = check_calls(&reaction_model(None, true), &one_level(), &opts);
+            assert_eq!(accepted.report("r").error, None, "{row}");
+        }
+
+        for supervised in [false, true] {
+            let c = check_calls(
+                &reaction_model(Some(0.5), supervised),
                 &one_level(),
                 &Options::default(),
             );
