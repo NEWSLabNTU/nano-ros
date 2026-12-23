@@ -24,9 +24,9 @@
 //! on the way to the recorder. [`crate::CffiSession`]'s `create_subscription`
 //! stages that pair for the duration of the vtable call
 //! ([`CompanionOfScope::enter`]), keyed by the companion topic, and the
-//! adapter puts it back ([`companion_of`]). It has its own slot: a binding's
-//! written-name stage is usually already held around that call, and the two
-//! never nest.
+//! adapter puts it back ([`companion_of`]). A binding's written-name stage is
+//! usually already held around that call; the two use separate slots, so a
+//! held written-name stage never blocks the companion stage.
 //!
 //! Only an image that links the recorder (`recorder-slot`) keeps the slot.
 //! Everywhere else staging is a no-op and the adapter reports `None`, so a
