@@ -257,6 +257,41 @@ function(nros_resolved_seed_message_bounds _path)
         "message-bound sizes" _used)
 endfunction()
 
+# nros_resolved_bound_tables(<out_files> <out_record>)
+#
+# The bound tables (`nros_message_bounds.json` paths) `nros configure` composed
+# this image's message-bound seed over, from the input record it wrote beside
+# the seed (`NROS_RESOLVED_BOUNDS_TABLE_FILES`), and the record's path. Both
+# EMPTY with no configure in front, a stale one (`nros_resolved_dir` publishes
+# none), no seed, or a record from a CLI that did not write the paths.
+#
+# The reader is the sizing-descriptor writer (`_nros_sizing_bound_args`): a
+# configure whose entry is a Rust `nros::main!` calls no
+# `nros_find_interfaces()`, so it registers no bound fragment of its own, and
+# these are the only statement of its interface closure's bounds this
+# configure has (issue 1393's class, on the cmake road's Rust entry). The
+# tables are the metadata probe's, written by `nros configure` before cmake
+# runs -- never an output of this build.
+function(nros_resolved_bound_tables _out_files _out_record)
+    set(${_out_files} "" PARENT_SCOPE)
+    set(${_out_record} "" PARENT_SCOPE)
+    nros_resolved_dir(_dir)
+    set(_rec "${_dir}/resolved-message-bounds-inputs.cmake")
+    if("${_dir}" STREQUAL "" OR NOT EXISTS "${_rec}"
+       OR NOT EXISTS "${_dir}/resolved-message-bounds.cmake")
+        return()
+    endif()
+    unset(NROS_RESOLVED_BOUNDS_INPUTS_SCHEMA)
+    unset(NROS_RESOLVED_BOUNDS_TABLE_FILES)
+    include("${_rec}")
+    if(NOT "${NROS_RESOLVED_BOUNDS_INPUTS_SCHEMA}" STREQUAL "1"
+       OR "${NROS_RESOLVED_BOUNDS_TABLE_FILES}" STREQUAL "")
+        return()
+    endif()
+    set(${_out_files} "${NROS_RESOLVED_BOUNDS_TABLE_FILES}" PARENT_SCOPE)
+    set(${_out_record} "${_rec}" PARENT_SCOPE)
+endfunction()
+
 # _nros_resolved_bounds_why() -- phase-439 W8, phase-530 W4
 #
 # When this configure's final message-bound answer moved from the seed, say

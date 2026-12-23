@@ -497,6 +497,18 @@ the node, an absolute written name, a key unique on both sides — so the
 observation the leaf road reads reaches it too
 ([issue 1594](../issues/archived/1594-model-road-subscription-rows-carry-no-registration-observation.md)).
 
+**Amended 2026-12-23 — "the tables its closure REGISTERED" was narrower than
+the closure** (GitHub #7608). Only `nros_find_interfaces()` registers a bound
+fragment, and only the C/C++ verbs call it, so a cmake configure whose entry
+is a Rust `nros::main!` registered none: its descriptor refused
+`wire_bound_bytes`, `storage_bytes` and `[types]` on every row, and the zenoh
+payload classes fell to the crate defaults, while the cargo road derived them
+over the same declarations. The tables existed: `nros configure` composes the
+image's message-bound seed over the metadata probe's tables for the same
+closure. The seed's input record now names those tables, and the cmake
+producer adds them for every package the configure did not register itself.
+The rule is unchanged; the input was there and the road did not hand it on.
+
 **This is D6 doing the work it exists for.** A partial descriptor is safe to
 publish precisely because `Fact::stated()` is the only accessor that yields a
 value: a consumer cannot read one of those refusals as a default, so its

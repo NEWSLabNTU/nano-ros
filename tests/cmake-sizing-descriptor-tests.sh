@@ -1141,6 +1141,130 @@ if ! nros_grep_q "states no Cyclone fact" <<<"$OUT"; then
 fi
 
 # ---------------------------------------------------------------------------
+# J. the bound tables a configure that REGISTERED none hands the writer.
+#
+# A Rust `nros::main!` entry on the cmake road calls no
+# `nros_find_interfaces()`, so `NROS_MESSAGE_BOUNDS_FRAGMENTS` is empty, while
+# `nros configure` composed the image's message-bound seed over the metadata
+# probe's tables and names them in the seed's input record
+# (`NROS_RESOLVED_BOUNDS_TABLE_FILES`). Before, the writer got no table, every
+# subscription row refused `wire_bound_bytes`, and the zenoh payload classes
+# fell to the crate defaults.
+#
+#   J1. nothing registered: the seed's tables are passed, the branch is SAID,
+#       and the record is a configure dependency (issue 1018);
+#   J2. a registered package keeps ITS OWN table -- the seed only fills in the
+#       packages this configure did not register, so a C/C++ configure is
+#       unchanged;
+#   J3. no configure in front (no resolve dir published): refused, as before --
+#       the negative control;
+#   J4. a record from a CLI that wrote no paths: refused, never guessed.
+# ---------------------------------------------------------------------------
+BND_ROOT="$TEST_TMPDIR/bounds"
+mkdir -p "$BND_ROOT/resolve" "$BND_ROOT/probe/auo_msgs" "$BND_ROOT/probe/std_msgs" \
+    "$BND_ROOT/registered/std_msgs" "$BND_ROOT/src"
+for t in "$BND_ROOT/probe/auo_msgs" "$BND_ROOT/probe/std_msgs" "$BND_ROOT/registered/std_msgs"; do
+    printf '{"types": []}\n' > "$t/nros_message_bounds.json"
+done
+printf 'set(BOUND seeded)\n' > "$BND_ROOT/resolve/resolved-message-bounds.cmake"
+write_bnd_record() { # [files]  (empty -> a record with no TABLE_FILES line)
+    {
+        printf 'set(NROS_RESOLVED_BOUNDS_INPUTS_SCHEMA 1)\n'
+        printf 'set(NROS_RESOLVED_BOUNDS_TABLES [==[auo_msgs=aa;std_msgs=bb]==])\n'
+        printf 'set(NROS_RESOLVED_BOUNDS_ENTITY_SHA256 cc)\n'
+        printf 'set(NROS_RESOLVED_BOUNDS_CEILING 2048)\n'
+        if [ -n "$1" ]; then
+            printf 'set(NROS_RESOLVED_BOUNDS_TABLE_FILES [==[%s]==])\n' "$1"
+        fi
+    } > "$BND_ROOT/resolve/resolved-message-bounds-inputs.cmake"
+}
+SEED_FILES="$BND_ROOT/probe/auo_msgs/nros_message_bounds.json;$BND_ROOT/probe/std_msgs/nros_message_bounds.json"
+cat > "$BND_ROOT/src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.20)
+project(nros_sizing_bound_args_probe NONE)
+include("$PROJECT_ROOT/cmake/NanoRosMessageBounds.cmake")
+include("$PROJECT_ROOT/cmake/NanoRosResolved.cmake")
+include("$MODULE")
+# The one name rule \`nros_message_bounds_files()\` owns (NanoRosCodegenCore,
+# not loaded here): the JSON beside the fragment.
+if(NOT COMMAND nros_message_bounds_files)
+    function(nros_message_bounds_files _dir _json _cmake)
+        set(\${_json} "\${_dir}/nros_message_bounds.json" PARENT_SCOPE)
+        set(\${_cmake} "\${_dir}/nros_message_bounds.cmake" PARENT_SCOPE)
+    endfunction()
+endif()
+if(PROBE_PUBLISH)
+    nros_configured_publish("$BND_ROOT/resolve")
+else()
+    nros_configured_publish("")
+endif()
+if(PROBE_REGISTER)
+    nros_message_bounds_register_fragment("$BND_ROOT/registered/std_msgs/nros_message_bounds.cmake")
+endif()
+_nros_sizing_bound_args(_args)
+string(REPLACE ";" " " _args "\${_args}")
+message(STATUS "BOUND_ARGS=\${_args}")
+get_property(_deps DIRECTORY PROPERTY CMAKE_CONFIGURE_DEPENDS)
+message(STATUS "BOUND_DEPS=\${_deps}")
+EOF
+run_bnd() { # <publish> <register>
+    rm -rf "$BND_ROOT/build"
+    cmake -S "$BND_ROOT/src" -B "$BND_ROOT/build" \
+        -DPROBE_PUBLISH="$1" -DPROBE_REGISTER="$2" 2>&1
+}
+
+log_info "J1. nothing registered: the seed's tables reach the writer, and it says so"
+write_bnd_record "$SEED_FILES"
+OUT="$(run_bnd 1 "")"
+check
+if ! nros_grep_q "BOUND_ARGS=--bound-inventory $BND_ROOT/probe/auo_msgs/nros_message_bounds.json --bound-inventory $BND_ROOT/probe/std_msgs/nros_message_bounds.json$" <<<"$OUT"; then
+    fail "J1: a configure that registered no table did not hand the writer the tables \
+\`nros configure\` composed the seed over -- every subscription row refuses its bound -- $OUT"
+fi
+check
+if ! nros_grep_q "bounds from 0 registered table(s) and 2 table(s)" <<<"$OUT"; then
+    fail "J1: the seeded branch was not said -- $OUT"
+fi
+check
+if ! nros_grep_q "BOUND_DEPS=.*resolved-message-bounds-inputs.cmake" <<<"$OUT"; then
+    fail "J1: the record naming the tables is not a configure dependency (issue 1018) -- $OUT"
+fi
+
+log_info "J2. a registered package keeps its own table; the seed fills in the rest"
+OUT="$(run_bnd 1 1)"
+check
+if ! nros_grep_q "BOUND_ARGS=--bound-inventory $BND_ROOT/registered/std_msgs/nros_message_bounds.json --bound-inventory $BND_ROOT/probe/auo_msgs/nros_message_bounds.json$" <<<"$OUT"; then
+    fail "J2: expected the registered std_msgs table plus the seed's auo_msgs only -- $OUT"
+fi
+check
+if ! nros_grep_q "bounds from 1 registered table(s) and 1 table(s)" <<<"$OUT"; then
+    fail "J2: the mixed branch was not said -- $OUT"
+fi
+
+log_info "J3. no configure in front: refused, as before (negative control)"
+OUT="$(run_bnd "" "")"
+check
+if ! nros_grep_q "BOUND_ARGS=$" <<<"$OUT"; then
+    fail "J3: tables were passed with no resolve dir published -- $OUT"
+fi
+check
+if ! nros_grep_q "sizing descriptor bounds REFUSED" <<<"$OUT"; then
+    fail "J3: the refusal was not said -- $OUT"
+fi
+check
+if nros_grep_q "BOUND_DEPS=.*resolved-message-bounds-inputs.cmake" <<<"$OUT"; then
+    fail "J3: a record nobody read became a configure dependency -- $OUT"
+fi
+
+log_info "J4. a record that names no table files: refused, never guessed"
+write_bnd_record ""
+OUT="$(run_bnd 1 "")"
+check
+if ! nros_grep_q "BOUND_ARGS=$" <<<"$OUT"; then
+    fail "J4: tables were passed from a record that names none -- $OUT"
+fi
+
+# ---------------------------------------------------------------------------
 echo
 if [ "$FAILURES" -eq 0 ]; then
     log_success "cmake sizing-descriptor reader: $CHECKS checks passed"

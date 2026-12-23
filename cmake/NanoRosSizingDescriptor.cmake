@@ -157,8 +157,26 @@ endfunction()
 # configure; the CLI then REFUSES the bound fields naming that table's package,
 # which is the aggregator's rule for the same list ("a promise rather than a
 # fact"). No table is a `CMAKE_CONFIGURE_DEPENDS` (see below).
+#
+# THE SEED'S TABLES fill in every package this configure did not register
+# (`nros_resolved_bound_tables`). A configure whose entry is a Rust
+# `nros::main!` -- what `nros build` picks for a freertos or a native board --
+# calls no `nros_find_interfaces()`, so it registers NO fragment, while
+# `nros configure` composed the image's message-bound seed over the metadata
+# probe's tables for the same closure. Before they reached this writer the
+# descriptor refused `wire_bound_bytes` on every subscription, every
+# `described_payload_classes` reader fell to its crate default, and an image
+# receiving types over the large-class size failed subscription setup -- while
+# the cargo road, over the same declarations, derived them (issue 1393's
+# class: a producer refusing because its ROAD handed it no input). A package
+# this configure registered keeps its own table, so a C/C++ configure is
+# unchanged. The probe's tables and the record naming them are both written
+# by `nros configure` before cmake runs; the record is a
+# configure dependency (issue 1018), the tables are not (their digests are in
+# it).
 function(_nros_sizing_bound_args _out_var)
     set(_args "")
+    set(_pkgs "")
     set(_registered 0)
     set(_present 0)
     if(COMMAND nros_message_bounds_fragments AND COMMAND nros_message_bounds_files)
@@ -167,6 +185,8 @@ function(_nros_sizing_bound_args _out_var)
             get_filename_component(_nsba_dir "${_nsba_frag}" DIRECTORY)
             nros_message_bounds_files("${_nsba_dir}" _nsba_json _nsba_unused)
             list(APPEND _args --bound-inventory "${_nsba_json}")
+            get_filename_component(_nsba_pkg "${_nsba_dir}" NAME)
+            list(APPEND _pkgs "${_nsba_pkg}")
             math(EXPR _registered "${_registered} + 1")
             # Counted, never made a configure dependency (phase-530 W7): the
             # table is an output of the build-time codegen command, so a build
@@ -177,21 +197,49 @@ function(_nros_sizing_bound_args _out_var)
             endif()
         endforeach()
     endif()
+    set(_seeded 0)
+    if(COMMAND nros_resolved_bound_tables)
+        nros_resolved_bound_tables(_nsba_seed _nsba_rec)
+        foreach(_nsba_json IN LISTS _nsba_seed)
+            get_filename_component(_nsba_dir "${_nsba_json}" DIRECTORY)
+            get_filename_component(_nsba_pkg "${_nsba_dir}" NAME)
+            if(_nsba_pkg IN_LIST _pkgs)
+                continue()
+            endif()
+            list(APPEND _args --bound-inventory "${_nsba_json}")
+            list(APPEND _pkgs "${_nsba_pkg}")
+            math(EXPR _seeded "${_seeded} + 1")
+            if(EXISTS "${_nsba_json}")
+                math(EXPR _present "${_present} + 1")
+            endif()
+        endforeach()
+        if(_seeded GREATER 0)
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_nsba_rec}")
+        endif()
+    endif()
+    math(EXPR _named "${_registered} + ${_seeded}")
     # SAY which branch was taken -- the same reason as `[target]` above. A
     # configure that registered no table and one whose tables were all read
-    # otherwise look identical, and only one of them states a bound.
-    if(_registered EQUAL 0)
+    # otherwise look identical, and only one of them states a bound; and a
+    # table this configure registered and one `nros configure` composed over are
+    # different provenances.
+    set(_from "${_registered} registered table(s)")
+    if(_seeded GREATER 0)
+        string(APPEND _from " and ${_seeded} table(s) `nros configure` composed the "
+            "message-bound seed over")
+    endif()
+    if(_named EQUAL 0)
         message(STATUS
             "nano-ros: sizing descriptor bounds REFUSED -- this configure registered "
-            "no message-bound table, so `wire_bound_bytes` and `[types]` are not stated")
-    elseif(_present LESS _registered)
+            "no message-bound table and `nros configure` recorded none, so "
+            "`wire_bound_bytes` and `[types]` are not stated")
+    elseif(_present LESS _named)
         message(STATUS
-            "nano-ros: sizing descriptor bounds REFUSED -- ${_present} of ${_registered} "
-            "registered bound table(s) exist; the rest are built by the first build and "
-            "read from the next configure")
+            "nano-ros: sizing descriptor bounds REFUSED -- ${_present} of ${_named} "
+            "bound table(s) exist (${_from}); a registered one is built by the first "
+            "build and read from the next configure, a seeded one by `nros configure`")
     else()
-        message(STATUS
-            "nano-ros: sizing descriptor bounds from ${_registered} registered table(s)")
+        message(STATUS "nano-ros: sizing descriptor bounds from ${_from}")
     endif()
     set(${_out_var} "${_args}" PARENT_SCOPE)
 endfunction()
