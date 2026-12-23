@@ -986,23 +986,11 @@ fn a_configure_interrupted_or_edited_at_any_write_point_never_reads_up_to_date()
     }
 }
 
-/// #7592 -- a refused launch file withholds only its own consumers' stamps.
-///
 /// `multi-node-workspace` with two clean images on separate launch files
 /// (`linux`, `linux_b`), a launch file whose contract the resolver refuses
-/// (`floor`), and an image that launches it (`floor_img`). The configure
-/// fails naming the refusal, and still stamps both clean images, which then
-/// read current to `nros build` / `nros run` (`ensure_current`, the call
-/// both make before they plan) and are located (`nros locate configured`,
-/// the call a host configure and `nros run` make). Before, "no stamp while
-/// any model is refused" left every image of the project unconfigured, so
-/// `nros build --all` stopped at its second image. The consumer of the
-/// refused model reads stale on its own marker, so its next build
-/// configures again and the sync reports the refusal.
-#[test]
-fn a_refused_launch_file_withholds_only_its_consumers_stamps() {
-    setup();
-    let ws = scratch_copy("examples/templates/multi-node-workspace", "refused-stamps");
+/// (`floor`), and an image that launches it (`floor_img`, which sorts first).
+fn workspace_with_a_refused_launch_file(tag: &str) -> PathBuf {
+    let ws = scratch_copy("examples/templates/multi-node-workspace", tag);
     let bringup = ws.join("src/demo_bringup");
     let launch = bringup.join("launch");
     let xml = fs::read_to_string(launch.join("system.launch.xml")).unwrap();
@@ -1021,6 +1009,26 @@ fn a_refused_launch_file_withholds_only_its_consumers_stamps() {
          \n[image.floor_img]\nboard = \"linux\"\nlaunch = \"floor.launch.xml\"\n",
     );
     fs::write(&sys, body).unwrap();
+    ws
+}
+
+/// #7592 -- a refused launch file withholds only its own consumers' stamps.
+///
+/// `multi-node-workspace` with two clean images on separate launch files
+/// (`linux`, `linux_b`), a launch file whose contract the resolver refuses
+/// (`floor`), and an image that launches it (`floor_img`). The configure
+/// fails naming the refusal, and still stamps both clean images, which then
+/// read current to `nros build` / `nros run` (`ensure_current`, the call
+/// both make before they plan) and are located (`nros locate configured`,
+/// the call a host configure and `nros run` make). Before, "no stamp while
+/// any model is refused" left every image of the project unconfigured, so
+/// `nros build --all` stopped at its second image. The consumer of the
+/// refused model reads stale on its own marker, so its next build
+/// configures again and the sync reports the refusal.
+#[test]
+fn a_refused_launch_file_withholds_only_its_consumers_stamps() {
+    setup();
+    let ws = workspace_with_a_refused_launch_file("refused-stamps");
     let ws_s = ws.to_str().unwrap();
 
     let err =
@@ -1054,5 +1062,45 @@ fn a_refused_launch_file_withholds_only_its_consumers_stamps() {
     )
     .unwrap_or_else(|e| panic!("floor_img: {e:?}"));
     assert!(would, "the consumer of the refused model reads stale");
+    cleanup(&ws);
+}
+
+/// #7622 -- `nros build --all` plans every image that does not launch a
+/// refused model, even when a consumer of one sorts first, and leaves the
+/// consumer to be reported at the end; named on its own, the consumer is
+/// still refused at once. Before, the consumer's refusal at planning stopped
+/// the whole build, so neither clean image was built.
+#[test]
+fn build_all_plans_past_a_consumer_of_a_refused_model() {
+    setup();
+    let ws = workspace_with_a_refused_launch_file("build-all-refused");
+    let ws_s = ws.to_str().unwrap();
+    nros(&["configure", ws_s]).expect_err("a refused model fails a whole-project configure");
+
+    let mut all = build_args(&ws, "unused");
+    all.images.clear();
+    all.all = true;
+    let plans = nros_cli_core::cmd::build::plan_builds(&all)
+        .unwrap_or_else(|e| panic!("--all plans the clean images: {e:?}"));
+    let mut planned: Vec<&str> = plans.iter().map(|p| p.qualified.as_str()).collect();
+    planned.sort();
+    assert_eq!(planned, ["demo_bringup:linux", "demo_bringup:linux_b"]);
+    let refused = nros_cli_core::cmd::build::take_refused_consumers();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].starts_with("`demo_bringup:floor_img`") && refused[0].contains("refused"),
+        "{refused:?}"
+    );
+
+    let named = build_args(&ws, "demo_bringup:floor_img");
+    let e = format!(
+        "{:#}",
+        nros_cli_core::cmd::build::plan_builds(&named).expect_err("a named consumer is refused")
+    );
+    assert!(e.contains("refused"), "{e}");
+    assert!(
+        nros_cli_core::cmd::build::take_refused_consumers().is_empty(),
+        "a named build defers nothing"
+    );
     cleanup(&ws);
 }

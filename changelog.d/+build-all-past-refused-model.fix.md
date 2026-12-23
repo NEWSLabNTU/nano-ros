@@ -1,0 +1,1 @@
+`nros build --all` no longer stops at the first image whose launch file was refused. It builds every other image, then exits non-zero naming each image it left out and the refusal behind it. Building a refused image by name still fails at once.

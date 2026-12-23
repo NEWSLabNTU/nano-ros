@@ -750,7 +750,34 @@ pub fn plan_builds(args: &Args) -> Result<Vec<ResolvedBuild>> {
 /// ([`StaleModel::for_dry_run`]); everything else plans through
 /// [`plan_builds`], which refuses.
 pub fn plan_builds_with(args: &Args, stale: StaleModel) -> Result<Vec<ResolvedBuild>> {
+    take_refused_consumers();
     plan_for(args, Planning::Generate, stale)
+}
+
+thread_local! {
+    /// #7622 -- the images `--all` left out of this plan because the model
+    /// they launch was refused by its producer, each as `` `<image>`: <the
+    /// refusal> ``. `nros build` builds the rest and then fails naming them.
+    static REFUSED_CONSUMERS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Take (and clear) the images the last plan's `--all` left out because
+/// their model was refused (see [`REFUSED_CONSUMERS`]).
+pub fn take_refused_consumers() -> Vec<String> {
+    REFUSED_CONSUMERS.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+/// #7622 -- the refusal of workspace image `qual`'s model, when its producer
+/// refused it (a refused-resolve marker on the model). `None` for a model
+/// that is merely stale or absent: those are the model door's to judge, as
+/// before.
+fn refused_model_of(root: &Path, qual: &str) -> Option<crate::model_gate::Refusal> {
+    let (dir, rel) = workspace_image_model(root, qual).ok().flatten()?;
+    match crate::model_gate::open_with(&dir, &rel, StaleModel::Refuse) {
+        Err(r @ crate::model_gate::Refusal::Refused { .. }) => Some(r),
+        _ => None,
+    }
 }
 
 /// Stages 1–3 only: every image identified exactly as [`plan_builds`]
@@ -1127,6 +1154,21 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
     let mut off_line: Vec<String> = Vec::new();
     for (bringup, bringup_dir, image_id, image) in resolved {
         let qual = plan::qualified(&bringup, &image_id);
+        // #7622 -- under `--all`, an image whose model its producer refused
+        // does not stop the images beside it: configure already carries on
+        // past the refusal and leaves every other image current, so the
+        // build builds them and fails at the end naming this one. Named on
+        // its own (`nros build <image>`), it still fails here, at once.
+        if args.all
+            && let Some(refusal) = refused_model_of(&root, &qual)
+        {
+            eprintln!(
+                "nros build: --all builds `{qual}` last of all: its model was refused, so it is \
+                 reported at the end"
+            );
+            REFUSED_CONSUMERS.with(|r| r.borrow_mut().push(format!("`{qual}`: {refusal}")));
+            continue;
+        }
         let want_entry = crate::builder::entry::package_name(&image_id);
         // A `launch` that names no file is a typo, and W9.a wrote three of
         // them as PROSE fragments that survived two waves because nothing
@@ -3939,7 +3981,25 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             off_line.join("\n  ")
         );
     }
+    // #7622 -- nothing left to build: the refusals are the whole answer.
+    if out.is_empty() {
+        let refused = REFUSED_CONSUMERS.with(|r| r.borrow().clone());
+        if !refused.is_empty() {
+            take_refused_consumers();
+            eyre::bail!("{}", refused_consumers_message(&refused));
+        }
+    }
     Ok(out)
+}
+
+/// #7622 -- the error `nros build --all` ends with when it left images out
+/// because their models were refused.
+fn refused_consumers_message(refused: &[String]) -> String {
+    format!(
+        "{} image(s) not built because the model they launch was refused:\n  {}",
+        refused.len(),
+        refused.join("\n  ")
+    )
 }
 
 /// phase-445 W4b — stages 2–4 for a single-package Rust leaf, or `None` when
@@ -4914,6 +4974,12 @@ pub fn run(args: Args) -> Result<()> {
                         crate::cmd::rt_levels::render(&root.join("build"), what)?
                     );
                 }
+            }
+            // #7622 -- every other image built; the ones `--all` left out
+            // for a refused model fail the verb now, all named.
+            let refused = take_refused_consumers();
+            if !refused.is_empty() {
+                eyre::bail!("{}", refused_consumers_message(&refused));
             }
             Ok(())
         }
