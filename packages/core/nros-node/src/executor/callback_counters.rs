@@ -29,10 +29,19 @@
 //!     a LOWER BOUND on the real one ([`ResponseFrom::Readiness`]). An
 //!     observed maximum above an analysed bound is still a real miss; one
 //!     below it is no counterexample, never a proof.
-//!   - each later message of a burst one dispatch runs: the
-//!     same instant, the subscription's first readiness, not the message's
-//!     own turn ([`ResponseFrom::BurstReadiness`]). Measuring it from the
-//!     dispatch start would read short and could hide a miss.
+//!   - each later message of a burst one dispatch runs: the previous
+//!     message's end, where it is proven queued
+//!     ([`ResponseFrom::BurstReadiness`]);
+//!   - a message still queued when a job ends: that job's end, for the same
+//!     reason, not the next scan;
+//!   - a job with none of these (an always-ready slot, a timer whose due
+//!     instant is unknown): its own dispatch start, its execution alone
+//!     ([`ResponseFrom::Start`]).
+//!
+//!   Every one of these is a LOWER BOUND on the real response, so an
+//!   observed maximum above an analysed bound is a real miss.
+//!   No run can confirm the other side: an upper bound needs each
+//!   message's arrival, which the executor never sees.
 //!
 //!   **This is not end-to-end.** Every subscription response, a burst's or
 //!   not, starts when the executor first saw the subscription ready. Time a
@@ -50,7 +59,8 @@
 //! Every number is in microseconds of the executor's clock. With no clock
 //! installed the executor reads none, so only the job count moves.
 
-// RFC-0151 D10 and R16 (#6328, slice E2).
+// RFC-0151 D10 and R16 (#6328, slice E2). The backlog stamp is GitHub
+// #7589, the start anchor #7588, the missing arrival stamp #7590.
 
 /// Where a response time was measured from.
 #[repr(u8)]
@@ -66,12 +76,31 @@ pub enum ResponseFrom {
     /// the response exactly, to the clock's resolution.
     Release = 2,
     // GitHub #7561.
-    /// A later message of a burst, from the instant the
-    /// executor first found its subscription ready. No later message was
-    /// first seen before that, so this over-states the response from its own
-    /// first sighting: a deadline judged on it can raise a false alarm, never
-    /// hide a miss.
+    /// A later message of a burst, from the previous message's end (#7589):
+    /// its own call began there, so it was queued by then, and the response
+    /// is a lower bound like [`Self::Readiness`]'s.
     BurstReadiness = 3,
+    // GitHub #7588.
+    /// From the job's own dispatch start: no scan stamped it and it has no
+    /// exact release (an always-ready slot, or a timer whose due instant
+    /// is unknown). That is its execution time alone, the weakest lower
+    /// bound: a miss judged on it is still real, but it says nothing about
+    /// the wait before the dispatch.
+    Start = 4,
+}
+
+impl ResponseFrom {
+    // GitHub #7588 -- how little a response measured this way says about
+    // the real one: exact first, then ever weaker lower bounds.
+    fn weakness(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Release => 1,
+            Self::Readiness => 2,
+            Self::BurstReadiness => 3,
+            Self::Start => 4,
+        }
+    }
 }
 
 /// One callback slot's counters. Read-only to a user; the executor fills it.
@@ -97,14 +126,23 @@ pub struct CallbackCounters {
     pub resp_max_us: u32,
     /// Sum of responses, µs: the mean is `resp_sum_us / timed_jobs`.
     pub resp_sum_us: u64,
-    /// What the responses were measured from.
+    /// What the last job's response was measured from.
     pub response_from: ResponseFrom,
+    // GitHub #7588.
+    /// The weakest source any timed job's response was measured from:
+    /// [`ResponseFrom::Release`] only if every one was exact, otherwise the
+    /// weakest seen (`Start` > `BurstReadiness` > `Readiness` > `Release`).
+    /// This labels the row: a consumer comparing the extremes against a
+    /// bound reads this, not [`Self::response_from`] (the last job's), and not
+    /// the maximum's own source, since a lower-bound job may truly have
+    /// exceeded a bound while measuring under an exact maximum.
+    pub resp_from_weakest: ResponseFrom,
     // The instant this slot was first found ready and not yet dispatched, or
     // the running job's exact release (`ready_exact`).
     ready_at_us: Option<u64>,
     ready_exact: bool,
     // GitHub #7561.
-    /// The stamp is the slot's first readiness, standing for a
+    /// The stamp is the previous message's end, standing for a
     /// later message of a burst ([`ResponseFrom::BurstReadiness`]).
     ready_burst: bool,
 }
@@ -122,6 +160,7 @@ impl Default for CallbackCounters {
             resp_max_us: 0,
             resp_sum_us: 0,
             response_from: ResponseFrom::None,
+            resp_from_weakest: ResponseFrom::None,
             ready_at_us: None,
             ready_exact: false,
             ready_burst: false,
@@ -153,17 +192,10 @@ impl CallbackCounters {
         }
     }
 
-    /// The readiness stamp standing now, if any: the instant the slot was
-    /// first found ready since its last job.
-    #[cfg_attr(not(any(has_rmw, test)), allow(dead_code))]
-    pub(crate) fn ready_at(&self) -> Option<u64> {
-        self.ready_at_us
-    }
-
     // GitHub #7561.
-    /// The next job is a later message of a burst whose slot
-    /// was first found ready at `stamp_us`: its response is measured from
-    /// there, never from its own dispatch, so it is never short.
+    /// The next job is a later message of a burst, proven queued at
+    /// `stamp_us` (the previous message's end, #7589): its response is
+    /// measured from there.
     #[cfg_attr(not(any(has_rmw, test)), allow(dead_code))]
     pub(crate) fn mark_burst_ready(&mut self, stamp_us: u64) {
         self.ready_at_us = Some(stamp_us);
@@ -212,7 +244,9 @@ impl CallbackCounters {
             return;
         };
         let resp = self.response_us(start, end);
-        let from = if self.ready_exact {
+        let from = if self.ready_at_us.is_none() {
+            ResponseFrom::Start
+        } else if self.ready_exact {
             ResponseFrom::Release
         } else if self.ready_burst {
             ResponseFrom::BurstReadiness
@@ -229,6 +263,9 @@ impl CallbackCounters {
         self.exec_sum_us = self.exec_sum_us.saturating_add(u64::from(exec));
         self.resp_min_us = self.resp_min_us.min(resp);
         self.resp_max_us = self.resp_max_us.max(resp);
+        if self.timed_jobs == 1 || from.weakness() > self.resp_from_weakest.weakness() {
+            self.resp_from_weakest = from;
+        }
         self.resp_sum_us = self.resp_sum_us.saturating_add(u64::from(resp));
         self.response_from = from;
     }
@@ -256,8 +293,15 @@ mod tests {
         assert_eq!((c.resp_min_us, c.resp_max_us), (100, 100));
         assert_eq!(c.response_from, ResponseFrom::Readiness);
 
-        // Unstamped: the response is from the dispatch's own start.
+        // Unstamped: the response is from the dispatch's own start, and
+        // says so (#7588).
         c.record(true, Some((300, 340)), true);
+        assert_eq!(c.response_from, ResponseFrom::Start);
+        assert_eq!(
+            c.resp_from_weakest,
+            ResponseFrom::Start,
+            "the row's weakest"
+        );
         assert_eq!((c.jobs, c.missed), (2, 1));
         assert_eq!((c.exec_min_us, c.exec_max_us), (20, 40));
         assert_eq!((c.resp_min_us, c.resp_max_us), (40, 100));
@@ -300,6 +344,34 @@ mod tests {
         c.mark_ready(200);
         c.record(true, Some((210, 220)), false);
         assert_eq!(c.response_from, ResponseFrom::Readiness);
+    }
+
+    // GitHub #7588.
+    #[test]
+    fn the_row_is_labelled_by_its_weakest_measurement() {
+        let mut c = CallbackCounters::default();
+        // An exact release with the larger response, then a readiness job:
+        // the row is readiness, whatever the maximum's own source.
+        c.mark_released(0);
+        c.record(true, Some((50, 100)), false);
+        assert_eq!(
+            c.resp_from_weakest,
+            ResponseFrom::Release,
+            "all exact so far"
+        );
+        c.mark_ready(200);
+        c.record(true, Some((210, 220)), false);
+        assert_eq!(
+            (c.resp_max_us, c.resp_from_weakest),
+            (100, ResponseFrom::Readiness)
+        );
+        // An exact job after does not strengthen it; a start-measured one weakens it.
+        c.mark_released(300);
+        c.record(true, Some((300, 310)), false);
+        assert_eq!(c.resp_from_weakest, ResponseFrom::Readiness);
+        c.record(true, Some((400, 405)), false);
+        assert_eq!(c.resp_from_weakest, ResponseFrom::Start);
+        assert_eq!(c.response_from, ResponseFrom::Start, "the last job's");
     }
 
     /// RFC-0151 D10: "a few words of static memory per callback". One per

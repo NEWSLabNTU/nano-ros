@@ -262,20 +262,15 @@ impl<'s> Executor<'s> {
                 &mut skip,
             );
         } else {
-            // Each later message from the slot's first readiness, never
-            // from its own call: a response is never short.
-            let stamp = self
-                .callback_counters
-                .get(slot)
-                .and_then(|c| c.ready_at())
-                .or(start_us);
+            // GitHub #7589 -- each later message from the previous message's
+            // end, where it is proven queued: a lower bound, as the spin's.
             let mut from = start_us;
             let ends = job_ends.iter().copied().map(Some).chain([end_us]);
             for (k, to) in ends.take(later_jobs + 1).enumerate() {
                 if k > 0
-                    && let (Some(c), Some(stamp)) = (self.callback_counters.get_mut(slot), stamp)
+                    && let (Some(c), Some(at)) = (self.callback_counters.get_mut(slot), from)
                 {
-                    c.mark_burst_ready(stamp);
+                    c.mark_burst_ready(at);
                 }
                 self.finish_job(slot, true, from.zip(to), None, &mut misses, &mut skip);
                 from = to;

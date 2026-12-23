@@ -10387,7 +10387,33 @@ impl<'s> Executor<'s> {
         if let Some(c) = self.callback_counters.get_mut(i) {
             c.record(did_work, span, missed);
         }
+        // GitHub #7589 -- a subscription with more queued after this job: the
+        // next message was waiting while this one ran, so its readiness is
+        // this job's end, the earliest instant it is proven present, not the
+        // next scan's. Never earlier than its arrival, so the response stays a
+        // lower bound. Read only with a span (a clock), as the stamp is.
+        if did_work
+            && let Some((_, end)) = span
+            && self.subscription_still_ready(i)
+            && let Some(c) = self.callback_counters.get_mut(i)
+        {
+            c.mark_ready(end);
+        }
         missed
+    }
+
+    // GitHub #7589.
+    /// Whether slot `i` is a live subscription with data still queued.
+    fn subscription_still_ready(&self, i: usize) -> bool {
+        let Some(Some(meta)) = self.entries.get(i) else {
+            return false;
+        };
+        if !matches!(meta.kind, EntryKind::Subscription) {
+            return false;
+        }
+        // SAFETY: `meta` is slot `i`'s live entry and `offset` its own place
+        // in the arena, as every scan's `has_data` call reads it.
+        unsafe { (meta.has_data)(self.arena.as_ptr().cast::<u8>().add(meta.offset)) }
     }
 
     // #6328 -- stamp each slot in `ready` as first seen at `now_us` (a stamp
@@ -16624,23 +16650,19 @@ impl<'s> Executor<'s> {
                         &mut skipped_scs,
                     );
                 } else if let (Some(start), Some(end)) = (start_us, end_us) {
-                    // GitHub #7561 -- one job per message of the burst. Each
-                    // later message is measured from the instant the slot was
-                    // first found ready, never from its own call or the
-                    // dispatch start, which would make it look short and could
-                    // hide a miss. With no stamp (no scan saw it), the first
-                    // job's own rule: its start.
-                    let stamp = s
-                        .callback_counters
-                        .get(i)
-                        .and_then(|c| c.ready_at())
-                        .unwrap_or(start);
+                    // GitHub #7561 -- one job per message of the burst.
+                    // GitHub #7589 -- each later message is measured from the
+                    // previous message's end: the instant it is proven queued
+                    // (its own call began there). Never earlier than its
+                    // arrival, so its response is a lower bound; the slot's
+                    // first readiness could predate a message that arrived
+                    // after that scan, and over-state it.
                     let mut from = start;
                     for (k, to) in job_ends.iter().copied().chain([end]).enumerate() {
                         if k > 0
                             && let Some(c) = s.callback_counters.get_mut(i)
                         {
-                            c.mark_burst_ready(stamp);
+                            c.mark_burst_ready(from);
                         }
                         s.finish_job(
                             i,
