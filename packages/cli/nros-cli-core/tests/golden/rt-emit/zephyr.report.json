@@ -1,6 +1,7 @@
 {
   "report": {
     "assumptions": [],
+    "chains": [],
     "findings": [
       {
         "code": "NROS-0027",

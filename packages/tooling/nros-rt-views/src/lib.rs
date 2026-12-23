@@ -43,7 +43,9 @@ use serde::Serialize;
 use serde_json::Value;
 use std::fmt::Write as _;
 
+mod chains;
 mod html;
+pub use chains::{ChainRoute, ChainStep, ChainTerm, Chains};
 pub use html::report_html;
 
 /// The version of every view's JSON. Raised when a field is renamed, removed
@@ -134,7 +136,7 @@ pub struct Levels {
     tir: Value,
     dir: Value,
     rir: Value,
-    report: Value,
+    pub(crate) report: Value,
 }
 
 impl Levels {

@@ -391,6 +391,97 @@ fn the_in_tree_chain_requirement_is_refused_with_its_terms() {
     );
 }
 
+/// The chain waterfall (`nros rt chains`) of `c`, read back from the level
+/// files the compilation writes, as the CLI reads them.
+// GitHub #6329 (RFC-0151 M5).
+fn waterfall(c: &Compilation, image: &str) -> nros_rt_views::Chains {
+    use nros_rt_driver::Emit;
+    let levels = nros_rt_views::Levels::from_files(
+        image,
+        &c.emit_json(Emit::Tir),
+        &c.emit_json(Emit::Dir),
+        &c.emit_json(Emit::Rir),
+        &c.emit_json(Emit::Report),
+    )
+    .expect("the levels read back");
+    nros_rt_views::Chains::of(&levels)
+}
+
+/// RFC-0151 M5 acceptance, the met half: the in-tree chain whose image
+/// states every fact meets its `max_latency`, and the waterfall says so with
+/// each term, their sum, and the premises under which one bound answers
+/// reaction time and data age alike.
+// GitHub #6329.
+#[test]
+fn the_waterfall_states_a_met_requirement_with_its_terms() {
+    let model = resolve(BOUNDED, "bounded-waterfall");
+    let c = compile_placed_with(&model, &bounded_facts("stub", &bounded_system_toml()));
+    let w = waterfall(&c, "bounded");
+    assert!(w.analysed);
+    let r = w
+        .routes
+        .iter()
+        .find(|r| r.chain.ends_with("tick.out"))
+        .unwrap_or_else(|| panic!("no tick.out route: {w:#?}"));
+    assert_eq!(r.verdict, "meets", "{r:#?}");
+    assert_eq!(r.max_latency_us, Some(200_000));
+    let sum: u64 = r
+        .steps
+        .iter()
+        .flat_map(|s| &s.terms)
+        .filter_map(|t| t.us)
+        .sum();
+    assert_eq!(
+        r.bound_us,
+        Some(sum),
+        "the bound is the sum of the terms shown"
+    );
+    assert!(r.reasons.is_empty(), "{r:#?}");
+    let text = w.text();
+    assert!(
+        text.contains(&format!("bound {sum} against max_latency 200000: meets")),
+        "{text}"
+    );
+    assert!(text.contains("reaction time and data age alike"), "{text}");
+    assert!(text.contains("premise: "), "{text}");
+}
+
+/// RFC-0151 M5 acceptance, the refused half: the in-tree chain with a
+/// requirement and an unbounded step is shown as not met, with the terms it
+/// has and the fact each gap needs, never a guess.
+// GitHub #6329.
+#[test]
+fn the_waterfall_names_what_a_refused_requirement_lacks() {
+    let c = compile_placed(&resolve(CHAIN_MERGES, "chain-waterfall"));
+    let w = waterfall(&c, "chain_merges");
+    let r = w
+        .routes
+        .iter()
+        .find(|r| r.chain.ends_with("event.bounded"))
+        .unwrap_or_else(|| panic!("no event.bounded route: {w:#?}"));
+    assert_eq!(r.verdict, "not shown", "{r:#?}");
+    assert_eq!(r.bound_us, None);
+    assert_eq!(r.steps[0].terms[0].name, "source-gap");
+    assert_eq!(r.steps[0].terms[0].us, Some(500_000));
+    assert!(
+        !r.reasons.is_empty(),
+        "a refusal names what it lacks: {r:#?}"
+    );
+    assert!(
+        r.steps
+            .iter()
+            .flat_map(|s| &s.terms)
+            .any(|t| t.gap.is_some()),
+        "{r:#?}"
+    );
+    let chain = r.chain.clone();
+    let text = w.clone().only(&chain).text();
+    assert!(
+        text.contains("no bound against max_latency 600000: not shown"),
+        "{text}"
+    );
+}
+
 /// The sampled 50 Hz and 5 Hz inputs of `sample` inherit the release of the
 /// in-image timers that publish them, so each is analysed on its publisher's
 /// arrivals with an implicit deadline: what stands between it and a bound is
