@@ -436,15 +436,24 @@ fn parse_counter(output: &str, key: &str) -> Option<usize> {
 }
 
 /// phase-463 W5 I3(b) -- the census recorder is a HOST capability: an RTOS
-/// image links no recording backend and no dump export. The symbols are named
-/// by what the recorder IS (`nros_rmw_metadata*`, the backend's C ABI;
-/// `nros_cpp_metadata_dump`, the C++ dump), so the gate is an `nm` over the
-/// built image -- no compile, the fixture is the build stage's. Its negative
-/// control is [`a_native_entry_links_the_census_recorder`]: the same predicate
-/// over the native image must FIND them, or the RTOS tests prove nothing.
+/// image links no recording backend and no census writer. The symbols are
+/// named by what the recorder IS: `nros_rmw_metadata*`, the backend's C ABI,
+/// and `nros_metadata::metadata_mode::*`, the recorder and the serializer the
+/// census writes through. So the gate is an `nm` over the built image -- no
+/// compile, the fixture is the build stage's. Its negative control is
+/// [`a_native_entry_links_the_census_recorder`]: the same predicate over the
+/// native image must FIND them, or the RTOS tests prove nothing.
+///
+/// GitHub #7630 -- this used to name `nros_cpp_metadata_dump`, the C++ export
+/// a metadata PROBE calls. The entry census writes through
+/// `metadata_hooks::write_metadata` instead (issue 2827), so nothing in a
+/// census image references the export and the linker drops it: the control
+/// went red while the census still worked, and the RTOS tests matched a symbol
+/// no image carried any more. The serializer is what every census image links.
 fn census_recorder_symbols(image: &std::path::Path) -> Vec<String> {
     let out = Command::new("nm")
         .arg("--defined-only")
+        .arg("--demangle")
         .arg(image)
         .output()
         .unwrap_or_else(|e| panic!("run nm on {}: {e}", image.display()));
@@ -454,13 +463,17 @@ fn census_recorder_symbols(image: &std::path::Path) -> Vec<String> {
         image.display(),
         String::from_utf8_lossy(&out.stderr)
     );
+    // `<address> <type> <name>`; a demangled name may hold spaces.
     String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter_map(|l| l.split_whitespace().nth(2))
-        .filter(|s| s.starts_with("nros_rmw_metadata") || *s == "nros_cpp_metadata_dump")
+        .filter_map(|l| l.splitn(3, ' ').nth(2))
+        .filter(|s| s.starts_with("nros_rmw_metadata") || s.starts_with(METADATA_MODE))
         .map(str::to_string)
         .collect()
 }
+
+/// The recorder's Rust module, as `nm --demangle` prints its items.
+const METADATA_MODE: &str = "nros_metadata::metadata_mode::";
 
 /// I3(b) on the ThreadX-Linux C++ workspace image (issue 1419 measured it by
 /// hand: `threadx_entry` linked none, `linux_entry` 102).
@@ -497,8 +510,11 @@ fn a_native_entry_links_the_census_recorder() {
         .require("native C++ workspace Entry");
     let found = census_recorder_symbols(image);
     assert!(
-        found.iter().any(|s| s == "nros_cpp_metadata_dump"),
-        "the native image is the census producer and must link the dump: {found:?}"
+        found
+            .iter()
+            .any(|s| s == &format!("{METADATA_MODE}to_json")),
+        "the native image is the census producer and must link the serializer \
+         the census writes through: {found:?}"
     );
     assert!(
         found.iter().any(|s| s.starts_with("nros_rmw_metadata")),
