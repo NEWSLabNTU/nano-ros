@@ -35,6 +35,10 @@ pub enum Verb {
     /// the analysis gave. An observation above its bound is an error: the
     /// bound was not one, so a fact it rests on is wrong.
     Compare(CompareArgs),
+    /// Export the image's levels for other tools: `json` (the four levels in
+    /// one versioned document) or `dot` (a Graphviz graph: the levels, the
+    /// topics, or the event chains).
+    Export(ExportArgs),
     /// Write every view and the findings into one self-contained HTML page
     /// that needs no network, for review or to attach to a pull request.
     Report(ReportArgs),
@@ -85,6 +89,48 @@ pub struct CompareArgs {
     pub view: ViewArgs,
 }
 
+/// The export's format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum ExportFormat {
+    /// The four level files in one versioned document.
+    Json,
+    /// A Graphviz graph (`--graph`).
+    Dot,
+}
+
+/// Which Graphviz graph `--format dot` draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum ExportGraph {
+    /// Per core, the levels with their kernel priorities and the callbacks
+    /// in each.
+    #[default]
+    Levels,
+    /// Publishing paths, topics, the callbacks they release and the paths
+    /// those run.
+    Topics,
+    /// Each event chain's input routes, step by step.
+    Chains,
+}
+
+/// The export's arguments.
+#[derive(Debug, ClapArgs)]
+pub struct ExportArgs {
+    #[command(flatten)]
+    pub selection: Selection,
+
+    /// What to write.
+    #[arg(long, value_enum)]
+    pub format: ExportFormat,
+
+    /// With `--format dot`, which graph.
+    #[arg(long, value_enum, default_value_t)]
+    pub graph: ExportGraph,
+
+    /// Where to write it. Defaults to standard output.
+    #[arg(long, short = 'o', value_name = "FILE")]
+    pub out: Option<PathBuf>,
+}
+
 /// The report's arguments.
 #[derive(Debug, ClapArgs)]
 pub struct ReportArgs {
@@ -132,6 +178,7 @@ pub fn run_to(verb: Verb, out: &mut dyn std::io::Write) -> Result<()> {
             view(out, &a.view, |l| (only(l).text(), json(&only(l))))
         }
         Verb::Compare(a) => compare(out, &a),
+        Verb::Export(a) => export(out, &a),
         Verb::Report(a) => {
             let to = out;
             let (levels, dir) = load(&a.selection)?;
@@ -186,6 +233,30 @@ fn above_bounds(cmp: &nros_rt_views::Compare) -> Vec<String> {
             ),
         })
         .collect()
+}
+
+// GitHub #6330.
+fn export(out: &mut dyn std::io::Write, a: &ExportArgs) -> Result<()> {
+    let (levels, _) = load(&a.selection)?;
+    let text = match a.format {
+        ExportFormat::Json => json(&nros_rt_views::export_json(&levels)),
+        ExportFormat::Dot => nros_rt_views::export_dot(
+            &levels,
+            match a.graph {
+                ExportGraph::Levels => nros_rt_views::Graph::Levels,
+                ExportGraph::Topics => nros_rt_views::Graph::Topics,
+                ExportGraph::Chains => nros_rt_views::Graph::Chains,
+            },
+        ),
+    };
+    match &a.out {
+        Some(path) => {
+            std::fs::write(path, text).wrap_err_with(|| format!("writing {}", path.display()))?;
+            writeln!(out, "nros rt export: wrote {}", path.display())?;
+        }
+        None => write!(out, "{text}")?,
+    }
+    Ok(())
 }
 
 fn json<T: serde::Serialize>(v: &T) -> String {
@@ -447,6 +518,35 @@ mod tests {
             )),
             "{err}"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // GitHub #6330 -- the export, on the bake fixture's real levels.
+    #[test]
+    fn the_export_writes_each_format_of_a_real_image() {
+        let root = crate::test_support::scratch_dir("nros-rt-export");
+        put(&root.join("a/nros/rt"), "zephyr");
+        let run = |format, graph, name: &str| {
+            let out = root.join(name);
+            export(
+                &mut std::io::sink(),
+                &ExportArgs {
+                    selection: sel(&root, None),
+                    format,
+                    graph,
+                    out: Some(out.clone()),
+                },
+            )
+            .unwrap();
+            std::fs::read_to_string(out).unwrap()
+        };
+        let j: serde_json::Value =
+            serde_json::from_str(&run(ExportFormat::Json, ExportGraph::Levels, "x.json")).unwrap();
+        assert_eq!(j["schema"], "nros-rt-export");
+        assert_eq!(j["image"], "zephyr");
+        let dot = run(ExportFormat::Dot, ExportGraph::Levels, "x.dot");
+        assert!(dot.starts_with("digraph \"zephyr levels\""), "{dot}");
+        assert!(dot.contains("/mrm_emergency_stop_operator/"), "{dot}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -45,9 +45,11 @@ use std::fmt::Write as _;
 
 mod chains;
 mod compare;
+mod export;
 mod html;
 pub use chains::{ChainRoute, ChainStep, ChainTerm, Chains};
 pub use compare::{Check, Compare, CompareRow, OBSERVED_SCHEMA, Run};
+pub use export::{EXPORT_VERSION, Graph, export_dot, export_json};
 pub use html::report_html;
 
 /// The version of every view's JSON. Raised when a field is renamed, removed
@@ -135,9 +137,9 @@ pub struct Levels {
     pub image: String,
     /// Whether the image is a safety image.
     pub safety: bool,
-    tir: Value,
-    dir: Value,
-    rir: Value,
+    pub(crate) tir: Value,
+    pub(crate) dir: Value,
+    pub(crate) rir: Value,
     pub(crate) report: Value,
 }
 
@@ -175,13 +177,13 @@ impl Levels {
         })
     }
 
-    fn records(&self) -> &[Value] {
+    pub(crate) fn records(&self) -> &[Value] {
         self.tir["callback_records"]
             .as_array()
             .map_or(&[], Vec::as_slice)
     }
 
-    fn plans(&self) -> &[Value] {
+    pub(crate) fn plans(&self) -> &[Value] {
         self.dir["levels"].as_array().map_or(&[], Vec::as_slice)
     }
 

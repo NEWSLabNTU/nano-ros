@@ -460,6 +460,15 @@ prints), **not shown** (each gap named with the fact that would close it), **bou
 or **refused** (the construct and the rule). `nros rt report` gains the same waterfall. A met requirement
 emits no finding; the view is where it is stated.
 
+*Amended 2026-12-23 (M6, #6330): `nros rt export`.* `nros rt export [<image>] --format json|dot [--graph
+levels|topics|chains] [-o FILE]` writes the levels for other tools. `json` is the four level files in one
+document under its own versioned schema (`nros-rt-export`). `dot` is a Graphviz digraph: the **level graph**
+(per core, each level with its kernel priority and the callbacks in it, most urgent first), the **topic
+graph** (publishing paths, topics, the callbacks they release and the paths those run, a sampled read dashed)
+or the **chain graph** (each event chain's input routes, step by step, each hop labelled by its topic). An
+image with no merges or no chains gives an empty graph, not an error. AMALTHEA follows; Cheddar and MAST are
+not planned in M6.
+
 *Amended 2026-12-23 (M5, #6329): (m, K) and loss on a chain.* A chain's `miss` requirement (`max` in `in`,
 `max_consecutive`) reaches the chain verdict. Under a bound within `max_latency` no job misses (S7.R8: Meets
 implies zero misses), so the requirement holds. Under a bound above it, whether at most m of K jobs miss
