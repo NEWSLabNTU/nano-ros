@@ -159,6 +159,26 @@ fn record(
     nros_metadata::metadata_mode::record_row(rec).ok_or(TransportError::PublisherCreationFailed)
 }
 
+/// The name an endpoint is recorded under: the spelling the code wrote when
+/// the caller stated one, else the topic the code declared. A subscription the
+/// runtime moved onto its E2E companion topic is handed the companion topic as
+/// [`TopicInfo::name`]; it is recorded under the original one
+/// ([`TopicInfo::companion_of`]), which is what its contract names.
+fn declared_name<'a>(topic: &TopicInfo<'a>) -> &'a str {
+    topic
+        .source_name
+        .or(topic.companion_of.map(|(name, _)| name))
+        .unwrap_or(topic.name)
+}
+
+/// The type an endpoint is recorded with: the one the code declared, not the
+/// companion message a companion subscription is carried as.
+fn declared_type<'a>(topic: &TopicInfo<'a>) -> &'a str {
+    topic
+        .companion_of
+        .map_or(topic.type_name, |(_, type_name)| type_name)
+}
+
 impl Session for MetadataSession {
     type Error = TransportError;
     type PublisherHandle = MetadataPublisher;
@@ -187,8 +207,8 @@ impl Session for MetadataSession {
     ) -> Result<Self::PublisherHandle, Self::Error> {
         let row = record(
             EntityKind::Publisher,
-            topic.source_name.unwrap_or(topic.name),
-            topic.type_name,
+            declared_name(topic),
+            declared_type(topic),
             qos,
             topic.node_name,
             topic.runtime_created,
@@ -203,8 +223,8 @@ impl Session for MetadataSession {
     ) -> Result<Self::SubscriptionHandle, Self::Error> {
         let row = record(
             EntityKind::Subscription,
-            topic.source_name.unwrap_or(topic.name),
-            topic.type_name,
+            declared_name(topic),
+            declared_type(topic),
             qos,
             topic.node_name,
             topic.runtime_created,
@@ -516,6 +536,95 @@ mod tests {
             assert_eq!(lookup("/ns/chatter", &mut buf), Some("chatter"));
         }
         assert_eq!(lookup("/ns/chatter", &mut buf), None, "cleared on drop");
+    }
+
+    /// The companion pair crosses the vtable through its own slot, keyed by
+    /// the companion topic, and a held written-name stage does not block it.
+    #[test]
+    fn a_staged_companion_pair_answers_for_its_companion_topic_only() {
+        use nros_rmw_cffi::written_name::{
+            CompanionOfScope, LOOKUP_LEN, WrittenNameScope, companion_of,
+        };
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut name, mut ty) = ([0u8; LOOKUP_LEN], [0u8; LOOKUP_LEN]);
+        let wire = "/si/e2e/ns/scan";
+        assert_eq!(
+            companion_of(wire, &mut name, &mut ty),
+            None,
+            "nothing staged"
+        );
+        {
+            let _binding = WrittenNameScope::enter("scan", "/ns/scan");
+            let _pair = CompanionOfScope::enter(wire, Some(("/ns/scan", "sensor_msgs/msg/Scan")));
+            assert_eq!(
+                companion_of(wire, &mut name, &mut ty),
+                Some(("/ns/scan", "sensor_msgs/msg/Scan"))
+            );
+            assert_eq!(companion_of("/si/e2e/ns/other", &mut name, &mut ty), None);
+            drop(CompanionOfScope::enter("/si/e2e/x", Some(("/x", "t"))));
+            assert_eq!(
+                companion_of(wire, &mut name, &mut ty),
+                Some(("/ns/scan", "sensor_msgs/msg/Scan")),
+                "a second stage while held stages nothing and clears nothing"
+            );
+        }
+        assert_eq!(
+            companion_of(wire, &mut name, &mut ty),
+            None,
+            "cleared on drop"
+        );
+        drop(CompanionOfScope::enter(wire, None));
+        assert_eq!(
+            companion_of(wire, &mut name, &mut ty),
+            None,
+            "None stages nothing"
+        );
+    }
+
+    /// A subscription handed the companion pair records the pair the code
+    /// declared: the written spelling when one is stated, else the declared
+    /// topic, and always the declared type.
+    #[test]
+    fn a_companion_subscription_records_its_declared_topic_and_type() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        nros_metadata::metadata_mode::reset();
+        assert!(nros_metadata::metadata_mode::begin_node(
+            "listener", "/ns", 0
+        ));
+
+        let mut session = MetadataRmw.open(&RmwConfig::default()).expect("open");
+        let companion = |wire| {
+            TopicInfo::new(wire, "std_msgs::msg::dds_::UInt8MultiArray_", "")
+                .with_companion_data_id(0x0101)
+        };
+        let declared = companion("/si/e2e/ns/scan")
+            .with_companion_of("/ns/scan", "sensor_msgs::msg::dds_::LaserScan_");
+        session
+            .create_subscription(&declared, Default::default())
+            .expect("sub");
+        let written = companion("/si/e2e/ns/odom")
+            .with_companion_of("/ns/odom", "nav_msgs::msg::dds_::Odometry_")
+            .with_source_name("odom");
+        session
+            .create_subscription(&written, Default::default())
+            .expect("sub");
+
+        let export = nros_metadata::node_metadata::SourceMetadataExport::new("pkg", "listener")
+            .language("rust");
+        let json = nros_metadata::metadata_mode::to_json(&export).expect("serialize");
+        nros_metadata::metadata_mode::reset();
+        for needle in [
+            "\"unresolved_topic\":{\"value\":\"/ns/scan\",\"kind\":\"absolute\"}",
+            "\"interface\":{\"package\":\"sensor_msgs\",\"name\":\"msg/LaserScan\"",
+            "\"unresolved_topic\":{\"value\":\"odom\",\"kind\":\"relative\"}",
+            "\"interface\":{\"package\":\"nav_msgs\",\"name\":\"msg/Odometry\"",
+        ] {
+            assert!(json.contains(needle), "{needle} missing: {json}");
+        }
+        assert!(
+            !json.contains("/si/e2e") && !json.contains("UInt8MultiArray"),
+            "no companion pair is recorded: {json}"
+        );
     }
 
     /// The name the caller says the code WROTE is the one recorded, so the
