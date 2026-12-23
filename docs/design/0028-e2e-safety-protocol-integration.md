@@ -486,18 +486,34 @@ Two differences from nano-ros's own frames, both fixed by the sender:
   up to 127 past it, the frames between were lost. Further on (128 to 255
   past), the counter cannot tell an old frame (repeated or reordered) from the
   first frame after an outage of 128 or more, and the frame's timestamp breaks
-  the tie: stamped strictly later than the last frame taken, and not further
+  the tie: stamped strictly later than every frame taken so far, and not further
   ahead of the receiver's clock than the future-stamp tolerance, it is a
   re-sync, taken with `gap` set to the fewest frames that can have been lost,
   and the expectation follows it; otherwise it is old and does not move the
-  expectation. Only a frame taken that is neither late nor stamped too far
-  ahead sets the stamp a re-sync must beat, so a refused, duplicate or
-  far-future frame cannot pin it. The timestamp decides only that tie and never takes a frame
-  the counter alone would refuse. A sender whose clock steps back during the
+  expectation. The stamp a re-sync must beat is a high-water mark of the
+  frames taken that were neither late nor stamped too far ahead: a refused,
+  duplicate or far-future frame cannot pin it, and since it is never lowered,
+  a sender's clock stepping back cannot let a replay of an earlier frame
+  re-sync. The timestamp decides only that tie: a frame 0 to 127 past is
+  taken whatever its stamp, and no frame the counter reads as in order or
+  lost is refused for its stamp. A sender whose clock steps back during the
   outage, or that stamps 0, reads as old until its counter is back within 127
   of the expected one (up to 128 frames). A frame from
   another publisher GID starts the sequence again with `publisher_changed` and
   no loss counted. A frame that is refused (below) does not move it either.
+- **The publisher GID is not authenticated.** A frame from another publisher
+  GID also starts the timestamp mark again from its own stamp, so a sender
+  restarted with its clock stepped back is not held behind its predecessor's
+  stamps. The publisher GID comes from the transport and is not covered by
+  the frame's CRC. The check therefore guards against faults (corruption,
+  loss, repetition, delay, a frame meant for another interface), not against
+  a source that can present a GID of its choosing: a frame under a new GID is
+  taken as a new publisher and re-baselines the counter and the timestamp
+  mark, bounded only by the freshness floor. Source authentication is not
+  provided (§7 rulings: expected-GID registration not adopted). Recorded as
+  GitHub #7615. A backend that reports no GID cannot tell a restart at all;
+  a restarted sender with a stepped-back clock then recovers through the
+  counter window.
 
 The CRC, the freshness floor, `frame_age_ms` and `judged_against` are the
 same functions nano-ros's own frames use (`nros_rmw::safety`), so an age that

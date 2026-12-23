@@ -168,9 +168,9 @@ pub struct CompanionVerifier {
     data_id: u16,
     source: Option<[u8; PUBLISHER_GID_SIZE]>,
     expected: Option<u8>,
-    /// The timestamp of the last frame taken that was neither late nor
-    /// stamped too far ahead, to tell a long outage from an old frame when the
-    /// counter cannot.
+    /// The latest timestamp of the frames taken that were neither late nor
+    /// stamped too far ahead (a high-water mark), to tell a long outage from
+    /// an old frame when the counter cannot.
     last_stamp_ns: u64,
 }
 
@@ -211,7 +211,7 @@ impl CompanionVerifier {
     /// frame. A counter 128 to 255 past the expected one is either a frame
     /// from the past or the first frame after an outage of 128 or more. The
     /// frame's timestamp (covered by the CRC) breaks that tie: a frame stamped
-    /// strictly later than the last one taken (of those neither late nor
+    /// strictly later than every frame taken so far (of those neither late nor
     /// stamped further ahead of the receiver than the tolerance), and not
     /// itself stamped that far ahead, is taken as a re-sync, with
     /// `gap` set to the fewest frames that can have been lost (the counter
@@ -221,7 +221,11 @@ impl CompanionVerifier {
     /// stamp, and a re-synced frame is judged for age and lateness like any
     /// other. So a sender whose clock steps back during an outage, or that
     /// stamps 0, reads as duplicate until its counter is back within 127 of
-    /// the expected one, as it would with no tiebreak.
+    /// the expected one, as it would with no tiebreak. The first frame of
+    /// another publisher starts the mark again from its own stamp, as it starts
+    /// the counter again. A clock step costs only
+    /// that slower recovery: the mark is never lowered, so a replay of any frame
+    /// taken, from before a step or after, never re-syncs.
     pub fn verify<'a>(
         &mut self,
         frame: &'a [u8],
@@ -290,8 +294,18 @@ impl CompanionVerifier {
         // the stamp a re-sync must beat: a refused, duplicate, late or
         // far-ahead frame could otherwise pin it in the future and block every
         // genuine re-sync.
+        // A high-water mark, never lowered: the stamp is the sender's
+        // wall clock, which can step back, and a lowered mark would let a
+        // replay of a frame from before the step re-sync.
+        // Another publisher starts its own clock as well as its own counter:
+        // the mark starts again from it, as on the first frame, so a sender
+        // restarted with its clock stepped back is not held behind its
+        // predecessor's stamps.
+        if changed {
+            self.last_stamp_ns = 0;
+        }
         if !duplicate && !status.late && stamp_trusted {
-            self.last_stamp_ns = h.timestamp_ns;
+            self.last_stamp_ns = self.last_stamp_ns.max(h.timestamp_ns);
         }
         Ok((payload, status))
     }
@@ -623,6 +637,66 @@ mod tests {
         assert_eq!(
             at(1, first.wrapping_add(1), ms(223 * 50), false),
             Ok((0, false))
+        );
+    }
+
+    /// The sender's clock steps back 10 s and it keeps sending in order: those
+    /// frames are taken, but the stamp a re-sync must beat stays at the
+    /// pre-step high, so a replay of a pre-step frame (stamped above the
+    /// post-step ones) whose counter is in the ambiguous half is refused.
+    #[test]
+    fn a_clock_step_back_does_not_lower_the_stamp_a_re_sync_must_beat() {
+        let mut at = counting();
+        for c in 0u8..=20 {
+            assert_eq!(at(c, 10_000 + i64::from(c) * 50), (0, false));
+        }
+        for c in 21u8..=40 {
+            assert_eq!(
+                at(c, i64::from(c) * 50),
+                (0, false),
+                "stepped back, in order"
+            );
+        }
+        assert_eq!(
+            at(10, 10_000 + 10 * 50),
+            (0, true),
+            "a pre-step replay, 31 behind"
+        );
+        assert_eq!(at(41, 41 * 50), (0, false), "the counter did not move");
+    }
+
+    /// A publisher restarted (another GID) with its clock 10 s behind its
+    /// predecessor's: its first frame re-baselines the counter and the stamp
+    /// mark, so its next frame is in order and a re-sync after a 200-frame
+    /// outage of its own is taken, though every stamp of its is below the
+    /// predecessor's.
+    #[test]
+    fn a_restarted_publisher_re_baselines_the_stamp_mark() {
+        let mut v = CompanionVerifier::new(1);
+        let p = [0u8, 1, 0, 0];
+        let mut at = |gid: u8, c: u8, ms: i64| {
+            let stamp = (NOW + (ms - 3_600_000) * 1_000_000) as u64;
+            let h = Header::for_payload(1, c, stamp, &p).unwrap();
+            let (buf, n) = frame(&h, &p);
+            let (_, s) = v
+                .verify(&buf[..n], Some([gid; PUBLISHER_GID_SIZE]), NOW, None)
+                .unwrap();
+            (s.gap, s.duplicate, s.publisher_changed, s.is_valid())
+        };
+        for c in 0u8..=20 {
+            assert!(!at(0xA, c, 20_000 + i64::from(c) * 50).1);
+        }
+        assert_eq!(
+            at(0xB, 171, 10_000),
+            (0, false, true, true),
+            "B's first frame"
+        );
+        assert_eq!(at(0xB, 172, 10_050), (0, false, false, true), "B in order");
+        let back = 173u8.wrapping_add(200);
+        assert_eq!(
+            at(0xB, back, 10_100 + 200 * 50),
+            (200, false, false, false),
+            "B re-syncs after its own outage, under A's stamps"
         );
     }
 
