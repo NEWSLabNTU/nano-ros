@@ -36,7 +36,10 @@
 // The release-wait rule above is nano-ros #6636.
 //! release wait follows), and so is a `max_latency_ms` a path does not state.
 //! The terms that are stated are still a floor under the hop: a floor over
-//! `within` refuses, and a floor within it is reported unknown.
+//! `within` refuses as a design misfit, and a floor within it is reported
+//! unverified. rlm 0.3.65 leaves such a hop unverified either way; its owner
+//! has adopted the floor for a later tag, so until nano-ros pins that tag it
+//! refuses a few contracts play_launch reports unverified.
 
 use std::fmt;
 
@@ -250,6 +253,39 @@ impl ReactionHop {
         self.max_latency_ms.unwrap_or(0.0) + self.start.sampling_floor_ms()
     }
 
+    /// The terms the floor is made of, and the ones it leaves out because
+    /// this target or the contract does not state them.
+    fn floor_terms(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        let (mut stated, mut unstated) = (Vec::new(), Vec::new());
+        match &self.start {
+            ReactionStart::Polled { jitter_ms, .. } => {
+                stated.push("the period");
+                if jitter_ms.is_some() {
+                    stated.push("the jitter");
+                } else {
+                    unstated.push("jitter");
+                }
+            }
+            ReactionStart::Read { wait_ms } => {
+                if wait_ms.is_some() {
+                    stated.push("the trigger's max_outage");
+                } else {
+                    unstated.push("read wait");
+                }
+            }
+            ReactionStart::Triggered | ReactionStart::Unreachable => {}
+        }
+        if self.max_latency_ms.is_some() {
+            stated.push("max_latency");
+        } else {
+            unstated.push("max_latency");
+        }
+        if stated.is_empty() {
+            stated.push("nothing stated");
+        }
+        (stated, unstated)
+    }
+
     /// Why the hop is unknown, when it is.
     pub fn unknown(&self) -> Option<String> {
         match (&self.start, self.max_latency_ms) {
@@ -329,11 +365,21 @@ impl fmt::Display for ReactionHop {
         match (self.hop_ms(), self.within_ms) {
             (Some(h), Some(w)) => write!(f, " = {h:.2} ms against within {w:.2} ms"),
             (Some(h), None) => write!(f, " = {h:.2} ms (no within stated)"),
-            (None, Some(w)) => write!(
-                f,
-                ": at least {:.2} ms against within {w:.2} ms",
-                self.hop_floor_ms()
-            ),
+            (None, Some(w)) => {
+                let (stated, unstated) = self.floor_terms();
+                let floor = self.hop_floor_ms();
+                write!(
+                    f,
+                    ": at least {floor:.2} ms, from {}; {} unstated",
+                    stated.join(" and "),
+                    unstated.join(" and ")
+                )?;
+                if floor > w {
+                    write!(f, ", over within {w:.2} ms (design misfit)")
+                } else {
+                    write!(f, ", against within {w:.2} ms: unverified")
+                }
+            }
             (None, None) => write!(f, ": hop unknown"),
         }
     }
@@ -518,8 +564,13 @@ mod tests {
             .expect_err("at least 140 ms against 1 ms");
         let text = err.to_string();
         assert!(matches!(err, FaultReactionError::Exceeded(_)), "{text}");
-        assert!(text.contains("at least 140.00 ms"), "{text}");
-        assert!(text.contains("not stated"), "{text}");
+        assert!(
+            text.contains(
+                "at least 140.00 ms, from the period and max_latency; jitter unstated, \
+                 over within 1.00 ms (design misfit)"
+            ),
+            "{text}"
+        );
     }
 
     /// An unstated `max_latency` leaves the period as the floor.
@@ -679,6 +730,11 @@ mod tests {
     #[test]
     fn an_unstated_timer_jitter_leaves_the_hop_unknown() {
         let m = model(DECIDE, WITHIN_140, &timer(None));
+        let text = check_model(&m).expect("a floor within, so not refused")[0].to_string();
+        assert!(
+            text.ends_with("against within 140.00 ms: unverified"),
+            "{text}"
+        );
         let hops = check_model(&m).expect("unknown, so not refused");
         assert_eq!(hops[0].hop_ms(), None);
         let why = hops[0].unknown().expect("says why");
