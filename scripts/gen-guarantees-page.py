@@ -146,24 +146,51 @@ def anchor(pid: str) -> str:
     return "property-" + pid.lower()
 
 
-def nano_ros_sources(resolver) -> dict:
-    """This tree's tracked, non-test Rust sources under packages/."""
-    files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "packages/*.rs", "packages/**/*.rs"],
-                           capture_output=True, text=True, check=True).stdout.split()
-    skip = {"tests", "third-party", "third_party", "vendor", "generated", "target", "examples",
-            "benches"}
-    out = {}
-    for f in files:
-        p = pathlib.Path(f)
-        if skip & set(p.parts):
-            continue
-        out[p] = resolver.strip_test_modules((ROOT / p).read_text(encoding="utf8", errors="replace"))
-    return out
+class NanoRosSources:
+    """This tree's tracked, non-test Rust sources under packages/, stripped
+    of test modules on demand.
+
+    rlm's resolver scans every file it is handed, once per pointer, with a
+    word-boundary regex, and stripping test modules from all ~1300 files costs
+    more than the rest of the gate. Both answers need the pointer's last name
+    (or the rule id) spelled literally in a file, and stripping only removes
+    text, so `having(word)` hands the resolver exactly the files that could
+    match, stripped, in the same order: the verdict and its message are the
+    ones the whole tree would give.
+    """
+
+    def __init__(self, resolver):
+        files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "packages/*.rs",
+                                "packages/**/*.rs"],
+                               capture_output=True, text=True, check=True).stdout.split()
+        skip = {"tests", "third-party", "third_party", "vendor", "generated", "target",
+                "examples", "benches"}
+        self.resolver = resolver
+        self.raw = {}
+        for f in files:
+            p = pathlib.Path(f)
+            if skip & set(p.parts):
+                continue
+            self.raw[p] = (ROOT / p).read_text(encoding="utf8", errors="replace")
+        self.stripped = {}
+
+    def having(self, word: str) -> dict:
+        out = {}
+        for p, text in self.raw.items():
+            if word not in text:
+                continue
+            if p not in self.stripped:
+                # A test module starts with this literal, so a file without
+                # one is its own stripped text.
+                self.stripped[p] = (self.resolver.strip_test_modules(text)
+                                    if "#[cfg(test)]" in text else text)
+            out[p] = self.stripped[p]
+        return out
 
 
 def test_names() -> set[str]:
     """Every function name in this tree's tracked Rust sources, tests included:
-    a `test` pointer names a test function, which lives where `nano_ros_sources`
+    a `test` pointer names a test function, which lives where `NanoRosSources`
     does not look."""
     files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.rs"],
                            capture_output=True, text=True, check=True).stdout.split()
@@ -177,7 +204,7 @@ def test_names() -> set[str]:
 
 
 def resolve_nano_ros(ledger: dict, resolver) -> list[str]:
-    sources = nano_ros_sources(resolver)
+    sources = NanoRosSources(resolver)
     tests = None
     errs = []
     for row in ledger.get("property", []):
@@ -194,8 +221,10 @@ def resolve_nano_ros(ledger: dict, resolver) -> list[str]:
                     if ref not in tests:
                         errs.append(f"{row['id']}.{col} test:{ref}: no function of that name")
                     continue
-                why = (resolver.resolve_symbol(ref, sources) if kind == "symbol"
-                       else resolver.resolve_rule(ref, sources))
+                if kind == "symbol":
+                    why = resolver.resolve_symbol(ref, sources.having(ref.split("::")[-1]))
+                else:
+                    why = resolver.resolve_rule(ref, sources.having(f'"{ref}"'))
                 if why:
                     errs.append(f"{row['id']}.{col} {kind}:{ref}: {why}")
     return errs
