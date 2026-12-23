@@ -416,3 +416,74 @@ fn a_timing_level_holding_a_refused_time_loads_unchanged() {
     assert_eq!(loaded.tir, body);
     assert_eq!(Table::of(&loaded).rows.len(), Table::of(&l).rows.len());
 }
+
+// GitHub #6329 -- the chain waterfall.
+fn with_chains(chains: Value) -> Levels {
+    Levels::from_files(
+        "img",
+        &file("tir", json!({"callback_records": []})),
+        &file("dir", json!({"levels": []})),
+        &file("rir", json!({"realized": []})),
+        &file("report", json!({"findings": [], "chains": chains})),
+    )
+    .expect("levels")
+}
+
+/// A level that never ran the chain analysis says so, which is not an image
+/// with no chains; an image with none says that.
+#[test]
+fn the_waterfall_tells_not_analysed_from_no_chains() {
+    let not_run = Chains::of(&with_chains(Value::Null));
+    assert!(!not_run.analysed);
+    assert!(
+        not_run.text().contains("not analysed"),
+        "{}",
+        not_run.text()
+    );
+    let none = Chains::of(&with_chains(json!([])));
+    assert!(none.analysed && none.routes.is_empty());
+    assert!(
+        none.text().contains("states no event chain"),
+        "{}",
+        none.text()
+    );
+}
+
+/// A missed requirement shows its bound against `max_latency`; a refused
+/// construct names the rule it breaks; a gap names the fact to state.
+#[test]
+fn the_waterfall_shows_a_miss_a_refusal_and_a_gap() {
+    let step = json!({"node": "/n", "callback": "on_in"});
+    let hop = json!({"topic": "/in", "kind": "subscription"});
+    let known = |name: &str, us: u64| json!({"name": name, "value": {"known": {"us": us, "evidence": "measured"}}});
+    let w = Chains::of(&with_chains(json!([
+        {"chain": "a", "input_route_index": 0, "premises": ["p"], "max_latency_us": 100,
+         "segments": [{"step": step, "hop": hop, "terms": [known("source-gap", 80), known("response", 40)]}],
+         "verdict": {"kind": "bounded", "bound": {"us": 120, "evidence": "measured"}},
+         "judged": {"kind": "misses", "max_latency_us": 100}},
+        {"chain": "b", "input_route_index": 0, "premises": ["p"], "max_latency_us": null,
+         "segments": [], "verdict": {"kind": "unanalysable", "construct": "a cycle", "rule": "S7.R6"},
+         "judged": {"kind": "no_requirement"}},
+        {"chain": "c", "input_route_index": 1, "premises": ["p"], "max_latency_us": 500,
+         "segments": [{"step": step, "hop": hop, "terms": [
+             {"name": "source-gap", "value": {"gap": {"kind": "fact", "endpoint": "/in", "field": "min_rate", "bounds": "the source gap"}}}]}],
+         "verdict": {"kind": "unbounded", "gaps": [[0, {"kind": "fact", "endpoint": "/in", "field": "min_rate", "bounds": "the source gap"}]]},
+         "judged": {"kind": "not_shown", "max_latency_us": 500}},
+    ])));
+    let verdicts: Vec<&str> = w.routes.iter().map(|r| r.verdict.as_str()).collect();
+    assert_eq!(verdicts, ["misses", "refused", "not shown"]);
+    let text = w.text();
+    assert!(
+        text.contains("bound 120 against max_latency 100: misses"),
+        "{text}"
+    );
+    assert!(text.contains("total 120"), "{text}");
+    assert!(text.contains("a cycle is not analysed: S7.R6"), "{text}");
+    assert!(
+        text.contains("step 0: `min_rate` on `/in` is not stated (it bounds the source gap)"),
+        "{text}"
+    );
+    assert_eq!(w.clone().only("c").routes.len(), 1);
+    let json = serde_json::to_value(&w).expect("serialises");
+    assert_eq!(json["schema"], "nros-rt-view-chains");
+}

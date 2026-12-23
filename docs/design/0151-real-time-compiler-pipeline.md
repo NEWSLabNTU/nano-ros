@@ -451,6 +451,15 @@ show the dispatch level's placement as it records it, which is per node until DI
 (#6668); a node whose groups sit in more than one level has its placement and every utilisation it touches
 refused, never counted twice.
 
+*Amended 2026-12-23 (M5, #6329).* `nros rt chains [<image>] [--chain <id>] [--json]` draws the chain
+waterfall from the `chain-compose` verdicts, which the report's level file now carries (`chains`, one entry
+per input route with its judgement against `max_latency`; `null` when the pass did not run). Per route it
+lists each step's terms with their evidence and a running total, the bound against the requirement, and the
+verdict: **meets** or **misses** (the bound answers reaction time and data age alike, under the premises it
+prints), **not shown** (each gap named with the fact that would close it), **bounded** with no requirement,
+or **refused** (the construct and the rule). `nros rt report` gains the same waterfall. A met requirement
+emits no finding; the view is where it is stated.
+
 *Amended 2026-12-23 (M5, #6329): (m, K) and loss on a chain.* A chain's `miss` requirement (`max` in `in`,
 `max_consecutive`) reaches the chain verdict. Under a bound within `max_latency` no job misses (S7.R8: Meets
 implies zero misses), so the requirement holds. Under a bound above it, whether at most m of K jobs miss

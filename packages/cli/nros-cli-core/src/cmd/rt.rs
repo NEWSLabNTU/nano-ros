@@ -26,6 +26,10 @@ pub enum Verb {
     /// Utilisation: per core and per level, U, the bound that applies and
     /// the headroom.
     Util(ViewArgs),
+    /// The chain waterfall: per event chain and input route, each step's
+    /// terms, their sum against the chain's `max_latency`, and whether the
+    /// requirement is met, missed or not shown (naming what is missing).
+    Chains(ChainsArgs),
     /// Write every view and the findings into one self-contained HTML page
     /// that needs no network, for review or to attach to a pull request.
     Report(ReportArgs),
@@ -54,6 +58,17 @@ pub struct ViewArgs {
     pub json: bool,
 }
 
+/// The chain waterfall's arguments.
+#[derive(Debug, ClapArgs)]
+pub struct ChainsArgs {
+    #[command(flatten)]
+    pub view: ViewArgs,
+
+    /// Only this `event_chains` entry.
+    #[arg(long, value_name = "ID")]
+    pub chain: Option<String>,
+}
+
 /// The report's arguments.
 #[derive(Debug, ClapArgs)]
 pub struct ReportArgs {
@@ -73,6 +88,24 @@ pub fn run(verb: Verb) -> Result<()> {
         Verb::Util(a) => view(&a, |l| {
             (Utilisation::of(l).text(), json(&Utilisation::of(l)))
         }),
+        Verb::Chains(a) => {
+            let only = |l: &Levels| match &a.chain {
+                Some(c) => nros_rt_views::Chains::of(l).only(c),
+                None => nros_rt_views::Chains::of(l),
+            };
+            if let Some(c) = &a.chain {
+                let (levels, _) = load(&a.view.selection)?;
+                let all = nros_rt_views::Chains::of(&levels);
+                if all.analysed && !all.routes.iter().any(|r| &r.chain == c) {
+                    bail!(
+                        "`{c}` is not an event chain of `{}`; `nros rt chains {}` lists them",
+                        levels.image,
+                        levels.image
+                    );
+                }
+            }
+            view(&a.view, |l| (only(l).text(), json(&only(l))))
+        }
         Verb::Report(a) => {
             let (levels, dir) = load(&a.selection)?;
             let out = a

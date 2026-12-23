@@ -268,11 +268,31 @@ impl Compilation {
             .results
             .get::<Vec<nros_orchestration_ir::rta::CoreVerdicts>>("rta")
             .map_or(Value::Null, to_value);
+        // GitHub #6329 (RFC-0151 M5): the chain verdicts, one entry per
+        // input route, each with its judgement against the chain's
+        // `max_latency`, for the waterfall view. `null` when `chain-compose`
+        // did not run. Adding the field keeps `SCHEMA_VERSION`.
+        let chains = self
+            .results
+            .get::<Vec<nros_rt_passes::chain::verdict::RouteVerdict>>("chain-compose")
+            .map_or(Value::Null, |routes| {
+                Value::Array(
+                    routes
+                        .iter()
+                        .map(|r| {
+                            let mut v = to_value(r);
+                            v["judged"] = to_value(&r.judged());
+                            v
+                        })
+                        .collect(),
+                )
+            });
         json!({
             "passes": self.results.names().collect::<Vec<_>>(),
             "findings": findings,
             "assumptions": assumptions,
             "rta": rta,
+            "chains": chains,
         })
     }
 }

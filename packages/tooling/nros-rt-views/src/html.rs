@@ -213,6 +213,56 @@ pub fn report_html(levels: &Levels) -> String {
         }
     }
 
+    // GitHub #6329: the chain waterfall.
+    let chains = crate::Chains::of(levels);
+    h.push_str("<h2>Chain waterfall</h2>\n");
+    if !chains.analysed {
+        h.push_str("<p>Not analysed: a level above the chain analysis stopped.</p>\n");
+    } else if chains.routes.is_empty() {
+        h.push_str("<p>The image's contract states no event chain.</p>\n");
+    }
+    for r in &chains.routes {
+        let _ = writeln!(
+            h,
+            "<h3>{} (input route {}): {}</h3>\n<table><tr><th>step</th><th>topic</th>\
+             <th>term</th><th>us</th><th>evidence</th></tr>",
+            esc(&r.chain),
+            r.input_route,
+            esc(&r.verdict)
+        );
+        for s in &r.steps {
+            for t in &s.terms {
+                let us = t.us.map_or_else(
+                    || {
+                        format!(
+                            "<span title=\"{0}\">-</span>",
+                            esc(t.gap.as_deref().unwrap_or(""))
+                        )
+                    },
+                    |n| n.to_string(),
+                );
+                let _ = writeln!(
+                    h,
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{us}</td><td>{}</td></tr>",
+                    esc(&s.callback),
+                    esc(&s.topic),
+                    esc(&t.name),
+                    esc(t.evidence.as_deref().unwrap_or("-"))
+                );
+            }
+        }
+        h.push_str("</table>\n");
+        let _ = writeln!(
+            h,
+            "<p>bound {}, max_latency {}: reaction time and data age alike</p>",
+            opt(r.bound_us),
+            opt(r.max_latency_us)
+        );
+        for why in &r.reasons {
+            let _ = writeln!(h, "<p class=\"note\">{}</p>", esc(why));
+        }
+    }
+
     // What the evidence rests on and nothing checks.
     let assumed = assumptions(levels);
     if !assumed.is_empty() {
