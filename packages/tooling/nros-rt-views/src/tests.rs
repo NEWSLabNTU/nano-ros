@@ -546,10 +546,10 @@ fn observations_of_another_image_or_format_are_refused() {
     assert!(fmt.contains("reads `nros.rt.observed/1`"), "{fmt}");
 }
 
-/// What a response was measured from decides its check: from the release
-/// or from readiness on a callback a message releases, within or above;
-/// from readiness on a timer, only above says anything (readiness starts at
-/// or after the release); not measured, no check.
+/// What a response was measured from decides its check: from the release,
+/// within or above; from readiness or a burst's readiness, which may start
+/// after the message arrived, only above says anything; not measured, no
+/// check.
 #[test]
 fn the_response_check_follows_what_the_response_was_measured_from() {
     let mut l = levels();
@@ -587,15 +587,47 @@ fn the_response_check_follows_what_the_response_was_measured_from() {
             json!([row("/a/tick", 1_500, "burst_readiness", 3)]),
             "/a/tick"
         ),
-        Some("within")
+        Some("lower bound only")
     );
     assert_eq!(
         outcome(json!([row("/a/tick", 9_999, "none", 0)]), "/a/tick"),
         None
     );
+    // From the job's own start, R is the execution time alone: a lower
+    // bound under its bound, a miss above it.
+    assert_eq!(
+        outcome(json!([row("/a/tick", 1_500, "start", 4)]), "/a/tick"),
+        Some("lower bound only")
+    );
+    assert_eq!(
+        outcome(json!([row("/a/tick", 2_500, "start", 4)]), "/a/tick"),
+        Some("above")
+    );
     assert_eq!(
         outcome(json!([row("/c/sub", 5, "readiness", 1)]), "/c/sub"),
         Some("no bound")
+    );
+    // Readiness is stamped no earlier than an instant the message is proven
+    // present, so on a subscription too, whatever its queue, only above
+    // says anything.
+    let mut tir = l.tir.clone();
+    tir["callback_records"][0]["kind"] = json!("subscription");
+    tir["callback_records"][0]["queue_depth"] = json!(1);
+    let l = Levels { tir, ..l.clone() };
+    let c = Compare::of(
+        &l,
+        &observed("img", json!([row("/a/tick", 1_500, "readiness", 1)])),
+    )
+    .expect("compared");
+    assert_eq!(c.rows[0].checks[0].outcome, "lower bound only");
+    let c = Compare::of(
+        &l,
+        &observed("img", json!([row("/a/tick", 2_500, "readiness", 1)])),
+    )
+    .expect("compared");
+    assert_eq!(
+        c.rows[0].checks[0].outcome, "above",
+        "a lower bound above its bound is a miss"
     );
 }
 
@@ -783,4 +815,104 @@ fn the_sensitivity_view_tells_not_analysed_from_no_rows() {
             .text()
             .contains("no callback with a stated C has a verdict that holds")
     );
+}
+
+/// A run that lost records may have missed a larger maximum, so an
+/// observation under its bound is a lower bound only; above is still a
+/// finding. A count that is not a count is refused.
+#[test]
+fn a_run_that_lost_records_gives_only_lower_bounds() {
+    let l = levels();
+    let rows = json!([
+        {"callback": "/a/tick", "jobs": 10, "max_response_us": 1_500,
+         "response_from": {"name": "release", "value": 2}, "max_exec_us": 2_100,
+         "missed_deadlines": 0},
+    ]);
+    let with_lost = |lost: Value| {
+        let mut o = observed("img", rows.clone());
+        o["run"]["lost_records"] = lost;
+        Compare::of(&l, &o)
+    };
+    let outcomes = |c: &Compare| -> Vec<(&'static str, &'static str)> {
+        c.rows[0]
+            .checks
+            .iter()
+            .map(|c| (c.what, c.outcome))
+            .collect()
+    };
+    let none_lost = with_lost(json!(0)).expect("compares");
+    assert_eq!(
+        outcomes(&none_lost),
+        [("response", "within"), ("execution", "above")]
+    );
+    let lost = with_lost(json!(3)).expect("compares");
+    assert_eq!(lost.run.lost_records, Some(3));
+    assert_eq!(
+        outcomes(&lost),
+        [("response", "lower bound only"), ("execution", "above")]
+    );
+    let text = lost.text();
+    assert!(text.contains("# the run lost 3 record(s)"), "{text}");
+    assert!(
+        text.contains("/b/tick: not observed (the run lost records, so it may have run)"),
+        "{text}"
+    );
+    for bad in [json!(-1), json!("3"), json!(1.5)] {
+        let e = with_lost(bad.clone()).unwrap_err();
+        assert!(e.contains("`lost_records` is"), "{bad}: {e}");
+    }
+}
+
+/// Only the executor's counters may leave out the missed-deadline count to
+/// mean none; any other source that leaves it out did not count them, and
+/// the comparison says so.
+#[test]
+fn missed_deadlines_a_trace_did_not_count_are_not_measured() {
+    let l = levels();
+    let rows = json!([{"callback": "/a/tick", "jobs": 4}]);
+    let deadline = |source: &str| {
+        let mut o = observed("img", rows.clone());
+        o["run"]["source"] = json!(source);
+        let c = Compare::of(&l, &o).expect("compares");
+        let outcome = c.rows[0]
+            .checks
+            .iter()
+            .find(|c| c.what == "deadline")
+            .map(|c| c.outcome);
+        (outcome, c.text())
+    };
+    assert_eq!(deadline("counters").0, None);
+    let (outcome, text) = deadline("trace");
+    assert_eq!(outcome, Some("not measured"));
+    assert!(
+        text.contains("/a/tick: missed deadlines not measured (the trace did not count them)"),
+        "{text}"
+    );
+}
+
+/// Producers round every time upward, so an observation over its bound by
+/// no more than the run's stated rounding margin (1 µs when unstated) is
+/// `at the bound`, not a miss; a margin that is not a count is refused.
+#[test]
+fn an_observation_over_its_bound_only_by_rounding_is_at_the_bound() {
+    let l = levels();
+    // /a/tick: R bound 2000 (verdict meets), C bound 2000.
+    let outcome = |r: u64, margin: Value| {
+        let mut o = observed(
+            "img",
+            json!([{"callback": "/a/tick", "jobs": 1, "max_response_us": r,
+                    "response_from": {"name": "release", "value": 2}, "missed_deadlines": 0}]),
+        );
+        if !margin.is_null() {
+            o["run"]["rounding_margin_us"] = margin;
+        }
+        Compare::of(&l, &o).map(|c| c.rows[0].checks[0].outcome)
+    };
+    assert_eq!(outcome(2_000, Value::Null), Ok("within"));
+    assert_eq!(outcome(2_001, Value::Null), Ok("at the bound"));
+    assert_eq!(outcome(2_002, Value::Null), Ok("above"));
+    assert_eq!(outcome(2_005, json!(5)), Ok("at the bound"));
+    assert_eq!(outcome(2_006, json!(5)), Ok("above"));
+    let e = outcome(2_000, json!(-1)).unwrap_err();
+    assert!(e.contains("`rounding_margin_us` is -1"), "{e}");
 }
