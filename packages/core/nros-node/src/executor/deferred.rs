@@ -203,6 +203,8 @@ impl<'s> Executor<'s> {
         let mut job_ends: heapless::Vec<u64, { super::arena::IN_PLACE_DRAIN_LIMIT }> =
             heapless::Vec::new();
         let mut later_jobs = 0usize;
+        // GitHub #7573 -- the start of the last call that took a message.
+        let mut take_us = start_us;
         if self.burst_mask.test(slot)
             && matches!(kind, EntryKind::Subscription)
             && matches!(processed, Ok(true))
@@ -213,6 +215,8 @@ impl<'s> Executor<'s> {
                 // SAFETY: as the first call above.
                 match unsafe { try_process(data_ptr, next, slot as u8) } {
                     Ok(true) => {
+                        // Read before this call: its own start.
+                        take_us = end;
                         if let Some(end) = end {
                             // Full: the rest is counted with its last job.
                             let _ = job_ends.push(end);
@@ -230,11 +234,12 @@ impl<'s> Executor<'s> {
         }
         let end_us = start_us.and(clock).map(|c| c());
         // GitHub #7573 -- a deferred take re-arms its subscription's deadline
-        // too, from when this dispatch began, as the spin's own dispatch does.
-        if matches!(processed, Ok(true))
+        // too, as the spin's own dispatch does: from the start of the last
+        // call that took a message (a burst's later call, or this dispatch).
+        if (matches!(processed, Ok(true)) || later_jobs > 0)
             && matches!(kind, EntryKind::Subscription)
             && self.deadline_entries != 0
-            && let Some(at) = start_us
+            && let Some(at) = take_us
         {
             self.rearm_subscription_deadlines(slot, at);
         }

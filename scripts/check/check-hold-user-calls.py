@@ -145,7 +145,7 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "restart_timing", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "set_service_call_deadline", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "register_subscription_deadline", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`), arming a subscription deadline"),
-    (SPIN, "pass", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`), anchoring a subscription deadline at the dispatch that takes its message (GitHub #7573)"),
+    (SPIN, "pass", "clock"): ("chore", 2, "the board's clock hook (`clock_us_fn`), anchoring a subscription deadline at the dispatch that takes its message, and at each later call of a burst (GitHub #7573)"),
     (SPIN, "route_next_due_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "since_last_spin_end_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "pass", "c"): ("chore", 3, "the board's clock hook, timing a job"),
