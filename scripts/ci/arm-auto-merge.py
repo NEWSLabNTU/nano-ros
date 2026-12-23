@@ -37,7 +37,11 @@ For each pull request, in this order:
   4. GitHub #7496 (tracking #7493, user ruling 2026-12-22): a pull request
      that needs a full-gate record (`full_gate_record.needs_record`: every diff
      that is not docs-only) and has no counted green one for its head is not
-     armed. One already armed is DISARMED, because GitHub enqueues an armed
+     armed. A counted record is a FULL gate from a host other than the
+     author's (user ruling 2026-12-23): a targeted verdict does not arm, and
+     neither does a record from a host an `Assisted-by` trailer of the pull
+     request names. Docs-only is `gate-tier.py`'s answer, the classifier
+     `gate.yml`'s `changes` job asks. One already armed is DISARMED, because GitHub enqueues an armed
      pull request by itself once it is CLEAN, so not enqueueing it would not
      hold it. A gate host's record arms it at the next sweep. If the records
      cannot be read, it is held: the rule fails closed.
@@ -404,6 +408,7 @@ class GateFacts:
             posts,
             lambda post: trust(post, self.allowlist)[0],
             full_gate_record.trailers(messages),
+            full_gate_record.author_hosts(messages),
         )
         verdict, why = full_gate_record.decide(
             records, pr["head"], pid[0] if pid else "", self.base_in_window
