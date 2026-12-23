@@ -188,13 +188,15 @@ pub const ANALYSABLE: LintGroup = LintGroup {
         "rt-profile-pass-lock",
         // GitHub #7291: every fault reaction's hop bounded.
         "rt-profile-reaction",
+        // GitHub #7061: each sched task on its own executor.
+        "rt-profile-split-node",
     ],
     met: &[
         (
             "no mutually exclusive group split across levels without a protocol",
             "a callback group binds exactly one sched task, so it cannot span levels; a node \
-             whose groups sit on different tasks is the split-node shape `rt-realization` \
-             reports",
+             whose groups sit on different tasks is the split-node shape \
+             `rt-profile-split-node` reports",
         ),
         (
             "no multi-threaded executor in an analysed image",

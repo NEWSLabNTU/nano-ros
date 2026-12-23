@@ -73,6 +73,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0066](#NROS-0066) | a run observed more than the analysis bounded |
 | [NROS-0067](#NROS-0067) | a subscription on an E2E-protected topic is not told about refused frames |
 | [NROS-0068](#NROS-0068) | a fault reaction's hop is not bounded, so `within` is not shown |
+| [NROS-0069](#NROS-0069) | a node's callback groups span sched tasks, so its tasks run on one executor |
 
 <a id="NROS-0001"></a>
 
@@ -1992,5 +1993,42 @@ The message names the reaction and the term that is missing. State it:
 The refusal's `help` line, unless the site gives a more specific one:
 
 > state the missing term: the timer's release jitter in the target's platform file, the path's `max_latency`, or a `max_outage` on the input that triggers a reading path
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0069"></a>
+
+## NROS-0069: a node's callback groups span sched tasks, so its tasks run on one executor
+
+A node binds its callback groups to more than one sched task
+(`[[component]] group_tasks = { a = "p0", b = "p3" }`). A per-task executor
+builds whole nodes, so the entry cannot give each of those tasks its own
+thread. It runs every task on ONE executor instead, with the tasks as priority
+contexts: no task thread is started, and no task preempts another. The
+response-time analysis assumes each task runs at its own priority, so its
+bounds do not hold for the image as built.
+
+The entry still records the shape it ran, `executor_shape = "sched_contexts"`,
+in `nros_priority_plan.json`, naming the node and each group's task.
+
+This restriction belongs to the analysable profile, the lint group `nros::analysable`: the conditions under which the response-time analysis applies. A safety image (one with a `supervise:` path) stops on it, and no `[lints]` table lowers it there. An image that denies the group stops too; on any other image it is a warning. One `[lints]` row sets the whole group, and a row naming this lint outranks it:
+
+```toml
+[lints]
+"nros::analysable" = "deny"
+rt-profile-split-node = "warn"
+```
+
+The Rust entry, `nros::main!`, refuses this shape on every image.
+
+### What to do
+
+Give each callback group that needs its own priority a node of its own, or
+bind all of a node's groups to one sched task. Each task then gets its own
+executor thread.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> give each group its own node, or bind all of a node's groups to one sched task, so each task gets its own executor thread
 
 [Back to the list of codes](#diagnostic-codes)

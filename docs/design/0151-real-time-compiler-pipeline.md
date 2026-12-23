@@ -676,6 +676,7 @@ The analysable profile is that, as a lint group, `nros::analysable`:
 | no entity, timer or subscription created after start | a finite, declared task set |
 | no resource with protocol `None` | bounded blocking (D13) |
 | every interrupt source stated (#6301) | complete interference |
+| each sched task on its own executor: no node whose callback groups span tasks (#7061) | the per-task priorities |
 
 A safety image denies the group. Other images warn (Q8). One assumption is excepted until #6819 lands: Q8's
 ruling of 2026-12-16 lets a safety image build with "no timer or guard condition is created after the first spin"
@@ -689,7 +690,12 @@ sees are its member lints, each its own code: `rt-profile-interrupts` (an unstat
 pass tail). They were `rt-premise` gaps before. Two restrictions hold by construction and are stated with what
 enforces them: a callback group binds one sched task, and no surface offers a multi-threaded executor. The one the
 build cannot see, an entity created after start, is listed with #6819. A `[lints] "nros::analysable"` row sets every
-member, and a member's own row outranks it.
+member, and a member's own row outranks it. Two members were added since: `rt-profile-reaction` (a fault reaction
+whose hop is not bounded, #7291) and `rt-profile-split-node` (#7061). The second is a node whose callback groups
+span sched tasks: the C, C++ and mixed entries run such a plan on one executor, so no task preempts another, and
+the per-task priorities the analysis assumes are not the ones the image runs (RFC-0047, the user's ruling of
+2026-12-18). An image that denies the group stops on it, a safety image stops whatever its `[lints]` say, and any
+other image warns.
 
 ### D16 — Modes
 
@@ -1319,6 +1325,9 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
 
 ## Changelog
 
+- 2026-12-24: D15 gains a ninth restriction, each sched task on its own executor, as the member lint
+  `rt-profile-split-node` (#7061): the analysable profile stops on a node whose callback groups span sched tasks,
+  as the user ruled on 2026-12-18. The "As built" paragraph also names `rt-profile-reaction` (#7291).
 - 2026-12-16: interference names its wake sources (RFC-0150 P-wake), on the user's direction relayed by the
   manager session (#6820, #6832): no shared level rate, no idle cadence, the tick only after its own callbacks.
 - 2026-12-16: Q8 gained one exception, on the user's ruling (relayed by the manager session, #6819): until

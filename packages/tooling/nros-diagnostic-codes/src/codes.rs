@@ -677,4 +677,20 @@ diagnostics! {
                  reading path",
         lint: ("rt-profile-reaction", Warn),
     }
+
+    // GitHub #7061 (the user's ruling of 2026-12-18): the analysable profile
+    // stops on the single-executor fallback.
+    /// The analysable profile's restriction "each sched task runs on its own
+    /// executor" is broken: a node binds its callback groups to more than one
+    /// sched task, and a per-task executor builds whole nodes, so the image
+    /// runs every task on ONE executor as priority contexts. No task preempts
+    /// another, so the per-task priorities the analysis assumes are not the
+    /// ones the image runs.
+    0069 RtProfileSplitNode {
+        title: "a node's callback groups span sched tasks, so its tasks run on one executor",
+        surfaces: [Cli, BuildScript],
+        remedy: "give each group its own node, or bind all of a node's groups to one sched \
+                 task, so each task gets its own executor thread",
+        lint: ("rt-profile-split-node", Warn),
+    }
 }

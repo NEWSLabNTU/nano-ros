@@ -1609,9 +1609,11 @@ fn a_multi_task_plan_without_a_split_node_spawns_or_says_why_not_on_every_board(
 
 /// GitHub #7061, the user's ruling of 2026-12-18: the single-executor shape
 /// warns on an ordinary image and stops the build on a safety image, which no
-/// `[lints]` table lowers, naming the node and each group's task. An image
-/// whose `[lints]` table denies `rt-realization` stops too, under normal lint
-/// levels. A plan that spawns its tasks is never refused.
+/// `[lints]` table lowers, naming the node and each group's task. Under the
+/// analysable profile (`[lints] "nros::analysable" = "deny"`) a split node
+/// stops too, as `rt-profile-split-node`, and so does an image whose
+/// `[lints]` table denies `rt-realization`. A plan that spawns its tasks is
+/// never refused.
 #[test]
 fn a_sched_contexts_plan_stops_a_safety_image_and_warns_elsewhere() {
     use nros_diagnostic_codes::Level;
@@ -1623,7 +1625,10 @@ fn a_sched_contexts_plan_stops_a_safety_image_and_warns_elsewhere() {
     let refusal = split
         .refusal(&[], true)
         .expect("a safety image stops on the split node");
-    assert!(refusal.contains("rt-realization"), "{refusal}");
+    assert!(
+        refusal.contains("error[NROS-0069] rt-profile-split-node"),
+        "{refusal}"
+    );
     assert!(
         refusal.contains("node `ctrl` (`ctrl_grp` -> `high`, `telem_grp` -> `low`)"),
         "{refusal}"
@@ -1640,10 +1645,49 @@ fn a_sched_contexts_plan_stops_a_safety_image_and_warns_elsewhere() {
     );
     assert_eq!(split.level(&[], true), Some(Level::Forbid));
 
+    // The analysable profile, as `system.toml` writes it: the group's row
+    // reaches the member through the same table the build reads.
+    let analysable = nros_rt_driver::lint_table(
+        &[("nros::analysable".to_string(), "deny".to_string())]
+            .into_iter()
+            .collect(),
+        "system.toml",
+    )
+    .expect("a known group");
+    assert_eq!(split.level(&analysable, false), Some(Level::Deny));
+    let refusal = split
+        .refusal(&analysable, false)
+        .expect("the analysable profile stops a split node");
+    assert!(
+        refusal.contains("error[NROS-0069] rt-profile-split-node"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("denies the analysable profile"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("set `rt-profile-split-node = \"warn\"`"),
+        "{refusal}"
+    );
+    let member_accepted = vec![
+        ("rt-profile-split-node".to_string(), Level::Warn),
+        ("rt-profile-interrupts".to_string(), Level::Deny),
+    ];
+    assert_eq!(
+        split.refusal(&member_accepted, false),
+        None,
+        "the member's own row outranks the group"
+    );
+
     let denied = vec![("rt-realization".to_string(), Level::Deny)];
     let refusal = split
         .refusal(&denied, false)
         .expect("a [lints] deny stops it too");
+    assert!(
+        refusal.contains("error[NROS-0026] rt-realization"),
+        "{refusal}"
+    );
     assert!(refusal.contains("`[lints]` table denies"), "{refusal}");
     assert!(refusal.contains("set it to \"warn\""), "{refusal}");
 
@@ -1661,4 +1705,5 @@ fn a_sched_contexts_plan_stops_a_safety_image_and_warns_elsewhere() {
     let spawned = cpp_sched_task_plan("freertos").executor_report();
     assert_eq!(spawned.level(&[], true), None);
     assert_eq!(spawned.refusal(&denied, true), None);
+    assert_eq!(spawned.refusal(&analysable, true), None);
 }

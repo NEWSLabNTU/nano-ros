@@ -172,7 +172,9 @@ per task. **The user ruled on 2026-12-18:**
   tasks, and records `executor_shape = "sched_contexts"` in `nros_priority_plan.json` (#7060).
 - **Under RFC-0151's analysable and safety profiles, the shape stops the build.** The fallback runs the
   node's tasks at one executor's priority, so the per-task priorities the response-time analysis assumes
-  are not the ones the image runs. A C++ image this breaks under those profiles is accepted as broken; its
+  are not the ones the image runs. The finding is `rt-profile-split-node` (NROS-0069), a member of the
+  analysable profile: an image whose `[lints]` deny `nros::analysable` stops on it, and a safety image stops
+  whatever its `[lints]` say. A C++ image this breaks under those profiles is accepted as broken; its
   author splits the node, or binds its groups to one task.
 - **Rust `nros::main!` keeps refusing the shape** (`split_node_refusal`, #6664). A sched-task executor
   builds whole nodes, so the node would be registered once per task.

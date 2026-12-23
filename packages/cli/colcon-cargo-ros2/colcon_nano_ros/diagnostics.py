@@ -66,6 +66,7 @@ CODES = {
     "RtObservedAboveBound": ("NROS-0066", "a run observed more than the analysis bounded", "find the fact the bound rests on that the run broke: an execution time stated too small, an interrupt or a load the image's timing profile does not state, or a release faster than the contract says; correct it and rebuild"),
     "E2ePlainSubscription": ("NROS-0067", "a subscription on an E2E-protected topic is not told about refused frames", "subscribe with the safety form (`_with_safety`, or `_validated` in C), whose callback is handed each refusal, or accept the plain form for the image with `[lints] e2e-plain-subscription = \"warn\"`"),
     "RtProfileReaction": ("NROS-0068", "a fault reaction's hop is not bounded, so `within` is not shown", "state the missing term: the timer's release jitter in the target's platform file, the path's `max_latency`, or a `max_outage` on the input that triggers a reading path"),
+    "RtProfileSplitNode": ("NROS-0069", "a node's callback groups span sched tasks, so its tasks run on one executor", "give each group its own node, or bind all of a node's groups to one sched task, so each task gets its own executor thread"),
 }
 
 

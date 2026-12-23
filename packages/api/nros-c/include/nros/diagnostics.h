@@ -118,5 +118,7 @@
 #define NROS_DIAG_E2E_PLAIN_SUBSCRIPTION "NROS-0067"
 /** a fault reaction's hop is not bounded, so `within` is not shown */
 #define NROS_DIAG_RT_PROFILE_REACTION "NROS-0068"
+/** a node's callback groups span sched tasks, so its tasks run on one executor */
+#define NROS_DIAG_RT_PROFILE_SPLIT_NODE "NROS-0069"
 
 #endif /* NROS_DIAGNOSTICS_H */
