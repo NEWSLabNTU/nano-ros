@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-sizes-build"
+kind = "block"
+from = 32
+delta = 1
+reason = "nros-sizes-build takes an exclusive flock on the shared size-probe directory across the nested build and the read (#7634); flock is declared inline because the crate carries no libc dependency, as nros-build-helpers' header lock does"
+
+[[change]]
+crate = "nros-sizes-build"
+kind = "extern"
+from = 0
+delta = 1
+reason = "nros-sizes-build takes an exclusive flock on the shared size-probe directory across the nested build and the read (#7634); flock is declared inline because the crate carries no libc dependency, as nros-build-helpers' header lock does"
