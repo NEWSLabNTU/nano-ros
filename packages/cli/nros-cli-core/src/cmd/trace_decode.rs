@@ -5,8 +5,8 @@
 //! The rules are the executor's own, from the table and RFC-0142:
 //! - a name chunk binds to the callback its handle names;
 //! - an event that binds to the one it FOLLOWS (a violation's 22..24, a
-//!   take's 26/27) is dropped when that event is not right before it, never
-//!   guessed;
+//!   take's 26/27) is dropped when that event is not right before it,
+//!   never guessed;
 //! - a gap entry (events lost) ends every open span, so no start is paired
 //!   with an end across it;
 //! - an id the table does not know is an error, not a skip.
@@ -87,6 +87,19 @@ pub enum Event {
         measured: Option<u32>,
         declared: Option<u32>,
     },
+    /// A job of the callback was released (`MARKER_CALLBACK_RELEASE`).
+    Release {
+        t_ns: u64,
+        handle: u32,
+        response_from: u32,
+    },
+    /// The release's lag, in µs (`MARKER_RELEASE_LAG`), tagged with the
+    /// handle's low 8 bits.
+    ReleaseLag {
+        t_ns: u64,
+        handle: u32,
+        lag_us: u32,
+    },
     Marker {
         t_ns: u64,
         id: u32,
@@ -127,6 +140,9 @@ pub struct Decoded {
     pub flush_total_ns: u64,
     /// Events dropped because what they bind to was not before them.
     pub unbound: u32,
+    /// The capture entry each of `events` was read from, by position.
+    #[serde(skip)]
+    pub entry_of: Vec<usize>,
 }
 
 fn word(b: &[u8], at: usize) -> u32 {
@@ -229,6 +245,7 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
         flush_max_ns: 0,
         flush_total_ns: 0,
         unbound: 0,
+        entry_of: Vec::new(),
     };
     let mut cbs: BTreeMap<u32, Callback> = BTreeMap::new();
     let mut names: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
@@ -267,6 +284,7 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
                         .unbalanced += 1;
                 }
                 d.events.push(Event::Gap { lost: arg });
+                d.entry_of.resize(d.events.len(), i);
                 prev = Some(GAP);
                 continue;
             }
@@ -380,6 +398,18 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
                 ) if id == 27 => *ns = arg,
                 _ => d.unbound += 1,
             },
+            // GitHub #7073 -- reserved in the table: the executor does not
+            // emit them yet, but their layout is frozen, so read them.
+            32 => d.events.push(Event::Release {
+                t_ns: t,
+                handle: arg >> 8,
+                response_from: arg & 0xff,
+            }),
+            34 => d.events.push(Event::ReleaseLag {
+                t_ns: t,
+                handle: arg >> 24,
+                lag_us: arg & 0x00ff_ffff,
+            }),
             other if known.contains_key(&other) => {
                 bail!(
                     "entry {i}: marker {other} ({}) is in the table but this decoder does not read it",
@@ -390,6 +420,7 @@ pub fn decode(b: &[u8], table: &Value) -> Result<Decoded> {
                 "entry {i}: marker id {other} is not in the marker table (data/trace-markers.json)"
             ),
         }
+        d.entry_of.resize(d.events.len(), i);
         prev = Some(id);
     }
     // A flush's drain entry is written after the events it carried, so
@@ -484,6 +515,8 @@ pub fn render(d: &Decoded) -> String {
             | Event::End { t_ns, .. }
             | Event::Take { t_ns, .. }
             | Event::Violation { t_ns, .. }
+            | Event::Release { t_ns, .. }
+            | Event::ReleaseLag { t_ns, .. }
             | Event::Marker { t_ns, .. } => Some(*t_ns),
             Event::Gap { .. } => None,
         })
@@ -546,6 +579,38 @@ pub fn render(d: &Decoded) -> String {
                     _ => String::new(),
                 }
             ),
+            Event::Release {
+                t_ns,
+                handle,
+                response_from,
+            } => writeln!(
+                o,
+                "{}  release   {} ({})",
+                rel(*t_ns),
+                label(*handle),
+                match response_from {
+                    1 => "readiness".to_string(),
+                    2 => "timer release".to_string(),
+                    3 => "burst readiness".to_string(),
+                    4 => "job start".to_string(),
+                    other => format!("from {other}"),
+                },
+            ),
+            Event::ReleaseLag {
+                t_ns,
+                handle,
+                lag_us,
+            } => writeln!(
+                o,
+                "{}  lag       {}  {}",
+                rel(*t_ns),
+                label(*handle),
+                match *lag_us {
+                    0x00ff_ffff => "unknown: the clock is overridden".to_string(),
+                    0x00ff_fffe => "saturated".to_string(),
+                    l => format!("{l} us"),
+                }
+            ),
             Event::Marker { t_ns, id, arg } => {
                 writeln!(o, "{}  marker    {id} arg {arg}", rel(*t_ns))
             }
@@ -606,14 +671,15 @@ pub fn render(d: &Decoded) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn table() -> Value {
         crate::cmd::trace::table().unwrap()
     }
 
-    fn capture(resolution: u64, stream: bool, entries: &[(u32, u32, u64)]) -> Vec<u8> {
+    /// A capture's bytes: the header, then `(id, arg, t_ns)` entries.
+    pub(crate) fn capture(resolution: u64, stream: bool, entries: &[(u32, u32, u64)]) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"NRTR");
         b.extend_from_slice(&1u16.to_le_bytes());
@@ -642,7 +708,8 @@ mod tests {
         b
     }
 
-    fn name_chunks(handle: u32, name: &str) -> Vec<(u32, u32, u64)> {
+    /// The name chunks (marker 20) of `name` for `handle`, at t = 0.
+    pub(crate) fn name_chunks(handle: u32, name: &str) -> Vec<(u32, u32, u64)> {
         name.as_bytes()
             .chunks(3)
             .map(|c| {
@@ -792,6 +859,38 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_release_and_its_lag_carry_their_handles() {
+        let e = [
+            (32, (2 << 8) | 3, 100),
+            (34, (2 << 24) | 40, 100),
+            (18, 2, 100),
+        ];
+        let d = decode(&capture(1, false, &e), &table()).unwrap();
+        assert_eq!(
+            d.events[..2],
+            [
+                Event::Release {
+                    t_ns: 100,
+                    handle: 2,
+                    response_from: 3,
+                },
+                Event::ReleaseLag {
+                    t_ns: 100,
+                    handle: 2,
+                    lag_us: 40,
+                },
+            ]
+        );
+        assert_eq!(d.entry_of, [0, 1, 2]);
+        let text = render(&d);
+        assert!(
+            text.contains("release   handle 2 (burst readiness)"),
+            "{text}"
+        );
+        assert!(text.contains("lag       handle 2  40 us"), "{text}");
     }
 
     #[test]

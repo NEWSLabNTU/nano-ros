@@ -31,6 +31,11 @@
     "prime": 16777619,
     "input": "the UTF-8 bytes of the violation's endpoint ref, or of the rule's stand-in string"
   },
+  "marker_statuses": [
+    {"status": "emitted", "meaning": "The executor emits this event."},
+    {"status": "retired", "meaning": "The executor no longer emits this event. The id stays reserved so a capture taken by an older release still decodes."},
+    {"status": "reserved", "meaning": "The layout is frozen, but the executor does not emit this event yet. A decoder may read it; a capture taken today never carries it."}
+  ],
   "markers": [
     {
       "name": "MARKER_REGISTER",
@@ -195,6 +200,34 @@
       "arg": "stamp.nanosec",
       "fields": [
         {"name": "nanosec", "shift": 0, "bits": 32, "unit": "ns", "meaning": "the sample's `stamp.nanosec`"}
+      ]
+    },
+    {
+      "name": "MARKER_CALLBACK_RELEASE",
+      "id": 32,
+      "status": "reserved",
+      "event": "callback-release",
+      "meaning": "A job of the callback was released. For every job the executor emits this, then MARKER_RELEASE_LAG, then the job's MARKER_START, all for the job's handle; a decoder pairs a job with the two right before its start on that handle. `response_from` is the executor's ResponseFrom discriminant, what the release is measured from: 1 the readiness of its input, 2 the timer's due instant, 3 the readiness of the first input of the burst it drains, 4 the job's start (it had no readiness source). A job with no response check (0) emits no release, and values above 4 are never emitted.",
+      "binds_to": "MARKER_REGISTER",
+      "binding": "handle",
+      "arg": "handle << 8 | response_from",
+      "fields": [
+        {"name": "handle", "shift": 8, "bits": 24, "unit": null, "meaning": "the callback's executor slot index"},
+        {"name": "response_from", "shift": 0, "bits": 8, "unit": null, "meaning": "1 readiness, 2 timer release, 3 burst readiness, 4 job start"}
+      ]
+    },
+    {
+      "name": "MARKER_RELEASE_LAG",
+      "id": 34,
+      "status": "reserved",
+      "event": "release-lag",
+      "meaning": "How long before the job's MARKER_CALLBACK_RELEASE its release happened, emitted right after it for the same handle. The release instant is at or before that event's timestamp minus the lag; a reader takes it as the timestamp minus (lag + 1) microseconds, so a response time it derives is never below the true one. 16777215 means the executor's clock is overridden, so the release cannot be reproduced; 16777214 means the lag saturated.",
+      "binds_to": "MARKER_CALLBACK_RELEASE",
+      "binding": "handle",
+      "arg": "handle << 24 | lag_us",
+      "fields": [
+        {"name": "handle", "shift": 24, "bits": 8, "unit": null, "meaning": "the callback's executor slot index, low 8 bits"},
+        {"name": "lag_us", "shift": 0, "bits": 24, "unit": "us", "meaning": "the release lag; the two largest values are the sentinels above"}
       ]
     }
   ],

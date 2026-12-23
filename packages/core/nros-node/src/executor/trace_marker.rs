@@ -9,7 +9,7 @@
 //! |------------|--------------------------------------------------------|
 //! | 0          | reserved: what a zeroed id reads as; never emitted     |
 //! | 1 ..= 15   | the APPLICATION ([`APP_MARKER_FIRST`]..=[`APP_MARKER_LAST`]) |
-//! | 16 and up  | the executor (16-27 today; the block grows upward)     |
+//! | 16 and up  | the executor (16-27 emitted, 32 and 34 reserved; the block grows upward) |
 //!
 //! An id outside the application block is REFUSED, never clamped: a clamped
 //! id would land on another marker's meaning, and a capture with confidently
@@ -70,6 +70,38 @@ pub const MARKER_TAKE_STAMP_SEC: u32 = 26;
 /// The taken sample's `stamp.nanosec`, after a
 /// [`MARKER_TAKE_STAMP_SEC`].
 pub const MARKER_TAKE_STAMP_NSEC: u32 = 27;
+
+// 28..=31 are RFC-0142 D1's job and budget events (phase-575), which
+// `monitor`/the budget server will define; nothing here may take them.
+//
+// GitHub #7073 -- a callback's release, for the host's response-time reading
+// (`nros trace show --observed`). Both are RESERVED: the layout is frozen and
+// the table says so, but the executor does not emit them yet.
+//
+// Id 33 was considered (a third word for the release: the job sequence) and
+// dropped. It is deliberately NOT allocated, so a later event that needs an id
+// takes 35 and up, and 33 stays free rather than meaning something no capture
+// ever carried.
+
+// For every job, the executor emits 32, then 34, then the job's start (18),
+// all for the job's handle; the host pairs a job with the 32/34 right before
+// its 18 on that handle.
+
+/// A callback's job was released: `handle << 8 | response_from`, where
+/// `response_from` is the executor's `ResponseFrom` discriminant, what the
+/// release is measured from: 1 readiness (its input's ready stamp), 2 the
+/// timer's due instant, 3 burst readiness (the first readiness of the burst
+/// the job drains), 4 the job's start (no readiness source). A job with no
+/// response check (0) emits no release. Followed by [`MARKER_RELEASE_LAG`],
+/// then the job's start.
+#[allow(dead_code)]
+pub const MARKER_CALLBACK_RELEASE: u32 = 32;
+/// How long before the [`MARKER_CALLBACK_RELEASE`] the release happened:
+/// `handle << 24 | lag_us`, the lag in µs in 24 bits. `0xFFFFFF` means the
+/// executor's clock is overridden, so the release cannot be reproduced;
+/// `0xFFFFFE` means the lag saturated.
+#[allow(dead_code)]
+pub const MARKER_RELEASE_LAG: u32 = 34;
 
 /// Callback names longer than this are truncated. Matches the decoder's
 /// CB_NAME_MAX; both sides must agree or the tail of a long name is read as a
@@ -263,6 +295,8 @@ mod shipped_table {
             ("MARKER_TAKE", MARKER_TAKE),
             ("MARKER_TAKE_STAMP_SEC", MARKER_TAKE_STAMP_SEC),
             ("MARKER_TAKE_STAMP_NSEC", MARKER_TAKE_STAMP_NSEC),
+            ("MARKER_CALLBACK_RELEASE", MARKER_CALLBACK_RELEASE),
+            ("MARKER_RELEASE_LAG", MARKER_RELEASE_LAG),
         ];
         for (name, id) in compiled {
             assert_eq!(consts.get(name), Some(&id), "{name}");
@@ -296,6 +330,38 @@ mod shipped_table {
                 );
             }
         }
+    }
+
+    // GitHub #7073 -- every row's `status` is one the table defines, the
+    // statuses are exactly the three the readers know, and no row takes an id
+    // RFC-0142 D1 holds for the job and budget events.
+    #[test]
+    fn every_status_is_defined_and_d1_ids_stay_free() {
+        let t = table();
+        let defined: Vec<String> = t["marker_statuses"]
+            .as_array()
+            .expect("`marker_statuses` is a list")
+            .iter()
+            .map(|s| s["status"].as_str().expect("a `status`").to_string())
+            .collect();
+        assert_eq!(defined, ["emitted", "retired", "reserved"]);
+        for m in t["markers"].as_array().unwrap() {
+            let status = m["status"].as_str().expect("a marker `status`");
+            assert!(defined.iter().any(|d| d == status), "{m}");
+            let id = m["id"].as_u64().unwrap();
+            assert!(!(28..=31).contains(&id), "{m} takes an id D1 reserves");
+            assert_ne!(id, 33, "{m}: 33 was dropped, never allocated");
+        }
+        let status = |name: &str| {
+            t["markers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["name"] == name)
+                .map(|m| m["status"].clone())
+        };
+        assert_eq!(status("MARKER_CALLBACK_RELEASE"), Some("reserved".into()));
+        assert_eq!(status("MARKER_RELEASE_LAG"), Some("reserved".into()));
     }
 
     #[test]

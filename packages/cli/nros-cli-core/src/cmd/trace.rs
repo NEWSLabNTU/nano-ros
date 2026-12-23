@@ -42,8 +42,27 @@ pub struct ShowArgs {
     /// The capture file (`<image>.trace` beside the run's logs)
     pub file: std::path::PathBuf,
     /// Print one JSON object instead of text
-    #[arg(long)]
+    #[arg(long, conflicts_with = "observed")]
     pub json: bool,
+    /// Write what each callback was observed to do (its jobs, worst response
+    /// and execution time) to this file, keyed by the callback ids of the
+    /// model's real-time levels, for `nros rt compare`. A callback the capture
+    /// cannot tie to exactly one callback of the model is refused, with the
+    /// reason, in the file and on stderr. Needs `--model`
+    #[arg(long, value_name = "FILE", requires = "model")]
+    pub observed: Option<std::path::PathBuf>,
+    /// The SystemModel the image was built from (`nros configure` writes it under
+    /// `build/nros/models/<bringup>/`), which names the callbacks
+    #[arg(long, value_name = "FILE", requires = "observed")]
+    pub model: Option<std::path::PathBuf>,
+    /// The image the capture was taken from. The model must be the one this
+    /// image of its bringup is built from. Default: the one image built from
+    /// the model
+    #[arg(long, value_name = "NAME", requires = "observed")]
+    pub image: Option<String>,
+    /// The commit the image was built from, recorded in the file
+    #[arg(long, value_name = "SHA", requires = "observed")]
+    pub commit: Option<String>,
 }
 
 /// `nros trace show --json`'s schema name.
@@ -69,6 +88,27 @@ fn show(args: ShowArgs) -> Result<()> {
         std::fs::read(&args.file).wrap_err_with(|| format!("reading {}", args.file.display()))?;
     let d = crate::cmd::trace_decode::decode(&bytes, &table()?)
         .wrap_err_with(|| format!("decoding {}", args.file.display()))?;
+    if let (Some(out), Some(model)) = (&args.observed, &args.model) {
+        let o = crate::cmd::trace_observed::write(
+            &d,
+            model,
+            args.image.as_deref(),
+            args.commit.as_deref(),
+            out,
+        )
+        .wrap_err_with(|| format!("reducing {}", args.file.display()))?;
+        for r in &o.refused {
+            eprintln!("{}", r.text());
+        }
+        println!(
+            "{}: {} callback(s) observed, {} refused, {} record(s) lost",
+            out.display(),
+            o.doc["callbacks"].as_array().map_or(0, Vec::len),
+            o.refused.len(),
+            o.doc["run"]["lost_records"]
+        );
+        return Ok(());
+    }
     if args.json {
         return frame::print_json(
             SHOW_SCHEMA,
@@ -120,8 +160,10 @@ pub fn render(t: &Value) -> Result<String> {
     let mut m = Table::new(&["ID", "MARKER", "ARG", "WHAT IT IS"], "No markers.");
     for r in list(t, "markers")? {
         let mut what = text(&r["meaning"]);
-        if r["status"] == "retired" {
-            what = format!("(retired) {what}");
+        // A retired id is never emitted any more; a reserved one is not
+        // emitted yet (its layout is frozen).
+        if let Some(s @ ("retired" | "reserved")) = r["status"].as_str() {
+            what = format!("({s}) {what}");
         }
         m.row(vec![
             text(&r["id"]),
@@ -182,6 +224,8 @@ mod tests {
         assert!(text.contains("MARKER_VIOLATION"), "{text}");
         assert!(text.contains("timer-overrun-runtime"), "{text}");
         assert!(text.contains("\"timer\""), "{text}");
+        assert!(text.contains("(retired) Never emitted any more"), "{text}");
+        assert!(text.contains("(reserved) A job of the callback"), "{text}");
     }
 
     #[test]

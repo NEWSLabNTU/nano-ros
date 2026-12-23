@@ -67,7 +67,9 @@ for you. Your application emits its own events through the same sink.
 | 0 | reserved, never emitted |
 | 1 to 15 | your application (`RCLC_TRACE_APP_MARKER_FIRST` to `RCLC_TRACE_APP_MARKER_LAST`; C++ `rclcpp::kTraceAppMarkerFirst` to `kTraceAppMarkerLast`) |
 | 16 to 27 | the executor: callback registration, name, start, end, contract violations, takes |
-| 28 and up | reserved for the executor's future events |
+| 28 to 31 | reserved for the executor's job and budget events |
+| 32, 34 | the executor: a callback's release and its lag (reserved: the layout is fixed, the executor does not emit them yet) |
+| 33, 35 and up | reserved for the executor's future events |
 
 An id outside 1 to 15 is refused: C returns `RCL_RET_INVALID_ARGUMENT` and
 sets the error that `rcl_get_error_string` reads, C++ returns
@@ -96,10 +98,26 @@ When the image writes faster than that and the ring wraps between two reads,
 the capture says how many events were lost, at the point they were lost, and
 `nros run` prints the totals: events written, recorded and lost. Make the ring
 bigger (`trace.ring_bytes`) or poll more often until nothing is lost.
+A traced job costs two 16-byte records, four once the executor records
+releases.
 
 The plan must run QEMU with `icount`, because only then is the guest stopped
 while QEMU copies the ring. `nros run` refuses `--trace-from memory` without
 it, and on a runner other than QEMU.
+
+### Reduce a capture for `nros rt compare`
+
+`nros trace show <capture> --observed observed.json --model <model> --image <id>`
+writes each callback's jobs, worst execution time and, where the capture
+records releases, worst response time, keyed by the real-time levels'
+callback ids. Pass the model the image is built from. A callback the capture
+cannot tie to exactly one callback of the model (two timers with one period,
+a name cut at 64 bytes) is refused with the reason instead of being guessed.
+
+A response time measured from a timer's due instant (`release`) is exact; one
+measured from a message's readiness or the job's start is a lower bound, so
+only an excess is a miss. Allow `run.rounding_margin_us` before reading an
+excess as one.
 
 ### A Zephyr tracing backend of your own
 
@@ -185,6 +203,9 @@ file instead of parsing nano-ros sources:
 | --- | --- |
 | `data/trace-markers.json` | every executor marker by name, with its id, its `arg` layout as bit fields, and the marker it binds to; the reserved id ranges; the entry kind codes of a registration; the contract rules with their wire `code`, the endpoint a violation names, and what `measured` and `declared` mean, with their units; the hash a violation's endpoint is carried as |
 | `data/knobs.json` | every knob: its name under `[image.<id>.knobs]` (`table` and `field`), its environment spelling, its Kconfig symbol, type and default |
+
+Each marker has a `status` (`emitted`, `retired` or `reserved`), defined
+under `marker_statuses`.
 
 Find the SDK root with `nros locate nano-ros`; a build needs no other `nros`
 command. Both files carry an integer `schema` at the top, which changes only

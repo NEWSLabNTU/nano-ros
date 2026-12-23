@@ -493,7 +493,147 @@ poll, and counts it lost only on the last read.
 - the plan has no icount;
 - the ELF has no ring, because the image was built without `trace.callbacks`.
 
+**Observed timing for the levels (2026-12-23).** `nros trace show <capture>
+--observed <out.json> --model <SystemModel> [--image <name>] [--commit <sha>]`
+reduces a capture to the file `nros rt compare` reads beside the real-time
+levels, schema `nros.rt.observed/1`, with `run.source = "trace"`. Each row is
+one TIR callback id (`callback_records(model, None)`): its `jobs`, its
+`max_exec_us`, and, where the capture carries releases, its
+`max_response_us` and what that response is measured from. It never writes
+`missed_deadlines`; that is the comparison's verdict, not an observation.
+
+*Two new markers, reserved.* The table gives them a third status,
+`reserved`: the layout is frozen, and the executor does not emit them yet (a
+later step adds the emitter). `nros trace markers` prints such a row with
+"(reserved)", as it prints "(retired)" for 17. The statuses are listed in the
+table itself (`marker_statuses`).
+
+| id | event | arg |
+| --- | --- | --- |
+| 32 | callback release | `handle << 8 \| response_from` |
+| 34 | release lag | `handle << 24 \| lag_us` (24 bits, µs) |
+
+33 was considered (a job sequence number for the release) and dropped. It is
+not allocated, and 28..31 stay D1's.
+
+*The executor's contract (for the emitter, a later step).* For EVERY job,
+on the job's own handle, the executor emits:
+1. 32, with the job's `response_from`;
+2. then reads `now` AFTER the sink returns, computes the lag, and emits 34;
+3. then the job's start, 18.
+
+The three share the dispatch's clock. `response_from` IS the executor's
+`ResponseFrom` discriminant: 0 None (no response check: such a job emits no
+32 at all), 1 Readiness, 2 Release, 3 BurstReadiness, 4 Start. `lag = now -
+min(source, now)`, saturating to 0, read at the dispatch point and never
+cached across passes, with the source named by `response_from`:
+
+| `response_from` | source | what the response time is |
+| --- | --- | --- |
+| 1 readiness | `ready_at_us`, read at the dispatch point: `lag = now - min(ready_at_us, now)`. Stamped when the executor's poll first saw the slot ready after its previous job finished | measured from no earlier than an instant the message was proven present: a lower bound |
+| 2 release | `timer_release_us`, the timer's due instant | exact to the timer's due instant, up to the +1 µs |
+| 3 burst readiness | the burst's first readiness | as 1: a lower bound |
+| 4 start | none: no readiness stamp (counters off, nothing stamped), or a timer whose due instant is unavailable, since timers are not scan-stamped; the job's start | measured from the job's start, so it is just the execution time: the weakest lower bound |
+
+The executor emits 4 when the source is absent, never 1 with lag 0, because a
+subscription measured from its start would claim a full measurement it does
+not have (GitHub #7588, the counters' no-source case). A value of 1, 3 or 4
+under its bound proves nothing; one above it is still a real miss. Only 2
+can show a response "within" its bound; an upper anchor for a message would
+need a transport arrival stamp (GitHub #7590).
+
+For a subscription with queue depth > 1, a readiness release can today be
+later than the message's true first observation, because a queued message is
+stamped only after the previous job finished (GitHub #7589, the backlog
+stamp); that is one reason 1 and 3 are lower bounds. After the executor's
+backlog fix, a later burst message's and a backlogged message's source is the
+previous job's end, with no special case. Each 34 can be checked against the
+matching counter field.
+
+`lag_us` `0xFFFFFF` means the executor's clock is overridden, so the release
+cannot be reproduced; `0xFFFFFE` means the lag saturated (about 16.7 s). Each
+refuses the row with its own reason. The reader takes the release as
+`t(32) - (lag_us + 1) * 1000` ns, saturating at 0: the extra µs covers the
+µs flooring of `ready_at` and `now`, so the release is estimated at or before
+the instant the executor observed readiness, and an observed response time
+is never below the counters' one.
+
+*What it costs.* Two extra events per job (32 and 34), beside the start and
+end, and only when callback tracing is on: a traced job is four records, 64
+bytes of `trace.ring_bytes`, where it was two.
+
+*The join is the host's, from the model.* A handle is joined to exactly one
+callback id, on the host, never in the image:
+- an endpoint callback (subscription, service, action) on (kind, name): the
+  registration's name resolved against each candidate node of the model (its
+  namespace, name and remaps — the contract join's own resolution, one rule),
+  compared with the name the model wires that callback on;
+- a timer on (timer, period): the registration's `timer@<period>us` against
+  the period the model declares, exactly, in whole µs. A model period that is
+  not a whole number of µs (30 Hz is 33333.33 µs) is refused, never rounded to
+  match.
+
+The join is one to one in both directions: a handle that matches two
+callbacks is refused (naming them, e.g. "2 timers with period 10000 us:
+/a/t, /b/t"), and so are two handles that match one callback. The ids are
+counted, not the records, so a subscription the levels split per arrival
+stream still joins once. A name of exactly 64 bytes, the truncation length,
+is refused as possibly truncated, and so is a name whose registration a gap
+directly follows. A registration of any other kind (a guard condition, a
+device) names no callback of the levels and is refused.
+
+Two things refuse the whole capture: a handle of 256 or more (a name chunk
+carries 8 handle bits), and a handle registered twice. D1 tells two
+executors' slots apart only by the recorder's context switches, and the ring
+records none.
+
+*The model must be the image's.* The model carries no image name and no
+digest, so the check reads where the model sits: `nros configure` writes it into
+its bringup's build tree, and the bringup's `system.toml` says which of its
+images resolve to it. `--image` must name one of them; without it, exactly
+one image must. A model outside a bringup's build tree is refused, since the
+check cannot be made there.
+
+*The reduction, per joined handle:*
+- `jobs`: start/end pairs (18/19). `max_exec_us`: the largest end − start.
+- A duration below the capture's clock resolution is raised to it, and every
+  duration is rounded up to whole µs.
+- Response: a job pairs with the 32 and 34 immediately before its 18 on its
+  own handle; other handles' events in between do not matter. R = end −
+  release, and `max_response_us` is the largest R.
+- A broken triple is a 32 with no 34, a 34 with no 32, a 32/34 not followed
+  by that handle's 18, or an 18 with no 32/34 before it on a handle that has
+  any 32 in the capture. (Whether a job has a response check is a property
+  of its callback, so a handle that emits one 32 emits one for every job.) If a gap lies between the pieces, or right before or
+  after them (or the capture's edge cuts them), the job is excluded and
+  counted (`excluded_jobs`). With no gap, the recorder broke its contract and
+  the WHOLE capture is refused, naming the handle and the entry index.
+- The roundings all move R upward: a duration below the resolution raised to
+  it, every duration rounded up to whole µs, and the +1 µs on the release. So
+  an observed R above its bound by less than one clock resolution (plus the
+  µs) is not evidence of a miss, and the consumer must allow that margin.
+  The file states it as `run.rounding_margin_us`: the clock resolution in
+  whole µs (an unstated resolution counts as 1 µs), plus 1 for the µs
+  rounding, plus 1 for the release pad — 1002 at a 1 ms tick. One function
+  computes it beside the rounding helpers, so the number and the roundings
+  cannot drift apart.
+- One label per row, from the handle's 32s, the weakest anchor present:
+  start (4) if any job has 4, else burst readiness (3), else readiness (1),
+  else release (2). A timer that fell back to readiness on some jobs takes
+  the weaker label. Never the label of the job that had the largest R, and
+  every job's R counts toward `max_response_us` whatever its anchor.
+- A handle with no 32 has neither `max_response_us` nor `response_from`, and
+  that is not an error: captures from today's executor have none.
+- `run.lost_records` is the gaps' sum plus the header's skipped slots.
+- The output carries `run.source = "trace"`, `run.lost_records` and
+  `run.rounding_margin_us`, and never `missed_deadlines`.
+
+A refused handle is not a row: it is listed under `refused` (handle, name,
+the callback id when it had joined one, and the reason) and printed on
+stderr.
+
 **Still to come, in later steps of GitHub #7073:**
+- the executor's emitter for 32 and 34;
 - a reader for the ring in D3's converter.
 
 ## Rulings (2026-11-26)
@@ -525,6 +665,13 @@ work item writes their emitters.
 
 ## Changelog
 
+- 2026-12-23 — D7: markers 32 (callback release) and 34 (release lag),
+  reserved, with 33 dropped unallocated, and the executor's contract for them
+  (32, 34, 18 for every job; two events more per job); the table's `reserved`
+  status; and `nros trace show --observed`, which joins a capture's handles
+  to the model's callback ids on the host and reduces it to
+  `nros.rt.observed/1`, pairing each job with its own release triple
+  (GitHub #7073).
 - 2026-12-19 — D7: a capture read from guest memory under QEMU (`--trace-from
   memory`). The ring's write count is two words wide (`next` and a half-lap
   `epoch`), the ring and a layout descriptor are exported for the host, and

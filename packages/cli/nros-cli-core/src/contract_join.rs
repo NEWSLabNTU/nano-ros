@@ -291,6 +291,21 @@ impl Instance {
     }
 }
 
+// GitHub #7073 -- the trace reduction joins a captured callback name to the
+// model the same way, so it resolves through this instance rule rather than a
+// second spelling of it.
+
+/// The RESOLVED name the written name `written` registers on for the model's
+/// node `fqn`: the runtime's expansion against that node's namespace and name,
+/// then its remaps in order. `Err` names why it does not resolve.
+pub(crate) fn resolve_on_node(
+    fqn: &str,
+    node: &ros_launch_manifest_model::NodeInstance,
+    written: &str,
+) -> Result<String, String> {
+    Instance::of(fqn, node).resolve(written)
+}
+
 /// Join a contract's per-endpoint declarations onto a probe-derived inventory.
 ///
 /// See the module docs for the resolution and for what refuses. `probe` is
