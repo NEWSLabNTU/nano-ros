@@ -10200,7 +10200,7 @@ impl<'s> Executor<'s> {
         pass_us: Option<u64>,
         start_us: Option<u64>,
     ) {
-        if !pre.is_some_and(|(elapsed, period)| elapsed.saturating_add(delta_us) >= period) {
+        if pre.is_none_or(|(elapsed, period)| elapsed.saturating_add(delta_us) < period) {
             return;
         }
         let since_us = start_us
