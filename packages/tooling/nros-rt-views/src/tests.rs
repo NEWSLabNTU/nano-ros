@@ -657,21 +657,53 @@ fn a_response_from_the_tool_cannot_read_is_refused() {
 
 // GitHub #6330 -- `nros rt export`.
 
+/// Whether the `dot` first on PATH is Graphviz's, by what `dot -V` says
+/// about itself: `false` when there is no `dot` at all (the caller says NOT
+/// VERIFIED, as before), and a FAILED test when another program carries the
+/// name (a dotfiles manager, say). Piping a graph to that program would fail
+/// over nothing about the graph, and skipping would pass a check that never
+/// ran, so the failure names what was found and the fix (GitHub #7619).
+fn graphviz_dot() -> bool {
+    let Ok(out) = std::process::Command::new("dot").arg("-V").output() else {
+        return false;
+    };
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if said.to_ascii_lowercase().contains("graphviz") {
+        return true;
+    }
+    let path = std::process::Command::new("sh")
+        .args(["-c", "command -v dot"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let first = said.lines().next().unwrap_or("").trim();
+    panic!(
+        "`dot` on PATH is {path}, which is not Graphviz (`dot -V` said {first:?}); put \
+         Graphviz's dot first on PATH"
+    );
+}
+
 /// Render `dot` with Graphviz when this host has it, failing the test when
-/// Graphviz refuses it; a NOT VERIFIED line when this host has none, and the
-/// caller has already checked the text.
+/// Graphviz refuses it or the `dot` on PATH is another program; a NOT
+/// VERIFIED line when this host has no `dot` at all, and the caller has
+/// already checked the text.
 fn renders(dot: &str) {
     use std::io::Write as _;
+    if !graphviz_dot() {
+        eprintln!("NOT VERIFIED: Graphviz `dot` is not installed, so the graph was not rendered");
+        return;
+    }
     let child = std::process::Command::new("dot")
         .arg("-Tsvg")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn();
-    let Ok(mut child) = child else {
-        eprintln!("NOT VERIFIED: Graphviz `dot` is not installed, so the graph was not rendered");
-        return;
-    };
+    let mut child = child.expect("Graphviz `dot` answered `-V`, so it starts");
     child
         .stdin
         .take()
