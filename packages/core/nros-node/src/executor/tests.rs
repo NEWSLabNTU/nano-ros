@@ -27797,7 +27797,7 @@ fn a_burst_restarts_the_deadline_from_its_last_message() {
 
 private_test_clock!(sub_deadline_deferred_burst_clock);
 
-/// GitHub #7573 -- the deferred dispatch of a burst restarts the deadline the
+/// GitHub #7573 -- the deferred dispatch of a burst would restart the deadline the
 /// same way: from the start of its last call that took a message.
 #[test]
 fn a_deferred_burst_restarts_the_deadline_from_its_last_message() {
@@ -27814,9 +27814,13 @@ fn a_deferred_burst_restarts_the_deadline_from_its_last_message() {
         })
         .unwrap();
     assert!(exec.burst_mask.test(h.slot()), "the subscription bursts");
-    assert!(exec.set_deferred(h, true));
     exec.register_subscription_deadline(h, core::time::Duration::from_millis(10), |_| {})
         .expect("deadline");
+    // Neither public order reaches this state (see
+    // `a_subscription_deadline_and_deferral_refuse_each_other`); it is set
+    // directly so the deferred dispatch's re-arm stays right if the refusal
+    // is ever relaxed.
+    exec.deferred_mask.set(h.slot());
     let arena_ptr = exec.arena.as_ptr() as *const u8;
     let off = exec.entries[h.slot()].as_ref().unwrap().offset;
     for v in [1, 2, 3] {
@@ -27970,6 +27974,59 @@ fn a_subscription_deadline_is_refused_without_what_it_needs() {
         Some(NodeError::Transport(TransportError::InvalidArgument)),
         "not a subscription"
     );
+}
+
+private_test_clock!(sub_deadline_deferred_clock);
+
+// GitHub #7573 -- a requested deadline restarts at each take, and a deferred
+// subscription is taken in a host task whose timing nothing states. Neither
+// order of the two calls may put a subscription in both states.
+#[test]
+fn a_subscription_deadline_and_deferral_refuse_each_other() {
+    sub_deadline_deferred_clock::claim_at_us(1_000_000);
+    let mut exec: Executor =
+        executor_with_clock_fn(MockSession::new(), sub_deadline_deferred_clock::now_us);
+    let nid = exec.node_builder("watch").build().unwrap();
+    let kept = exec
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/kept", |_m: &TestMsg| {})
+        .unwrap();
+    let deferred = exec
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/deferred", |_m: &TestMsg| {})
+        .unwrap();
+
+    // A deadline first: the subscription can no longer be deferred.
+    exec.register_subscription_deadline(kept, core::time::Duration::from_millis(100), |_| {})
+        .unwrap();
+    assert!(
+        !exec.set_deferred(kept, true),
+        "a subscription with a requested deadline is refused deferral"
+    );
+    assert!(!exec.is_deferred(kept), "the refusal changes nothing");
+    assert!(
+        exec.set_deferred(kept, false),
+        "turning deferral off is never refused"
+    );
+
+    // Deferred first: the subscription can take no deadline. (Deferring it
+    // succeeds: a subscription with no deadline still defers.)
+    assert!(exec.set_deferred(deferred, true));
+    assert_eq!(
+        exec.register_subscription_deadline(
+            deferred,
+            core::time::Duration::from_millis(100),
+            |_| {}
+        )
+        .err(),
+        Some(NodeError::Transport(TransportError::InvalidArgument)),
+        "a deferred subscription is refused a requested deadline"
+    );
+
+    // Inline again, it takes one.
+    assert!(exec.set_deferred(deferred, false));
+    exec.register_subscription_deadline(deferred, core::time::Duration::from_millis(100), |_| {})
+        .unwrap();
 }
 
 private_test_clock!(call_deadline_clock);

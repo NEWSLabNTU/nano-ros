@@ -5986,6 +5986,36 @@ impl<'s> Executor<'s> {
     }
 
     // GitHub #7573.
+    /// Whether the subscription in slot `sub_slot` has a requested deadline
+    /// the executor keeps.
+    pub(crate) fn has_kept_deadline(&self, sub_slot: usize) -> bool {
+        if self.deadline_entries == 0 {
+            return false;
+        }
+        self.entries.iter().flatten().any(|meta| {
+            self.deadline_header(meta)
+                .is_some_and(|h| usize::from(h.sub_slot) == sub_slot)
+        })
+    }
+
+    // GitHub #7573.
+    /// The header of `meta`'s entry when it is a requested deadline.
+    fn deadline_header(
+        &self,
+        meta: &super::arena::CallbackMeta,
+    ) -> Option<&super::arena::DeadlineHeader> {
+        if !matches!(meta.kind, EntryKind::Deadline) {
+            return None;
+        }
+        // SAFETY: every deadline entry starts with `DeadlineHeader`, and the
+        // shared borrow of `self` keeps the arena from being written meanwhile.
+        Some(unsafe {
+            &*((self.arena.as_ptr() as *const u8).add(meta.offset)
+                as *const super::arena::DeadlineHeader)
+        })
+    }
+
+    // GitHub #7573.
     /// How long until the earliest requested deadline of this worker's band
     /// expires, in microseconds from now; `None` when none is armed.
     pub(crate) fn subscription_deadline_next_due_us(&self) -> Option<u64> {
@@ -5993,20 +6023,15 @@ impl<'s> Executor<'s> {
             return None;
         }
         let mask = self.band_slots(self.worker.level, self.worker.band);
-        let arena_ptr = self.arena.as_ptr() as *const u8;
         let mut soonest: Option<u64> = None;
         for (i, meta) in self.entries.iter().enumerate() {
-            let Some(meta) = meta else { continue };
-            if !matches!(meta.kind, EntryKind::Deadline) {
+            let Some(h) = meta.as_ref().and_then(|m| self.deadline_header(m)) else {
                 continue;
-            }
+            };
             if i < MAX_CALLBACK_SLOTS && !mask.test(i) {
                 continue;
             }
-            // SAFETY: every deadline entry starts with `DeadlineHeader`.
-            let due = unsafe {
-                (*(arena_ptr.add(meta.offset) as *const super::arena::DeadlineHeader)).due_us
-            };
+            let due = h.due_us;
             if due != 0 {
                 soonest = Some(soonest.map_or(due, |s: u64| s.min(due)));
             }
@@ -14573,7 +14598,11 @@ impl<'s> Executor<'s> {
     /// # Errors
     ///
     /// [`TransportError::InvalidArgument`] for a handle that is not a live
-    /// subscription, or a zero deadline; [`TransportError::Unsupported`] on an
+    /// subscription, a zero deadline, or a subscription the host runs itself
+    /// ([`set_deferred`](Self::set_deferred)): its takes happen in a host task
+    /// whose timing nothing states, so the deadline's restart would move by
+    /// an amount no analysis of the image can bound;
+    /// [`TransportError::Unsupported`] on an
     /// executor with no clock, which could not bound the detection;
     /// [`NodeError::ExecutorFull`] or an arena error when no slot is left.
     pub fn register_subscription_deadline<F>(
@@ -14596,6 +14625,18 @@ impl<'s> Executor<'s> {
         else {
             return Err(NodeError::Transport(TransportError::InvalidArgument));
         };
+        // A deferred subscription is taken in a host task, so the deadline
+        // would restart at a time the executor does not schedule. Refused, as
+        // `set_deferred` refuses the other order.
+        if self.deferred_mask.test(sub_slot) {
+            nros_log::log_error!(
+                nros_log::get_logger("nros_node"),
+                "refused a requested deadline on a deferred subscription: the host task \
+                 that takes its messages has no stated timing, so the deadline's restart \
+                 could not be bounded; keep the subscription inline"
+            );
+            return Err(NodeError::Transport(TransportError::InvalidArgument));
+        }
         let Some(clock) = self.clock_us_fn else {
             return Err(NodeError::Transport(TransportError::Unsupported));
         };
