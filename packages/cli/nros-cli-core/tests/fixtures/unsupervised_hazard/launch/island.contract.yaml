@@ -4,6 +4,13 @@
 # `island.system.posix.yaml`), and service clients. No path has a
 # `supervise:`, so the image is not one the safety stops are for, whatever its
 # hazard's integrity: it builds, and what it lacks is reported.
+#
+# A heartbeat that goes silent releases nothing, so under `application` each
+# fault reaction is a 100 Hz timer path that evaluates the timeout, never a
+# path the heartbeat itself triggers (rlm v0.3.65, `reaction-unreachable`).
+# L4's real island had heartbeat-triggered reactions, which v0.3.65 refuses
+# there too; the `check` timers state no cost, so any warning about them is
+# this fixture's, not the island's shape.
 
 use: { iso26262: "^1" }
 
@@ -41,11 +48,15 @@ nodes:
       poll:
         trigger: { timer: { rate: 2Hz } }
         output: []
+      check:
+        trigger: { timer: { rate: 100Hz } }
+        output: [lost]
+        max_latency: 2ms
     sub:
       heartbeat:
         min_rate: 100Hz
         max_outage: 30ms
-        fault_reaction: { on: [omission], reaction: declare_lost }
+        fault_reaction: { on: [omission], reaction: check }
     pub:
       lost: { aperiodic: true }
     cli:
@@ -56,11 +67,15 @@ nodes:
         trigger: { input: [heartbeat] }
         output: [closed]
         max_latency: 2ms
+      check:
+        trigger: { timer: { rate: 100Hz } }
+        output: [closed]
+        max_latency: 2ms
     sub:
       heartbeat:
         min_rate: 100Hz
         max_outage: 30ms
-        fault_reaction: { on: [omission], reaction: close }
+        fault_reaction: { on: [omission], reaction: check }
     pub:
       closed: { aperiodic: true }
     cli:
@@ -74,12 +89,16 @@ nodes:
         safe_state:
           emits: stop_cmd
           settle: 10ms
+      check:
+        trigger: { timer: { rate: 100Hz } }
+        output: [stop_cmd]
+        max_latency: 5ms
     sub:
       lost: {}
       heartbeat:
         min_rate: 100Hz
         max_outage: 30ms
-        fault_reaction: { on: [omission], reaction: stop }
+        fault_reaction: { on: [omission], reaction: check }
     pub:
       stop_cmd: { aperiodic: true }
 
