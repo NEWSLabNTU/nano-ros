@@ -637,3 +637,68 @@ fn a_native_frame_is_valid_only_under_the_data_id_its_publisher_states() {
         "(the same Data ID, another Data ID): no frame reached both in 10 s if None"
     );
 }
+
+/// How many publishers `make` creates, on distinct topics of one session,
+/// before the backend refuses one. Every one is dropped before returning, so
+/// the pools are empty again for the next count.
+fn publishers_until_refused(
+    session: &mut nros_rmw_zenoh::ZenohSession,
+    tag: &str,
+    durability: nros_rmw::QoSDurabilityPolicy,
+    companion: bool,
+) -> usize {
+    let qos = QoSProfile {
+        durability,
+        ..QoSProfile::default()
+    };
+    let mut held = Vec::new();
+    for i in 0..256usize {
+        let topic = format!("/companion_pool/{tag}/t{i}");
+        let mut info = TopicInfo::new(&topic, "test::msg::dds_::Blob_", "TypeHashNotSupported");
+        if companion {
+            info = info.with_companion_data_id(0x0401);
+        }
+        match session.create_publisher(&info, qos) {
+            Ok(p) => held.push(p),
+            Err(_) => return held.len(),
+        }
+    }
+    panic!("no pool refused a publisher in 256: the count would mean nothing");
+}
+
+/// GitHub #7603 follow-up -- the allocation the build's derivation counts
+/// against: a publisher carried as companion frames takes TWO publishers'
+/// worth of the session's pools (`attach_companion` opens the companion
+/// topic's publisher with the same QoS). Measured by exhaustion, so the
+/// answer is whatever the backend really does, at whatever pool sizes this
+/// binary was built with: half as many companion publishers fit as plain
+/// ones, volatile and transient-local alike (a transient-local one also
+/// claims a retention slot and a cache queryable each time).
+#[test]
+fn a_companion_publisher_takes_two_publishers_of_the_session_pools() {
+    let router = router();
+    let locator = router.locator();
+    let _turn = support::session_turn();
+    let mut s = ZenohTransport::open(&TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: "companion_pool",
+        namespace: "",
+        domain_id: 0,
+    })
+    .expect("open the session");
+    for (tag, durability) in [
+        ("vol", nros_rmw::QoSDurabilityPolicy::Volatile),
+        ("tl", nros_rmw::QoSDurabilityPolicy::TransientLocal),
+    ] {
+        let plain = publishers_until_refused(&mut s, &format!("{tag}_plain"), durability, false);
+        let carried = publishers_until_refused(&mut s, &format!("{tag}_carried"), durability, true);
+        assert!(plain >= 2, "{tag}: the pools hold {plain} publisher(s)");
+        assert_eq!(
+            carried,
+            plain / 2,
+            "{tag}: {plain} plain publishers fit and {carried} companion ones"
+        );
+    }
+}

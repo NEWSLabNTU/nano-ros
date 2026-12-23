@@ -127,12 +127,25 @@ pub use vocabulary::{
 /// Nothing here is floored (D7): whether zero is a legal SIZE is a property of
 /// the consumer's storage.
 pub fn transient_local_publishers(desc: &SizingDescriptor) -> Fact<usize> {
-    transient_local_publishers_over(desc.endpoints.iter().map(|e| TlRow {
-        kind: e.kind,
-        durability: e.durability(),
-        topic: &e.topic,
-        type_name: &e.type_name,
-    }))
+    transient_local_publishers_over(tl_rows(desc))
+}
+
+/// A descriptor's endpoint rows as the transient-local rule's rows. A
+/// publisher carried as E2E companion frames is TWO rows: the backend opens a
+/// second publisher with the same QoS on the companion topic, so a
+/// transient-local one holds two caches.
+// GitHub #7603 follow-up.
+fn tl_rows(desc: &SizingDescriptor) -> impl Iterator<Item = TlRow<'_>> {
+    desc.endpoints.iter().flat_map(|e| {
+        let row = TlRow {
+            kind: e.kind,
+            durability: e.durability(),
+            topic: &e.topic,
+            type_name: &e.type_name,
+        };
+        let second = e.opens_companion_publisher().then(|| row.clone());
+        core::iter::once(row).chain(second)
+    })
 }
 
 /// Issue 1655 — the largest QoS depth any SUBSCRIPTION declares, guarded on
@@ -291,12 +304,7 @@ where
 
 /// [`transient_local_publishers_bound_over`] over a descriptor's endpoint rows.
 pub fn transient_local_publishers_bound(desc: &SizingDescriptor) -> Option<usize> {
-    transient_local_publishers_bound_over(desc.endpoints.iter().map(|e| TlRow {
-        kind: e.kind,
-        durability: e.durability(),
-        topic: &e.topic,
-        type_name: &e.type_name,
-    }))
+    transient_local_publishers_bound_over(tl_rows(desc))
 }
 
 /// The bytes ONE transient-local retention slot must hold, from a descriptor's
@@ -359,6 +367,21 @@ pub fn transient_local_retain_bytes(desc: &SizingDescriptor) -> Fact<usize> {
                     e.type_name,
                     f.refusal().unwrap_or("nothing derived it"),
                 ));
+            }
+        }
+        // Its companion publisher retains frames, which are larger.
+        if e.opens_companion_publisher() {
+            match e.companion_frame_bytes() {
+                Fact::Stated(b) => max = max.max(b),
+                f => {
+                    return Fact::Refused(format!(
+                        "publisher {} ({}) is transient-local and carried as E2E companion \
+                         frames, and states no `companion_frame_bytes`: {}",
+                        e.topic,
+                        e.type_name,
+                        f.refusal().unwrap_or("nothing derived it"),
+                    ));
+                }
             }
         }
     }
@@ -1054,6 +1077,50 @@ mod tests {
             transient_local_retain_bytes(&d),
             Fact::Refused(r) if r.contains("/fibonacci")
         ));
+    }
+
+    /// GitHub #7603 follow-up -- a publisher carried as E2E companion frames
+    /// opens a second publisher with its QoS on the companion topic, so a
+    /// transient-local one holds two caches, and the second retains frames,
+    /// which are larger than the message.
+    #[test]
+    fn a_transient_local_companion_publisher_is_two_caches_retaining_frames() {
+        let mut d = island();
+        let mut tl = Endpoint::new(EndpointKind::Publisher, "pkg/msg/Small", "/a");
+        tl.set_durability(Some(Durability::TransientLocal))
+            .set_wire_bound_bytes(Some(16))
+            .set_companion_frame_bytes(Some(51));
+        assert!(tl.opens_companion_publisher());
+        let mut vol = Endpoint::new(EndpointKind::Publisher, "pkg/msg/Small", "/b");
+        vol.set_durability(Some(Durability::Volatile))
+            .set_wire_bound_bytes(Some(16))
+            .set_companion_frame_bytes(Some(51));
+        d.endpoints.push(tl);
+        d.endpoints.push(vol);
+        assert_eq!(transient_local_publishers(&d), Fact::Stated(2));
+        assert_eq!(transient_local_publishers_bound(&d), Some(2));
+        assert_eq!(transient_local_retain_bytes(&d), Fact::Stated(51));
+
+        // A companion publisher whose frame nothing bounds still opens the
+        // second publisher, and its retention slot refuses.
+        let mut open = d.clone();
+        let a = open
+            .endpoints
+            .iter_mut()
+            .find(|e| e.topic == "/a")
+            .expect("the row pushed above");
+        a.set_companion_frame_bytes(None);
+        a.refuse("companion_frame_bytes", "no bound");
+        assert_eq!(transient_local_publishers(&open), Fact::Stated(2));
+        assert!(matches!(
+            transient_local_retain_bytes(&open),
+            Fact::Refused(r) if r.contains("companion_frame_bytes")
+        ));
+
+        // A subscription never opens a companion publisher.
+        let mut sub = Endpoint::new(EndpointKind::Subscription, "pkg/msg/Small", "/a");
+        sub.set_companion_frame_bytes(Some(51));
+        assert!(!sub.opens_companion_publisher());
     }
 
     /// A refused COUNT refuses the slot size too: the silent publisher may be

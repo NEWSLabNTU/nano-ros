@@ -554,6 +554,7 @@ function(nros_derive_entity_inventory_knobs)
                NROS_ENTITY_DECLARED_HISTORY_PUBLISHER
                NROS_ENTITY_UNDECLARED_HISTORY_COUNT_SUBSCRIPTION
                NROS_ENTITY_UNDECLARED_HISTORY_COUNT_PUBLISHER
+               NROS_ENTITY_COMPANION_PUBLISHERS
                NROS_PARAM_DECLARATION_STATUS NROS_PARAM_DECLARATION_REASON
                NROS_PARAM_DECLARED_COUNT
                NROS_DERIVED_MAX_PARAMETERS NROS_DERIVED_MAX_PARAM_NAME_LEN
@@ -874,7 +875,10 @@ function(nros_derive_entity_inventory_knobs)
                    UNDECLARED_DURABILITY_COUNT_PUBLISHER
                    DECLARED_HISTORY DECLARED_HISTORY_PUBLISHER
                    UNDECLARED_HISTORY_COUNT_SUBSCRIPTION
-                   UNDECLARED_HISTORY_COUNT_PUBLISHER)
+                   UNDECLARED_HISTORY_COUNT_PUBLISHER
+                   # GitHub #7603 follow-up -- `type|topic=<overhead>` per
+                   # companion-carried publisher (the TL retention slot reads it).
+                   COMPANION_PUBLISHERS)
         if(DEFINED NROS_ENTITY_${_field})
             _nros_entity_publish(NROS_ENTITY_${_field} "${NROS_ENTITY_${_field}}")
         endif()

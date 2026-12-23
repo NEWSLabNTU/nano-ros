@@ -571,6 +571,19 @@ fn tl_retain(
         .get("NROS_ENTITY_DECLARED_DURABILITY_PUBLISHER")
         .cloned()
         .unwrap_or_default();
+    // GitHub #7603 follow-up -- `type|topic` of each companion-carried
+    // publisher, to its frame overhead: its second slot retains frames.
+    let companions_v = e
+        .get("NROS_ENTITY_COMPANION_PUBLISHERS")
+        .cloned()
+        .unwrap_or_default();
+    let companions: BTreeMap<&str, usize> = cmake_list(&companions_v)
+        .into_iter()
+        .filter_map(|c| {
+            let (id, k) = c.rsplit_once('=')?;
+            Some((id, k.parse().ok()?))
+        })
+        .collect();
     let mut max = 0usize;
     let mut rows = 0u64;
     for row in cmake_list(&rows_v) {
@@ -585,7 +598,13 @@ fn tl_retain(
         if p.state != "bounded" {
             return None;
         }
-        max = max.max(p.tx?);
+        let tx = p.tx?;
+        max = max.max(tx);
+        let id = row.strip_suffix("=transient_local").unwrap_or(row);
+        if let Some(k) = companions.get(id) {
+            rows += 1;
+            max = max.max(tx + k);
+        }
     }
     if rows != tl || max == 0 {
         return None;

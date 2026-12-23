@@ -635,12 +635,19 @@ pub struct EntityDecl {
     /// stated either, which every consumer reads as one endpoint created
     /// before the first spin; see [`Self::instances`].
     pub cardinality: Option<DeclaredCardinality>,
-    /// GitHub #7556 -- what a SUBSCRIPTION's received sample carries beyond
-    /// its declared type: `Some` when its topic is carried as E2E companion
-    /// frames (the contract's `e2e` row, realized `carrier: companion`), each
-    /// sample then arriving wrapped (`nros_rmw::companion_layout`). The payload
-    /// classes and the arena size it at the type's bound plus this, never at
-    /// the bound alone, which is the block the backend refuses at run time.
+    /// GitHub #7556 -- `Some` when the endpoint's topic is carried as E2E
+    /// companion frames (the contract's `e2e` row, realized
+    /// `carrier: companion`): the bytes a frame carries beyond the declared
+    /// type (`nros_rmw::companion_layout`).
+    ///
+    /// * A SUBSCRIPTION receives each sample wrapped. The payload classes and
+    ///   the arena size it at the type's bound plus this, never at the bound
+    ///   alone, which is the block the backend refuses at run time.
+    /// * A PUBLISHER sends each sample twice: as itself, and as a frame on
+    ///   the companion topic, through a second publisher the backend opens
+    ///   for it (GitHub #7603 follow-up). Every session pool counts that
+    ///   second publisher: a publisher slot, a liveliness token, and a
+    ///   transient-local cache when the topic is transient-local.
     pub companion_overhead: Option<usize>,
     /// What the metadata PROBE recorded about this row beyond its name: the
     /// language of the sidecar it came from and the QoS the call site asked
@@ -4951,6 +4958,9 @@ impl EntityInventory {
                     history,
                     timing: TimingQos::from_model_qos(pub_qos(ep)),
                     cardinality: pub_cardinality_of(ep),
+                    // A companion-carried publisher also opens the companion
+                    // topic's publisher; the session pools count it.
+                    companion_overhead: companion_overhead_of(topic),
                     ..EntityDecl::bare(
                         EntityKind::Publisher,
                         Some(wiring.msg_type.clone()),
@@ -6031,6 +6041,9 @@ impl EntityInventory {
         // the first row that cannot say (refused: no probe observed it).
         let mut async_clients = 0usize;
         let mut async_unknown: Option<String> = None;
+        // The second publisher each companion-carried publisher opens (see
+        // `EntityDecl::companion_overhead`).
+        let mut companion_publishers = 0usize;
         for c in self.components() {
             let mut slots = 0usize;
             let mut count = 0usize;
@@ -6056,6 +6069,9 @@ impl EntityInventory {
                     *cell.entry(e.kind.tag()).or_insert(0) += k;
                 }
                 count += k;
+                if e.kind == EntityKind::Publisher && e.companion_overhead.is_some() {
+                    companion_publishers += k;
+                }
                 if e.kind == EntityKind::ServiceClient {
                     match e.probe {
                         Some(p) if p.reply_callback => async_clients += k,
@@ -6171,8 +6187,13 @@ impl EntityInventory {
         // `PublisherCreationFailed`. VOLATILE (`QoSProfile::default()`), so it
         // lands here and in the liveliness pool, not in `tl_queryables`.
         let contract_reporters = self.contract_reporters();
+        // A publisher carried as E2E companion frames is two session
+        // publishers: the topic's and the companion topic's, which the
+        // backend opens beside it. Counted here, so the liveliness pool below
+        // (one token per publisher) gets it too.
         let max_publishers = n(EntityKind::Publisher.tag())
             + n(EntityKind::ActionServer.tag()) * ACTION_SERVER_PUBLISHERS
+            + companion_publishers
             + contract_reporters;
         let param_service_nodes = self.infra.param_nodes(components);
         let lifecycle_machines = self.infra.lifecycle_machines();
@@ -7716,6 +7737,26 @@ impl EntityInventory {
         // would read as "no endpoint stated a reliability", which is the claim
         // a refusal must never make on an image's behalf.
         s.push_str(&render_declared_qos(&self.declared_qos()));
+        // GitHub #7603 follow-up -- the publishers carried as E2E companion
+        // frames, as `type|topic=<frame overhead>`. Each opens a second
+        // publisher with its QoS, so the transient-local count above counts a
+        // transient-local one twice; the retention-slot readers
+        // (`_nros_bounds_tl_retain`, `message_bound_knobs::tl_retain`) match
+        // that second slot to its row here and size it for the frame.
+        let companions: Vec<String> = self
+            .components()
+            .iter()
+            .flat_map(|c| c.declaration.code_entities())
+            .filter(|e| e.kind == EntityKind::Publisher)
+            .filter_map(|e| {
+                let k = e.companion_overhead?;
+                Some(format!("{}|{}={k}", e.type_name.as_deref()?, e.topic()?))
+            })
+            .collect();
+        s.push_str(&format!(
+            "set(NROS_ENTITY_COMPANION_PUBLISHERS \"{}\")\n",
+            companions.join(";")
+        ));
         // phase-446 W4 -- the PARAMETER STORE. Independent of the entity
         // derivation above, so it renders in either branch.
         s.push_str(&render_param_store(&self.params));
@@ -12381,6 +12422,97 @@ contracts:
                 (Some("/deep".to_string()), Some(20)),
                 (Some("/plain".to_string()), None),
             ]
+        );
+    }
+
+    /// GitHub #7603 follow-up -- a model with three publishers: `/latched`
+    /// (transient-local), `/state` (volatile) and `/plain` (volatile), the
+    /// first two optionally carried as E2E companion frames.
+    fn model_with_companion_publishers(companion: bool) -> ros_launch_manifest_model::SystemModel {
+        let e2e = if companion {
+            r#"
+  topics:
+    /latched:
+      e2e: { data_id: 513, carrier: companion }
+    /state:
+      e2e: { data_id: 514, carrier: companion }"#
+        } else {
+            ""
+        };
+        model_from_yaml(&format!(
+            r#"
+meta: {{ version: 1 }}
+structure:
+  nodes:
+    /talker:
+      {{ scope: s.launch.xml, pkg: talker_pkg, exec: talker, node_name: talker }}
+  topics:
+    /latched:
+      type: std_msgs/msg/Int32
+      pub: [/talker/latched]
+    /state:
+      type: std_msgs/msg/Int32
+      pub: [/talker/state]
+    /plain:
+      type: std_msgs/msg/Int32
+      pub: [/talker/plain]
+contracts:{e2e}
+  pub_endpoints:
+    /talker/latched:
+      qos: {{ depth: 1, reliability: reliable, durability: transient_local, history: keep_last }}
+    /talker/state:
+      qos: {{ depth: 1, reliability: reliable, durability: volatile, history: keep_last }}
+    /talker/plain:
+      qos: {{ depth: 1, reliability: reliable, durability: volatile, history: keep_last }}
+"#
+        ))
+    }
+
+    /// GitHub #7603 follow-up -- a publisher carried as E2E companion frames
+    /// is counted as what the zenoh backend opens for it: its own publisher
+    /// AND the companion topic's (`attach_companion`, the same QoS). So each
+    /// one adds a publisher slot and a liveliness token, and a transient-local
+    /// one adds a cache queryable and a retention slot. Measured on an image
+    /// with three companion publishers: it derived 5 publisher slots and
+    /// needed 6.
+    #[test]
+    fn a_companion_publisher_is_counted_as_the_two_publishers_it_opens() {
+        let knobs = |companion| {
+            EntityInventory::from_model(
+                "test",
+                &nros_orchestration_ir::overlay::LoadedModel::bare(
+                    model_with_companion_publishers(companion),
+                ),
+            )
+            .expect("model describes wiring")
+            .derive()
+            .knobs()
+            .expect("derives")
+            .clone()
+        };
+        let (plain, carried) = (knobs(false), knobs(true));
+        assert_eq!(
+            carried.max_publishers,
+            plain.max_publishers + 2,
+            "one more publisher slot per companion publisher"
+        );
+        assert_eq!(
+            carried.max_liveliness,
+            plain.max_liveliness + 2,
+            "one more liveliness token per companion publisher"
+        );
+        assert_eq!(
+            carried.entity_liveliness_tokens,
+            plain.entity_liveliness_tokens + 2
+        );
+        assert_eq!(
+            (carried.tl_slots, carried.max_queryables),
+            (plain.tl_slots + 1, plain.max_queryables + 1),
+            "the transient-local one opens a second cache; the volatile one none"
+        );
+        assert_eq!(
+            carried.max_subscribers, plain.max_subscribers,
+            "a publisher opens no subscriber"
         );
     }
 
