@@ -1,0 +1,1 @@
+`nros rt export --format amalthea` writes an Eclipse APP4MC AMALTHEA model of the image (XMI, metamodel 3.3.0): cores, a runnable and a task per callback at its level's priority, periodic releases with their jitter, and each event chain with its latency constraint, so a third-party timing tool can check the bounds.

@@ -473,8 +473,15 @@ document under its own versioned schema (`nros-rt-export`). `dot` is a Graphviz 
 (per core, each level with its kernel priority and the callbacks in it, most urgent first), the **topic
 graph** (publishing paths, topics, the callbacks they release and the paths those run, a sampled read dashed)
 or the **chain graph** (each event chain's input routes, step by step, each hop labelled by its topic). An
-image with no merges or no chains gives an empty graph, not an error. AMALTHEA follows; Cheddar and MAST are
-not planned in M6.
+image with no merges or no chains gives an empty graph, not an error. `amalthea` is an Eclipse APP4MC
+AMALTHEA model (XMI, metamodel 3.3.0): a processing unit per core in a 1 MHz frequency domain, so a C in µs is
+that many ticks; a runnable per callback with its stated C; a task per callback calling it, at its level's
+kernel priority, with its level as a tag (the executor runs one level on one worker without preemption
+inside it, which AMALTHEA's task does not express, so a tool that ignores the tag under-estimates blocking
+inside a level, never interference); a periodic stimulus per periodic or sporadic release with its stated
+jitter; a fixed-priority scheduler per core; an event chain per chain input route with a reaction constraint
+at its `max_latency`. An unstated fact is left out, never written as 0. Cheddar and MAST are not planned in
+M6.
 
 *Amended 2026-12-23 (M6, #6330): the sensitivity view.* The report level carries `sensitivity`, one entry per
 core: for each callback with a stated C whose own verdict holds, the largest C that keeps every verdict that

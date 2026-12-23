@@ -43,11 +43,14 @@ use serde::Serialize;
 use serde_json::Value;
 use std::fmt::Write as _;
 
+mod amalthea;
 mod chains;
 mod compare;
 mod export;
 mod html;
 mod sensitivity;
+
+pub use amalthea::{AMALTHEA_NS, export_amalthea};
 pub use chains::{ChainRoute, ChainStep, ChainTerm, Chains};
 pub use compare::{Check, Compare, CompareRow, OBSERVED_SCHEMA, Run};
 pub use export::{EXPORT_VERSION, Graph, export_dot, export_json};
