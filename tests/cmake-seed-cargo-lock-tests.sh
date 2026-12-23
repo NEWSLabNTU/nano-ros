@@ -85,7 +85,17 @@ unseeded() { flat "$1" | grep -q 'builds UNSEEDED'; }
 
 # 1 -- the cache probe.
 r1="$WORK/one"
-if ! gen "$r1" cpp "$WORK/1.log" || unseeded "$WORK/1.log"; then
+# Only the UNSEEDED warning is the missing precondition: the seed path warns
+# over a cache it cannot complete from and never fails the generator. A
+# generation that FAILS is a defect (a stale CLI, a cmake error), so it is
+# reported as one, not read as an unprovisioned cache.
+if ! gen "$r1" cpp "$WORK/1.log"; then
+    bad "1: the nros-cpp generation failed:"
+    tail -n 15 "$WORK/1.log" | sed 's/^/        /' >&2
+    echo "seed-cargo-lock: $pass passed, $fail failed"
+    exit 1
+fi
+if unseeded "$WORK/1.log"; then
     nros_check_skip seed-cargo-lock \
         "NOT VERIFIED -- a fresh nros-cpp image root cannot be seeded here (is the cargo cache provisioned? \`nros setup --crates\`): $(flat "$WORK/1.log" | grep -o 'builds UNSEEDED.\{0,240\}')"
     exit 0
