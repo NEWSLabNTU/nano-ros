@@ -1019,6 +1019,9 @@ pub fn image_facts_with(
         // GitHub #6307: each road sets it ([`board_cores_on`]), with the
         // image's board this constructor is not handed.
         board_cores: None,
+        // GitHub #7573: no backend states `deadline_anchored_at_arrival` yet, so a QoS
+        // deadline detector rests on an unstated premise.
+        deadline_detection: None,
     }
 }
 

@@ -247,6 +247,10 @@ pub struct Inputs<'a> {
     pub plans: &'a [LevelPlan],
     pub kernel_budget: bool,
     pub arrival_waits_a_pass: Option<bool>,
+    // GitHub #7573.
+    /// How the executor detects a missed QoS deadline; `None` when nobody
+    /// states it.
+    pub deadline_detection: Option<crate::image_facts::DeadlineDetection>,
     pub overheads: &'a Overheads,
     pub n_cores: u16,
     /// The locks and tasks the image's RMW states; each unstated part is a
@@ -351,7 +355,26 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
             why: "a rate row counts the node's own publications".to_string(),
         }
     };
-    let take = if on_take {
+    // GitHub #7573 -- a QoS deadline restarts at each sample: at its arrival,
+    // or at the call that takes it, later by up to the end of that pass.
+    let qos = d.rule == crate::ftti_budget::QOS_DEADLINE_RULE;
+    let qos_take = match (qos, inp.deadline_detection.map(|x| x.anchor)) {
+        (false, _) | (true, Some(crate::image_facts::DeadlineAnchor::Take)) => None,
+        (true, Some(crate::image_facts::DeadlineAnchor::Arrival)) => Some(Fact::NotApplicable {
+            why: "the deadline restarts at the sample's arrival".to_string(),
+        }),
+        (true, None) => Some(Fact::Unstated {
+            dim: "deadline-detection",
+            reason: format!(
+                "how the executor detects a missed QoS deadline on `{}` is not stated: the \
+                 RMW backend states no `deadline_anchored_at_arrival`",
+                d.topic
+            ),
+        }),
+    };
+    let take = if let Some(f) = qos_take {
+        f
+    } else if on_take {
         match crate::rta::level_callbacks(inp.plans, inp.records, node) {
             None => Fact::Unbounded {
                 subject: node.to_string(),
@@ -402,7 +425,25 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
                 .to_string(),
         },
     };
-    let check = if inp.overheads.monitor_check.is_none() {
+    let check = if qos {
+        // GitHub #7573 -- the expiry is a timer's release: it waits for the
+        // kernel tick, then runs as the reaction's job, whose response the
+        // level charges.
+        match crate::rta::tick_released_jitter_us(0, inp.overheads.tick.as_ref().map(|t| t.us)) {
+            Ok(us) => Fact::known(
+                us,
+                "the deadline's expiry, released at the kernel tick as a timer is",
+            ),
+            Err(missing) => Fact::Unstated {
+                dim: "wake-granularity",
+                reason: format!(
+                    "the deadline's expiry is released at the kernel tick, and the timing \
+                     profile states no `{}`",
+                    missing.field()
+                ),
+            },
+        }
+    } else if inp.overheads.monitor_check.is_none() {
         Fact::Unstated {
             dim: "monitor-check-cost",
             reason: "the contract-monitor check's cost is not stated: the timing profile \
@@ -503,7 +544,21 @@ fn detection(d: &Detector, inp: &Inputs<'_>) -> Detection {
 /// Re-total `budget` with the realized terms.
 #[must_use]
 pub fn realize(budget: &HazardBudget, inp: &Inputs<'_>) -> RealizedFtti {
-    let detection = budget.detection.as_ref().map(|d| detection(d, inp));
+    // GitHub #7573 -- every detector of the topic fires, so the first to fire
+    // detects the fault: when the slowest member's own detector has no bound,
+    // the fastest bounded one of its topic stands in.
+    let detection = budget.detection.as_ref().map(|d| {
+        let first = detection(d, inp);
+        if first.total_us().is_some() {
+            return first;
+        }
+        d.also
+            .iter()
+            .map(|a| detection(a, inp))
+            .filter_map(|x| x.total_us().map(|us| (us, x)))
+            .min_by_key(|(us, _)| *us)
+            .map_or(first, |(_, x)| x)
+    });
     let detection_us = detection.as_ref().and_then(Detection::total_us);
     let mut levels: Vec<RealizedLevel> = Vec::new();
     for l in &budget.levels {

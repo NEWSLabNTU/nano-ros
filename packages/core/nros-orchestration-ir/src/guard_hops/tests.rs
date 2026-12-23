@@ -395,6 +395,7 @@ fn hazard(rule: &'static str) -> HazardBudget {
             rule,
             endpoint: "/mon/cmd".into(),
             bound_ms: 50.0,
+            also: Vec::new(),
         }),
         unobserved: vec![],
         detector_remedy: vec![],

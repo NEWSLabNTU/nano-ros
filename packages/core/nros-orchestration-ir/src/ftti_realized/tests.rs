@@ -150,6 +150,7 @@ fn budget(rule: &'static str, bound_ms: f64, ftti_ms: f64) -> HazardBudget {
             rule,
             endpoint: endpoint.into(),
             bound_ms,
+            also: Vec::new(),
         }),
         unobserved: vec![],
         detector_remedy: vec![],
@@ -197,6 +198,7 @@ fn realized_with(
             plans: &plans,
             kernel_budget: false,
             arrival_waits_a_pass: Some(false),
+            deadline_detection: None,
             overheads: o,
             n_cores: 1,
             rmw: Default::default(),
@@ -446,6 +448,7 @@ fn a_lateness_detector_carries_the_clock_offset_of_its_stamps() {
                 plans: &plans,
                 kernel_budget: false,
                 arrival_waits_a_pass: Some(false),
+                deadline_detection: None,
                 overheads: &o,
                 n_cores: 1,
                 rmw: Default::default(),
@@ -535,6 +538,7 @@ fn a_lowered_hop_is_l_and_a_gap_stays_a_gap() {
                 plans: &plans,
                 kernel_budget: false,
                 arrival_waits_a_pass: Some(false),
+                deadline_detection: None,
                 overheads: &o,
                 n_cores: 1,
                 clock_offsets: &[],
@@ -560,4 +564,119 @@ fn a_lowered_hop_is_l_and_a_gap_stays_a_gap() {
         ),
     ]);
     assert_eq!(unstated_dims(&r), ["transport-delay"].into_iter().collect());
+}
+
+/// A realized FTTI with the guard topic's hop stated (900 µs) and the image's
+/// deadline detection as given, so the terms under test alone decide.
+fn realized_qos(
+    b: &HazardBudget,
+    deadline_detection: Option<crate::image_facts::DeadlineDetection>,
+) -> RealizedFtti {
+    use crate::guard_hops::{HopDelay, ResolvedHop};
+    let hops = [ResolvedHop {
+        topic: "/g".into(),
+        publisher: "/a".into(),
+        subscriber: "/mon/g".into(),
+        delay: HopDelay::Known {
+            dmin_us: 1,
+            dmax_us: 900,
+            stages: vec!["link".into()],
+        },
+    }];
+    let (v, o) = (met(), overheads());
+    let (c, plans, recs) = (carries(), [plan()], records());
+    // The pass's own work stated, so the terms under test alone decide.
+    let tail = crate::rta::stated::pieces(&NODES);
+    let executors = crate::rta::stated::executors(&NODES);
+    realize(
+        b,
+        &Inputs {
+            carries: &c,
+            records: &recs,
+            verdicts: &v,
+            plans: &plans,
+            kernel_budget: false,
+            arrival_waits_a_pass: Some(false),
+            deadline_detection,
+            overheads: &o,
+            n_cores: 1,
+            clock_offsets: &[],
+            rmw: Default::default(),
+            executors: Some(&executors),
+            tail: &tail,
+            reaction_hook: &Default::default(),
+            hops: &hops,
+        },
+    )
+}
+
+/// GitHub #7573 -- a QoS deadline detector: L + R_take + deadline + the
+/// tick, and never 0. Unstated detection is a premise, `deadline-detection`
+/// (an `rt-premise` gap: denied on a safety image, a warning elsewhere),
+/// never a refusal. Anchored at arrival, the take does not apply; anchored at
+/// the take, it is the end of the pass that takes the sample.
+#[test]
+fn a_qos_deadline_detector_is_charged_its_deadline_its_take_and_the_tick() {
+    use crate::{
+        ftti_budget::QOS_DEADLINE_RULE,
+        image_facts::{DeadlineAnchor, DeadlineDetection},
+    };
+    let b = budget(QOS_DEADLINE_RULE, 50.0, 200.0);
+
+    let r = realized_qos(&b, None);
+    assert_eq!(
+        unstated_dims(&r),
+        ["deadline-detection"].into_iter().collect()
+    );
+    assert!(
+        r.judgements().is_empty(),
+        "not judged on an unstated premise"
+    );
+
+    let at = |anchor| Some(DeadlineDetection { anchor });
+    let r = realized_qos(&b, at(DeadlineAnchor::Take));
+    let d = r.detection.as_ref().unwrap();
+    assert!(unstated_dims(&r).is_empty(), "{:?}", r.missing());
+    assert_eq!(d.take.us(), Some(4_000), "R_take: the pass that takes it");
+    assert_eq!(d.check.us(), Some(1_000), "the expiry waits for the tick");
+    assert_eq!(d.total_us(), Some(900 + 4_000 + 50_000 + 1_000));
+
+    let r = realized_qos(&b, at(DeadlineAnchor::Arrival));
+    let d = r.detection.as_ref().unwrap();
+    assert!(matches!(d.take, Fact::NotApplicable { .. }), "{:?}", d.take);
+    assert_eq!(d.total_us(), Some(900 + 50_000 + 1_000));
+}
+
+/// GitHub #7573 -- every detector of the topic fires, so when the fastest
+/// declared one (here a QoS deadline whose detection nobody states) has no
+/// bound, a bounded silence monitor on the same topic still bounds the
+/// detection: a hazard that was shown before is not turned into a gap.
+#[test]
+fn a_bounded_detector_of_the_topic_stands_in_for_one_with_no_bound() {
+    use crate::ftti_budget::QOS_DEADLINE_RULE;
+    let mut b = budget(QOS_DEADLINE_RULE, 50.0, 200.0);
+    b.detection.as_mut().unwrap().also = vec![Detector {
+        topic: "/g".into(),
+        rule: "silence-runtime",
+        endpoint: "/mon/g".into(),
+        bound_ms: 80.0,
+        also: Vec::new(),
+    }];
+    let r = realized_qos(&b, None);
+    let d = r.detection.as_ref().unwrap();
+    assert_eq!(
+        d.rule, "silence-runtime",
+        "the bounded one stands in: {d:?}"
+    );
+    assert!(unstated_dims(&r).is_empty(), "{:?}", r.missing());
+    assert_eq!(r.judgements().len(), 1, "the level is judged");
+
+    // A bounded primary keeps today's choice.
+    let r = realized_qos(
+        &b,
+        Some(crate::image_facts::DeadlineDetection {
+            anchor: crate::image_facts::DeadlineAnchor::Take,
+        }),
+    );
+    assert_eq!(r.detection.as_ref().unwrap().rule, QOS_DEADLINE_RULE);
 }
