@@ -110,9 +110,69 @@ struct Target {
 }
 
 pub fn run(args: Args) -> Result<()> {
+    let scope = image_scope(&args);
     let out = configure(args)?;
-    refuse_refused_models(&out.refused_models)?;
-    refuse_not_configured(&out)
+    exit_for(&out, &scope)
+}
+
+/// The images a configure was scoped to: those named with `--image`, and
+/// the one `--census <image>` names. Empty for a whole-project configure.
+fn image_scope(args: &Args) -> Vec<String> {
+    let mut scope: Vec<String> = args.sync.image.iter().cloned().collect();
+    if let Some(want) = args.census.as_deref().filter(|w| !w.is_empty()) {
+        scope.push(want.to_string());
+    }
+    scope
+}
+
+/// Whether stamp key `key` is one of the images in `scope`, by the same
+/// match [`targets`] uses for a name.
+fn in_scope(key: &str, scope: &[String]) -> bool {
+    scope
+        .iter()
+        .any(|want| key == want || bare_id(key) == want.as_str())
+}
+
+/// How `nros configure` exits. A whole-project configure fails on any
+/// refused model and any image left unconfigured. A configure scoped to
+/// images (`--image`, `--census <image>`) fails only for those images: a
+/// refused model or an unconfigured image outside the scope is reported as
+/// a warning, because a CI job that configures one image must not fail on a
+/// launch file that image never launches (#7592). An image in the scope
+/// that consumes a refused model is refused at its model door, so it fails
+/// either here or, if named, when it is planned.
+fn exit_for(out: &Outcome, scope: &[String]) -> Result<()> {
+    if scope.is_empty() {
+        refuse_refused_models(&out.refused_models)?;
+        return refuse_not_configured(out);
+    }
+    let (inside, outside): (Vec<_>, Vec<_>) = out
+        .not_configured
+        .iter()
+        .cloned()
+        .partition(|(k, _)| in_scope(k, scope));
+    if !outside.is_empty() {
+        let keys: Vec<&str> = outside.iter().map(|(k, _)| k.as_str()).collect();
+        eprintln!(
+            "configure: warning: {} image(s) outside the ones asked for not configured: {}",
+            keys.len(),
+            keys.join(", ")
+        );
+    }
+    refuse_not_configured(&Outcome {
+        not_configured: inside,
+        ..Outcome::default()
+    })?;
+    if !out.refused_models.is_empty() {
+        eprintln!(
+            "configure: warning: {} SystemModel(s) refused, reported above; the image(s) \
+             asked for ({}) do not depend on them, so this configure does not fail. A \
+             configure of the whole project still does.",
+            out.refused_models.len(),
+            scope.join(", ")
+        );
+    }
+    Ok(())
 }
 
 /// The exit a C1 that refused a model ends with, once every other model and
@@ -1387,6 +1447,36 @@ pub(crate) fn owned_interface_search_arg_with(
 mod tests {
 
     use super::*;
+
+    /// #7592 -- a configure scoped to an image fails only for that image:
+    /// a refused model, or an image left unconfigured, outside the scope is
+    /// a warning. A whole-project configure fails on either.
+    #[test]
+    fn a_scoped_configure_fails_only_for_its_own_images() {
+        let out = Outcome {
+            refused_models: vec!["sync: nros-launch-resolve failed for `b` (floor)".into()],
+            not_configured: vec![("b:floor_img".into(), "refused by its producer".into())],
+            ..Outcome::default()
+        };
+        // Whole project: the refusal and the unconfigured image both fail it.
+        let e = format!("{:#}", exit_for(&out, &[]).unwrap_err());
+        assert!(e.contains("1 SystemModel(s) refused"), "{e}");
+        // Scoped to another image, by bare and by qualified name: no failure.
+        exit_for(&out, &["clean_img".into()]).expect("bare name outside the refusal");
+        exit_for(&out, &["b:clean_img".into()]).expect("qualified name outside it");
+        // Scoped to the image that consumes the refused model: it fails.
+        for want in ["floor_img", "b:floor_img"] {
+            let e = format!("{:#}", exit_for(&out, &[want.into()]).unwrap_err());
+            assert!(e.contains("b:floor_img"), "{want}: {e}");
+        }
+        // A refusal with nothing unconfigured fails only a whole-project run.
+        let only = Outcome {
+            not_configured: vec![],
+            ..out
+        };
+        assert!(exit_for(&only, &[]).is_err());
+        exit_for(&only, &["floor_img".into()]).expect("no image of the scope failed");
+    }
 
     fn not_taken(what: &str) -> crate::cmd::entity_census::CensusNotTaken {
         crate::cmd::entity_census::CensusNotTaken {
