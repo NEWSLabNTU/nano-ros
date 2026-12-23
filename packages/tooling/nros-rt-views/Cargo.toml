@@ -4,6 +4,9 @@ version.workspace = true
 edition = "2024"
 license = "Apache-2.0"
 description = "The real-time compiler's views (response-time table, priority and level map, utilisation) and their formats: text, versioned JSON and a self-contained HTML report."
+# The AMALTHEA XMI schema is test data under EPL-2.0 (tests/data/amalthea/README.md):
+# it stays out of the published crate.
+exclude = ["tests/data/amalthea/"]
 
 [package.metadata.nros]
 host-only = true

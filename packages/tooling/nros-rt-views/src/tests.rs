@@ -1038,32 +1038,75 @@ fn levels_with_a_chain() -> Levels {
     Levels { tir, ..base }
 }
 
-/// Validate `model` against the AMALTHEA XMI schema `NROS_AMALTHEA_XSD`
-/// names, with `xmllint`; NOT VERIFIED when either is absent.
-fn validates(model: &str) {
-    let Some(xsd) = std::env::var_os("NROS_AMALTHEA_XSD") else {
-        eprintln!("NOT VERIFIED: NROS_AMALTHEA_XSD is not set, so the model was not validated");
-        return;
-    };
-    let dir = std::env::temp_dir().join(format!("nros-amalthea-{}", std::process::id()));
+/// The AMALTHEA XMI schema `model` is checked against by `xmllint`: its
+/// `stderr` on a refusal, `Ok` on a pass, `None` when this host has no
+/// `xmllint`. The schema is APP4MC's own file, kept unmodified under
+/// `tests/data/amalthea/` (its README says where from); it imports EMF's
+/// `platform:/` XMI schema, which exists only inside Eclipse, so the check
+/// runs against a temporary copy whose import names our `XMI.xsd` beside it.
+fn xmllint(model: &str) -> Option<Result<(), String>> {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/amalthea");
+    let schema = std::fs::read_to_string(data.join("amalthea-xmi.xsd")).expect("the schema");
+    let upstream = "schemaLocation=\"platform:/plugin/org.eclipse.emf.ecore/model/XMI.xsd\"";
+    assert_eq!(
+        schema.matches(upstream).count(),
+        1,
+        "the schema imports EMF's XMI schema once, by its platform:/ location"
+    );
+    let dir = std::env::temp_dir().join(format!(
+        "nros-amalthea-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("amalthea-xmi.xsd"),
+        schema.replace(upstream, "schemaLocation=\"XMI.xsd\""),
+    )
+    .unwrap();
+    std::fs::copy(data.join("XMI.xsd"), dir.join("XMI.xsd")).unwrap();
     let file = dir.join("model.amxmi");
     std::fs::write(&file, model).unwrap();
     let out = std::process::Command::new("xmllint")
         .args(["--noout", "--schema"])
-        .arg(&xsd)
+        .arg(dir.join("amalthea-xmi.xsd"))
         .arg(&file)
         .output();
     let _ = std::fs::remove_dir_all(&dir);
-    let Ok(out) = out else {
-        eprintln!("NOT VERIFIED: xmllint is not installed, so the model was not validated");
-        return;
-    };
-    assert!(
-        out.status.success(),
-        "the model does not validate: {}\n{model}",
-        String::from_utf8_lossy(&out.stderr)
+    let out = out.ok()?;
+    Some(if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).into_owned())
+    })
+}
+
+/// Validate `model` against the AMALTHEA XMI schema; NOT VERIFIED when this
+/// host has no `xmllint`.
+fn validates(model: &str) {
+    match xmllint(model) {
+        None => eprintln!("NOT VERIFIED: xmllint is not installed, so the model was not validated"),
+        Some(Ok(())) => {}
+        Some(Err(why)) => panic!("the model does not validate: {why}\n{model}"),
+    }
+}
+
+/// The validation can fail: a model with an attribute value and an element
+/// the schema does not have is refused, so a pass above means something.
+#[test]
+fn the_schema_check_refuses_a_model_the_schema_does_not_allow() {
+    let bad = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<am:Amalthea xmlns:am=\"{AMALTHEA_NS}\" \
+         xmlns:xmi=\"http://www.omg.org/XMI\" \
+         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmi:version=\"2.0\">\n  \
+         <swModel>\n    <tasks name=\"t\" preemption=\"sometimes\"/>\n    <runnable \
+         name=\"r\"/>\n  </swModel>\n</am:Amalthea>\n"
     );
+    match xmllint(&bad) {
+        None => eprintln!("NOT VERIFIED: xmllint is not installed, so the refusal was not checked"),
+        Some(Ok(())) => panic!("a model the schema does not allow validated:\n{bad}"),
+        Some(Err(why)) => assert!(why.contains("fails to validate"), "{why}"),
+    }
 }
 
 /// Every callback is a runnable with its C in ticks of a 1 MHz core, called
