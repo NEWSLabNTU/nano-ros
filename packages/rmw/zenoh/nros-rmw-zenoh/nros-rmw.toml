@@ -129,6 +129,13 @@ request_source_timestamp = true
 # backend queues an arrival where the level's worker, which re-picks after
 # every callback, finds it in the same pass, so no extra pass is charged.
 arrival_waits_a_pass = false
+# GitHub #7573 -- `deadline_anchored_at_arrival`: does a subscription's
+# requested deadline, which the executor keeps, restart from each sample's
+# ARRIVAL? `false`: it restarts from the dispatch that took the sample, and
+# the analysis adds the subscription's response bound to the detection. This backend stamps
+# each sample on the platform's WALL clock (`_zpico_ring_stamp`), not the
+# executor's monotonic one, so an arrival anchor could move with a clock step.
+deadline_anchored_at_arrival = false
 
 # GitHub #6456 (RFC-0151 D18) -- the locks inside this backend that a callback
 # and zenoh's own task (`zpico_exec`) both take, for the response-time

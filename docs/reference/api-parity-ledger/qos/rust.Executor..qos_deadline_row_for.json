@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::qos_deadline_row_for",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "GitHub #7573 -- the image's contract-stated deadline-released reaction for a subscription of a node, from the table a generated entry installs; the declarative runtime keeps a deadline for each. No rclrs counterpart: rclrs reads no contract."
+}

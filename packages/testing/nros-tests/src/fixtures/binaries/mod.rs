@@ -255,6 +255,7 @@ static NATIVE_WORKSPACE_RUST_REMAP_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::n
 static NATIVE_WORKSPACE_RUST_BEFORE_BOOT_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_RUST_SAFETY_TALKER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_RUST_SAFETY_LISTENER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_RUST_DEADLINE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// Phase 211.F — cached paths to the per-host workspace Entry pkg binaries.
 static NATIVE_WORKSPACE_RUST_ENTRY_ROBOT1_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -3542,6 +3543,22 @@ pub fn build_native_workspace_rust_safety_listener_entry() -> TestResult<&'stati
                 "workspace-safety-rust-listener",
                 "safety",
                 "linux_rust_safety_listener_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7573.
+/// The safety workspace's `linux_deadline` image (cached): its contract's
+/// requested deadline on `/chatter` releases a reaction, which the image keeps
+/// with no registration in the node's code.
+pub fn build_native_workspace_rust_deadline_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_RUST_DEADLINE_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_rust_entry(
+                "workspace-safety-rust-deadline",
+                "safety",
+                "linux_deadline_entry",
             )
         })
         .map(|p| p.as_path())

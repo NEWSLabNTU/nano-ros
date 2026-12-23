@@ -221,6 +221,11 @@
 #define NROS_CPP_WAKE_SOURCE_CALL_DEADLINE 6
 
 /**
+ * A subscription's requested deadline bounded the park.
+ */
+#define NROS_CPP_WAKE_SOURCE_SUBSCRIPTION_DEADLINE 7
+
+/**
  * Image-local discriminant of the linked backend's serialization format
  * (`nros_serdes::format::SerializationFormatId`). Image-local:
  * never persist it, never compare it across images.

@@ -932,6 +932,9 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     // GitHub #7325 -- the topics this entry's nodes receive as E2E companion
     // frames, from the contract's Data ID and the platform file's carrier.
     let mut companion_rows: Vec<nros_orchestration_ir::e2e_companion::CompanionRow> = Vec::new();
+    // GitHub #7573 -- the deadline-released reactions of the nodes deployed here.
+    let mut qos_deadline_rows: Vec<nros_orchestration_ir::qos_deadline::QosDeadlineRuntimeRow> =
+        Vec::new();
     // phase-462 W4c -- each mode's derived sched task deadlines and switch budget.
     let mut mode_sched_task =
         nros_orchestration_ir::mode_variants::ModeSchedTaskDeadlines::default();
@@ -1299,6 +1302,23 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             companion_rows =
                 nros_orchestration_ir::e2e_companion::companion_rows(&model, |n| kept.contains(n))
                     .map_err(to_err)?;
+            // GitHub #7573 -- the runtime keeps a deadline for each of these
+            // rows, the same rows the analysis charges. A reaction on another
+            // node has no executor to run in; it is said, never dropped.
+            qos_deadline_rows =
+                nros_orchestration_ir::qos_deadline::runtime_rows(&model, |n| kept.contains(n));
+            for (sub, reaction) in nros_orchestration_ir::ftti_budget::qos_deadline_unwired(&model)
+                .into_iter()
+                .filter(|(sub, _)| {
+                    kept.contains(nros_orchestration_ir::contract_monitors::row_node_fqn(sub))
+                })
+            {
+                eprintln!(
+                    "nros::main!: subscriber '{sub}' reacts to a missed deadline with '{reaction}', \
+                     a path on another node; no executor here can run it, so no deadline is \
+                     kept for it. Put the reaction path on the subscriber's node."
+                );
+            }
             if !model.contracts.hazards.is_empty() {
                 hazard_model = Some(model.model.clone());
             }
@@ -2429,6 +2449,14 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     );
     // GitHub #7325 -- the companion table is the process's, installed once
     // before the first executor's monitors (so before any subscription).
+    // GitHub #7573 -- the deadline-released reactions, installed with it.
+    let (contract_items_ts, contract_monitors_call) = {
+        let (items, call) = qos_deadline_tokens(&qos_deadline_rows)?;
+        (
+            quote! { #contract_items_ts #items },
+            quote! { #call #contract_monitors_call },
+        )
+    };
     let (contract_items_ts, contract_monitors_call) = {
         let (items, call) = companion_tokens(&companion_rows)?;
         (
@@ -5389,6 +5417,35 @@ fn companion_tokens(
             mod __nros_e2e_companion { #body }
         },
         quote! { __nros_e2e_companion::nros_install_companions(); },
+    ))
+}
+
+// GitHub #7573.
+/// The deadline-released reactions table a Rust entry bakes, and the call that
+/// installs it before any subscription is created.
+fn qos_deadline_tokens(
+    rows: &[nros_orchestration_ir::qos_deadline::QosDeadlineRuntimeRow],
+) -> syn::Result<(proc_macro2::TokenStream, proc_macro2::TokenStream)> {
+    let rendered = nros_orchestration_ir::qos_deadline::render_qos_deadline_rs(
+        rows,
+        nros_orchestration_ir::contract_monitors::RenderPaths::NROS,
+    );
+    if rendered.is_empty() {
+        return Ok((quote! {}, quote! {}));
+    }
+    let body: proc_macro2::TokenStream = rendered.parse().map_err(|e| {
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            format!("nros::main!: internal error rendering the deadline reactions table: {e}"),
+        )
+    })?;
+    Ok((
+        quote! {
+            #[doc(hidden)]
+            #[allow(dead_code)]
+            mod __nros_qos_deadline { #body }
+        },
+        quote! { __nros_qos_deadline::nros_install_qos_deadlines(); },
     ))
 }
 

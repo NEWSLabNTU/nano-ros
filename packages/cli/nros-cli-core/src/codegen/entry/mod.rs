@@ -1085,6 +1085,13 @@ fn derive_entry_sched_tasks(
         clocks.clone(),
         lifecycle_activation_us,
     )?;
+    // GitHub #7573 -- an entry this road generates installs no table of the
+    // contract's deadline-released reactions, so its executor keeps no such
+    // deadline: unstated, and a reaction that relies on one is reported as
+    // resting on an unstated premise rather than charged for a deadline that
+    // never runs. `nros::main!` installs the table, and states the fact.
+    // GitHub #7582 tracks keeping it on this road.
+    facts.deadline_detection = None;
     // GitHub #6820 -- an image built for measurement is refused.
     facts.measure_whole_tail = rt.measure_whole_tail;
     // GitHub #6307 -- the board's core count.

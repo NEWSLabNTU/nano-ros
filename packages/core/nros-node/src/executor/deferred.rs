@@ -229,6 +229,15 @@ impl<'s> Executor<'s> {
             }
         }
         let end_us = start_us.and(clock).map(|c| c());
+        // GitHub #7573 -- a deferred take re-arms its subscription's deadline
+        // too, from when this dispatch began, as the spin's own dispatch does.
+        if matches!(processed, Ok(true))
+            && matches!(kind, EntryKind::Subscription)
+            && self.deadline_entries != 0
+            && let Some(at) = start_us
+        {
+            self.rearm_subscription_deadlines(slot, at);
+        }
         // #6572 -- judged on its response, from when the spin first found it
         // ready (it was judged on nothing before). A deferred job is never a
         // timer, so it has no exact release. `Skip`'s containment belongs to
@@ -291,7 +300,7 @@ impl<'s> Executor<'s> {
                 | EntryKind::ActionServer
                 | EntryKind::ActionClient => result.services_handled += 1,
                 EntryKind::Timer => result.timers_fired += 1,
-                EntryKind::GuardCondition | EntryKind::Device => {}
+                EntryKind::GuardCondition | EntryKind::Device | EntryKind::Deadline => {}
             },
             Ok(false) => {}
             Err(_) => match kind {
@@ -300,7 +309,10 @@ impl<'s> Executor<'s> {
                 | EntryKind::ServiceClient
                 | EntryKind::ActionServer
                 | EntryKind::ActionClient => result.service_errors += 1,
-                EntryKind::Timer | EntryKind::GuardCondition | EntryKind::Device => {}
+                EntryKind::Timer
+                | EntryKind::GuardCondition
+                | EntryKind::Device
+                | EntryKind::Deadline => {}
             },
         }
         true

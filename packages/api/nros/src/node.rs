@@ -2603,6 +2603,11 @@ pub struct CallbackCtx<'a> {
     /// runtime dispatched (`None` for every other callback). Read with
     /// [`timer_info`](Self::timer_info).
     timer_info: Option<crate::TimerCallInfo>,
+    /// The requested deadline the dispatched subscription missed, for the
+    /// reaction a missed deadline releases (`None` for every other callback).
+    /// Read with [`deadline_missed`](Self::deadline_missed).
+    // GitHub #7573.
+    deadline_missed: Option<nros_rmw::CountStatus>,
     // GitHub #6840 -- the payload is an action GetResult reply, a whole
     // `GetResult_Response`, so `message::<M>()` decodes the result from it.
     action_result: bool,
@@ -2641,6 +2646,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            deadline_missed: None,
             action_result: false,
             no_reply: None,
             message_info: None,
@@ -2681,6 +2687,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            deadline_missed: None,
             action_result: false,
             no_reply: None,
             message_info: None,
@@ -2708,6 +2715,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            deadline_missed: None,
             action_result: false,
             message_info: None,
             no_reply: None,
@@ -2745,6 +2753,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            deadline_missed: None,
             action_result: false,
             no_reply: None,
             message_info: None,
@@ -2777,6 +2786,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            deadline_missed: None,
             action_result: false,
             no_reply: None,
             message_info: None,
@@ -2808,6 +2818,7 @@ impl<'a> CallbackCtx<'a> {
             #[cfg(feature = "param-store")]
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
+            deadline_missed: None,
             action_result: false,
             no_reply: None,
             message_info: None,
@@ -2941,6 +2952,21 @@ impl<'a> CallbackCtx<'a> {
         self.timer_info.as_ref()
     }
 
+    /// The subscription's requested deadline was missed: this callback is the
+    /// reaction the contract releases when the subscription takes no message
+    /// for its `qos.deadline_ms` (`on_violation` with `mechanism: qos`). The
+    /// count says how many deadline periods passed in total and since the
+    /// last such call. `Some` only in that dispatch, which carries no message;
+    /// `None` for every other callback.
+    ///
+    /// The executor keeps the deadline: it expires one deadline after the
+    /// dispatch that took the subscription's last message, and this callback
+    /// runs as a job at the subscription's own level, once per silent period.
+    // GitHub #7573.
+    pub fn deadline_missed(&self) -> Option<nros_rmw::CountStatus> {
+        self.deadline_missed
+    }
+
     /// The metadata of the message being dispatched: its source and
     /// received timestamps, its publisher GID and its sequence number (the
     /// stock ROS `MessageInfo`). `Some` only in the callback of a subscription
@@ -2971,6 +2997,14 @@ impl<'a> CallbackCtx<'a> {
     #[doc(hidden)]
     pub fn set_timer_info(&mut self, info: crate::TimerCallInfo) {
         self.timer_info = Some(info);
+    }
+
+    /// Attach the deadline a subscription missed. The runtime's deadline
+    /// dispatch calls this after construction.
+    // GitHub #7573.
+    #[doc(hidden)]
+    pub fn set_deadline_missed(&mut self, status: nros_rmw::CountStatus) {
+        self.deadline_missed = Some(status);
     }
 
     /// Reset the declared timer `timer`: rclcpp's

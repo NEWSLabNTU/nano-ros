@@ -89,6 +89,20 @@ pub const OUT_OF_TREE_RMW_KNOB_MARKER: &str = "acme rmw: pool_slots = 4";
 /// never fire — the same failure mode issue 0471 exposed.
 pub const SAFETY_LISTENER_READY_MARKER: &str = "Safety subscriber created for topic:";
 
+// GitHub #7573.
+/// The deadline listener (`rust_deadline_listener_pkg`) has created its
+/// subscription.
+pub const DEADLINE_LISTENER_READY_MARKER: &str = "Deadline subscriber created for topic:";
+
+// GitHub #7573.
+/// The deadline listener took a message on `/chatter`.
+pub const DEADLINE_LISTENER_RECEIVED_MARKER: &str = "Received on /chatter";
+
+// GitHub #7573.
+/// The deadline listener's reaction ran: `/chatter`'s requested deadline was
+/// missed. Followed by `total=<n> change=<n>`.
+pub const DEADLINE_MISSED_MARKER: &str = "[DEADLINE] missed topic=/chatter";
+
 /// Talker line WITH the opening payload quote — distinguishes a real
 /// publish line from setup prose containing "Publishing" (phase-295 W2).
 pub const TALKER_PAYLOAD_PREFIX: &str = "Publishing: '";

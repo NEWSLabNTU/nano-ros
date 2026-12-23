@@ -105,6 +105,8 @@ pub(crate) fn wire_kind(kind: super::arena::EntryKind) -> u32 {
         // A device's continuation (phase 579). Appended after the guard, and
         // read the same way by a decoder that predates it: `kind 5`.
         EntryKind::Device => 5,
+        // GitHub #7573 -- a subscription's executor-kept deadline. Appended.
+        EntryKind::Deadline => 6,
     }
 }
 
@@ -434,6 +436,7 @@ mod shipped_table {
             EntryKind::ActionClient => "action-client",
             EntryKind::GuardCondition => "guard-condition",
             EntryKind::Device => "device",
+            EntryKind::Deadline => "deadline",
         };
         let all = [
             EntryKind::Timer,
@@ -444,6 +447,7 @@ mod shipped_table {
             EntryKind::ActionClient,
             EntryKind::GuardCondition,
             EntryKind::Device,
+            EntryKind::Deadline,
         ];
         let mut rows = BTreeMap::new();
         for r in table()["entry_kinds"].as_array().unwrap() {

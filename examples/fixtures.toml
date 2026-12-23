@@ -7200,6 +7200,20 @@ image = "linux_rust_safety_listener"
 codegen_out = "build-workspace-codegen/demo_bringup"
 target_dir = "target-safety"
 
+# GitHub #7573 -- the image keeps its contract's requested deadline on /chatter
+# (`on_violation` with `mechanism: qos`) and runs the reaction when the topic
+# stays silent for it; `safety_e2e` stops the talker and times the reaction.
+[[workspace_fixture]]
+id = "workspace-safety-rust-deadline"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "examples/workspaces/safety"
+bringup = "src/demo_bringup"
+image = "linux_deadline"
+codegen_out = "build-workspace-codegen/demo_bringup"
+target_dir = "target-safety"
+
 # phase-331 W4 (RFC-0066) — the RMW AXIS over the language workspaces. Before
 # this, 85 of 87 workspace rows were zenoh: the RMW seam was exercised almost
 # entirely by single-node micro-examples, never by a workspace. Each cell gets
