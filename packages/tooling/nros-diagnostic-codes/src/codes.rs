@@ -630,4 +630,22 @@ diagnostics! {
                  accept the note with `[lints] rt-cores-host = \"allow\"`",
         lint: ("rt-cores-host", Warn),
     }
+
+    // GitHub #7556 follow-up (manager ruling 2026-12-23): a plain
+    // subscription on a protected topic.
+    /// A subscription on a topic the image receives as E2E companion frames
+    /// uses the plain form. It is handed verified payloads only: a refused
+    /// frame is skipped and logged, and the callback is never told one was
+    /// refused. A warning; the safety profile denies it, and a subscriber that
+    /// states `e2e: required` makes it an error on every image. The build
+    /// bakes the level into the image's companion table and the registration
+    /// applies it, so a denied one fails when the image boots.
+    0067 E2ePlainSubscription {
+        title: "a subscription on an E2E-protected topic is not told about refused frames",
+        surfaces: [Cli, BuildScript, Runtime],
+        remedy: "subscribe with the safety form (`_with_safety`, or `_validated` in C), whose \
+                 callback is handed each refusal, or accept the plain form for the image with \
+                 `[lints] e2e-plain-subscription = \"warn\"`",
+        lint: ("e2e-plain-subscription", Warn),
+    }
 }

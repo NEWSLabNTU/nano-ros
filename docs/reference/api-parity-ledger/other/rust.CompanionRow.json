@@ -1,0 +1,5 @@
+{
+  "key": "rust:CompanionRow",
+  "verdict": "extension",
+  "why": "GitHub #7556 follow-up: What the companion table says about one topic (its Data ID and its plain-subscription level), as `companion_row` returns it and a C table lookup supplies it. nano-ros E2E companion frames; no rclcpp/rclrs counterpart."
+}

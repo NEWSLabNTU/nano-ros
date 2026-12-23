@@ -139,6 +139,14 @@ pub(crate) struct SubscriptionRequest<'a> {
     /// (`TopicInfo::data_id`); `0` when it states none.
     // GitHub #6038.
     pub(crate) data_id: u16,
+    /// Is this the safety form, whose callback is handed each refused E2E
+    /// frame? A plain one on a companion topic is what the table's
+    /// [`PlainSubscription`](crate::companion::PlainSubscription) level
+    /// governs (NROS-0067). A property of the entry point, like
+    /// [`in_place_capable`](Self::in_place_capable).
+    // GitHub #7556 follow-up. Read only where companion frames are received.
+    #[cfg_attr(not(feature = "safety-e2e"), allow(dead_code))]
+    pub(crate) validated: bool,
 }
 
 /// The result of `Executor::open_subscription`: a claimed slot, a live backend
@@ -11100,7 +11108,44 @@ impl<'s> Executor<'s> {
         #[cfg(feature = "safety-e2e")]
         {
             let resolved = crate::companion::resolved_topic(&ns, req.topic_name);
-            if let Some(data_id) = crate::companion::companion_data_id(&resolved) {
+            if let Some(row) = crate::companion::companion_row(&resolved) {
+                let data_id = row.data_id;
+                // GitHub #7556 follow-up -- a plain subscription is handed
+                // verified payloads only and is never told about a refused
+                // frame. The build baked this image's level for that into the
+                // row (NROS-0067): refused under deny, created with a warning
+                // under warn, silently under allow. The safety form is never
+                // affected.
+                if !req.validated {
+                    use crate::companion::PlainSubscription;
+                    match row.plain {
+                        PlainSubscription::Deny => {
+                            nros_log::log_error!(
+                                nros_log::get_logger("nros"),
+                                "NROS-0067: refused a plain subscription on {} (node {}): \
+                                 this image denies it, because a plain subscription is never \
+                                 told about a refused E2E frame; subscribe with \
+                                 `_with_safety` (`_validated` in C)",
+                                resolved.as_str(),
+                                node_name.as_str()
+                            );
+                            return Err(NodeError::PlainCompanionSubscription);
+                        }
+                        PlainSubscription::Warn => {
+                            nros_log::log_warn!(
+                                nros_log::get_logger("nros"),
+                                "NROS-0067: a plain subscription on {} (node {}) is handed \
+                                 verified payloads only and is never told about a refused \
+                                 E2E frame; subscribe with `_with_safety` (`_validated` in \
+                                 C), or accept it with `[lints] e2e-plain-subscription = \
+                                 \"allow\"`",
+                                resolved.as_str(),
+                                node_name.as_str()
+                            );
+                        }
+                        PlainSubscription::Allow => {}
+                    }
+                }
                 core::fmt::write(
                     &mut companion_name,
                     format_args!("{}{}", nros_rmw::companion::TOPIC_PREFIX, resolved),
@@ -11303,6 +11348,7 @@ impl<'s> Executor<'s> {
         self.reserve_group(Some(node_id), group)?;
         let open = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: false,
             runtime_created,
             node_id: Some(node_id),
             topic_name,
@@ -11477,6 +11523,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: false,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -11589,6 +11636,7 @@ impl<'s> Executor<'s> {
         let SubscriptionOpen { slot, handle, .. } =
             self.open_subscription(&SubscriptionRequest {
                 data_id: 0,
+                validated: false,
                 runtime_created: false,
                 node_id: Some(node_id),
                 topic_name,
@@ -11704,6 +11752,7 @@ impl<'s> Executor<'s> {
             ..
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: false,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -11834,6 +11883,7 @@ impl<'s> Executor<'s> {
             ..
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: true,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -12031,6 +12081,7 @@ impl<'s> Executor<'s> {
             ..
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: false,
             runtime_created: false,
             node_id,
             topic_name,
@@ -12116,6 +12167,7 @@ impl<'s> Executor<'s> {
             ..
         } = self.open_subscription(&SubscriptionRequest {
             data_id,
+            validated: true,
             runtime_created: false,
             node_id,
             topic_name,
@@ -12964,6 +13016,7 @@ impl<'s> Executor<'s> {
             slot_bytes,
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: false,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13153,6 +13206,7 @@ impl<'s> Executor<'s> {
             ..
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: false,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13352,6 +13406,7 @@ impl<'s> Executor<'s> {
             ..
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: false,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13448,6 +13503,7 @@ impl<'s> Executor<'s> {
             ..
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
+            validated: false,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13558,6 +13614,7 @@ impl<'s> Executor<'s> {
             ..
         } = self.open_subscription(&SubscriptionRequest {
             data_id,
+            validated: true,
             runtime_created: false,
             node_id,
             topic_name,

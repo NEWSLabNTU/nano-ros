@@ -689,7 +689,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
     let mut safety_image = false;
     // GitHub #7556 -- the topics this image receives or sends as E2E companion
     // frames, installed by the generated entry before any entity exists.
-    let mut companions: Vec<(String, u16)> = Vec::new();
+    let mut companions: Vec<nros_orchestration_ir::e2e_companion::CompanionRow> = Vec::new();
     // What a road that installs no table (the PX4 module entry) says instead.
     let mut companion_refusal: Option<String> = None;
     let (monitor_rows, age_rows, hazard_model, mode_rows) = match &args.model {
@@ -702,10 +702,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             companions = nros_orchestration_ir::e2e_companion::companion_rows(&model, |n| {
                 nros_orchestration_ir::overlay::placed_here(&model, n)
             })
-            .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?
-            .into_iter()
-            .map(|r| (r.topic, r.data_id))
-            .collect();
+            .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?;
             companion_refusal =
                 nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "PX4 module entry")
                     .err()
@@ -783,6 +780,23 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             }
             None => Vec::new(),
         };
+        // GitHub #7556 follow-up -- each companion row states what a plain
+        // subscription on it gets at registration (NROS-0067), from the same
+        // `[lints]` table and safety profile as every other lint.
+        nros_orchestration_ir::e2e_companion::apply_plain_level(
+            &mut companions,
+            nros_rt_driver::plain_subscription_level_for(
+                safety_image,
+                &nros_rt_driver::Options {
+                    lints: lints.clone(),
+                    ..Default::default()
+                },
+            ),
+        );
+        let companions: Vec<(String, u16, u8)> = companions
+            .iter()
+            .map(|r| (r.topic.clone(), r.data_id, r.plain.as_u8()))
+            .collect();
         // GitHub #6763 -- and the WCET profile it selects.
         let wcet = entry_wcet_profile(system.as_ref(), args.image.as_deref(), family)?;
         let rt = entry_codegen::RtRequest {

@@ -48,10 +48,7 @@ const BOUND: Duration = Duration::from_secs(1);
 const PROTECTED: &str = "/backlog/protected";
 const DATA_ID: u16 = 7;
 static COMPANIONS: CompanionTable = CompanionTable {
-    topics: &[CompanionTopic {
-        topic: PROTECTED,
-        data_id: DATA_ID,
-    }],
+    topics: &[CompanionTopic::new(PROTECTED, DATA_ID)],
 };
 
 /// When each message reached its callback.

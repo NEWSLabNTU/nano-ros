@@ -1415,6 +1415,13 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             },
             ..Default::default()
         };
+        // GitHub #7556 follow-up -- each companion row states what a plain
+        // subscription on it gets at registration (NROS-0067), from the same
+        // `[lints]` table and safety profile as every other lint.
+        nros_orchestration_ir::e2e_companion::apply_plain_level(
+            &mut companion_rows,
+            nros_rt_driver::plain_subscription_level(&model, &lint_opts),
+        );
         // GitHub #7058 -- an expansion with no callback group says when its
         // contract states timing that nothing then analyses.
         if let Some(why @ nros_orchestration_ir::entry_groups::Declined::NoCallbackGroups) =

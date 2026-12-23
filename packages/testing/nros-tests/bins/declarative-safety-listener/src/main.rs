@@ -22,8 +22,26 @@ use nros::{
 };
 use std_msgs::msg::Int32;
 
-/// Declarative listener: a `.safety()` subscription on `/chatter`.
+/// Declarative listener: a `.safety()` subscription on `/chatter`, or a plain
+/// one when `NROS_COMPANION_PLAIN` names a level ([`PLAIN`]).
 struct SafetyListener;
+
+/// GitHub #7556 follow-up -- set from `NROS_COMPANION_PLAIN` (`warn`, `deny`
+/// or `allow`): subscribe to `/chatter` with the PLAIN form, and give the
+/// companion row that level, so a test pins what a plain subscription on a
+/// companion topic gets (NROS-0067).
+static PLAIN: std::sync::OnceLock<Option<nros_node::companion::PlainSubscription>> =
+    std::sync::OnceLock::new();
+
+fn plain_level() -> Option<nros_node::companion::PlainSubscription> {
+    use nros_node::companion::PlainSubscription;
+    *PLAIN.get_or_init(|| match std::env::var("NROS_COMPANION_PLAIN").as_deref() {
+        Ok("warn") => Some(PlainSubscription::Warn),
+        Ok("deny") => Some(PlainSubscription::Deny),
+        Ok("allow") => Some(PlainSubscription::Allow),
+        _ => None,
+    })
+}
 
 impl Component for SafetyListener {
     const NAME: &'static str = "listener";
@@ -33,7 +51,20 @@ impl Component for SafetyListener {
         // The declarative `.safety()` opt-in (Phase 250 Wave 2b): the runtime
         // registers this as an integrity-validating subscription, so the
         // callback's `ctx.integrity()` is populated.
-        node.create_subscription_for_callback_name_with_safety::<Int32>("on_chatter", "/chatter")?;
+        if plain_level().is_some() {
+            if let Err(e) =
+                node.create_subscription_for_callback_name::<Int32>("on_chatter", "/chatter")
+            {
+                error!("plain subscription on /chatter refused: {e:?}");
+                return Err(e);
+            }
+            info!("Plain subscriber created for topic: /chatter");
+        } else {
+            node.create_subscription_for_callback_name_with_safety::<Int32>(
+                "on_chatter",
+                "/chatter",
+            )?;
+        }
         info!("Safety subscriber created for topic: /chatter");
         info!("Waiting for Int32 messages on /chatter...");
         Ok(())
@@ -94,8 +125,30 @@ impl ExecutableNode for SafetyListener {
     }
 }
 
+/// The runtime's own `nros_log` records, forwarded to this binary's `log`
+/// output: board-less, nothing else installs a sink, and a test reads what the
+/// runtime says (GitHub #7556 follow-up: NROS-0067, the backend's refusals).
+struct ForwardSink;
+
+impl nros_log::LogSink for ForwardSink {
+    fn log(&self, record: &nros_log::Record<'_>) {
+        use nros_log::Severity;
+        let level = match record.severity {
+            Severity::Trace => log::Level::Trace,
+            Severity::Debug => log::Level::Debug,
+            Severity::Info => log::Level::Info,
+            Severity::Warn => log::Level::Warn,
+            _ => log::Level::Error,
+        };
+        log::log!(target: record.logger_name, level, "{}", record.message);
+    }
+}
+
+static FORWARD_SINK: ForwardSink = ForwardSink;
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    nros_log::add_sink(&FORWARD_SINK);
     nros_rmw_zenoh::register().expect("register zenoh backend");
 
     // GitHub #7383 -- with `NROS_COMPANION_DATA_ID`, `/chatter` is received
@@ -106,10 +159,11 @@ fn main() {
         .and_then(|v| v.parse::<u16>().ok())
     {
         use nros_node::companion::{CompanionTable, CompanionTopic, set_companion_table};
-        let topics: &'static [CompanionTopic] = Box::leak(Box::new([CompanionTopic {
-            topic: "/chatter",
-            data_id: id,
-        }]));
+        let mut row = CompanionTopic::new("/chatter", id);
+        if let Some(level) = plain_level() {
+            row = row.with_plain(level);
+        }
+        let topics: &'static [CompanionTopic] = Box::leak(Box::new([row]));
         set_companion_table(Box::leak(Box::new(CompanionTable { topics })));
         info!("/chatter is received as E2E companion frames (Data ID {id})");
     }
@@ -123,9 +177,11 @@ fn main() {
     let executor = Executor::open_with_rmw("zenoh", &cfg).expect("open zenoh session");
 
     let mut runtime = ExecutorNodeRuntime::from_executor(executor);
-    runtime
-        .register_node::<SafetyListener>()
-        .expect("register declarative safety listener");
+    if let Err(e) = runtime.register_node::<SafetyListener>() {
+        // A denied plain subscription ends here; the test reads the log.
+        error!("register declarative safety listener: {e:?}");
+        std::process::exit(2);
+    }
 
     // Spin until killed by the test harness. `spin()` blocks on the executor's
     // halt flag (never raised here) at a 10 ms tick.

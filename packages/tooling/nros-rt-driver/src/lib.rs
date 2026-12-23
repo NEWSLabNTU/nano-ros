@@ -18,7 +18,7 @@
 mod calls;
 mod contract;
 mod emit;
-pub use calls::check_calls;
+pub use calls::{check_calls, plain_subscription_level, plain_subscription_level_for};
 pub use contract::{Checked, check_contract};
 mod not_analysed;
 pub use emit::{Emit, Emitted, LevelsTo, SCHEMA_VERSION, render_text};
@@ -217,6 +217,9 @@ pub const SAFETY_DENY: &[&str] = &[
     "rt-profile-suspension",
     "rt-profile-lock-protocol",
     "rt-profile-pass-lock",
+    // GitHub #7556 follow-up (manager ruling 2026-12-23): a plain
+    // subscription on a protected topic is never told about a refused frame.
+    "e2e-plain-subscription",
 ];
 
 pub use nros_rt_passes::{diag_for, help_for};

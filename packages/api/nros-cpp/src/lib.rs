@@ -1922,6 +1922,8 @@ fn node_error_class(err: &nros_node::NodeError) -> u32 {
         E::NodeIdentityCollision => 24,
         // GitHub #7303. APPENDED.
         E::ExceedsTypeBound { .. } => 25,
+        // GitHub #7556 follow-up. APPENDED.
+        E::PlainCompanionSubscription => 26,
     }
 }
 
@@ -2081,6 +2083,9 @@ pub(crate) fn node_error_to_cpp_ret(err: nros_node::NodeError) -> nros_cpp_ret_t
         E::NodeIdentityCollision => NROS_CPP_RET_INVALID_ARGUMENT,
         // GitHub #7303 -- a sample over its type's stated bound.
         E::ExceedsTypeBound { .. } => NROS_CPP_RET_EXCEEDS_BOUND,
+        // GitHub #7556 follow-up -- a plain subscription on a protected topic
+        // the image denies (NROS-0067); the log line before it names the topic.
+        E::PlainCompanionSubscription => NROS_CPP_RET_INVALID_ARGUMENT,
         // NO wildcard. Every `NodeError` variant is named above, and rustc
         // rejects a `_` arm here as unreachable — which is the property worth
         // keeping: adding a variant to `NodeError` now fails to compile until

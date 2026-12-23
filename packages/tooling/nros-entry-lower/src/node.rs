@@ -255,13 +255,15 @@ pub struct LoweredEntry {
     #[serde(default)]
     pub session_properties: Vec<(String, String)>,
     /// The topics this image receives or sends as E2E companion frames,
-    /// `(fully resolved topic, Data ID)` in topic order, from the contract's
+    /// `(fully resolved topic, Data ID, plain level)` in topic order (the
+    /// level is what a plain subscription on the topic gets: `0` warn, `1`
+    /// deny, `2` allow), from the contract's
     /// `e2e` rows and the platform file's `carrier: companion`. The packs emit
     /// one `static const` table and install it before the runner creates any
     /// entity, so no user code sets it. Empty: no protected topic here.
     // GitHub #7556.
     #[serde(default)]
-    pub companions: Vec<(String, u16)>,
+    pub companions: Vec<(String, u16, u8)>,
 }
 
 impl LoweredEntry {

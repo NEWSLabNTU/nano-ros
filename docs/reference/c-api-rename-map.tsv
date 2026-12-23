@@ -131,6 +131,7 @@ NROS_DIAG_BOARD_UNKNOWN	NROS_DIAG_BOARD_UNKNOWN	build	a diagnostic code, generat
 NROS_DIAG_CONTRACT_FAULT_REACTION_DISAGREEMENT	NROS_DIAG_CONTRACT_FAULT_REACTION_DISAGREEMENT	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_CONTRACT_FTTI_OVERRUN	NROS_DIAG_CONTRACT_FTTI_OVERRUN	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_CONTRACT_QOS_DISAGREEMENT	NROS_DIAG_CONTRACT_QOS_DISAGREEMENT	build	a diagnostic code, generated from the code list (RFC-0129 D4)
+NROS_DIAG_E2E_PLAIN_SUBSCRIPTION	NROS_DIAG_E2E_PLAIN_SUBSCRIPTION	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_IMAGE_BOARD_INCOMPATIBLE	NROS_DIAG_IMAGE_BOARD_INCOMPATIBLE	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_IMAGE_ENV_NAMES_KNOB	NROS_DIAG_IMAGE_ENV_NAMES_KNOB	build	a diagnostic code, generated from the code list (RFC-0129 D4)
 NROS_DIAG_IMAGE_FRAMEWORK_REFUSED	NROS_DIAG_IMAGE_FRAMEWORK_REFUSED	build	a diagnostic code, generated from the code list (RFC-0129 D4)

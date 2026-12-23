@@ -34,6 +34,9 @@ nros-rmw-zenoh = { path = "../../../../rmw/zenoh/nros-rmw-zenoh", default-featur
 ] }
 # `nros_node::companion::set_companion_table` (`NROS_COMPANION_DATA_ID`).
 nros-node = { path = "../../../../core/nros-node", default-features = false, features = ["safety-e2e"] }
+# The runtime's own log lines (`nros_log`), forwarded to this binary's `log`
+# output so a test reads them (NROS-0067's warning, the backend's refusals).
+nros-log = { path = "../../../../core/nros-log" }
 std_msgs = { path = "generated/std_msgs", default-features = false }  # nros-managed
 log = "0.4"
 env_logger = "0.11"

@@ -70,6 +70,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0063](#NROS-0063) | a shared lock states no protocol, so its blocking has no bound |
 | [NROS-0064](#NROS-0064) | the executor's lock may be held for a whole pass |
 | [NROS-0065](#NROS-0065) | the host decides the image's cores, so no response bound is a guarantee |
+| [NROS-0067](#NROS-0067) | a subscription on an E2E-protected topic is not told about refused frames |
 
 <a id="NROS-0001"></a>
 
@@ -1859,5 +1860,59 @@ rt-cores-host = "allow"
 The refusal's `help` line, unless the site gives a more specific one:
 
 > run the image on a board that states its cores for a bound that holds, or accept the note with `[lints] rt-cores-host = "allow"`
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0067"></a>
+
+## NROS-0067: a subscription on an E2E-protected topic is not told about refused frames
+
+A subscription on a topic the image receives as E2E companion frames uses the
+plain form. The backend verifies every frame and hands the callback only the
+payloads that pass. A refused frame (a CRC mismatch, a wrong Data ID, a
+sequence gap past the limit, a stale or duplicated frame) is skipped and
+logged, and the callback is never told that one was refused. Code that must
+react to a refusal, for example by entering a safe state, cannot do so.
+
+On a plain image this is a warning, logged once when the subscription is
+created. On a safety image (one with a `supervise:` path) the safety profile
+denies it. When the subscribing node states `e2e: required` on the topic in
+its contract, it is an error on every image, and `[lints]` cannot lower it.
+
+The build bakes the level into the image's companion table, and the
+subscription applies it when it is created. A denied plain subscription
+therefore fails when the image boots, and the error names the topic.
+
+### What to do
+
+Subscribe with the safety form, whose callback is handed each refused frame
+too:
+
+```rust
+// register
+node.create_subscription_for_callback_name_with_safety::<Int32>("on_chatter", "/chatter")?;
+
+// on_callback
+if ctx.refusal().is_some() {
+    // a refused frame: enter the safe state
+    return;
+}
+```
+
+In C, register a `_validated` callback. In C++, use the safety subscription.
+
+If the component does not need to know about refusals, accept the plain form
+for this image in `system.toml`:
+
+```toml
+[lints]
+e2e-plain-subscription = "warn"
+```
+
+Use `"allow"` to silence the warning as well.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> subscribe with the safety form (`_with_safety`, or `_validated` in C), whose callback is handed each refusal, or accept the plain form for the image with `[lints] e2e-plain-subscription = "warn"`
 
 [Back to the list of codes](#diagnostic-codes)

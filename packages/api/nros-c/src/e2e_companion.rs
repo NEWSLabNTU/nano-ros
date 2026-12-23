@@ -32,7 +32,21 @@ pub struct rclc_e2e_companion_topic_t {
     pub topic: *const c_char,
     /// The Data ID its frames carry.
     pub data_id: u16,
+    /// What a plain subscription on this topic gets (one registered without
+    /// the `_validated` form, so never told about a refused frame):
+    /// `RCLC_E2E_COMPANION_PLAIN_WARN` (0, a row that leaves it out),
+    /// `RCLC_E2E_COMPANION_PLAIN_DENY` or `RCLC_E2E_COMPANION_PLAIN_ALLOW`.
+    /// A generated entry sets it from the image's lint level (NROS-0067).
+    pub plain: u8,
 }
+
+/// A plain subscription on the topic is created, and a warning is logged
+/// once.
+pub const RCLC_E2E_COMPANION_PLAIN_WARN: u8 = 0;
+/// A plain subscription on the topic is refused (`RCLC_RET_REJECTED`).
+pub const RCLC_E2E_COMPANION_PLAIN_DENY: u8 = 1;
+/// A plain subscription on the topic is created, with nothing logged.
+pub const RCLC_E2E_COMPANION_PLAIN_ALLOW: u8 = 2;
 
 /// Why a companion frame could not be delivered.
 #[repr(C)]
@@ -91,25 +105,29 @@ fn rows() -> &'static [rclc_e2e_companion_topic_t] {
 
 /// The lookup `nros_node::companion` asks: the registered row whose topic is
 /// `topic`.
-fn lookup(topic: &str) -> Option<u16> {
+fn lookup(topic: &str) -> Option<nros_node::companion::CompanionRow> {
     rows()
         .iter()
         // SAFETY: every row's `topic` was checked non-NULL and NUL terminated
         // at registration.
         .find(|r| unsafe { CStr::from_ptr(r.topic) }.to_bytes() == topic.as_bytes())
-        .map(|r| r.data_id)
+        .map(|r| nros_node::companion::CompanionRow {
+            data_id: r.data_id,
+            plain: nros_node::companion::PlainSubscription::from_u8(r.plain),
+        })
 }
 
 /// Set the topics this image receives as E2E companion frames: `count` rows
-/// of `topics`, each a fully resolved topic and the Data ID its frames carry.
-/// `count == 0` clears the table.
+/// of `topics`, each a fully resolved topic, the Data ID its frames carry and
+/// what a plain subscription on it gets. `count == 0` clears the table.
 ///
 /// The array and its strings are not copied: keep them for the life of the
 /// process (a `static` array of string literals). Call it before creating
 /// any subscription; one created earlier is not affected.
 ///
 /// Returns `RCL_RET_INVALID_ARGUMENT` for a NULL array with rows, or a row
-/// whose topic is NULL or not absolute (`/...`), and `RCL_RET_UNSUPPORTED`
+/// whose topic is NULL or not absolute (`/...`) or whose `plain` is not one of
+/// the three `RCLC_E2E_COMPANION_PLAIN_*` values, and `RCL_RET_UNSUPPORTED`
 /// without the `safety-e2e` capability.
 ///
 /// ```c
@@ -148,6 +166,9 @@ pub unsafe extern "C" fn rclc_e2e_companion_set_table(
         // SAFETY: non-NULL, and the caller states it is NUL terminated.
         let name = unsafe { CStr::from_ptr(row.topic) }.to_bytes();
         if name.first() != Some(&b'/') || core::str::from_utf8(name).is_err() {
+            return RCL_RET_INVALID_ARGUMENT;
+        }
+        if row.plain > RCLC_E2E_COMPANION_PLAIN_ALLOW {
             return RCL_RET_INVALID_ARGUMENT;
         }
     }
@@ -266,11 +287,20 @@ mod tests {
             std::boxed::Box::leak(std::boxed::Box::new([rclc_e2e_companion_topic_t {
                 topic: c"/c_companion/trajectory".as_ptr(),
                 data_id: 0x0101,
+                plain: RCLC_E2E_COMPANION_PLAIN_DENY,
             }]));
         let relative: &'static [rclc_e2e_companion_topic_t] =
             std::boxed::Box::leak(std::boxed::Box::new([rclc_e2e_companion_topic_t {
                 topic: c"relative".as_ptr(),
                 data_id: 1,
+                plain: RCLC_E2E_COMPANION_PLAIN_WARN,
+            }]));
+        // GitHub #7556 follow-up -- a plain level no constant names.
+        let unknown_level: &'static [rclc_e2e_companion_topic_t] =
+            std::boxed::Box::leak(std::boxed::Box::new([rclc_e2e_companion_topic_t {
+                topic: c"/c_companion/trajectory".as_ptr(),
+                data_id: 1,
+                plain: 3,
             }]));
         unsafe {
             assert_eq!(
@@ -282,11 +312,20 @@ mod tests {
                 RCL_RET_INVALID_ARGUMENT,
                 "a relative topic matches nothing, so it is refused"
             );
+            assert_eq!(
+                rclc_e2e_companion_set_table(unknown_level.as_ptr(), 1),
+                RCL_RET_INVALID_ARGUMENT,
+                "a plain level outside the three is refused"
+            );
             assert_eq!(rclc_e2e_companion_set_table(rows.as_ptr(), 1), RCL_RET_OK);
         }
         assert_eq!(
-            nros_node::companion::companion_data_id("/c_companion/trajectory"),
-            Some(0x0101)
+            nros_node::companion::companion_row("/c_companion/trajectory"),
+            Some(nros_node::companion::CompanionRow {
+                data_id: 0x0101,
+                plain: nros_node::companion::PlainSubscription::Deny,
+            }),
+            "the row's plain level reaches the executor"
         );
         assert_eq!(
             nros_node::companion::companion_data_id("/c_companion/other"),
