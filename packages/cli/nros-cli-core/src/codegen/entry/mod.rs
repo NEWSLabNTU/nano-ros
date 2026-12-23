@@ -393,32 +393,44 @@ impl ExecutorReport {
         ))
     }
 
-    /// The level this image gives the finding: `rt-realization` (the board
-    /// does not realize what the plan states). On a safety image (one whose
+    /// The lint that reports the fallback: for a split node,
+    /// `rt-profile-split-node`, a member of the analysable profile
+    /// (`nros::analysable`, RFC-0151 D15); for a board with no task runner,
+    /// `rt-realization` (the board does not realize what the plan states).
+    fn diag(&self) -> Option<nros_diagnostic_codes::Diag> {
+        Some(match self.cause.as_ref()? {
+            SchedContextsCause::SplitNodes(_) => nros_diagnostic_codes::Diag::RtProfileSplitNode,
+            SchedContextsCause::NoSchedTaskRunner { .. } => {
+                nros_diagnostic_codes::Diag::RtNotRealized
+            }
+        })
+    }
+
+    /// The level this image gives the finding. On a safety image (one whose
     /// contract supervises a deadline) it is `forbid`: a gap that stops the
     /// build, which no `[lints]` table lowers. Elsewhere the image's `[lints]`
-    /// table sets it, so an image that opts into the analysable restrictions
-    /// with `rt-realization = "deny"` stops too. `None` for every shape but
-    /// the fallback.
+    /// table sets it: a split node stops under the analysable profile
+    /// (`[lints] "nros::analysable" = "deny"`, or the member's own row), and
+    /// either cause stops when `rt-realization` is denied, as it did before
+    /// the split node had a lint of its own. `None` for every shape but the
+    /// fallback.
     // GitHub #7061 -- the user's ruling of 2026-12-18: on a safety image it is
     // "stop the build", not "stop unless lowered" (the 2026-12-14 precedent
-    // for an unstated horizon).
+    // for an unstated horizon), and the analysable profile stops it too.
     pub fn level(
         &self,
         lints: &[(String, nros_diagnostic_codes::Level)],
         safety_image: bool,
     ) -> Option<nros_diagnostic_codes::Level> {
-        self.cause.as_ref()?;
+        let diag = self.diag()?;
         if safety_image {
             return Some(nros_diagnostic_codes::Level::Forbid);
         }
         let table: Vec<(&str, nros_diagnostic_codes::Level)> =
             lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
-        Some(nros_diagnostic_codes::level(
-            nros_diagnostic_codes::Diag::RtNotRealized.entry(),
-            &table,
-            &[],
-        ))
+        let at =
+            |d: nros_diagnostic_codes::Diag| nros_diagnostic_codes::level(d.entry(), &table, &[]);
+        Some(at(diag).max(at(nros_diagnostic_codes::Diag::RtNotRealized)))
     }
 
     /// The warning printed when the finding is at `warn`, or `None`.
@@ -427,8 +439,9 @@ impl ExecutorReport {
     }
 
     /// The refusal when this image stops on the finding: always on a safety
-    /// image, and elsewhere when `[lints] rt-realization` is `deny` or
-    /// `forbid`. `None` when the build goes on.
+    /// image, and elsewhere when the image's `[lints]` table denies the
+    /// finding's lint (for a split node, the analysable profile) or
+    /// `rt-realization`. `None` when the build goes on.
     // GitHub #7061 -- the user's ruling of 2026-12-18 (option 3).
     pub fn refusal(
         &self,
@@ -440,18 +453,37 @@ impl ExecutorReport {
             return None;
         }
         let finding = self.finding()?;
+        let mut diag = self.diag()?;
         let why = if safety_image {
             "This image supervises a deadline (a safety image), so a scheduling plan it does \
              not run stops the build; no `[lints]` table lowers it here"
                 .to_string()
         } else {
-            "The image's `[lints]` table denies `rt-realization`; set it to \"warn\" to accept \
-             this for the image"
-                .to_string()
+            let table: Vec<(&str, nros_diagnostic_codes::Level)> =
+                lints.iter().map(|(n, l)| (n.as_str(), *l)).collect();
+            let own = nros_diagnostic_codes::level(diag.entry(), &table, &[]);
+            if own < nros_diagnostic_codes::Level::Deny {
+                // Stopped by `rt-realization` alone: name the lint that did.
+                diag = nros_diagnostic_codes::Diag::RtNotRealized;
+            }
+            let name = diag.entry().lint.map_or("", |l| l.name);
+            if diag == nros_diagnostic_codes::Diag::RtProfileSplitNode {
+                format!(
+                    "The image's `[lints]` table denies the analysable profile \
+                     (`nros::analysable`, or `{name}` itself); set `{name} = \"warn\"` to \
+                     accept this for the image"
+                )
+            } else {
+                format!(
+                    "The image's `[lints]` table denies `{name}`; set it to \"warn\" to accept \
+                     this for the image"
+                )
+            }
         };
+        let name = diag.entry().lint.map_or("", |l| l.name);
         Some(format!(
-            "error[{}] rt-realization: {finding}.\n  {why}.",
-            nros_diagnostic_codes::Diag::RtNotRealized.code()
+            "error[{}] {name}: {finding}.\n  {why}.",
+            diag.code()
         ))
     }
 }

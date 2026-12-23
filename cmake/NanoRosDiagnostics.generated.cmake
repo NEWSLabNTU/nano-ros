@@ -124,6 +124,8 @@ set(_NROS_DIAG_CODE_E2ePlainSubscription "NROS-0067")
 set(_NROS_DIAG_REMEDY_E2ePlainSubscription "subscribe with the safety form (`_with_safety`, or `_validated` in C), whose callback is handed each refusal, or accept the plain form for the image with `[lints] e2e-plain-subscription = \"warn\"`")
 set(_NROS_DIAG_CODE_RtProfileReaction "NROS-0068")
 set(_NROS_DIAG_REMEDY_RtProfileReaction "state the missing term: the timer's release jitter in the target's platform file, the path's `max_latency`, or a `max_outage` on the input that triggers a reading path")
+set(_NROS_DIAG_CODE_RtProfileSplitNode "NROS-0069")
+set(_NROS_DIAG_REMEDY_RtProfileSplitNode "give each group its own node, or bind all of a node's groups to one sched task, so each task gets its own executor thread")
 
 function(nros_refuse _name)
     if(DEFINED _NROS_DIAG_RETIRED_${_name})

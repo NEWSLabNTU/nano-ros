@@ -1508,9 +1508,12 @@ mod analysable_group {
         // GitHub #7291 added the eighth: every fault reaction's hop bounded,
         // raised by `check_calls`, not by a pass dimension.
         assert!(ANALYSABLE.members.contains(&"rt-profile-reaction"));
+        // GitHub #7061 added the ninth: each sched task on its own executor,
+        // raised by the entry's executor shape, not by a pass dimension.
+        assert!(ANALYSABLE.members.contains(&"rt-profile-split-node"));
         assert_eq!(
             ANALYSABLE.members.len() + ANALYSABLE.met.len() + ANALYSABLE.unseen.len(),
-            8
+            9
         );
         for (restriction, issue) in ANALYSABLE.unseen {
             assert!(issue.contains("GitHub #"), "{restriction}: {issue}");
