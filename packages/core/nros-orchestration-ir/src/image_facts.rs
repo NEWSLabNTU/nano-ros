@@ -141,7 +141,8 @@ pub struct DeadlineDetection {
 #[serde(rename_all = "snake_case")]
 pub enum DeadlineAnchor {
     /// At the sample's arrival, stamped by the backend in the executor's
-    /// clock domain.
+    /// clock domain. A deadline the executor keeps still restarts at the
+    /// take, so the realized check charges the take under this anchor too.
     Arrival,
     /// At the call that takes the sample: later than its arrival by up to
     /// the subscription's response, which the detection is charged.
