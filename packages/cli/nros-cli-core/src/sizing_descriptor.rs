@@ -6806,6 +6806,204 @@ contracts:
         );
     }
 
+    /// A Rust entry on the CMAKE road registers no bound fragment (it calls no
+    /// `nros_find_interfaces()`), so the only tables its configure can hand the
+    /// descriptor writer are the ones `nros configure` composed the
+    /// message-bound seed over, which the seed's input record now names
+    /// (`NROS_RESOLVED_BOUNDS_TABLE_FILES`, read by `_nros_sizing_bound_args`).
+    /// Handed those, the cmake road's descriptor derives the same payload
+    /// classes and per-row `wire_bound_bytes` as the CARGO road's join over
+    /// the leaf's `generated/` tables for the same declarations.
+    ///
+    /// The image mirrors the one this was found on: received types of 1060,
+    /// 1572 and 3616 bytes, the last on two subscriptions, so the crate
+    /// default (1024-byte small block, two 16 KiB large blocks) refused the
+    /// 1060 type into a large class it had no room in. Negative control: the
+    /// same image with no table, which is what the cmake road wrote before.
+    #[test]
+    fn the_cmake_road_handed_the_seed_tables_derives_the_cargo_road_payload_classes() {
+        const TYPES: [(&str, usize); 3] = [
+            ("auo_msgs/msg/Small", 1060),
+            ("auo_msgs/msg/Mid", 1572),
+            ("auo_msgs/msg/Big", 3616),
+        ];
+        let table_json = {
+            let rows: Vec<String> = TYPES
+                .iter()
+                .map(|(t, rx)| {
+                    format!(
+                        "{{\"type_name\": \"{t}\", \"state\": \"bounded\", \
+                         \"tx_max_serialized_size\": {}, \"rx_max_serialized_size\": {rx}}}",
+                        rx - 4
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"schema_version\": 1, \"producer\": \"nros-codegen\", \
+                 \"package\": \"auo_msgs\", \
+                 \"derivation\": \"nros_serdes::size::max_serialized_size\", \
+                 \"types\": [{}]}}",
+                rows.join(", ")
+            )
+        };
+        let ws = tempfile::tempdir().unwrap();
+        let src = ws.path().join("src");
+        let msgs = src.join("auo_msgs");
+        std::fs::create_dir_all(msgs.join("msg")).unwrap();
+        for name in ["Small", "Mid", "Big"] {
+            std::fs::write(msgs.join(format!("msg/{name}.msg")), "int32 v\n").unwrap();
+        }
+        std::fs::write(
+            msgs.join("package.xml"),
+            "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>auo_msgs</name>\n  \
+             <version>0.1.0</version>\n  <description>d</description>\n  \
+             <maintainer email=\"a@b.c\">m</maintainer>\n  <license>MIT</license>\n  \
+             <member_of_group>rosidl_interface_packages</member_of_group>\n</package>\n",
+        )
+        .unwrap();
+        let node = src.join("chain_host");
+        std::fs::create_dir_all(&node).unwrap();
+        std::fs::write(
+            node.join("package.xml"),
+            "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>chain_host</name>\n  \
+             <version>0.1.0</version>\n  <description>d</description>\n  \
+             <maintainer email=\"a@b.c\">m</maintainer>\n  <license>MIT</license>\n  \
+             <depend>auo_msgs</depend>\n</package>\n",
+        )
+        .unwrap();
+        // The metadata probe's codegen root (what the seed reads) and the
+        // leaf's `generated/` tree (what the cargo road reads): one table,
+        // because a bound is a property of the declaration, not of the road.
+        let probe = ws.path().join("probe/nano_ros_c");
+        let generated = ws.path().join("generated");
+        for root in [&probe, &generated] {
+            std::fs::create_dir_all(root.join("auo_msgs")).unwrap();
+            std::fs::write(
+                root.join("auo_msgs")
+                    .join(rosidl_codegen::INVENTORY_JSON_NAME),
+                &table_json,
+            )
+            .unwrap();
+        }
+
+        let inv = inventory(vec![
+            sub("auo_msgs/msg/Small", "/small", Some(1)),
+            sub("auo_msgs/msg/Mid", "/mid", Some(1)),
+            sub("auo_msgs/msg/Big", "/big_a", Some(1)),
+            sub("auo_msgs/msg/Big", "/big_b", Some(1)),
+        ]);
+
+        // `nros configure`'s seed, and the table paths its record names.
+        let resolved = tempfile::tempdir().unwrap();
+        let search = src.clone().into_os_string();
+        crate::message_bound_knobs::write_west_seed_over(
+            resolved.path(),
+            std::slice::from_ref(&probe),
+            std::slice::from_ref(&node),
+            Some(&inv.to_cmake()),
+            Some(&search),
+            crate::message_bound_knobs::SeedBasis::ClosureAllowed,
+        )
+        .unwrap_or_else(|e| panic!("not seeded: {e:?}"));
+        let record = std::fs::read_to_string(
+            resolved
+                .path()
+                .join(crate::message_bound_knobs::RESOLVED_MESSAGE_BOUNDS_INPUTS_NAME),
+        )
+        .unwrap();
+        let files = record
+            .lines()
+            .find_map(|l| l.strip_prefix("set(NROS_RESOLVED_BOUNDS_TABLE_FILES [==["))
+            .and_then(|l| l.strip_suffix("]==])"))
+            .unwrap_or_else(|| panic!("the record names no table files:\n{record}"));
+        let seeded: Vec<std::path::PathBuf> = files.split(';').map(Into::into).collect();
+        assert_eq!(
+            seeded,
+            vec![
+                probe
+                    .join("auo_msgs")
+                    .join(rosidl_codegen::INVENTORY_JSON_NAME)
+            ]
+        );
+
+        // The cmake road: `--from-model`, handed the seed's tables.
+        let ceiling = rosidl_codegen::bounds::DEFAULT_SMALL_CLASS_CEILING;
+        let image = |build_dir, tables| ModelImage {
+            wiring: Wiring::Composed(&inv),
+            bound_inventories: tables,
+            horizon: ModelHorizon::new("a cmake entry"),
+            ..unwired(
+                build_dir,
+                "chain_host_entry",
+                &ParamDeclarations::Absent,
+                InfraServices::default(),
+            )
+        };
+        let (cmake_dir, bare_dir) = (ws.path().join("cmake"), ws.path().join("bare"));
+        let cmake = write_for_model(&image(&cmake_dir, &seeded))
+            .unwrap()
+            .expect("a composed inventory always writes");
+        let nros_sizing_descriptor::Fact::Stated(cmake_classes) =
+            nros_sizing_descriptor::subscriber_payload_classes(&cmake.desc, ceiling)
+        else {
+            panic!(
+                "the cmake road derived no payload classes: {:?}",
+                nros_sizing_descriptor::subscriber_payload_classes(&cmake.desc, ceiling)
+            );
+        };
+
+        // The cargo road: the leaf's join over its `generated/` tables.
+        let cargo_tables = crate::leaf_payload_classes::generated_bound_tables(ws.path());
+        let crate::leaf_payload_classes::PayloadClasses::Derived(cargo) =
+            crate::leaf_payload_classes::join(&inv, ceiling, || {
+                crate::leaf_payload_classes::bound_inventory_from_tables(&cargo_tables)
+            })
+        else {
+            panic!("the cargo road derived no payload classes");
+        };
+        assert_eq!(
+            (
+                cmake_classes.large_count,
+                cmake_classes.large_max,
+                cmake_classes.small_max
+            ),
+            (cargo.large_count, cargo.large_max, cargo.small_max),
+            "the two roads disagree about one image"
+        );
+        assert_eq!(
+            (cargo.large_count, cargo.large_max, cargo.small_max),
+            (2, 3616, 1572)
+        );
+        let cargo_rows: std::collections::BTreeMap<String, BoundState> =
+            crate::leaf_payload_classes::bound_inventory_from_tables(&cargo_tables)
+                .unwrap()
+                .into_iter()
+                .collect();
+        for ep in cmake
+            .desc
+            .endpoints
+            .iter()
+            .filter(|e| e.kind == nros_sizing_descriptor::EndpointKind::Subscription)
+        {
+            let Some(BoundState::Bounded { rx, .. }) = cargo_rows.get(&ep.type_name) else {
+                panic!("the cargo road prices no {}", ep.type_name);
+            };
+            assert_eq!(ep.wire_bound_bytes().stated(), Some(rx), "{}", ep.topic);
+        }
+
+        // Negative control: no table, which is what the cmake road handed the
+        // writer for a Rust entry before -- every row refused, no classes.
+        let bare = write_for_model(&image(&bare_dir, &[]))
+            .unwrap()
+            .expect("a composed inventory always writes");
+        assert!(
+            nros_sizing_descriptor::subscriber_payload_classes(&bare.desc, ceiling)
+                .refusal()
+                .is_some(),
+            "a road handed no table derived payload classes"
+        );
+    }
+
     /// phase-486 W4 -- ONE writer for both shapes, so the stale rule holds
     /// across them: a contract's full file, then the contract deleted and no
     /// store, leaves NO file -- not the full one sizing from a deleted contract.
