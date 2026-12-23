@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Generate the cases of nros-orchestration-ir's rta_check differential test.
+
+Writes rlm's `rta-check` case format (rlm `proofs/docs/rta-check-format.md`,
+version 1), one case per line, to stdout. Each claim's numbers are the
+response-time analysis's own fixed points for that task, then perturbed or
+left as found, so the cases reach every answer: bounded, not shown, and each
+reason a premise can fail. The Lean checker is the oracle; nothing here
+decides an answer.
+
+    scripts/dev/gen-rta-check-cases.py > \\
+        packages/core/nros-orchestration-ir/tests/data/rta_check/cases.jsonl
+
+The answers are made by rlm's `lake exe rta-check` (see the README beside the
+cases). The seed is fixed, so the output is the same on every run.
+"""
+
+import json
+import random
+import sys
+
+SEED = 7633
+CASES = 600
+CAP = 2000  # a busy period longer than this is not followed to its end
+
+
+def eta(t, j, d):
+    return (d + j + t - 1) // t
+
+
+class Core:
+    def __init__(self, tasks):
+        self.t = tasks
+        self.n = len(tasks)
+
+    def demand(self, m, d):
+        t = self.t[m]
+        return eta(t["period"], t["jitter"], d) * t["cost"]
+
+    def before(self, i, m):
+        ti, tm = self.t[i], self.t[m]
+        return m != i and (
+            tm["level"] < ti["level"] or (tm["level"] == ti["level"] and tm["rank"] <= ti["rank"])
+        )
+
+    def competes(self, i, m):
+        return m == i or self.before(i, m)
+
+    def preempts(self, i, m):
+        return m != i and self.t[m]["level"] < self.t[i]["threshold"]
+
+    def pass_count_min(self, i, L):
+        out = []
+        ti = self.t[i]
+        for m in range(self.n):
+            tm = self.t[m]
+            if tm["level"] == ti["level"] and ti["rank"] < tm["rank"]:
+                comp = sum(
+                    eta(self.t[p]["period"], self.t[p]["jitter"], L)
+                    for p in range(self.n)
+                    if self.competes(i, p)
+                )
+                same = sum(
+                    eta(self.t[p]["period"], self.t[p]["jitter"], L)
+                    for p in range(self.n)
+                    if self.competes(i, p) and self.t[p]["level"] == ti["level"]
+                )
+                out.append(min((1 + comp) * tm["cost"], (1 + 2 * same) * tm["cost"]))
+            else:
+                out.append(0)
+        return out
+
+    def blocking(self, i):
+        ti = self.t[i]
+        b = 0
+        for tm in self.t:
+            if tm["threshold"] <= ti["level"] and (
+                ti["level"] < tm["level"]
+                or (ti["level"] == tm["level"] and ti["rank"] < tm["rank"])
+            ):
+                b = max(b, tm["cost"])
+        return b
+
+    def solve(self, i, counted, short=0):
+        """The fixed points for task i: (blocking, length, starts, ends), or
+        None when the busy period runs past CAP. `counted` says whether the
+        task's level charges the pass count; `short` charges that much less
+        of it, so the numbers fall just short of what the check asks."""
+        t = self.t[i]
+        B = self.blocking(i)
+        L = max(1, B + t["cost"])
+        for _ in range(CAP):
+            X = max(0, sum(self.pass_count_min(i, L)) - short) if counted else 0
+            nxt = B + X + sum(self.demand(m, L) for m in range(self.n) if self.competes(i, m))
+            nxt = max(nxt, 1)
+            if nxt == L:
+                break
+            if nxt > CAP:
+                return None
+            L = nxt
+        else:
+            return None
+        X = max(0, sum(self.pass_count_min(i, L)) - short) if counted else 0
+        starts, ends = [], []
+        for q in range(eta(t["period"], t["jitter"], L)):
+            s = B + X + q * t["cost"]
+            for _ in range(CAP):
+                nxt = B + X + q * t["cost"] + sum(
+                    self.demand(m, s + 1) for m in range(self.n) if self.before(i, m)
+                )
+                if nxt == s:
+                    break
+                if nxt > CAP:
+                    return None
+                s = nxt
+            f = s + t["cost"]
+            for _ in range(CAP):
+                nxt = s + t["cost"] + sum(
+                    max(0, self.demand(m, f) - self.demand(m, s + 1))
+                    for m in range(self.n)
+                    if self.preempts(i, m)
+                )
+                if nxt == f:
+                    break
+                if nxt > CAP:
+                    return None
+                f = nxt
+            starts.append(s)
+            ends.append(f)
+        return B, L, starts, ends
+
+
+def least_bound(t, ends, origin):
+    r = 0
+    for q, f in enumerate(ends):
+        qt = q * t["period"]
+        if origin == "nominal":
+            r = max(r, f + t["jitter"] - qt)
+        else:
+            r = max(r, f - max(0, qt - t["jitter"]))
+    return max(r, 0)
+
+
+def shares(tasks, i):
+    return any(m != i and tasks[m]["level"] == tasks[i]["level"] for m in range(len(tasks)))
+
+
+def none_on(tasks, key, level):
+    return all(
+        tasks[m]["level"] != level or tasks[m].get(key) is False or not shares(tasks, m)
+        for m in range(len(tasks))
+    )
+
+
+def calm(tasks, slot, level):
+    slots = slot if slot is not None else list(range(len(tasks)))
+    shared = any(
+        p != q
+        and tasks[p]["level"] == level
+        and tasks[q]["level"] == level
+        and slots[p] == slots[q]
+        for p in range(len(tasks))
+        for q in range(len(tasks))
+    )
+    return none_on(tasks, "waits", level) and not shared
+
+
+def gen_case(rng, k):
+    n = rng.randint(1, 5)
+    tasks = []
+    for _ in range(n):
+        level = rng.randint(0, 2)
+        tasks.append(
+            {
+                "level": level,
+                "rank": rng.randint(0, 3),
+                "threshold": rng.randint(0, level),
+                "cost": rng.randint(1, 4),
+                "period": rng.choice([5, 8, 10, 12, 16, 20, 25, 40]),
+                "jitter": rng.choice([0, 0, 0, 1, 2, 3]),
+                "budgeted": False,
+                "suspends": False,
+                "waits": rng.random() < 0.15,
+                "bursts": rng.random() < 0.15,
+            }
+        )
+    slot = list(range(n))
+    locks, tail = False, False
+    roll = rng.random()
+    if roll < 0.05:
+        slot = None
+    elif roll < 0.10 and n >= 2:
+        # Two tasks of one queue: valid when they share a level and a rank.
+        p, q = rng.sample(range(n), 2)
+        slot[q] = slot[p]
+        if rng.random() < 0.6:
+            tasks[q]["level"] = tasks[p]["level"]
+            tasks[q]["rank"] = tasks[p]["rank"]
+            tasks[q]["threshold"] = tasks[p]["threshold"]
+    elif roll < 0.13:
+        locks = rng.choice([None, True])
+    elif roll < 0.16:
+        tail = rng.choice([None, True])
+    elif roll < 0.19:
+        m = rng.randrange(n)
+        key = rng.choice(["budgeted", "suspends", "waits", "bursts"])
+        tasks[m][key] = None
+    elif roll < 0.21:
+        m = rng.randrange(n)
+        tasks[m]["period"] = 0
+    elif roll < 0.23:
+        m = rng.randrange(n)
+        tasks[m]["threshold"] = tasks[m]["level"] + 1
+    origin = rng.choice(["nominal", "actual"])
+    mode = "answerAll" if rng.random() < 0.4 else "answer"
+    ok_core = all(t["period"] > 0 and t["threshold"] <= t["level"] for t in tasks)
+    core = Core(tasks) if ok_core else None
+    claimed = list(range(n)) if mode == "answerAll" else rng.sample(range(n), rng.randint(1, n))
+    claims = []
+    for i in claimed:
+        lvl = tasks[i]["level"]
+        if mode == "answer" or none_on(tasks, "bursts", lvl):
+            counted = not (none_on(tasks, "bursts", lvl) and calm(tasks, slot, lvl))
+        else:
+            counted = not calm(tasks, slot, lvl)
+        # Some claims charge one unit less of the pass count than the check
+        # asks: the check must catch a count that is too small.
+        short = 1 if counted and rng.random() < 0.3 else 0
+        sol = core.solve(i, counted, short) if core else None
+        if sol is None:
+            B, L = rng.randint(0, 4), rng.randint(1, 30)
+            starts = sorted(rng.randint(0, L) for _ in range(rng.randint(0, 3)))
+            ends = [s + rng.randint(0, 5) for s in starts]
+        else:
+            B, L, starts, ends = sol
+        claim_origin = "nominal" if mode == "answerAll" and not none_on(tasks, "bursts", lvl) else origin
+        R = least_bound(tasks[i], ends, claim_origin)
+        p = rng.random()
+        if p < 0.15:
+            R = max(0, R - 1)
+        elif p < 0.22 and starts:
+            j = rng.randrange(len(starts))
+            starts[j] = max(0, starts[j] - 1)
+        elif p < 0.28 and starts:
+            starts.pop()
+            ends.pop()
+        elif p < 0.33:
+            B = max(0, B - 1)
+        elif p < 0.38:
+            L = max(0, L - 1)
+        elif p < 0.40 and tasks[i]["bursts"] is not False and R < tasks[i]["period"]:
+            # A burst's bound at its period: not below it, as a burst asks.
+            R = tasks[i]["period"]
+        elif p < 0.45:
+            # Larger numbers than needed, with a larger bound.
+            B, L, R = B + 1, L + 3, R + 3
+            starts = [s + 1 for s in starts]
+            ends = [f + 1 for f in ends]
+        claims.append(
+            {"task": i, "R": R, "found": {"blocking": B, "length": L, "starts": starts, "ends": ends}}
+        )
+    rng.shuffle(claims)
+    return {
+        "format": 1,
+        "id": f"gen-{k:04d}",
+        "producer": {"name": "nano-ros gen-rta-check-cases.py", "version": "1"},
+        "facts": {
+            "tasks": tasks,
+            "locks": locks,
+            "tail": tail,
+            "slot": slot,
+        },
+        "origin": origin,
+        "check": mode,
+        "claims": claims,
+    }
+
+
+def main():
+    rng = random.Random(SEED)
+    for k in range(CASES):
+        sys.stdout.write(json.dumps(gen_case(rng, k), separators=(",", ":")) + "\n")
+
+
+if __name__ == "__main__":
+    main()

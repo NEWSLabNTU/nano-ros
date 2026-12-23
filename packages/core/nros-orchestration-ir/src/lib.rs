@@ -100,6 +100,8 @@ pub mod evidence;
 pub mod link_mode;
 pub mod mapper_input;
 pub mod rta;
+// rlm's proved check of a response-time bound (`Check.answer`), ported.
+pub mod rta_check;
 // #6310: how far each C can grow before a verdict changes.
 pub mod sensitivity;
 // phase-462 W4 -- a contract mode lowered to a variant of the monitor tables.
