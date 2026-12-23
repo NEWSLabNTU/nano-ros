@@ -81,6 +81,11 @@ pub struct FixedPoint {
     /// The records the last round's verdicts were analysed on: one per arrival
     /// stream of a subscription, and every release derived later resolved.
     pub records: Vec<CallbackRecord>,
+    // GitHub #6330 (RFC-0151 M6): the sensitivity view.
+    /// Per core, how far each stated C can grow before a verdict that holds
+    /// is lost, on the last round's task set. A row whose callback's final
+    /// verdict does not hold (a refusal the fixed point added) is dropped.
+    pub sensitivity: Vec<nros_orchestration_ir::sensitivity::CoreHeadroom>,
 }
 
 impl FixedPoint {
@@ -1847,6 +1852,21 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
             &fed,
         )
     };
+    let sensitivity_of = |arrivals: &Arrivals, drains: &Drains| {
+        rta::sensitivity_levels_charged(
+            &dir.levels,
+            &records_of(arrivals, drains),
+            rir.kernel_budget,
+            rir.arrival_waits_a_pass,
+            &rir.overheads,
+            rir.cores.n_cores.unwrap_or(1),
+            rir.rmw(),
+            rir.executors.as_ref(),
+            &ir.tir.tail,
+            &ir.tir.reaction_hook,
+            &drain_loads(rir, &drained),
+        )
+    };
     let analyse = |arrivals: &Arrivals, drains: &Drains| {
         let records = records_of(arrivals, drains);
         // GitHub #6852: each drain is load on its executor too, charged to
@@ -1958,11 +1978,28 @@ pub fn iterate(ir: &Ir) -> Option<FixedPoint> {
         verdicts = analyse(&arrivals, &drains);
         rounds.push(Round { releases: capped });
     }
+    let holds = |cb: &str| {
+        verdicts.iter().flat_map(|c| &c.verdicts).any(|v| {
+            v.callback == cb
+                && matches!(
+                    v.outcome,
+                    rta::Outcome::Meets { .. } | rta::Outcome::MeetsWeaklyHard { .. }
+                )
+        })
+    };
+    let sensitivity = sensitivity_of(&arrivals, &drains)
+        .into_iter()
+        .map(|mut c| {
+            c.rows.retain(|h| holds(&h.callback));
+            c
+        })
+        .collect();
     let mut fp = FixedPoint {
         rounds,
         verdicts,
         settled,
         records: records_for(&ir.tir.callback_records, &arrivals),
+        sensitivity,
     };
     sampled_backlog(&f, &arrivals, &mut fp);
     Some(fp)

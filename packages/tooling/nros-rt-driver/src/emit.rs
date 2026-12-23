@@ -287,12 +287,21 @@ impl Compilation {
                         .collect(),
                 )
             });
+        // GitHub #6330 (RFC-0151 M6): how far each stated C can grow, one
+        // entry per core, for the sensitivity view. `null` when the fixed
+        // point did not run. Adding the field keeps `SCHEMA_VERSION`.
+        let sensitivity = self
+            .results
+            .get::<Option<nros_rt_passes::fixed_point::FixedPoint>>("fixed-point")
+            .and_then(Option::as_ref)
+            .map_or(Value::Null, |fp| to_value(&fp.sensitivity));
         json!({
             "passes": self.results.names().collect::<Vec<_>>(),
             "findings": findings,
             "assumptions": assumptions,
             "rta": rta,
             "chains": chains,
+            "sensitivity": sensitivity,
         })
     }
 }

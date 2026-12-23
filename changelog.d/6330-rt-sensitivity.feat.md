@@ -1,0 +1,1 @@
+New `nros rt sensitivity [<image>]`: for each callback with a stated execution time, how far that time can grow before a deadline met today is lost, the headroom in microseconds and as a share, and which callback misses first; a headroom under a fifth is marked tight. `nros rt report` gains the same table.

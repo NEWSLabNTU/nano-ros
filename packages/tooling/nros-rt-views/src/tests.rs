@@ -717,3 +717,70 @@ fn the_json_export_holds_the_four_levels() {
         assert!(v[k].is_object(), "{k}: {v:#}");
     }
 }
+
+// GitHub #6330 -- the sensitivity view.
+
+fn with_sensitivity(sens: Value) -> Levels {
+    let mut l = levels();
+    l.report["sensitivity"] = sens;
+    l
+}
+
+/// Each row puts C, its evidence, the largest C that keeps every verdict,
+/// the headroom and the callback that misses first side by side; a headroom
+/// under a fifth of C is tight; a C nothing depends on says so.
+#[test]
+fn the_sensitivity_view_states_each_cs_headroom_and_what_misses_first() {
+    let s = Sensitivity::of(&with_sensitivity(json!([{"core": null, "rows": [
+        {"callback": "/a/tick", "c_us": 2_000, "max_c_us": 5_000, "limited_by": "/b/tick"},
+        {"callback": "/b/tick", "c_us": 9_000, "max_c_us": 9_500, "limited_by": "/b/tick"},
+        {"callback": "/c/sub", "c_us": 10, "max_c_us": null, "limited_by": null},
+    ]}])));
+    assert!(s.analysed);
+    assert_eq!(s.rows.len(), 3);
+    let a = &s.rows[0];
+    assert_eq!(
+        (a.headroom_us, a.headroom_percent, a.tight),
+        (Some(3_000), Some(150), false)
+    );
+    assert_eq!(a.evidence.as_deref(), Some("measured"));
+    let b = &s.rows[1];
+    assert_eq!(
+        (b.headroom_us, b.headroom_percent, b.tight),
+        (Some(500), Some(5), true)
+    );
+    let text = s.text();
+    assert!(
+        text.contains(
+            "/a/tick: C 2000 (measured) can grow to 5000 (+3000, 150%) before `/b/tick` misses"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("/b/tick: C 9000 (measured) can grow to 9500 (+500, 5%) before `/b/tick` misses: tight, under 20% of C"), "{text}");
+    assert!(
+        text.contains("/c/sub: C 10: no verdict depends on it below one hour"),
+        "{text}"
+    );
+    let json = serde_json::to_value(&s).expect("serialises");
+    assert_eq!(json["schema"], "nros-rt-view-sensitivity");
+    assert!(
+        report_html(&with_sensitivity(json!([{"core": null, "rows": [
+        {"callback": "/a/tick", "c_us": 2_000, "max_c_us": 5_000, "limited_by": "/b/tick"}]}])))
+        .contains("<h2>Sensitivity</h2>")
+    );
+}
+
+/// No analysis is not the same as no rows: the view says which.
+#[test]
+fn the_sensitivity_view_tells_not_analysed_from_no_rows() {
+    let none = Sensitivity::of(&with_sensitivity(Value::Null));
+    assert!(!none.analysed);
+    assert!(none.text().contains("not analysed"), "{}", none.text());
+    let empty = Sensitivity::of(&with_sensitivity(json!([{"core": null, "rows": []}])));
+    assert!(empty.analysed && empty.rows.is_empty());
+    assert!(
+        empty
+            .text()
+            .contains("no callback with a stated C has a verdict that holds")
+    );
+}

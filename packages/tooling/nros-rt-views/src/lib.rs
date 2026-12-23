@@ -47,10 +47,12 @@ mod chains;
 mod compare;
 mod export;
 mod html;
+mod sensitivity;
 pub use chains::{ChainRoute, ChainStep, ChainTerm, Chains};
 pub use compare::{Check, Compare, CompareRow, OBSERVED_SCHEMA, Run};
 pub use export::{EXPORT_VERSION, Graph, export_dot, export_json};
 pub use html::report_html;
+pub use sensitivity::{Sensitivity, SensitivityRow, TIGHT_PERCENT};
 
 /// The version of every view's JSON. Raised when a field is renamed, removed
 /// or changes meaning; adding a field keeps it.

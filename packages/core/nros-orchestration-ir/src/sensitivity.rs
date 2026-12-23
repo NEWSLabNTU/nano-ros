@@ -31,6 +31,17 @@ const MAX_C_US: u64 = 3_600_000_000;
 /// hand is routinely wrong by more than that.
 pub const TIGHT_HEADROOM_PERCENT: u64 = 20;
 
+// GitHub #6330 (RFC-0151 M6): the sensitivity view's rows, per core.
+/// One core's sensitivity: a row per callback with a stated C.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CoreHeadroom {
+    /// The core, or `None` on an image whose work is not placed on a core.
+    pub core: Option<u32>,
+    /// One row per callback with a stated C, in the order the core lists
+    /// them.
+    pub rows: Vec<Headroom>,
+}
+
 /// One callback's sensitivity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Headroom {

@@ -1854,6 +1854,89 @@ pub fn analyse_levels_charged(
     hook: &ReactionHook,
     drains: &std::collections::BTreeMap<usize, Drain>,
 ) -> Vec<CoreVerdicts> {
+    cores_charged(
+        plans,
+        records,
+        kernel_budget,
+        arrival_waits_a_pass,
+        overheads,
+        n_cores,
+        rmw,
+        executors,
+        tail,
+        hook,
+        drains,
+    )
+    .into_iter()
+    .map(|(plan_core, core)| CoreVerdicts {
+        core: plan_core,
+        verdicts: analyse(&core)
+            .into_iter()
+            .filter(|v| v.callback != DRAIN)
+            .collect(),
+        backend: rmw.verdicts(&core, records),
+    })
+    .collect()
+}
+
+// GitHub #6330 (RFC-0151 M6): the sensitivity view analyses the same cores.
+/// Per core of [`analyse_levels_charged`], how far each stated C can grow
+/// before a verdict that holds is lost ([`crate::sensitivity::sensitivity`]),
+/// on exactly the task set the verdicts were analysed on.
+#[allow(clippy::too_many_arguments)]
+pub fn sensitivity_levels_charged(
+    plans: &[crate::levels::LevelPlan],
+    records: &[crate::callback_record::CallbackRecord],
+    kernel_budget: bool,
+    arrival_waits_a_pass: Option<bool>,
+    overheads: &Overheads,
+    n_cores: u16,
+    rmw: RmwFacts<'_>,
+    executors: Option<&ExecutorFacts>,
+    tail: &[TailPiece],
+    hook: &ReactionHook,
+    drains: &std::collections::BTreeMap<usize, Drain>,
+) -> Vec<crate::sensitivity::CoreHeadroom> {
+    cores_charged(
+        plans,
+        records,
+        kernel_budget,
+        arrival_waits_a_pass,
+        overheads,
+        n_cores,
+        rmw,
+        executors,
+        tail,
+        hook,
+        drains,
+    )
+    .into_iter()
+    .map(|(plan_core, core)| crate::sensitivity::CoreHeadroom {
+        core: plan_core,
+        rows: crate::sensitivity::sensitivity(&core)
+            .into_iter()
+            .filter(|h| h.callback != DRAIN)
+            .collect(),
+    })
+    .collect()
+}
+
+/// The task set of each plan, as [`analyse_levels_charged`] analyses it,
+/// with the plan's core.
+#[allow(clippy::too_many_arguments)]
+fn cores_charged(
+    plans: &[crate::levels::LevelPlan],
+    records: &[crate::callback_record::CallbackRecord],
+    kernel_budget: bool,
+    arrival_waits_a_pass: Option<bool>,
+    overheads: &Overheads,
+    n_cores: u16,
+    rmw: RmwFacts<'_>,
+    executors: Option<&ExecutorFacts>,
+    tail: &[TailPiece],
+    hook: &ReactionHook,
+    drains: &std::collections::BTreeMap<usize, Drain>,
+) -> Vec<(Option<u32>, Core)> {
     plans
         .iter()
         .enumerate()
@@ -1875,14 +1958,7 @@ pub fn analyse_levels_charged(
                 charge_drain(&mut core, boot, d);
             }
             apply_reaction_hook(&mut core, hook);
-            CoreVerdicts {
-                core: plan.core,
-                verdicts: analyse(&core)
-                    .into_iter()
-                    .filter(|v| v.callback != DRAIN)
-                    .collect(),
-                backend: rmw.verdicts(&core, records),
-            }
+            (plan.core, core)
         })
         .collect()
 }

@@ -469,6 +469,14 @@ or the **chain graph** (each event chain's input routes, step by step, each hop 
 image with no merges or no chains gives an empty graph, not an error. AMALTHEA follows; Cheddar and MAST are
 not planned in M6.
 
+*Amended 2026-12-23 (M6, #6330): the sensitivity view.* The report level carries `sensitivity`, one entry per
+core: for each callback with a stated C whose own verdict holds, the largest C that keeps every verdict that
+holds today (#6310's search, RFC-0150 S7.R10), computed once on the task set the fixed point's last round
+analysed; `null` when the fixed point did not run. `nros rt sensitivity [<image>] [--json]` shows per row C
+with its evidence, that largest C, the headroom in µs and as a share of C, and the callback that misses first,
+marking a headroom under a fifth of C as tight (the `rt-headroom` lint's threshold); `nros rt report` gains the
+same table. A C no verdict depends on below one hour says so.
+
 *Amended 2026-12-23 (M5, #6329): (m, K) and loss on a chain.* A chain's `miss` requirement (`max` in `in`,
 `max_consecutive`) reaches the chain verdict. Under a bound within `max_latency` no job misses (S7.R8: Meets
 implies zero misses), so the requirement holds. Under a bound above it, whether at most m of K jobs miss
