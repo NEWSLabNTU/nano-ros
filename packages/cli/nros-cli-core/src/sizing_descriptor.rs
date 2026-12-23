@@ -6818,10 +6818,19 @@ contracts:
     /// The image mirrors the one this was found on: received types of 1060,
     /// 1572 and 3616 bytes, the last on two subscriptions, so the crate
     /// default (1024-byte small block, two 16 KiB large blocks) refused the
-    /// 1060 type into a large class it had no room in. Negative control: the
-    /// same image with no table, which is what the cmake road wrote before.
+    /// 1060 type into a large class it had no room in. As on that image, the
+    /// two 3616-byte subscriptions are on E2E companion topics, so each
+    /// receives the bound plus the companion wrapper, and both roads must
+    /// price that: the large class is 3616 + 35, and those rows'
+    /// `wire_bound_bytes` carry the wrapper too. Negative control: the same
+    /// image with no table, which is what the cmake road wrote before.
     #[test]
     fn the_cmake_road_handed_the_seed_tables_derives_the_cargo_road_payload_classes() {
+        use nros_orchestration_ir::e2e_companion::RECEIVE_OVERHEAD_BYTES as WRAPPER;
+        fn companion(mut d: EntityDecl) -> EntityDecl {
+            d.companion_overhead = Some(WRAPPER);
+            d
+        }
         const TYPES: [(&str, usize); 3] = [
             ("auo_msgs/msg/Small", 1060),
             ("auo_msgs/msg/Mid", 1572),
@@ -6889,8 +6898,8 @@ contracts:
         let inv = inventory(vec![
             sub("auo_msgs/msg/Small", "/small", Some(1)),
             sub("auo_msgs/msg/Mid", "/mid", Some(1)),
-            sub("auo_msgs/msg/Big", "/big_a", Some(1)),
-            sub("auo_msgs/msg/Big", "/big_b", Some(1)),
+            companion(sub("auo_msgs/msg/Big", "/big_a", Some(1))),
+            companion(sub("auo_msgs/msg/Big", "/big_b", Some(1))),
         ]);
 
         // `nros configure`'s seed, and the table paths its record names.
@@ -6972,7 +6981,7 @@ contracts:
         );
         assert_eq!(
             (cargo.large_count, cargo.large_max, cargo.small_max),
-            (2, 3616, 1572)
+            (2, 3616 + WRAPPER, 1572)
         );
         let cargo_rows: std::collections::BTreeMap<String, BoundState> =
             crate::leaf_payload_classes::bound_inventory_from_tables(&cargo_tables)
@@ -6988,7 +6997,17 @@ contracts:
             let Some(BoundState::Bounded { rx, .. }) = cargo_rows.get(&ep.type_name) else {
                 panic!("the cargo road prices no {}", ep.type_name);
             };
-            assert_eq!(ep.wire_bound_bytes().stated(), Some(rx), "{}", ep.topic);
+            let wrapper = if ep.topic.starts_with("/big_") {
+                WRAPPER
+            } else {
+                0
+            };
+            assert_eq!(
+                ep.wire_bound_bytes().stated(),
+                Some(&(rx + wrapper)),
+                "{}",
+                ep.topic
+            );
         }
 
         // Negative control: no table, which is what the cmake road handed the
