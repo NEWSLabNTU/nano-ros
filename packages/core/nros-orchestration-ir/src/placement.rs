@@ -431,7 +431,7 @@ pub(crate) fn place_by_analysis(
             {
                 let limit = h.limited_by.as_deref().unwrap_or("?");
                 accepted_tight.insert(format!(
-                    "`{}`'s C of {} µs can grow by {} µs before `{limit}` misses its deadline",
+                    "`{}`'s C of {} µs can grow by {} µs before `{limit}` is not shown to meet its deadline",
                     h.callback,
                     h.c_us,
                     h.headroom_us().unwrap_or(0)

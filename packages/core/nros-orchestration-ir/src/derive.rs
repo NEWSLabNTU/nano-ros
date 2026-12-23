@@ -1965,7 +1965,8 @@ mod tests {
     }
 
     /// #6310: a Meets close to its limit is reported with the headroom of
-    /// the execution time behind it, and the callback that misses first.
+    /// the execution time behind it, and the callback first not shown to meet
+    /// its deadline.
     #[test]
     fn a_tight_meets_is_reported_with_its_headroom() {
         let tight = |d: &DerivedSchedule| {
@@ -1978,7 +1979,7 @@ mod tests {
         // `/b` (C 5.2 ms, D 20 ms) shares a level with `/c` (C 5 ms) and
         // `/d`. It is a timer, so it can wait for both (GitHub #7428):
         // R(/b) = 5 + 9 + 5.2 = 19.2 ms. Any of the three can grow by 0.8 ms
-        // before `/b` misses, under a fifth of each.
+        // before `/b` is not shown to meet its deadline, under a fifth of each.
         let d = four_nodes_on_two_cores(|p| {
             let d = p.boundaries.get_mut("/d/loop").unwrap();
             d.max_observed_cycles = 9_000;
@@ -1986,8 +1987,9 @@ mod tests {
         });
         let reason = tight(&d).expect("a tight Meets");
         for (node, c) in [("d", 9_000), ("b", 5_200), ("c", 5_000)] {
-            let want =
-                format!("`/{node}/loop`'s C of {c} µs can grow by 800 µs before `/b/loop` misses");
+            let want = format!(
+                "`/{node}/loop`'s C of {c} µs can grow by 800 µs before `/b/loop` is not shown to meet its deadline"
+            );
             assert!(reason.contains(&want), "{reason}");
         }
         assert!(!reason.contains("`/a/loop`"), "{reason}");

@@ -273,7 +273,7 @@ pub fn report_html(levels: &Levels) -> String {
     } else {
         h.push_str(
             "<table><tr><th>callback</th><th>C</th><th>evidence</th><th>max C</th>\
-             <th>headroom</th><th>misses first</th></tr>\n",
+             <th>headroom</th><th>first not shown to meet</th></tr>\n",
         );
         for r in &sens.rows {
             let head = match (r.headroom_us, r.headroom_percent) {

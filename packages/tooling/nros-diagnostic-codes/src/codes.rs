@@ -263,14 +263,16 @@ diagnostics! {
 
     // #6310, RFC-0151 D8: the sensitivity pass at L4.
     /// A callback meets its deadline, but an execution time behind the
-    /// bound can grow by less than a fifth before some callback misses. An
+    /// bound can grow by less than a fifth before some callback is not shown
+    /// to meet its deadline. An
     /// execution time stated by hand is routinely wrong by more than that.
     0030 RtHeadroomTight {
         title: "a deadline is met with little room for error in an execution time",
         surfaces: [Cli, BuildScript],
         remedy: "bound the execution time the reason names (measure it on the target or \
-                 name the tool that bounded it), shorten it, or give the callback that \
-                 misses first a longer deadline or a more urgent level",
+                 name the tool that bounded it), shorten it, or give a longer \
+                 deadline or a more urgent level to the callback first not shown to meet its \
+                 deadline",
         lint: ("rt-headroom", Warn),
     }
 

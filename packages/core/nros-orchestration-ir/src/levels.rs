@@ -124,7 +124,8 @@ pub enum LevelMethod {
     Capped,
     /// Rule 2, then rule 3 because the fewest feasible bands exceed the cap.
     ResponseTimeCapped,
-    /// Rule 2 on a searched order: the chain-aware order misses a deadline,
+    /// Rule 2 on a searched order: under the chain-aware order a callback is
+    /// not shown to meet its deadline,
     /// and Audsley's assignment found one that keeps every deadline
     /// (RFC-0150 S5.R12).
     ResponseTimeReordered,
@@ -527,7 +528,7 @@ fn ranked_response(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Option<
 }
 
 /// The least normalised slack `(D - R) / D` of the band `top..=bottom`'s
-/// jobs, or `None` when one of them misses its deadline.
+/// jobs, or `None` when one of them is not shown to meet its deadline.
 fn band_slack(jobs: &[Job], top: usize, bottom: usize) -> Option<f64> {
     let mut least = f64::INFINITY;
     for (i, j) in jobs.iter().enumerate() {
@@ -845,7 +846,7 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
                                     node: n.node.clone(),
                                     dim: "level-order",
                                     reason: format!(
-                                        "the chain-aware order misses a deadline on this \
+                                        "under the chain-aware order a callback on this core is not shown to meet its \
                                          core, and an order that keeps every deadline moves \
                                          this node from rank {from} to level position {to}; \
                                          the chains it is on are not checked against the new \

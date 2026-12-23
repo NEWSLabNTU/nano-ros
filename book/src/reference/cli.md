@@ -2265,7 +2265,7 @@ Commands:
   levels       The priority and level map: per core, the levels, their kernel priorities and classes, and the callbacks in each
   util         Utilisation: per core and per level, U, the bound that applies and the headroom
   chains       The chain waterfall: per event chain and input route, each step's terms, their sum against the chain's `max_latency`, and whether the requirement is met, missed or not shown (naming what is missing)
-  sensitivity  Sensitivity: per callback with a stated C, how far that C can grow before a verdict that holds today is lost, and which callback misses first
+  sensitivity  Sensitivity: per callback with a stated C, how far that C can grow before a verdict that holds today is lost, and which callback is first not shown to meet its deadline
   compare      Bound against observation: per callback, the observed maxima of a run (response time, execution time, missed deadlines) beside the bounds the analysis gave. An observation above its bound is an error: the bound was not one, so a fact it rests on is wrong
   export       Export the image's levels for other tools: `json` (the four levels in one versioned document) or `dot` (a Graphviz graph: the levels, the topics, or the event chains)
   report       Write every view and the findings into one self-contained HTML page that needs no network, for review or to attach to a pull request
@@ -2348,7 +2348,7 @@ Options:
 #### `nros rt sensitivity`
 
 ```text
-Sensitivity: per callback with a stated C, how far that C can grow before a verdict that holds today is lost, and which callback misses first
+Sensitivity: per callback with a stated C, how far that C can grow before a verdict that holds today is lost, and which callback is first not shown to meet its deadline
 
 Usage: nros rt sensitivity [OPTIONS] [IMAGE]
 

@@ -63,7 +63,7 @@ set(_NROS_DIAG_REMEDY_RtPremiseUnstated "state the fact the reason names: in the
 set(_NROS_DIAG_CODE_RtEvidenceWeak "NROS-0029")
 set(_NROS_DIAG_REMEDY_RtEvidenceWeak "bound the execution time the reason names in the board's WCET profile: measure it on the target with a stated margin, or name the tool that bounded it (`bound_method`)")
 set(_NROS_DIAG_CODE_RtHeadroomTight "NROS-0030")
-set(_NROS_DIAG_REMEDY_RtHeadroomTight "bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give the callback that misses first a longer deadline or a more urgent level")
+set(_NROS_DIAG_REMEDY_RtHeadroomTight "bound the execution time the reason names (measure it on the target or name the tool that bounded it), shorten it, or give a longer deadline or a more urgent level to the callback first not shown to meet its deadline")
 set(_NROS_DIAG_CODE_RtLevelInvalid "NROS-0031")
 set(_NROS_DIAG_REMEDY_RtLevelInvalid "report it to nano-ros with the image's `system.toml`, its launch file and contracts, and the full message; the fact it names is the one the compiler got wrong")
 set(_NROS_DIAG_CODE_RtFttiRealized "NROS-0032")

@@ -206,7 +206,7 @@ pub struct ResolvedHop {
 enum NoBound {
     /// The analysis gives it no verdict: a fact nobody stated.
     Gap(String),
-    /// Its verdict is a miss, unbounded or refused: the hop has no bound (RFC-0151
+    /// Its verdict is not shown to meet its deadline, unbounded or refused: the hop has no bound (RFC-0151
     /// D7 step 4, as the fixed point reads a missing producer), never a gap
     /// that reads as bounded once stated.
     Unbounded(String),
@@ -218,7 +218,7 @@ fn bound_of(v: &Verdict, name: &str) -> Result<u64, NoBound> {
     match &v.outcome {
         Outcome::Meets { r_us } | Outcome::MeetsWeaklyHard { r_us, .. } => Ok(*r_us),
         Outcome::Misses { why, .. } => Err(NoBound::Unbounded(format!(
-            "`{name}` misses its deadline: {why}"
+            "`{name}` is not shown to meet its deadline: {why}"
         ))),
         // A missing fact or a refusal: either way the hop has no bound here,
         // as before the two were told apart (#6711).

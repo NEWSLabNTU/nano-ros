@@ -136,7 +136,7 @@ impl Sensitivity {
                 (Some(max), Some(h)) => {
                     let _ = writeln!(
                         out,
-                        "{}: C {}{evidence} can grow to {max} (+{h}, {}%) before `{}` misses{}",
+                        "{}: C {}{evidence} can grow to {max} (+{h}, {}%) before `{}` is not shown to meet its deadline{}",
                         r.callback,
                         r.c_us,
                         r.headroom_percent.unwrap_or(0),
