@@ -1238,3 +1238,31 @@ fn nros_rt_chains_prints_both_acceptance_rows_from_the_files() {
         "{e}"
     );
 }
+
+/// M6's sensitivity view on a real analysis: the fully stated image's
+/// callbacks whose verdicts hold each have a row, printed by the real
+/// `nros rt sensitivity` from the level files on disk, and each row's
+/// largest C is above its C.
+// GitHub #6330 (RFC-0151 M6).
+#[test]
+fn nros_rt_sensitivity_prints_each_stated_cs_headroom_from_the_files() {
+    let c = compile_placed_with(
+        &resolve(BOUNDED, "bounded-sensitivity"),
+        &bounded_facts("stub", &bounded_system_toml()),
+    );
+    let (r, text) = run_verb(&c, "bounded", &["sensitivity"]);
+    r.expect("the verb ran");
+    assert!(text.starts_with("# sensitivity: bounded"), "{text}");
+    assert!(text.contains("on_sample: C "), "{text}");
+    assert!(text.contains(" can grow to "), "{text}");
+    let (r, json) = run_verb(&c, "bounded", &["sensitivity", "--json"]);
+    r.expect("the verb ran");
+    let v: serde_json::Value = serde_json::from_str(&json).expect("json");
+    let rows = v["rows"].as_array().expect("rows");
+    assert!(!rows.is_empty(), "{v:#}");
+    for row in rows {
+        if let (Some(c), Some(m)) = (row["c_us"].as_u64(), row["max_c_us"].as_u64()) {
+            assert!(m >= c, "{row:#}");
+        }
+    }
+}

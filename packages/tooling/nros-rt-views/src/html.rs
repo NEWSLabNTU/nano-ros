@@ -263,6 +263,37 @@ pub fn report_html(levels: &Levels) -> String {
         }
     }
 
+    // GitHub #6330: the sensitivity view.
+    let sens = crate::Sensitivity::of(levels);
+    h.push_str("<h2>Sensitivity</h2>\n");
+    if !sens.analysed {
+        h.push_str("<p>Not analysed: the response-time analysis did not run.</p>\n");
+    } else if sens.rows.is_empty() {
+        h.push_str("<p>No callback with a stated C has a verdict that holds.</p>\n");
+    } else {
+        h.push_str(
+            "<table><tr><th>callback</th><th>C</th><th>evidence</th><th>max C</th>\
+             <th>headroom</th><th>misses first</th></tr>\n",
+        );
+        for r in &sens.rows {
+            let head = match (r.headroom_us, r.headroom_percent) {
+                (Some(h), Some(p)) => format!("{h} ({p}%){}", if r.tight { ", tight" } else { "" }),
+                _ => "none depends on it".into(),
+            };
+            let _ = writeln!(
+                h,
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                esc(&r.callback),
+                r.c_us,
+                esc(r.evidence.as_deref().unwrap_or("-")),
+                opt(r.max_c_us),
+                esc(&head),
+                esc(r.limited_by.as_deref().unwrap_or("-"))
+            );
+        }
+        h.push_str("</table>\n");
+    }
+
     // What the evidence rests on and nothing checks.
     let assumed = assumptions(levels);
     if !assumed.is_empty() {
