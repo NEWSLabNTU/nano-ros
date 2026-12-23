@@ -257,7 +257,7 @@ fn emit_probe_watches(rlib: &Path) {
 /// resulting rlib. There is no fallback: on failure the caller must fail the
 /// build rather than guess a size (issue 0464).
 pub fn find_dep_rlib(crate_name: &str, symbol_prefix: &str) -> Result<PathBuf, Error> {
-    find_dep_rlib_isolated(crate_name, symbol_prefix, &[])
+    find_dep_rlib_isolated(crate_name, symbol_prefix, &[], |_| ()).map(|(p, ())| p)
 }
 
 /// The variable the nested probe cargo carries, and no other build does.
@@ -280,7 +280,90 @@ pub fn find_dep_rlib_with_probe_features(
     symbol_prefix: &str,
     probe_features: &[&str],
 ) -> Result<PathBuf, Error> {
-    find_dep_rlib_isolated(crate_name, symbol_prefix, probe_features)
+    find_dep_rlib_isolated(crate_name, symbol_prefix, probe_features, |_| ()).map(|(p, ())| p)
+}
+
+/// [`find_dep_rlib_with_probe_features`], and the `symbol_prefix` sizes read
+/// from the rlib it found, BOTH under the probe directory's lock.
+///
+/// #7634 -- the probe directory is shared by every consumer with the same key,
+/// and each nested build that is not fresh re-links the uplifted
+/// `<profile>/lib<crate>.rlib` (cargo removes it, then hard-links it again).
+/// Reading that path after the lock was released raced a concurrent prober:
+/// `extract_sizes` met `ENOENT` in the window between remove and link, which
+/// stopped a parallel `ci gate`. Locate and read now happen in one critical
+/// section, so no prober of this directory relinks the rlib in between.
+///
+/// The outer `Result` is the locate; the inner one is the read.
+pub fn probe_sizes_with_probe_features(
+    crate_name: &str,
+    symbol_prefix: &str,
+    probe_features: &[&str],
+) -> Result<ProbedSizes, Error> {
+    find_dep_rlib_isolated(crate_name, symbol_prefix, probe_features, |rlib| {
+        extract_sizes(rlib, symbol_prefix)
+    })
+}
+
+/// What [`probe_sizes_with_probe_features`] found: the rlib, and the sizes
+/// read from it (or why they could not be read).
+pub type ProbedSizes = (PathBuf, Result<HashMap<String, u64>, Error>);
+
+/// #7634 -- an exclusive advisory lock on one probe directory, held from
+/// before its nested cargo runs until the caller has read what it built.
+/// Every prober of the directory goes through [`find_dep_rlib_isolated`], so
+/// all of them take it. Cargo's own lock on the target dir covers only the
+/// build; this one also covers the read after it. Released when dropped (the
+/// descriptor closes). Without a usable lockfile it degrades to no lock,
+/// which is the behaviour before #7634, rather than failing the build.
+struct ProbeDirLock {
+    #[cfg(unix)]
+    _file: Option<std::fs::File>,
+}
+
+impl ProbeDirLock {
+    /// The lockfile's name inside the probe directory.
+    const NAME: &'static str = ".nros-probe.lock";
+
+    fn acquire(dir: &Path) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let _ = std::fs::create_dir_all(dir);
+            let Ok(file) = std::fs::OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .truncate(false)
+                .open(dir.join(Self::NAME))
+            else {
+                return ProbeDirLock { _file: None };
+            };
+            // Declared inline: this crate is in every C/C++ build script's
+            // graph and carries no `libc` dependency (as nros-build-helpers'
+            // header lock does).
+            unsafe extern "C" {
+                fn flock(fd: i32, op: i32) -> i32;
+            }
+            const LOCK_EX: i32 = 2;
+            const EINTR: i32 = 4;
+            loop {
+                // SAFETY: `file` is open for the whole call, and flock reads
+                // only the descriptor.
+                if unsafe { flock(file.as_raw_fd(), LOCK_EX) } == 0 {
+                    return ProbeDirLock { _file: Some(file) };
+                }
+                if std::io::Error::last_os_error().raw_os_error() != Some(EINTR) {
+                    return ProbeDirLock { _file: None };
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = dir;
+            ProbeDirLock {}
+        }
+    }
 }
 
 /// The probe's feature list: what the caller forwards plus the probe-only
@@ -317,11 +400,12 @@ fn is_size_neutral_feature(f: &str) -> bool {
     SIZE_NEUTRAL_FEATURES.iter().any(|(n, _)| *n == f)
 }
 
-fn find_dep_rlib_isolated(
+fn find_dep_rlib_isolated<T>(
     crate_name: &str,
     symbol_prefix: &str,
     probe_features: &[&str],
-) -> Result<PathBuf, Error> {
+    then: impl FnOnce(&Path) -> T,
+) -> Result<(PathBuf, T), Error> {
     let target = env::var("TARGET").map_err(|_| Error::MalformedMetadata("TARGET"))?;
     // phase-336 — the probe must compile at the SAME profile as the outer
     // build. `PROFILE` only ever says `debug` or `release` (cargo reports the
@@ -428,6 +512,8 @@ fn find_dep_rlib_isolated(
         println!("cargo:warning=nros-sizes-build: could not record probe key inputs: {e}");
     }
 
+    // #7634 -- held until `then` has read the rlib (see `ProbeDirLock`).
+    let _lock = ProbeDirLock::acquire(&probe_target_dir);
     let mut cmd = nested_cargo();
     cmd.env("CARGO_TARGET_DIR", &probe_target_dir)
         // issue 1765 — marks this build as the probe, the one place a
@@ -648,12 +734,14 @@ fn find_dep_rlib_isolated(
                     && !sizes.is_empty()
                 {
                     emit_probe_watches(&path);
-                    return Ok(path);
+                    let read = then(&path);
+                    return Ok((path, read));
                 }
                 // Symbol-less rlib — still return the path so callers
                 // can emit a warning and fall back.
                 emit_probe_watches(&path);
-                return Ok(path);
+                let read = then(&path);
+                return Ok((path, read));
             }
         }
     }
@@ -1956,6 +2044,47 @@ mod tests {
     }
 
     use super::*;
+
+    /// #7634 -- the probe directory's lock excludes a second holder: two
+    /// threads in one directory never hold it at once, so a prober's locate
+    /// and read are never split by another prober's nested build.
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_dir_lock_excludes_a_second_holder() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "nros-probe-lock-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let inside = Arc::new(AtomicUsize::new(0));
+        let overlapped = Arc::new(AtomicUsize::new(0));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (dir, inside, overlapped) = (dir.clone(), inside.clone(), overlapped.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        let lock = ProbeDirLock::acquire(&dir);
+                        assert!(lock._file.is_some(), "a lockfile in a writable dir");
+                        if inside.fetch_add(1, Ordering::SeqCst) != 0 {
+                            overlapped.fetch_add(1, Ordering::SeqCst);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                        drop(lock);
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(overlapped.load(Ordering::SeqCst), 0, "two holders at once");
+    }
 
     /// Each test mutates process-global env state, so they share a mutex to
     /// avoid clobbering each other under `cargo test`'s default parallelism.

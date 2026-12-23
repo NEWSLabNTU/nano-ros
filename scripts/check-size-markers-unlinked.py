@@ -232,7 +232,12 @@ def rule_c(root: Path) -> list[str]:
         errs.append(f"rule C: {NROS_BUILD_RS} no longer refuses `ffi-size-markers` outside the probe")
     if not re.search(r"\.env\(\s*PROBE_BUILD_ENV\s*,\s*\"1\"\s*\)", sizes_b):
         errs.append(f"rule C: {SIZES_BUILD_RS} no longer marks the nested probe build")
-    if '"ffi-size-markers"' not in req or "find_dep_rlib_with_probe_features" not in req:
+    # #7634: the sizes are read through `probe_sizes_with_probe_features`, the
+    # locked locate-and-read; `find_dep_rlib_with_probe_features` is the
+    # locate alone. Either passes the probe-only features to the nested build.
+    if '"ffi-size-markers"' not in req or not re.search(
+        r"\b(?:find_dep_rlib|probe_sizes)_with_probe_features\b", req
+    ):
         errs.append(f"rule C: {PROBE_REQUEST_RS} no longer requests `ffi-size-markers` for the "
                     f"probe — every probed size would read as absent")
     return errs

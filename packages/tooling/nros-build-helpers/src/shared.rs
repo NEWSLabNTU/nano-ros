@@ -15,12 +15,13 @@ pub type SizeMap = HashMap<String, u64>;
 /// any build the probe did not start.
 const SIZE_MARKER_FEATURE: &str = "ffi-size-markers";
 
-/// The `nros` rlib the probe measured — ONE call shape for both readers, so the
-/// stamp and the sizes always name the same probe directory.
-fn probe_rlib() -> Result<PathBuf, nros_sizes_build::Error> {
+/// The `nros` rlib the probe measured, and its `__NROS_SIZE_*` sizes read
+/// under the probe directory's lock (#7634: read after the lock, a parallel
+/// prober could relink the rlib in between).
+fn probe_rlib() -> Result<nros_sizes_build::ProbedSizes, nros_sizes_build::Error> {
     let mut features = vec![SIZE_MARKER_FEATURE];
     features.extend(rmw_dispatch_features(|k| env::var(k).ok()));
-    nros_sizes_build::find_dep_rlib_with_probe_features("nros", "__NROS_SIZE_", &features)
+    nros_sizes_build::probe_sizes_with_probe_features("nros", "__NROS_SIZE_", &features)
 }
 
 /// Issue 2041 -- the `nros-rmw` dispatch features the OUTER graph resolved,
@@ -65,12 +66,12 @@ pub fn probe_nros_sizes(crate_label: &str) -> SizeMap {
             probe_failure_remedy(&e.to_string())
         ),
     };
-    match nros_sizes_build::extract_sizes(&rlib, "__NROS_SIZE_") {
+    match rlib.1 {
         Ok(map) => map,
         Err(e) => panic!(
             "{crate_label}: size probe found {} but could not read \
              `__NROS_SIZE_*` from it: {e}",
-            rlib.display()
+            rlib.0.display()
         ),
     }
 }
