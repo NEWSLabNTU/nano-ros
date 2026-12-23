@@ -567,7 +567,9 @@ ChainFeasibleWithoutWcet
 MapperMiss::requires_detection
 PathDecl
 PathDecl::effective_trigger
+ResponseExample
 UPDATE_RANKED_PLAN_SNAPSHOT
+answer_sound
 boundaries_without_wcet
 consequence::silence_is_noticed_by_the_node
 core_id

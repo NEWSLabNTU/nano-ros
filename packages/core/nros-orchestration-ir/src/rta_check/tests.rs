@@ -1,0 +1,239 @@
+// The examples of rlm's `Check/Response.lean` (namespace `ResponseExample`),
+// each proved there by `decide`, and a differential against `lake exe
+// rta-check` on generated cases.
+
+use super::*;
+
+/// `⟨level, rank, threshold, cost, period, jitter⟩`, every premise stated
+/// false.
+fn t(level: u64, rank: u64, threshold: u64, cost: u64, period: u64, jitter: u64) -> TaskFacts {
+    TaskFacts {
+        task: Task {
+            level,
+            rank,
+            threshold,
+            cost,
+            period,
+            jitter,
+        },
+        budgeted: Some(false),
+        suspends: Some(false),
+        waits: Some(false),
+        bursts: Some(false),
+    }
+}
+
+/// `ResponseExample.facts`: `Rta.Example.core`, nothing excluded.
+fn facts() -> CoreFacts {
+    CoreFacts {
+        tasks: vec![
+            t(0, 0, 0, 1, 4, 0),
+            t(1, 0, 1, 2, 10, 3),
+            t(1, 1, 1, 3, 20, 0),
+        ],
+        locks: Some(false),
+        tail: Some(false),
+        slot: Some(vec![0, 1, 2]),
+    }
+}
+
+fn fd(blocking: u64, length: u64, starts: &[u64], ends: &[u64]) -> Found {
+    Found {
+        blocking,
+        length,
+        starts: starts.to_vec(),
+        ends: ends.to_vec(),
+    }
+}
+
+/// `ResponseExample.found`.
+fn found() -> Found {
+    fd(3, 10, &[5, 7], &[7, 10])
+}
+
+fn with(mut f: CoreFacts, edit: impl Fn(usize, &mut TaskFacts)) -> CoreFacts {
+    for (m, t) in f.tasks.iter_mut().enumerate() {
+        edit(m, t);
+    }
+    f
+}
+
+use Answer::{Bounded, NotShown, Unanalysable};
+use Origin::{Actual, Nominal};
+
+#[test]
+fn the_examples_of_answer() {
+    let f = facts();
+    let a = |f: &CoreFacts, i, w: &Found, o, r| answer(f, i, w, o, r).unwrap();
+    assert_eq!(a(&f, 1, &found(), Nominal, 10), Bounded);
+    // From the actual release it is shorter: the jitter of 3 is not in it.
+    assert_eq!(a(&f, 1, &found(), Actual, 7), Bounded);
+    assert_eq!(a(&f, 1, &found(), Actual, 6), NotShown);
+    // A bound one too small.
+    assert_eq!(a(&f, 1, &found(), Nominal, 9), NotShown);
+    // A start before what is ahead of it is done.
+    assert_eq!(
+        a(&f, 1, &fd(3, 10, &[4, 7], &[7, 10]), Nominal, 10),
+        NotShown
+    );
+    // A second job left out.
+    assert_eq!(a(&f, 1, &fd(3, 10, &[5], &[7]), Nominal, 10), NotShown);
+    // Larger numbers than needed pass, with a larger bound.
+    assert_eq!(
+        a(&f, 1, &fd(4, 12, &[7, 9], &[10, 12]), Nominal, 13),
+        Bounded
+    );
+}
+
+#[test]
+fn a_callback_that_waits_one_more_pass_is_checked_by_the_pass_count() {
+    let waits2 = with(facts(), |m, t| t.waits = Some(m == 2));
+    let a = |f: &CoreFacts, i, w: &Found, r| answer(f, i, w, Nominal, r).unwrap();
+    // Task 2 may start once more than the 6 competing jobs a busy period of
+    // 10 holds, 3 each: no numbers pass task 1.
+    assert_eq!(a(&waits2, 1, &found(), 10), NotShown);
+    // Task 2 itself has nothing behind it.
+    assert_eq!(a(&waits2, 2, &fd(0, 10, &[4], &[7]), 7), Bounded);
+    // Task 0 is alone on its level.
+    assert_eq!(a(&waits2, 0, &fd(0, 1, &[0], &[1]), 1), Bounded);
+    // And a callback alone on its level waits for no other.
+    let waits0 = with(facts(), |m, t| t.waits = Some(m == 0));
+    assert_eq!(a(&waits0, 0, &fd(0, 1, &[0], &[1]), 1), Bounded);
+}
+
+#[test]
+fn a_premise_broken_or_unstated_is_unanalysable() {
+    let a = |f: &CoreFacts, i, w: &Found, r| answer(f, i, w, Nominal, r).unwrap();
+    let bursts2 = with(facts(), |m, t| t.bursts = Some(m == 2));
+    assert_eq!(a(&bursts2, 1, &found(), 10), Unanalysable(Why::Burst));
+    let mut no_locks = facts();
+    no_locks.locks = None;
+    assert_eq!(a(&no_locks, 1, &found(), 10), Unanalysable(Why::Lock));
+    let mut no_slot = facts();
+    no_slot.slot = None;
+    assert_eq!(a(&no_slot, 1, &found(), 10), Unanalysable(Why::Queue));
+    // Task 0 is alone on its level and shares nothing.
+    assert_eq!(a(&no_slot, 0, &fd(0, 1, &[0], &[1]), 1), Bounded);
+    // Tasks 1 and 2 of one queue would differ in rank.
+    let mut one_queue = facts();
+    one_queue.slot = Some(vec![0, 1, 1]);
+    assert_eq!(a(&one_queue, 1, &found(), 10), Unanalysable(Why::Invalid));
+}
+
+/// `ResponseExample.foundAll`.
+fn found_all() -> Vec<Found> {
+    vec![fd(0, 1, &[0], &[1]), found(), fd(0, 10, &[4], &[7])]
+}
+
+#[test]
+fn the_examples_of_answer_all() {
+    let bursts2 = with(facts(), |m, t| t.bursts = Some(m == 2));
+    let aa = |f: &CoreFacts, r: &[u64], i| answer_all(f, &found_all(), Nominal, r, i).unwrap();
+    assert_eq!(aa(&bursts2, &[1, 10, 7], 1), Bounded);
+    // Task 2's bound equal to its period is not enough: a message done just
+    // as the next arrives lets the same dispatch take that one too.
+    assert_eq!(aa(&bursts2, &[1, 10, 20], 1), NotShown);
+    // A callback of the level that also waits one more pass: by the pass
+    // count, too large here.
+    let both = with(facts(), |m, t| {
+        t.bursts = Some(m == 2);
+        t.waits = Some(m == 1);
+    });
+    assert_eq!(aa(&both, &[1, 10, 7], 1), NotShown);
+}
+
+/// `ResponseExample.slack`.
+fn slack() -> CoreFacts {
+    let mut f = facts();
+    f.tasks = vec![
+        t(0, 0, 0, 1, 10, 0),
+        t(1, 0, 1, 1, 20, 0),
+        t(1, 1, 1, 1, 20, 0),
+    ];
+    with(f, |m, t| t.bursts = Some(m == 2))
+}
+
+#[test]
+fn a_burst_level_is_judged_by_the_pass_count_where_a_callback_waits() {
+    let w = vec![
+        fd(0, 1, &[0], &[1]),
+        fd(1, 6, &[5], &[6]),
+        fd(0, 3, &[2], &[3]),
+    ];
+    let bounds = |r2| [1, 6, r2];
+    let aa = |f: &CoreFacts, r: &[u64], i| answer_all(f, &w, Nominal, r, i).unwrap();
+    assert_eq!(aa(&slack(), &bounds(3), 1), Bounded);
+    let waits1 = with(slack(), |m, t| t.waits = Some(m == 1));
+    assert_eq!(aa(&waits1, &bounds(3), 1), Bounded);
+    assert_eq!(aa(&waits1, &bounds(3), 2), Bounded);
+    // Not with task 2's bound at its period.
+    assert_eq!(aa(&waits1, &bounds(20), 1), NotShown);
+}
+
+#[test]
+fn numbers_past_u128_are_too_large_never_a_pass() {
+    let mut f = facts();
+    for t in &mut f.tasks {
+        t.task.cost = u64::MAX;
+        t.task.period = 1;
+    }
+    let w = fd(u64::MAX, u64::MAX, &[u64::MAX], &[u64::MAX]);
+    assert_eq!(
+        answer(&f, 1, &w, Nominal, u64::MAX),
+        Err(CheckError::TooLarge)
+    );
+}
+
+#[test]
+fn a_case_decodes_as_rta_check_reads_it() {
+    let line = r#"{"format":1,"id":"x","facts":{"tasks":[{"level":0,"rank":0,"threshold":0,"cost":2,"period":10,"jitter":0,"budgeted":false,"suspends":false,"waits":false,"bursts":false}],"locks":false,"tail":false,"slot":[0]},"origin":"nominal","check":"answer","claims":[{"task":0,"R":2,"found":{"blocking":0,"length":2,"starts":[0],"ends":[2]}}]}"#;
+    assert_eq!(
+        check_lines(line),
+        [json!({"id": "x", "task": 0, "answer": "bounded"})]
+    );
+    let twice = line.replace(
+        r#""claims":[{"task":0,"R":2,"found":{"blocking":0,"length":2,"starts":[0],"ends":[2]}}]"#,
+        r#""claims":[{"task":0,"R":2,"found":{"blocking":0,"length":2,"starts":[0],"ends":[2]}},{"task":0,"R":2,"found":{"blocking":0,"length":2,"starts":[0],"ends":[2]}}]"#,
+    );
+    assert!(check_lines(&twice)[0]["error"].is_string());
+    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":2"#))[0]["error"].is_string());
+}
+
+/// The differential: every case of `tests/data/rta_check/cases.jsonl`,
+/// answered by `lake exe rta-check` into `lean-answers.jsonl`, gets the same
+/// answer from the port. The README there says how both were made.
+#[test]
+fn the_port_answers_every_generated_case_as_the_lean_checker_does() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/rta_check");
+    let cases = std::fs::read_to_string(dir.join("cases.jsonl")).expect("cases.jsonl");
+    let lean = std::fs::read_to_string(dir.join("lean-answers.jsonl")).expect("lean-answers.jsonl");
+    let lean: Vec<Value> = lean
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("a Lean answer line"))
+        .collect();
+    let readme = std::fs::read_to_string(dir.join("README.md")).expect("README.md");
+    assert!(
+        readme.contains(&format!("rlm commit `{RLM_REVISION}`")),
+        "the README must name the rlm revision the answers were made at"
+    );
+    let ours = check_lines(&cases);
+    assert_eq!(ours.len(), lean.len(), "one answer per claim on both sides");
+    let mut kinds = std::collections::BTreeMap::<String, usize>::new();
+    for (o, l) in ours.iter().zip(&lean) {
+        assert_eq!(o, l, "the port and the Lean checker disagree");
+        *kinds.entry(l["answer"].to_string()).or_default() += 1;
+    }
+    // The cases must reach every answer, or the agreement says little.
+    for k in [
+        "\"bounded\"",
+        "\"not_shown\"",
+        r#"{"unanalysable":"burst"}"#,
+        r#"{"unanalysable":"queue"}"#,
+        r#"{"unanalysable":"invalid"}"#,
+    ] {
+        assert!(
+            kinds.get(k).copied().unwrap_or(0) > 0,
+            "no case answers {k}: {kinds:?}"
+        );
+    }
+}
