@@ -12160,14 +12160,16 @@ fn a_job_that_waits_past_its_deadline_and_runs_briefly_is_reported_missed() {
 
 private_test_clock!(counters_burst_clock);
 
-/// GitHub #7561 -- each message of a burst is judged as its own job, from the
-/// instant the executor first found the subscription ready, so a response is
-/// never short and a miss cannot hide. A slow service runs first, 5 ms; then
-/// two messages of 1 ms each. The second is done 7 ms after the slot was found
-/// ready, past its 6.5 ms deadline, and is reported; the first, done at 6 ms,
-/// is not. Timed from its own call the second would read 1 ms and pass.
+/// GitHub #7561 -- each message of a burst is judged as its own job.
+/// GitHub #7589 -- a later message from the previous message's end, where it
+/// is proven queued, never from the slot's first readiness, which could
+/// predate it. A slow service runs first, 5 ms; then two messages of 1 ms
+/// each, under a 1.5 ms deadline. The first is done 6 ms after the slot was
+/// found ready and misses; the second responds in 1 ms from the first's end
+/// and does not. From first readiness it would read 7 ms, a second miss
+/// nothing proves.
 #[test]
-fn a_later_message_of_a_burst_that_misses_its_deadline_is_reported() {
+fn a_later_message_of_a_burst_responds_from_the_previous_messages_end() {
     counters_burst_clock::claim_at_us(1_000_000);
     use crate::executor::{
         ResponseFrom,
@@ -12191,7 +12193,7 @@ fn a_later_message_of_a_burst_that_misses_its_deadline_is_reported() {
         .unwrap();
     let sc = executor
         .create_sched_context(SchedContext {
-            deadline_us: OptUs::from_us(6_500),
+            deadline_us: OptUs::from_us(1_500),
             deadline_action: DeadlineAction::Warn,
             ..Default::default()
         })
@@ -12215,11 +12217,19 @@ fn a_later_message_of_a_burst_that_misses_its_deadline_is_reported() {
             misses.push((v.measured, v.declared));
         }
     });
-    assert_eq!(misses.len(), 1, "the second message only: {misses:?}");
-    assert!(misses[0].0 >= 7_000 && misses[0].1 == 6_500, "{misses:?}");
+    assert_eq!(misses.len(), 1, "the first message only: {misses:?}");
+    assert!(
+        (6_000..7_000).contains(&misses[0].0) && misses[0].1 == 1_500,
+        "{misses:?}"
+    );
     let c = executor.callback_counters()[h_sub.slot()];
     assert_eq!((c.jobs, c.missed), (2, 1), "{c:?}");
-    assert!(c.resp_max_us >= 7_000, "{c:?}");
+    assert!((6_000..7_000).contains(&c.resp_max_us), "{c:?}");
+    assert_eq!(c.resp_from_weakest, ResponseFrom::BurstReadiness, "{c:?}");
+    assert!(
+        c.resp_min_us < 2_000,
+        "the second's, from the first's end: {c:?}"
+    );
     assert!(
         c.exec_max_us < 2_000,
         "one message's execution, not the burst's: {c:?}"
@@ -12277,6 +12287,102 @@ fn a_burst_runs_the_same_messages_in_the_same_order_as_one_call_did() {
     assert_eq!(c.jobs, 4, "one job per message: {c:?}");
 }
 
+private_test_clock!(counters_deferred_burst_clock);
+
+/// GitHub #7589 -- the deferred drain books a burst like the spin does: a
+/// later message from the previous message's end, not from the slot's first
+/// readiness. The spin queues two messages at t0; the host drains them 10 ms
+/// later, 1 ms each. The first responds in 11 ms; the second in 1 ms, from the
+/// first's end. Dated from first readiness it would read 12 ms.
+#[test]
+fn a_deferred_burst_books_a_later_message_from_the_previous_messages_end() {
+    counters_deferred_burst_clock::claim_at_us(1_000_000);
+    use crate::executor::ResponseFrom;
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_deferred_burst_clock::now_us);
+    let nid = executor.node_builder("deferred_burst").build().unwrap();
+    let id = executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/test", move |_m: &TestMsg| {
+            counters_deferred_burst_clock::advance_ms(1);
+        })
+        .unwrap();
+    let log: DeferLog = std::sync::Mutex::new(alloc::vec::Vec::new());
+    executor.set_defer_notifier(record_deferred, &log as *const DeferLog as *mut _);
+    assert!(executor.set_deferred(id, true));
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let off = executor.entries[id.slot()].as_ref().unwrap().offset;
+    let sub = unsafe { arena_ptr.add(off) } as *const MockSubscriber;
+    for v in [1, 2] {
+        let (d, n) = encode_test_msg(v);
+        unsafe { &*sub }.load(d, n);
+    }
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    assert!(executor.is_deferred_pending(id));
+    counters_deferred_burst_clock::advance_ms(10);
+    let _ = executor.run_deferred();
+
+    let c = executor.callback_counters()[id.slot()];
+    assert_eq!((c.jobs, c.timed_jobs), (2, 2), "{c:?}");
+    assert!(c.resp_max_us >= 11_000, "the first, from readiness: {c:?}");
+    assert!(
+        c.resp_min_us < 2_000,
+        "the second, from the first's end: {c:?}"
+    );
+    assert_eq!(c.response_from, ResponseFrom::BurstReadiness, "{c:?}");
+}
+
+private_test_clock!(counters_backlog_clock);
+
+/// GitHub #7589 -- a message left queued when a job ends was waiting while
+/// that job ran, so its response runs from that job's end, the earliest
+/// instant it is proven present, not from the next scan. One message, whose
+/// 1 ms callback brings a second into the transport; the executor then idles
+/// 10 ms before the next pass. Stamped by that pass the second would respond
+/// in 1 ms; it waited 11.
+#[test]
+fn a_message_queued_behind_a_job_responds_from_that_jobs_end() {
+    counters_backlog_clock::claim_at_us(1_000_000);
+    use crate::executor::ResponseFrom;
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_backlog_clock::now_us);
+    let nid = executor.node_builder("backlog").build().unwrap();
+    let late = alloc::sync::Arc::new(core::sync::atomic::AtomicUsize::new(0));
+    let late_cb = late.clone();
+    let h = executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/backlog", move |m: &TestMsg| {
+            counters_backlog_clock::advance_ms(1);
+            let addr = late_cb.load(core::sync::atomic::Ordering::Relaxed);
+            if m.data == 1 && addr != 0 {
+                let (d, n) = encode_test_msg(2);
+                unsafe { &*(addr as *const MockSubscriber) }.load(d, n);
+            }
+        })
+        .unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let off = executor.entries[h.slot()].as_ref().unwrap().offset;
+    let sub = unsafe { arena_ptr.add(off) } as *const MockSubscriber;
+    late.store(sub as usize, core::sync::atomic::Ordering::Relaxed);
+    let (d, n) = encode_test_msg(1);
+    unsafe { &*sub }.load(d, n);
+
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    let first = executor.callback_counters()[h.slot()];
+    assert_eq!(
+        first.jobs, 1,
+        "the late one waits for the next pass: {first:?}"
+    );
+    let _ = counters_backlog_clock::elapse_then_spin_once(&mut executor, 10);
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!(c.jobs, 2, "{c:?}");
+    assert!(
+        c.resp_max_us >= 11_000,
+        "from the first job's end, not the next scan: {c:?}"
+    );
+    assert_eq!(c.response_from, ResponseFrom::Readiness, "{c:?}");
+}
+
 private_test_clock!(counters_timer_release_clock);
 
 /// #6572 -- a steady-clock timer's release is its due instant, exactly: a
@@ -12310,7 +12416,7 @@ private_test_clock!(counters_ros_timer_clock);
 /// executor's microseconds, and a timer is "ready" every pass: a readiness
 /// stamp from the first pass that polled it would date its response from
 /// long before it was due. So it is never stamped, and its response runs
-/// from its own dispatch, a lower bound.
+/// from its own dispatch, a lower bound, and says so (`Start`, #7588).
 #[cfg(feature = "sim-time")]
 #[test]
 fn a_timer_on_another_clock_is_never_dated_from_its_first_poll() {
@@ -12339,7 +12445,8 @@ fn a_timer_on_another_clock_is_never_dated_from_its_first_poll() {
     let _ = counters_ros_timer_clock::elapse_then_spin_once(&mut executor, 10);
     let c = executor.callback_counters()[h.slot()];
     assert_eq!(c.jobs, 1, "{c:?}");
-    assert_eq!(c.response_from, crate::executor::ResponseFrom::Readiness);
+    assert_eq!(c.response_from, crate::executor::ResponseFrom::Start);
+    assert_eq!(c.resp_from_weakest, crate::executor::ResponseFrom::Start);
     assert_eq!(
         c.resp_max_us, c.exec_max_us,
         "from its dispatch, not the first poll: {c:?}"
@@ -23172,7 +23279,7 @@ fn a_deferred_subscription_is_queued_by_the_spin_and_run_by_the_host() {
     // and its response runs from when the first spin found it ready.
     let c = executor.callback_counters()[id.slot()];
     // GitHub #7561: one job per message, so the burst of two is two jobs,
-    // the second measured from the slot's first readiness too.
+    // the second measured from the first's end (#7589).
     assert_eq!((c.jobs, c.timed_jobs), (2, 2), "{c:?}");
     assert_eq!(
         c.response_from,

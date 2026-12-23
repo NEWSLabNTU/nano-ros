@@ -129,6 +129,7 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "slots_have_work", "(meta.has_data)"): ("chore", 1, "the entry's own readiness probe, nano-ros code"),
     (SPIN, "spin_quantized_timers", "f"): ("outside-hold", 1, "the startup timer-quantization audit"),
     (SPIN, "spin_stop_requested", "query"): ("chore", 1, "the port's stop flag (`set_spin_stop_query`), read between passes"),
+    (SPIN, "subscription_still_ready", "(meta.has_data)"): ("chore", 1, "the entry's own readiness probe, nano-ros code: is a message still queued when a job ends"),
     (SPIN, "threaded_spin_trampoline", "(ctx.apply_policy)"): ("outside-hold", 1, "a spawned worker's start: its scheduling policy, before its first pass"),
     (SPIN, "tick_components", "(slot.tick)"): ("tail-piece", 1, "a component's `tick`, through its trampoline"),
     (SPIN, "with_node", "f"): ("outside-hold", 1, "an application's node access through the API"),

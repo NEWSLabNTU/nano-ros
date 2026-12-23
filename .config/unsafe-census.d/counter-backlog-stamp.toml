@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 6
+reason = "the executor asks a subscription entry whether a message is still queued when its job ends (the entry readiness probe, as every scan does), and five test-only reads of the mock subscriber that load a backlog"
