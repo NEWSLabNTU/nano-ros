@@ -505,9 +505,9 @@ fn each_observation_is_put_beside_its_bound() {
         &observed(
             "img",
             json!([
-                {"callback": "/a/tick", "jobs": 10, "max_response_us": 2_000, "max_exec_us": 2_100,
+                {"callback": "/a/tick", "jobs": 10, "max_response_us": 2_000, "response_from": {"name": "release", "value": 2}, "max_exec_us": 2_100,
                  "missed_deadlines": 1},
-                {"callback": "/c/sub", "jobs": 3, "max_response_us": 7},
+                {"callback": "/c/sub", "jobs": 3, "max_response_us": 7, "response_from": {"name": "release", "value": 2}},
                 {"callback": "/zz/gone", "jobs": 1},
             ]),
         ),
@@ -544,4 +544,81 @@ fn observations_of_another_image_or_format_are_refused() {
     assert!(other.contains("`other`"), "{other}");
     let fmt = Compare::of(&l, &json!({"schema": "nros.wcet.measurements/1"})).unwrap_err();
     assert!(fmt.contains("reads `nros.rt.observed/1`"), "{fmt}");
+}
+
+/// What a response was measured from decides its check: from the release
+/// or from readiness on a callback a message releases, within or above;
+/// from readiness on a timer, only above says anything (readiness starts at
+/// or after the release); not measured, no check.
+#[test]
+fn the_response_check_follows_what_the_response_was_measured_from() {
+    let mut l = levels();
+    let mut tir = l.tir.clone();
+    tir["callback_records"][0]["kind"] = json!("timer");
+    tir["callback_records"][2]["kind"] = json!("subscription");
+    l = Levels { tir, ..l };
+    let row = |cb: &str, r: u64, name: &str, value: u64| {
+        json!({"callback": cb, "jobs": 1, "max_response_us": r,
+               "response_from": {"name": name, "value": value}})
+    };
+    let outcome = |rows: Value, cb: &str| -> Option<&'static str> {
+        let c = Compare::of(&l, &observed("img", rows)).expect("compared");
+        let r = c.rows.iter().find(|r| r.callback == cb).unwrap();
+        r.checks
+            .iter()
+            .find(|c| c.what == "response")
+            .map(|c| c.outcome)
+    };
+    // /a/tick is a timer bounded at 2000; /c/sub has no bound.
+    assert_eq!(
+        outcome(json!([row("/a/tick", 1_500, "release", 2)]), "/a/tick"),
+        Some("within")
+    );
+    assert_eq!(
+        outcome(json!([row("/a/tick", 1_500, "readiness", 1)]), "/a/tick"),
+        Some("lower bound only")
+    );
+    assert_eq!(
+        outcome(json!([row("/a/tick", 2_500, "readiness", 1)]), "/a/tick"),
+        Some("above")
+    );
+    assert_eq!(
+        outcome(
+            json!([row("/a/tick", 1_500, "burst_readiness", 3)]),
+            "/a/tick"
+        ),
+        Some("within")
+    );
+    assert_eq!(
+        outcome(json!([row("/a/tick", 9_999, "none", 0)]), "/a/tick"),
+        None
+    );
+    assert_eq!(
+        outcome(json!([row("/c/sub", 5, "readiness", 1)]), "/c/sub"),
+        Some("no bound")
+    );
+}
+
+/// A name and number that disagree, an unknown name, or a response time
+/// with nothing saying what it was measured from are refused, never read
+/// as one of the others.
+#[test]
+fn a_response_from_the_tool_cannot_read_is_refused() {
+    let l = levels();
+    let try_row = |rf: Value| {
+        let mut r = json!({"callback": "/a/tick", "jobs": 1, "max_response_us": 10});
+        if !rf.is_null() {
+            r["response_from"] = rf;
+        }
+        Compare::of(&l, &observed("img", json!([r]))).unwrap_err()
+    };
+    let e = try_row(json!({"name": "readiness", "value": 2}));
+    assert!(e.contains("`readiness` = 2, and `readiness` is 1"), "{e}");
+    let e = try_row(json!({"name": "dispatch", "value": 4}));
+    assert!(
+        e.contains("names `dispatch`, which this tool does not know"),
+        "{e}"
+    );
+    let e = try_row(Value::Null);
+    assert!(e.contains("no `response_from`"), "{e}");
 }

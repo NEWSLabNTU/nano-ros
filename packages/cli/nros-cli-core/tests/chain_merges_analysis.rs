@@ -517,7 +517,7 @@ fn an_observation_above_a_real_bound_is_reported() {
             &serde_json::json!({
                 "schema": nros_rt_views::OBSERVED_SCHEMA,
                 "run": {"image": "bounded", "source": "counters"},
-                "callbacks": [{"callback": cb, "jobs": 1000, "max_response_us": r_us}],
+                "callbacks": [{"callback": cb, "jobs": 1000, "max_response_us": r_us, "response_from": {"name": "release", "value": 2}}],
             }),
         )
         .expect("compares")
@@ -528,6 +528,39 @@ fn an_observation_above_a_real_bound_is_reported() {
     assert_eq!(found.len(), 1, "{above:#?}");
     assert_eq!(found[0].0, cb);
     assert_eq!(found[0].1.bound_us, Some(r));
+
+    // The real `nros rt compare` over the level files on disk: within at
+    // the bound, and NROS-0066 naming the callback above it.
+    let obs_file = |r_us: u64| {
+        let f = common::scratch_base().join(format!(
+            "observed-{r_us}-{}-{}.json",
+            std::process::id(),
+            common::unique_stamp()
+        ));
+        std::fs::write(
+            &f,
+            serde_json::json!({
+                "schema": nros_rt_views::OBSERVED_SCHEMA,
+                "run": {"image": "bounded", "source": "counters"},
+                "callbacks": [{"callback": cb, "jobs": 1000, "max_response_us": r_us,
+                               "response_from": {"name": "release", "value": 2}}],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        f
+    };
+    let (at, above_f) = (obs_file(r), obs_file(r + 1));
+    let (ok, text) = run_verb(&c, "bounded", &["compare", at.to_str().unwrap()]);
+    ok.expect("at the bound is within it");
+    assert!(text.contains(&format!("bound {r}: within")), "{text}");
+    let (err, _) = run_verb(&c, "bounded", &["compare", above_f.to_str().unwrap()]);
+    let e = format!("{:#}", err.expect_err("above its bound"));
+    assert!(
+        e.contains(&cb) && e.contains(&format!("above its bound {r} us")),
+        "{e}"
+    );
+    let _ = (std::fs::remove_file(at), std::fs::remove_file(above_f));
 }
 
 /// The sampled 50 Hz and 5 Hz inputs of `sample` inherit the release of the
@@ -1132,4 +1165,76 @@ fn the_same_image_on_zenoh_is_refused_only_for_its_socket_write_under_zp_tx() {
             v.gaps
         );
     }
+}
+
+/// `nros rt <verb>` run for real over level files on disk: the levels
+/// `c` writes for `image` go into a build directory the way a build writes
+/// them, and the verb reads them back from there.
+// GitHub #6329 (243's gate of #7557: no test ran the verb over files).
+fn run_verb(c: &Compilation, image: &str, args: &[&str]) -> (eyre::Result<()>, String) {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Rt {
+        #[command(subcommand)]
+        verb: nros_cli_core::cmd::rt::Verb,
+    }
+    let build = common::scratch_base().join(format!(
+        "rt-verb-{image}-{}-{}",
+        std::process::id(),
+        common::unique_stamp()
+    ));
+    let dir = build.join(image).join("nros/rt");
+    let to = nros_rt_driver::LevelsTo {
+        dir: dir.clone(),
+        image: image.to_string(),
+    };
+    c.write_levels(&to).expect("the levels are written");
+    let mut argv = vec!["rt"];
+    argv.extend_from_slice(args);
+    let build_s = build.display().to_string();
+    argv.extend_from_slice(&["--build-dir", &build_s]);
+    let rt = Rt::try_parse_from(&argv).expect("the arguments parse");
+    let mut out = Vec::new();
+    let r = nros_cli_core::cmd::rt::run_to(rt.verb, &mut out);
+    let _ = std::fs::remove_dir_all(&build);
+    (r, String::from_utf8(out).expect("utf-8"))
+}
+
+/// Both M5 acceptance rows, printed by the real `nros rt chains` over the
+/// level files on disk: the met route with its bound equal to its terms, and
+/// the refused route naming what it lacks.
+#[test]
+fn nros_rt_chains_prints_both_acceptance_rows_from_the_files() {
+    let met = compile_placed_with(
+        &resolve(BOUNDED, "bounded-on-disk"),
+        &bounded_facts("stub", &bounded_system_toml()),
+    );
+    let (r, text) = run_verb(&met, "bounded", &["chains"]);
+    r.expect("the verb ran");
+    let sum: u64 = waterfall(&met, "bounded")
+        .routes
+        .iter()
+        .find(|r| r.chain.ends_with("tick.out"))
+        .expect("tick.out")
+        .bound_us
+        .expect("bounded");
+    assert!(
+        text.contains(&format!("bound {sum} against max_latency 200000: meets")),
+        "{text}"
+    );
+
+    let refused = compile_placed(&resolve(CHAIN_MERGES, "chain-on-disk"));
+    let (r, text) = run_verb(&refused, "chain_merges", &["chains"]);
+    r.expect("the verb ran");
+    assert!(
+        text.contains("no bound against max_latency 600000: not shown"),
+        "{text}"
+    );
+    // A chain the image does not have is refused, pointing at the listing.
+    let (r, _) = run_verb(&refused, "chain_merges", &["chains", "--chain", "nope"]);
+    let e = format!("{:#}", r.expect_err("an unknown chain"));
+    assert!(
+        e.contains("`nros rt chains chain_merges` lists them"),
+        "{e}"
+    );
 }

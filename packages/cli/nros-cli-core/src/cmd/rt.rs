@@ -98,10 +98,19 @@ pub struct ReportArgs {
 }
 
 pub fn run(verb: Verb) -> Result<()> {
+    run_to(verb, &mut std::io::stdout().lock())
+}
+
+// GitHub #6329 -- the verb's output goes to a writer, so a test runs the
+// real verb over level files on disk and reads what it printed.
+/// [`run`], writing what the verb prints to `out`.
+pub fn run_to(verb: Verb, out: &mut dyn std::io::Write) -> Result<()> {
     match verb {
-        Verb::Table(a) => view(&a, |l| (Table::of(l).text(), json(&Table::of(l)))),
-        Verb::Levels(a) => view(&a, |l| (LevelMap::of(l).text(), json(&LevelMap::of(l)))),
-        Verb::Util(a) => view(&a, |l| {
+        Verb::Table(a) => view(out, &a, |l| (Table::of(l).text(), json(&Table::of(l)))),
+        Verb::Levels(a) => view(out, &a, |l| {
+            (LevelMap::of(l).text(), json(&LevelMap::of(l)))
+        }),
+        Verb::Util(a) => view(out, &a, |l| {
             (Utilisation::of(l).text(), json(&Utilisation::of(l)))
         }),
         Verb::Chains(a) => {
@@ -120,23 +129,24 @@ pub fn run(verb: Verb) -> Result<()> {
                     );
                 }
             }
-            view(&a.view, |l| (only(l).text(), json(&only(l))))
+            view(out, &a.view, |l| (only(l).text(), json(&only(l))))
         }
-        Verb::Compare(a) => compare(&a),
+        Verb::Compare(a) => compare(out, &a),
         Verb::Report(a) => {
+            let to = out;
             let (levels, dir) = load(&a.selection)?;
             let out = a
                 .out
                 .unwrap_or_else(|| dir.join(format!("{}.report.html", levels.image)));
             std::fs::write(&out, nros_rt_views::report_html(&levels))
                 .wrap_err_with(|| format!("writing {}", out.display()))?;
-            println!("nros rt report: wrote {}", out.display());
+            writeln!(to, "nros rt report: wrote {}", out.display())?;
             Ok(())
         }
     }
 }
 
-fn compare(a: &CompareArgs) -> Result<()> {
+fn compare(out: &mut dyn std::io::Write, a: &CompareArgs) -> Result<()> {
     let (levels, _) = load(&a.view.selection)?;
     let text = std::fs::read_to_string(&a.observed)
         .wrap_err_with(|| format!("reading {}", a.observed.display()))?;
@@ -144,7 +154,7 @@ fn compare(a: &CompareArgs) -> Result<()> {
         .wrap_err_with(|| format!("{} is not JSON", a.observed.display()))?;
     let cmp = nros_rt_views::Compare::of(&levels, &observed)
         .map_err(|why| eyre!("nros rt compare: {}: {why}", a.observed.display()))?;
-    print!("{}", if a.view.json { json(&cmp) } else { cmp.text() });
+    write!(out, "{}", if a.view.json { json(&cmp) } else { cmp.text() })?;
     let above = above_bounds(&cmp);
     if !above.is_empty() {
         return Err(crate::diag::DiagExt::err(
@@ -184,10 +194,14 @@ fn json<T: serde::Serialize>(v: &T) -> String {
     s
 }
 
-fn view(a: &ViewArgs, render: impl Fn(&Levels) -> (String, String)) -> Result<()> {
+fn view(
+    out: &mut dyn std::io::Write,
+    a: &ViewArgs,
+    render: impl Fn(&Levels) -> (String, String),
+) -> Result<()> {
     let (levels, _) = load(&a.selection)?;
     let (text, json) = render(&levels);
-    print!("{}", if a.json { json } else { text });
+    write!(out, "{}", if a.json { json } else { text })?;
     Ok(())
 }
 
@@ -407,7 +421,7 @@ mod tests {
                 serde_json::json!({
                     "schema": "nros.rt.observed/1",
                     "run": {"image": "zephyr", "commit": "c", "source": "counters"},
-                    "callbacks": [{"callback": cb, "jobs": 50, "max_response_us": r_us}],
+                    "callbacks": [{"callback": cb, "jobs": 50, "max_response_us": r_us, "response_from": {"name": "release", "value": 2}}],
                 })
                 .to_string(),
             )
@@ -420,10 +434,11 @@ mod tests {
                 },
             }
         };
-        compare(&observed(1000)).expect("an observation at the bound is within it");
+        compare(&mut std::io::sink(), &observed(1000))
+            .expect("an observation at the bound is within it");
         let err = format!(
             "{:#}",
-            compare(&observed(1001)).expect_err("above its bound")
+            compare(&mut std::io::sink(), &observed(1001)).expect_err("above its bound")
         );
         assert!(err.contains("NROS-0066"), "{err}");
         assert!(

@@ -16,12 +16,66 @@ use crate::{Levels, VIEWS_VERSION};
 /// The observation file's schema.
 pub const OBSERVED_SCHEMA: &str = "nros.rt.observed/1";
 
+// GitHub #6329 (manager approval and wtf, 2026-12-23): what a response
+// time was measured from decides whether it can count as within its bound.
+// The values are the executor's `ResponseFrom` discriminants; BurstReadiness
+// is #7464's (3). The readout beside the enum lands with #7464, and its test
+// maps every variant to the names here.
+/// What a recorded response time was measured from: the executor's
+/// `ResponseFrom`, spelled by name with its number in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResponseFrom {
+    /// Not measured: no response check.
+    None,
+    /// From when the executor first found the callback ready.
+    Readiness,
+    /// From the release.
+    Release,
+    /// From when the executor found the burst ready.
+    BurstReadiness,
+}
+
+/// Every [`ResponseFrom`], with the name and number the file spells it by.
+const RESPONSE_FROM: [(&str, u64, ResponseFrom); 4] = [
+    ("none", 0, ResponseFrom::None),
+    ("readiness", 1, ResponseFrom::Readiness),
+    ("release", 2, ResponseFrom::Release),
+    ("burst_readiness", 3, ResponseFrom::BurstReadiness),
+];
+
+/// The `response_from` of row `i`, `{ "name": …, "value": … }`: refused
+/// when the name is unknown or its number disagrees.
+fn response_from_of(i: usize, v: &Value) -> Result<ResponseFrom, String> {
+    let name = v["name"].as_str().ok_or_else(|| {
+        format!(
+            "callbacks[{i}].response_from has no `name`; say what the response time was \
+             measured from ({})",
+            RESPONSE_FROM.map(|(n, ..)| n).join(", ")
+        )
+    })?;
+    let value = v["value"]
+        .as_u64()
+        .ok_or_else(|| format!("callbacks[{i}].response_from has no `value`"))?;
+    match RESPONSE_FROM.iter().find(|(n, ..)| *n == name) {
+        Some((_, number, from)) if *number == value => Ok(*from),
+        Some((_, number, _)) => Err(format!(
+            "callbacks[{i}].response_from is `{name}` = {value}, and `{name}` is {number}: \
+             the run's executor and this tool disagree on what the response was measured from"
+        )),
+        None => Err(format!(
+            "callbacks[{i}].response_from names `{name}`, which this tool does not know ({})",
+            RESPONSE_FROM.map(|(n, ..)| n).join(", ")
+        )),
+    }
+}
+
 /// One callback's counters, as the run recorded them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Observed {
     callback: String,
     jobs: u64,
     max_response_us: Option<u64>,
+    response_from: Option<ResponseFrom>,
     max_exec_us: Option<u64>,
     missed_deadlines: u64,
 }
@@ -47,7 +101,10 @@ pub struct Check {
     pub bound_us: Option<u64>,
     /// The observed maximum, µs (for `deadline`, the misses counted).
     pub observed: u64,
-    /// `within`, `above` (an error: the bound was not one), or `no bound`.
+    /// `within`, `above` (an error: the bound was not one), `no bound`, or
+    /// `lower bound only` (a timer's response measured from readiness,
+    /// which starts at or after its release, so only an observation above
+    /// the bound says anything).
     pub outcome: &'static str,
 }
 
@@ -100,10 +157,23 @@ fn observed_of(v: &Value) -> Result<Vec<Observed>, String> {
                         .ok_or_else(|| format!("callbacks[{i}].{k} is not a count of µs")),
                 }
             };
+            let max_response_us = opt("max_response_us")?;
+            let response_from = match (&r["response_from"], max_response_us) {
+                (Value::Null, None) => None,
+                (Value::Null, Some(_)) => {
+                    return Err(format!(
+                        "callbacks[{i}] has a `max_response_us` and no `response_from`: say \
+                         what the response time was measured from ({})",
+                        RESPONSE_FROM.map(|(n, ..)| n).join(", ")
+                    ));
+                }
+                (v, _) => Some(response_from_of(i, v)?),
+            };
             Ok(Observed {
                 callback,
                 jobs: opt("jobs")?.unwrap_or(0),
-                max_response_us: opt("max_response_us")?,
+                max_response_us,
+                response_from,
                 max_exec_us: opt("max_exec_us")?,
                 missed_deadlines: opt("missed_deadlines")?.unwrap_or(0),
             })
@@ -176,7 +246,17 @@ impl Compare {
             let meets = verdict.and_then(|v| v["outcome"]["kind"].as_str()) == Some("meets");
             let mut checks = Vec::new();
             if let Some(r) = o.max_response_us {
-                checks.push(check("response", r_bound, r));
+                match o.response_from {
+                    None | Some(ResponseFrom::None) => {}
+                    Some(ResponseFrom::Readiness) if rec["kind"].as_str() == Some("timer") => {
+                        let mut c = check("response", r_bound, r);
+                        if c.outcome == "within" {
+                            c.outcome = "lower bound only";
+                        }
+                        checks.push(c);
+                    }
+                    Some(_) => checks.push(check("response", r_bound, r)),
+                }
             }
             if let Some(c) = o.max_exec_us {
                 checks.push(check("execution", rec["exec_us"].as_u64(), c));
@@ -228,7 +308,9 @@ impl Compare {
     #[must_use]
     pub fn text(&self) -> String {
         let mut out = format!(
-            "# bound against observation: {} (run: {}{}; times in us)\n",
+            "# bound against observation: {} (run: {}{}; times in us)\n\
+             # R is the response-time analysis's bound, not end to end: time in transport \
+             before the executor sees a message is not in it\n",
             self.image,
             self.run.source,
             self.run
