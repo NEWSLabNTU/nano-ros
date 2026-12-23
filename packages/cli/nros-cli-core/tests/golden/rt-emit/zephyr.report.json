@@ -665,6 +665,12 @@
           }
         ]
       }
+    ],
+    "sensitivity": [
+      {
+        "core": null,
+        "rows": []
+      }
     ]
   },
   "safety": false,
