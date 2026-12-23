@@ -2266,6 +2266,7 @@ Commands:
   util     Utilisation: per core and per level, U, the bound that applies and the headroom
   chains   The chain waterfall: per event chain and input route, each step's terms, their sum against the chain's `max_latency`, and whether the requirement is met, missed or not shown (naming what is missing)
   compare  Bound against observation: per callback, the observed maxima of a run (response time, execution time, missed deadlines) beside the bounds the analysis gave. An observation above its bound is an error: the bound was not one, so a fact it rests on is wrong
+  export   Export the image's levels for other tools: `json` (the four levels in one versioned document) or `dot` (a Graphviz graph: the levels, the topics, or the event chains)
   report   Write every view and the findings into one self-contained HTML page that needs no network, for review or to attach to a pull request
   help     Print this message or the help of the given subcommand(s)
 
@@ -2359,6 +2360,50 @@ Options:
       --json             Print the view's versioned JSON instead of text
   -h, --help             Print help
   -V, --version          Print version
+```
+
+#### `nros rt export`
+
+```text
+Export the image's levels for other tools: `json` (the four levels in one versioned document) or `dot` (a Graphviz graph: the levels, the topics, or the event chains)
+
+Usage: nros rt export [OPTIONS] --format <FORMAT> [IMAGE]
+
+Arguments:
+  [IMAGE]
+          The image, as its level files are named. Omitted: the one image the build directory holds levels for
+
+Options:
+      --build-dir <DIR>
+          The build directory the levels are read from
+          
+          [default: build]
+
+      --format <FORMAT>
+          What to write
+
+          Possible values:
+          - json: The four level files in one versioned document
+          - dot:  A Graphviz graph (`--graph`)
+
+      --graph <GRAPH>
+          With `--format dot`, which graph
+
+          Possible values:
+          - levels: Per core, the levels with their kernel priorities and the callbacks in each
+          - topics: Publishing paths, topics, the callbacks they release and the paths those run
+          - chains: Each event chain's input routes, step by step
+          
+          [default: levels]
+
+  -o, --out <FILE>
+          Where to write it. Defaults to standard output
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
 ```
 
 #### `nros rt report`

@@ -622,3 +622,98 @@ fn a_response_from_the_tool_cannot_read_is_refused() {
     let e = try_row(Value::Null);
     assert!(e.contains("no `response_from`"), "{e}");
 }
+
+// GitHub #6330 -- `nros rt export`.
+
+/// Render `dot` with Graphviz when this host has it, failing the test when
+/// Graphviz refuses it; a NOT VERIFIED line when this host has none, and the
+/// caller has already checked the text.
+fn renders(dot: &str) {
+    use std::io::Write as _;
+    let child = std::process::Command::new("dot")
+        .arg("-Tsvg")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn();
+    let Ok(mut child) = child else {
+        eprintln!("NOT VERIFIED: Graphviz `dot` is not installed, so the graph was not rendered");
+        return;
+    };
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(dot.as_bytes())
+        .expect("write");
+    let out = child.wait_with_output().expect("dot ran");
+    assert!(
+        out.status.success(),
+        "dot refused the graph: {}\n{dot}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("<svg"));
+}
+
+/// The level graph names every callback inside its level, with the level's
+/// priority, and renders.
+#[test]
+fn the_level_graph_shows_each_callback_in_its_level_and_renders() {
+    let dot = export_dot(&levels(), Graph::Levels);
+    for want in [
+        "\"level 0, priority 5\"",
+        "\"level 1, priority 6\"",
+        "\"/a/tick\" [shape=box]",
+        "\"/c/sub\" [shape=box]",
+    ] {
+        assert!(dot.contains(want), "missing {want} in:\n{dot}");
+    }
+    renders(&dot);
+}
+
+/// The topic and chain graphs draw a publisher through its topic to the
+/// callback it releases, and a chain route step by step; both render, and an
+/// image with neither is an empty graph, not an error.
+#[test]
+fn the_topic_and_chain_graphs_draw_the_hops_and_render() {
+    let base = levels();
+    let mut tir = base.tir.clone();
+    tir["merges"] = json!([{
+        "callback": {"node": "/b", "callback": "p"},
+        "inputs": [{"callback": "/b/tick", "topic": "/x", "kind": "triggering",
+                    "publishers": [{"node": "/a", "callback": "tick"}]}]
+    }]);
+    tir["routes"] = json!([{
+        "chain": "c", "input_route_index": 0, "max_latency_us": 9000,
+        "steps": [{"node": "/b", "callback": "p"}],
+        "hops": [{"topic": "/x", "kind": "triggering"}]
+    }]);
+    let with = Levels {
+        tir,
+        ..base.clone()
+    };
+    let topics = export_dot(&with, Graph::Topics);
+    assert!(topics.contains("\"/a/tick\" -> \"/x\""), "{topics}");
+    assert!(topics.contains("\"/x\" -> \"/b/tick\""), "{topics}");
+    let chains = export_dot(&with, Graph::Chains);
+    assert!(
+        chains.contains("c, input route 0, max_latency 9000 us"),
+        "{chains}"
+    );
+    assert!(chains.contains("[label=\"/x\"]"), "{chains}");
+    for g in [&topics, &chains, &export_dot(&base, Graph::Chains)] {
+        renders(g);
+    }
+}
+
+/// The JSON export holds the four levels under one versioned schema.
+#[test]
+fn the_json_export_holds_the_four_levels() {
+    let l = levels();
+    let v = export_json(&l);
+    assert_eq!(v["schema"], "nros-rt-export");
+    assert_eq!(v["version"], EXPORT_VERSION);
+    for k in ["tir", "dir", "rir", "report"] {
+        assert!(v[k].is_object(), "{k}: {v:#}");
+    }
+}
