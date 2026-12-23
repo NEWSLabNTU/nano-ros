@@ -627,6 +627,58 @@ mod tests {
         );
     }
 
+    /// The C and C++ road: the binding stages the written spelling under the
+    /// ORIGINAL resolved topic, and the info the session hands the vtable
+    /// states no `source_name`. Through the adapter, the row still carries the
+    /// written spelling, found under the declared topic, with the declared type.
+    #[test]
+    fn a_companion_subscription_through_the_adapter_keeps_the_binding_spelling() {
+        use nros_rmw_cffi::written_name::{CompanionOfScope, WrittenNameScope};
+        const DECLARED: &str = "sensor_msgs::msg::dds_::LaserScan_";
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = nros_rmw_metadata_register();
+        nros_metadata::metadata_mode::reset();
+        assert!(nros_metadata::metadata_mode::begin_node(
+            "listener", "/ns", 0
+        ));
+
+        let mut session =
+            nros_rmw_cffi::CffiSession::open_named("metadata", "", 0, 0, "listener", "/ns")
+                .expect("the metadata backend opens through the vtable");
+        let topic = TopicInfo::new(
+            "/si/e2e/ns/scan",
+            "std_msgs::msg::dds_::UInt8MultiArray_",
+            "",
+        )
+        .with_node_name("listener")
+        .with_namespace("/ns")
+        .with_companion_data_id(0x0101)
+        .with_companion_of("/ns/scan", DECLARED);
+        assert_eq!(topic.source_name, None, "the C road states no spelling");
+        {
+            let _binding = WrittenNameScope::enter("scan", "/ns/scan");
+            let _pair = CompanionOfScope::enter("/si/e2e/ns/scan", Some(("/ns/scan", DECLARED)));
+            let _sub = session
+                .create_subscription(&topic, Default::default())
+                .expect("sub");
+        }
+
+        let export = nros_metadata::node_metadata::SourceMetadataExport::new("pkg", "listener")
+            .language("c");
+        let json = nros_metadata::metadata_mode::to_json(&export).expect("serialize");
+        nros_metadata::metadata_mode::reset();
+        for needle in [
+            "\"unresolved_topic\":{\"value\":\"scan\",\"kind\":\"relative\"}",
+            "\"interface\":{\"package\":\"sensor_msgs\",\"name\":\"msg/LaserScan\"",
+        ] {
+            assert!(json.contains(needle), "{needle} missing: {json}");
+        }
+        assert!(
+            !json.contains("/si/e2e") && !json.contains("UInt8MultiArray"),
+            "no companion pair is recorded: {json}"
+        );
+    }
+
     /// The name the caller says the code WROTE is the one recorded, so the
     /// sidecar classifies it by that spelling; with none stated, the name the
     /// session was handed is recorded, as it always was.
