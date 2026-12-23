@@ -779,17 +779,14 @@ fn configure_project(
     write_points::reach("plan", project)?;
 
     // ---- the stamps: inputs as they are AFTER this configure wrote -----
-    // #7592 -- a refused model records no stamp, for any image: a stamp would
-    // let the next configure read "up to date" and skip the sync that is the
-    // only place the refusal is reported. So the project configures again on
-    // every run until the model resolves.
-    if !out.refused_models.is_empty() {
-        eprintln!(
-            "nros {verb}: {} SystemModel(s) refused; no configure stamp recorded, so the \
-             next run configures again",
-            out.refused_models.len()
-        );
-    } else {
+    // #7592 -- a refused model withholds only what would hide the refusal.
+    // Each image still records its stamp: a consumer of the refused model
+    // reads stale on its own marker (`configure_stamp`'s refused-marker
+    // check, scoped to the image's own model), so its next build configures
+    // again and the sync reports the refusal; an image that does not launch
+    // the refused file is current and builds. The project-wide stamp is
+    // withheld, since nothing would make it stale.
+    {
         let (stamp, moved) =
             configure_stamp::stamp_now(project, &flags)?.unless_inputs_moved(&inputs_at_start);
         if moved {
@@ -798,9 +795,15 @@ fn configure_project(
                  the next configure runs again"
             );
         }
-        let project_wide = targets
-            .is_empty()
+        let project_wide = (targets.is_empty() && out.refused_models.is_empty())
             .then(|| configure_stamp::PROJECT_KEY.to_string());
+        if targets.is_empty() && !out.refused_models.is_empty() {
+            eprintln!(
+                "nros {verb}: {} SystemModel(s) refused; no project configure stamp recorded, \
+                 so the next run configures again",
+                out.refused_models.len()
+            );
+        }
         for key in out.configured.iter().chain(project_wide.iter()) {
             let image_stamp = configure_stamp::Stamp {
                 coordinate: coordinates.get(key).map(build::SharedConfigure::id),
