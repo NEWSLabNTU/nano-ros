@@ -5,8 +5,8 @@
 crate = "nros-node"
 kind = "block"
 from = 952
-delta = 7
-reason = "GitHub #7573: the executor-kept subscription deadline is an arena entry like a timer or a guard condition. Its two dispatch functions (deadline_try_process, deadline_has_data) are unsafe fns over the entry's arena pointer, and the registration, the park scan and the take re-arm read or write its type-erased DeadlineHeader through the arena, the same casts the service-call deadline (#7437) and the timer entries use. The contract's deadline-reactions table (nros_node::qos_deadline) is read through an AtomicPtr to a 'static table, as the companion table is."
+delta = 11
+reason = "GitHub #7573: the executor-kept subscription deadline is an arena entry like a timer or a guard condition. Its two dispatch functions (deadline_try_process, deadline_has_data) are unsafe fns over the entry's arena pointer, and the registration, the park scan and the take re-arm read or write its type-erased DeadlineHeader through the arena, the same casts the service-call deadline (#7437) and the timer entries use. The contract's deadline-reactions table (nros_node::qos_deadline) is read through an AtomicPtr to a 'static table, as the companion table is. A released subscription releases its deadlines: the release reads and disarms each one's header through the arena, and the slot-reuse test reads a mock subscriber's entry, as the other deadline tests do."
 
 [[change]]
 crate = "nros-node"
