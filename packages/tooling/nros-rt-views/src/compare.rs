@@ -83,6 +83,22 @@ struct Observed {
     max_exec_us: Option<u64>,
     /// `None` when the file does not count misses.
     missed_deadlines: Option<u64>,
+    /// Jobs the producer saw but could not measure (a trace's job cut off
+    /// by the end of the capture or by a gap); 0 when not stated.
+    excluded_jobs: u64,
+}
+
+/// A callback the producer saw and could not report, with its reason (a
+/// trace's handle it could not join to the model, or whose events it could
+/// not pair).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Refused {
+    /// The callback, when the producer joined the handle to one.
+    pub callback: Option<String>,
+    /// The name the run gave it, when stated.
+    pub name: Option<String>,
+    /// Why it was not reported.
+    pub reason: String,
 }
 
 /// The run a file of observations comes from.
@@ -133,6 +149,9 @@ pub struct CompareRow {
     pub callback: String,
     /// Jobs the run observed; 0 when the run never saw the callback.
     pub jobs: u64,
+    /// Jobs the run saw and could not measure. Above 0, a maximum under its
+    /// bound may have missed a larger one, so it is a lower bound only.
+    pub excluded_jobs: u64,
     /// Each comparison made.
     pub checks: Vec<Check>,
 }
@@ -153,6 +172,8 @@ pub struct Compare {
     /// Observed callbacks the levels do not have: the run is of another
     /// build, or the callback ids disagree.
     pub unknown: Vec<String>,
+    /// What the producer saw and could not report, each with its reason.
+    pub refused: Vec<Refused>,
 }
 
 fn observed_of(v: &Value) -> Result<Vec<Observed>, String> {
@@ -194,6 +215,33 @@ fn observed_of(v: &Value) -> Result<Vec<Observed>, String> {
                 response_from,
                 max_exec_us: opt("max_exec_us")?,
                 missed_deadlines: opt("missed_deadlines")?,
+                excluded_jobs: match &r["excluded_jobs"] {
+                    Value::Null => 0,
+                    n => n.as_u64().ok_or_else(|| {
+                        format!("callbacks[{i}].excluded_jobs is not a count of jobs")
+                    })?,
+                },
+            })
+        })
+        .collect()
+}
+
+fn refused_of(v: &Value) -> Result<Vec<Refused>, String> {
+    let rows = match &v["refused"] {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(rows) => rows,
+        other => return Err(format!("its `refused` is {other}, and should be a list")),
+    };
+    rows.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            Ok(Refused {
+                callback: r["callback"].as_str().map(str::to_string),
+                name: r["name"].as_str().map(str::to_string),
+                reason: r["reason"]
+                    .as_str()
+                    .ok_or_else(|| format!("refused[{i}] gives no `reason`"))?
+                    .to_string(),
             })
         })
         .collect()
@@ -276,6 +324,7 @@ impl Compare {
             ));
         }
         let obs = observed_of(observed)?;
+        let refused = refused_of(observed)?;
         let mut rows = Vec::new();
         for rec in levels.records() {
             let callback = rec["callback"].as_str().unwrap_or("?").to_string();
@@ -283,6 +332,7 @@ impl Compare {
                 rows.push(CompareRow {
                     callback,
                     jobs: 0,
+                    excluded_jobs: 0,
                     checks: Vec::new(),
                 });
                 continue;
@@ -346,7 +396,10 @@ impl Compare {
                 }),
                 None => {}
             }
-            if lost {
+            // GitHub #7073: a job the producer saw and could not measure (cut
+            // off by the end of a capture) may have been the longest, so the
+            // row's maxima are lower bounds, as for a lost record.
+            if lost || o.excluded_jobs > 0 {
                 for c in &mut checks {
                     if c.outcome == "within" {
                         c.outcome = "lower bound only";
@@ -356,6 +409,7 @@ impl Compare {
             rows.push(CompareRow {
                 callback,
                 jobs: o.jobs,
+                excluded_jobs: o.excluded_jobs,
                 checks,
             });
         }
@@ -371,6 +425,7 @@ impl Compare {
             run,
             rows,
             unknown,
+            refused,
         })
     }
 
@@ -407,6 +462,26 @@ impl Compare {
             );
         }
         for r in &self.rows {
+            let refused = self
+                .refused
+                .iter()
+                .find(|f| f.callback.as_deref() == Some(r.callback.as_str()));
+            if let Some(f) = refused.filter(|_| r.checks.is_empty() && r.jobs == 0) {
+                let _ = writeln!(
+                    out,
+                    "{}: not reported (the {} saw it and refused it: {})",
+                    r.callback, self.run.source, f.reason
+                );
+                continue;
+            }
+            if r.excluded_jobs > 0 {
+                let _ = writeln!(
+                    out,
+                    "{}: {} job(s) not measured (cut off by the end of the capture or a gap), so \
+                     a maximum under its bound is a lower bound only",
+                    r.callback, r.excluded_jobs
+                );
+            }
             if r.checks.is_empty() {
                 let _ = writeln!(
                     out,
@@ -446,6 +521,26 @@ impl Compare {
         }
         for u in &self.unknown {
             let _ = writeln!(out, "{u}: observed, and not a callback of these levels");
+        }
+        // Every refusal the rows above did not already print.
+        for f in self.refused.iter().filter(|f| {
+            f.callback.as_deref().is_none_or(|c| {
+                !self
+                    .rows
+                    .iter()
+                    .any(|r| r.callback == c && r.checks.is_empty() && r.jobs == 0)
+            })
+        }) {
+            let who = f
+                .callback
+                .as_deref()
+                .or(f.name.as_deref())
+                .unwrap_or("a callback");
+            let _ = writeln!(
+                out,
+                "{who}: refused by the {}: {}",
+                self.run.source, f.reason
+            );
         }
         out
     }

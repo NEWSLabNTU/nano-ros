@@ -948,3 +948,74 @@ fn an_observation_over_its_bound_only_by_rounding_is_at_the_bound() {
     let e = outcome(2_000, json!(-1)).unwrap_err();
     assert!(e.contains("`rounding_margin_us` is -1"), "{e}");
 }
+
+/// A job a trace saw and could not measure (cut off by the end of the
+/// capture) may have been the longest, so that row's maxima are lower
+/// bounds only, and no other row's. A callback the trace refused is printed
+/// with its reason, never as not observed.
+#[test]
+fn a_row_with_excluded_jobs_gives_only_lower_bounds_and_refusals_say_why() {
+    let l = levels();
+    let mut o = observed(
+        "img",
+        json!([
+            {"callback": "/a/tick", "jobs": 10, "max_response_us": 1_500,
+             "response_from": {"name": "release", "value": 2}, "max_exec_us": 2_100,
+             "missed_deadlines": 0, "excluded_jobs": 2},
+            {"callback": "/b/tick", "jobs": 4, "max_exec_us": 1_000,
+             "missed_deadlines": 0, "excluded_jobs": 0},
+        ]),
+    );
+    o["refused"] = json!([
+        {"handle": 3, "name": "sub", "callback": "/c/sub",
+         "reason": "its triples could not be paired"},
+        {"handle": 9, "name": "ghost",
+         "reason": "it has events but no registration in the capture, so it names no callback"},
+    ]);
+    let c = Compare::of(&l, &o).expect("compares");
+    let outcomes = |cb: &str| -> Vec<(&'static str, &'static str)> {
+        c.rows
+            .iter()
+            .find(|r| r.callback == cb)
+            .unwrap()
+            .checks
+            .iter()
+            .map(|c| (c.what, c.outcome))
+            .collect()
+    };
+    assert_eq!(
+        outcomes("/a/tick"),
+        [("response", "lower bound only"), ("execution", "above")]
+    );
+    assert_eq!(outcomes("/b/tick"), [("execution", "within")]);
+    assert_eq!(c.rows[0].excluded_jobs, 2);
+    assert_eq!(c.refused.len(), 2);
+    let text = c.text();
+    assert!(
+        text.contains(
+            "/a/tick: 2 job(s) not measured (cut off by the end of the capture or a gap)"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "/c/sub: not reported (the counters saw it and refused it: its triples could not be \
+             paired)"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("/c/sub: not observed"), "{text}");
+    assert!(
+        text.contains("ghost: refused by the counters: it has events but no registration"),
+        "{text}"
+    );
+
+    let mut bad = o.clone();
+    bad["callbacks"][0]["excluded_jobs"] = json!(-1);
+    let e = Compare::of(&l, &bad).unwrap_err();
+    assert!(e.contains("excluded_jobs is not a count"), "{e}");
+    let mut bad = o;
+    bad["refused"] = json!([{"handle": 1}]);
+    let e = Compare::of(&l, &bad).unwrap_err();
+    assert!(e.contains("refused[0] gives no `reason`"), "{e}");
+}
