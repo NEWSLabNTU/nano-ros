@@ -1,0 +1,1 @@
+The guarantees-page check runs about four times faster: it hands each evidence pointer only the source files that spell its name, and strips test modules only from those, with the same verdicts and messages as before.
