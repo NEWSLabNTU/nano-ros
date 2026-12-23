@@ -1145,6 +1145,27 @@ pub fn callback_records(model: &SystemModel, wcet: Option<&WcetProfile>) -> Vec<
         .collect()
 }
 
+// GitHub #7073 -- the trace's timer join keys on the EXACT declared period, so
+// it must know whether `period_us` is that period or `us_down` of it.
+
+/// The period of the timer callback `callback` (a node path with a timer
+/// trigger), in µs: `Ok` when the declared rate gives a whole number of µs,
+/// which is then exactly the record's `period_us`; `Err` with the period as
+/// stated when it does not, so the record's `period_us` is it rounded down.
+/// `None` when `callback` is no timer path with a positive rate.
+pub fn timer_period_exact_us(model: &SystemModel, callback: &str) -> Option<Result<u64, f64>> {
+    let p = model.contracts.node_paths.get(callback)?;
+    match p.effective_trigger() {
+        EffectiveTrigger::Timer { rate_hz } if rate_hz.is_finite() && rate_hz > 0.0 => {
+            // The record's own conversion (`period_ms`, then `us_down`), so
+            // `Ok` is that value and nothing else.
+            let (x, whole) = in_us(1000.0 / rate_hz);
+            Some(whole.map(|w| w as u64).ok_or(x))
+        }
+        _ => None,
+    }
+}
+
 /// The contract keys that would bound an unanalysable callback, as
 /// `nodes.<node>.<section>.<entity>.<key>` paths, for its refusal. A client
 /// names the keys of the unanalysable members of its I; an action names none,
@@ -1575,6 +1596,29 @@ mod tests {
             get(&callback_records(&fixture(), None), "/n/by_gap").miss,
             None
         );
+    }
+
+    // GitHub #7073 -- a timer's exact period, or the stated one it rounds.
+    #[test]
+    fn a_timer_period_is_exact_only_when_it_is_whole_microseconds() {
+        let mut m = fixture();
+        assert_eq!(timer_period_exact_us(&m, "/n/tick"), Some(Ok(100_000)));
+        assert_eq!(
+            get(&callback_records(&m, None), "/n/tick").period_us,
+            Some(100_000)
+        );
+        m.contracts.node_paths.get_mut("/n/tick").unwrap().trigger =
+            Some(EffectiveTrigger::Timer { rate_hz: 30.0 });
+        let Some(Err(stated)) = timer_period_exact_us(&m, "/n/tick") else {
+            panic!("a 30 Hz timer's period is not whole microseconds");
+        };
+        assert!((stated - 33_333.333).abs() < 0.001, "{stated}");
+        assert_eq!(
+            get(&callback_records(&m, None), "/n/tick").period_us,
+            Some(33_333)
+        );
+        assert_eq!(timer_period_exact_us(&m, "/n/react"), None);
+        assert_eq!(timer_period_exact_us(&m, "/n/by_gap"), None);
     }
 
     /// Acceptance: each release kind is derived from a fixture contract.

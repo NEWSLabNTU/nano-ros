@@ -1,0 +1,5 @@
+{
+  "key": "rust:MARKER_RELEASE_LAG",
+  "verdict": "extension",
+  "why": "GitHub #7073 -- the executor trace marker that carries a job's release lag in microseconds (handle << 24 | lag). Reserved: the layout is fixed, the executor does not emit it yet. rclrs has no trace marker."
+}

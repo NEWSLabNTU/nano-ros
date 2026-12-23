@@ -2626,8 +2626,9 @@ the CTF stream (and `zephyr.trace_ring_bytes` for a RAM ring of it), so this
 knob has no effect there.
 
 The ring overwrites its oldest records, so it holds the most recent window:
-size it by how far back a capture needs to reach, at about two records per
-traced callback.
+size it by how far back a capture needs to reach, at two records per traced
+job (its start and end), four once the executor also records each job's
+release and its lag.
 
 ### `trace.takes`
 

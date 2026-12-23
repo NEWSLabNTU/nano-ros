@@ -1,0 +1,5 @@
+{
+  "key": "rust:MARKER_CALLBACK_RELEASE",
+  "verdict": "extension",
+  "why": "GitHub #7073 -- the executor trace marker that names what a job's response time is measured from (handle << 8 | the readiness source). Reserved: the layout is fixed, the executor does not emit it yet. rclrs has no trace marker."
+}
