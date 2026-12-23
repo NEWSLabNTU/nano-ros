@@ -13,6 +13,7 @@ use std::{
 use clap::{Args as ClapArgs, Subcommand};
 use eyre::{Result, WrapErr, bail};
 
+mod git_refs;
 mod session;
 
 use self::session::{
@@ -2276,6 +2277,57 @@ fn run_crates(checkout: &Path, dry_run: bool) -> Result<()> {
         "  [OK]      crates of {} in the cargo cache",
         manifest.display()
     );
+    fetch_git_refs(checkout)
+}
+
+/// GitHub #7550 -- resolve each git dependency of `checkout`'s lock by the
+/// reference its source spells, so a root seeded WITHOUT that lock (a
+/// generated image root) resolves it offline too. See `git_refs`.
+fn fetch_git_refs(checkout: &Path) -> Result<()> {
+    let lock = checkout.join("Cargo.lock");
+    let Ok(text) = std::fs::read_to_string(&lock) else {
+        return Ok(());
+    };
+    let refs = git_refs::git_refs(&text);
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("nros-git-ref-fetch.")
+        .tempdir()
+        .wrap_err("nros setup --crates: create a directory for the git reference fetch")?;
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        git_refs::fetch_manifest(&refs),
+    )?;
+    std::fs::write(dir.path().join("lib.rs"), "")?;
+    let manifest = dir.path().join("Cargo.toml");
+    let manifest_arg = manifest.to_string_lossy().into_owned();
+    // `generate-lockfile` in a throwaway root of its own: it resolves (which
+    // fetches each git reference) and downloads no registry crate. The lock it
+    // writes is deleted with the directory; no tracked lock is in reach.
+    let argv = [
+        "cargo",
+        "generate-lockfile",
+        "--manifest-path",
+        manifest_arg.as_str(),
+    ];
+    let mut cmd = Command::new(argv[0]);
+    cmd.args(&argv[1..]).current_dir(dir.path());
+    crate::orchestration::sdk_store::run_fetch(&argv, cmd).wrap_err_with(|| {
+        format!(
+            "nros setup --crates: could not fetch the git references {} names; a \
+             generated root seeded from the registry pins cannot resolve them offline",
+            lock.display()
+        )
+    })?;
+    for g in &refs {
+        let reference = g
+            .reference
+            .as_ref()
+            .map_or_else(|| "default branch".to_string(), |(k, v)| format!("{k} {v}"));
+        println!("  [OK]      git {} ({reference}) in the cargo cache", g.url);
+    }
     Ok(())
 }
 
