@@ -617,6 +617,12 @@ pub(crate) struct DeadlineHeader {
     pub(crate) sub_slot: u16,
 }
 
+impl DeadlineHeader {
+    /// `sub_slot` of a deadline whose subscription was released: no slot has
+    /// this number, so no take re-arms it.
+    pub(crate) const UNBOUND: u16 = u16::MAX;
+}
+
 // GitHub #7573.
 /// A subscription's requested deadline and its handler, stored inline in the
 /// arena: no allocation, whatever the handler captures.

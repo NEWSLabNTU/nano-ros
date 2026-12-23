@@ -27708,6 +27708,78 @@ fn a_subscription_deadline_ends_the_park_and_runs_its_handler_as_a_job() {
     );
 }
 
+private_test_clock!(sub_deadline_release_clock);
+
+/// GitHub #7573 -- a subscription's requested deadline goes with it: once the
+/// subscription is released the deadline neither fires nor bounds the park,
+/// and a later subscription that reuses the slot number neither re-arms it
+/// with its takes nor inherits its reaction.
+#[test]
+fn a_released_subscription_takes_its_deadline_with_it() {
+    static FIRED: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+    use portable_atomic::Ordering::SeqCst;
+    sub_deadline_release_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), sub_deadline_release_clock::now_us);
+    let nid = exec.node_builder("watch").build().unwrap();
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    let open = |exec: &mut Executor, topic: &str| {
+        exec.node_mut(nid)
+            .create_generic_subscription_with_qos_and_rx_hint(
+                topic,
+                type_name,
+                "",
+                qos_with_depth(1),
+                Some(64),
+                |_: &[u8]| {},
+            )
+            .unwrap()
+    };
+    let old = open(&mut exec, "/heartbeat");
+    let old_slot = old.slot();
+    exec.register_subscription_deadline(old, core::time::Duration::from_millis(100), |_| {
+        FIRED.fetch_add(1, SeqCst);
+    })
+    .expect("deadline");
+    assert_eq!(exec.deadline_entries, 1);
+
+    // SAFETY: `old` is not used again.
+    assert!(unsafe { exec.release_subscription(old) });
+    assert_eq!(exec.deadline_entries, 0, "the deadline is released with it");
+    let idle_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    assert_ne!(
+        exec.next_wake_bound_attributed_us(idle_us, None).1,
+        super::spin::WakeSourceId::SubscriptionDeadline,
+        "a released subscription's deadline does not bound the park"
+    );
+    sub_deadline_release_clock::set_us(1_200_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(FIRED.load(SeqCst), 0, "fired for a released subscription");
+
+    // A new subscription in the same slot: its takes arm nothing, and its
+    // silence runs no reaction it never asked for.
+    let new = open(&mut exec, "/other");
+    assert_eq!(new.slot(), old_slot, "the slot number is reused");
+    let meta = exec.entries[old_slot].as_ref().unwrap();
+    let arena_ptr = exec.arena.as_ptr() as *const u8;
+    let mock = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
+    let mut frame = [0u8; 256];
+    frame[..8].copy_from_slice(&[0, 1, 0, 0, 7, 0, 0, 0]);
+    mock.load(frame, 8);
+    sub_deadline_release_clock::set_us(1_210_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    sub_deadline_release_clock::set_us(1_500_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        FIRED.load(SeqCst),
+        0,
+        "the old reaction ran for the slot's new occupant"
+    );
+    assert_ne!(
+        exec.next_wake_bound_attributed_us(idle_us, None).1,
+        super::spin::WakeSourceId::SubscriptionDeadline
+    );
+}
+
 private_test_clock!(sub_deadline_refusal_clock);
 
 /// GitHub #7573 -- a deadline needs a live subscription, a non-zero period

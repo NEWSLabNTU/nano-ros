@@ -5953,6 +5953,31 @@ impl<'s> Executor<'s> {
     }
 
     // GitHub #7573.
+    /// If entry `i` is a deadline of the subscription in slot `sub_slot`,
+    /// disarm it and unbind it from that slot (so no take re-arms it), and
+    /// answer `true`.
+    fn disarm_deadline_of(&mut self, i: usize, sub_slot: usize) -> bool {
+        let Some(meta) = self.entries.get(i).and_then(|e| e.as_ref()) else {
+            return false;
+        };
+        if !matches!(meta.kind, EntryKind::Deadline) {
+            return false;
+        }
+        // SAFETY: every deadline entry starts with `DeadlineHeader`; this is
+        // the only reference to it.
+        let h = unsafe {
+            &mut *((self.arena.as_mut_ptr() as *mut u8).add(meta.offset)
+                as *mut super::arena::DeadlineHeader)
+        };
+        if usize::from(h.sub_slot) != sub_slot {
+            return false;
+        }
+        h.due_us = 0;
+        h.sub_slot = super::arena::DeadlineHeader::UNBOUND;
+        true
+    }
+
+    // GitHub #7573.
     /// How long until the earliest requested deadline of this worker's band
     /// expires, in microseconds from now; `None` when none is armed.
     pub(crate) fn subscription_deadline_next_due_us(&self) -> Option<u64> {
@@ -10155,6 +10180,21 @@ impl<'s> Executor<'s> {
         if !live {
             return false;
         }
+        // GitHub #7573 -- a subscription's requested deadlines go with it, even
+        // when its own release waits for its callback: a deadline left armed
+        // would keep running the reaction for a subscription that is gone, and
+        // a later subscription reusing the slot number would re-arm it with
+        // its takes. Each is disarmed and unbound first, so one whose own
+        // release must wait for its handler can neither fire nor re-arm.
+        if matches!(kind, EntryKind::Subscription) {
+            for i in 0..self.entries.len() {
+                if !self.disarm_deadline_of(i, index) {
+                    continue;
+                }
+                // SAFETY: as for this call; `i` is a live deadline entry.
+                unsafe { self.release_entry(i, EntryKind::Deadline) };
+            }
+        }
         // Issue 1667 — the entry's own callback is running (it, or something it
         // called, asked for this release). Mark it and let `finish_dispatch` do
         // the release when the callback returns. The handle stops resolving
@@ -10179,6 +10219,10 @@ impl<'s> Executor<'s> {
         let Some(meta) = self.entries[index].take() else {
             return false;
         };
+        // GitHub #7573 -- the park scan skips the deadline walk when none is left.
+        if matches!(kind, EntryKind::Deadline) {
+            self.deadline_entries = self.deadline_entries.saturating_sub(1);
+        }
         // SAFETY: the entry was written by its registration and not yet
         // dropped; `drop_fn` matches its concrete type.
         unsafe {
