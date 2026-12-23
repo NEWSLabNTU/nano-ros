@@ -1,0 +1,32 @@
+# Files no pass of scripts/nightly-clippy.py reaches: linted under the pinned
+# nightly only by the scheduled feature sweep. One per line, with a reason.
+# Regenerate with `python3 scripts/nightly-clippy.py --write-baseline`, then
+# write the reason for any new line; `--check` refuses a TODO.
+
+packages/api/nros-c/src/device_acceptance.rs  # feature `device-acceptance` (test-only), which needs one ROS edition; --all-features selects all three
+packages/boards/nros-board-freertos-posix/tests/can_socketcan_probe.rs  # test target required-features = ["can-probe"]
+packages/boards/nros-board-linux/src/trace_capture.rs  # feature `trace-ring`
+packages/boards/nros-board-linux/tests/can_socketcan_probe.rs  # test target required-features = ["can-probe"]
+packages/boards/nros-board-linux/tests/support/can_probe.rs  # used only by the `can-probe` test target
+packages/core/nros-log/tests/log_params_throttle.rs  # test target required-features = ["platform-clock"]
+packages/drivers/ipc/nvidia-ivc/src/fsp.rs  # feature `fsp` (the FSP target build)
+packages/drivers/ipc/nvidia-ivc/src/stub.rs  # cfg(not(any(feature = "fsp", feature = "unix-mock"))); the host build enables unix-mock
+packages/platform/nros-baremetal-common/src/libc_stubs.rs  # cfg(all(feature = "libc-stubs", not(feature = "c-libc"), target_os = "none")): bare-metal targets only
+packages/platform/nros-platform/src/zephyr_heap.rs  # feature `platform-zephyr` (one-of platform group)
+packages/rmw/bridge/src/cffi.rs  # feature `cffi`
+packages/rmw/bridge/src/config.rs  # feature `config`
+packages/rmw/metadata/tests/callback_group_census.rs  # test target required-features = ["census-param-store-test"]
+packages/rmw/metadata/tests/imperative_param_census.rs  # test target required-features = ["census-param-store-test"]
+packages/rmw/metadata/tests/imperative_timer_census.rs  # test target required-features = ["census-param-store-test"]
+packages/rmw/metadata/tests/param_watch_rust_harness.rs  # test target required-features = ["census-param-store-test"]
+packages/rmw/metadata/tests/probe_launch_seeds.rs  # test target required-features = ["census-param-store-test"]
+packages/rmw/zenoh/nros-rmw-zenoh/src/e2e_fault.rs  # feature `e2e-fault-injection`
+packages/rmw/zenoh/nros-rmw-zenoh/tests/support/mod.rs  # used only by test targets gated #![cfg(feature = "platform-posix")]
+packages/rmw/zenoh/zpico-alloc/examples/heap_replay/engine.rs  # cfg(feature = "stats") in the heap_replay example
+packages/rmw/zenoh/zpico-sys/src/platform_smoltcp.rs  # orphan, nothing compiles it: delete under GitHub #7598
+packages/testing/nros-tests/bins/param-five-node/common/param_node.rs  # include!d by the param-five-node packages, which are their own cargo roots
+packages/testing/nros-tests/fixtures/borrowed-e2e/cpp/ffi_wrapper.rs  # copied into a scratch crate by the fixture's build.sh
+packages/testing/nros-tests/fixtures/r5f_hard_float_abi/rs_abi.rs  # compiled by the r5f fixture's cross build (check-r5f-hard-float-abi), not by cargo
+packages/testing/nros-tests/fixtures/safety-tail-pairs/harness/src/main.rs  # copied into three scratch crates by the fixture's build.sh
+packages/tooling/nros-diagnostic-codes/src/bin/nros-diagnostics-gen.rs  # bin required-features = ["std"]
+packages/tooling/nros-rt-ir/src/merge/proofs.rs  # cfg(kani): Kani harnesses, compiled by `just verify-kani` only

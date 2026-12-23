@@ -6941,6 +6941,16 @@ test-targets:
         echo "  reproduce: cargo clippy -p <crate> --all-targets -- -D warnings"
         exit 1
     fi
+    # GitHub #7595 -- the same lint under the PINNED NIGHTLY
+    # (tools/rust-toolchain.toml), whose clippy disagrees with stable's: until
+    # this ran, only the scheduled feature sweep's NuttX row used it, and three
+    # nightly-only lints reached main. Four passes, each a feature set a stable
+    # lane already names, then a REACH check: every host-member source must be
+    # compiled by some pass or be listed, with a reason, in
+    # config/nightly-clippy-unreached.txt. ~60 s cold, ~6 s warm on a 32-core
+    # host; its own target subdir. A missing nightly or clippy is red, naming
+    # the fix for an image and for a self-hosted runner.
+    python3 scripts/nightly-clippy.py --check
     # The CLI is its own workspace (own manifest + lock) and its exclusions have
     # a single home in `check-cli-clippy` — call it rather than restate them.
     just check cli-clippy
