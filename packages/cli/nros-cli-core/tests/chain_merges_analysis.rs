@@ -523,7 +523,9 @@ fn an_observation_above_a_real_bound_is_reported() {
         .expect("compares")
     };
     assert_eq!(run(r).above().count(), 0, "at the bound is within it");
-    let above = run(r + 1);
+    // Over by the 1 µs rounding a counters file carries is not a miss.
+    assert_eq!(run(r + 1).above().count(), 0, "1 us over is the rounding");
+    let above = run(r + 2);
     let found: Vec<_> = above.above().collect();
     assert_eq!(found.len(), 1, "{above:#?}");
     assert_eq!(found[0].0, cb);
@@ -550,7 +552,7 @@ fn an_observation_above_a_real_bound_is_reported() {
         .unwrap();
         f
     };
-    let (at, above_f) = (obs_file(r), obs_file(r + 1));
+    let (at, above_f) = (obs_file(r), obs_file(r + 2));
     let (ok, text) = run_verb(&c, "bounded", &["compare", at.to_str().unwrap()]);
     ok.expect("at the bound is within it");
     assert!(text.contains(&format!("bound {r}: within")), "{text}");

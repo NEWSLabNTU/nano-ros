@@ -33,14 +33,18 @@ enum ResponseFrom {
     Release,
     /// From when the executor found the burst ready.
     BurstReadiness,
+    /// From the job's own start: nothing earlier was in hand, so R is the
+    /// execution time alone (GitHub #7588).
+    Start,
 }
 
 /// Every [`ResponseFrom`], with the name and number the file spells it by.
-const RESPONSE_FROM: [(&str, u64, ResponseFrom); 4] = [
+const RESPONSE_FROM: [(&str, u64, ResponseFrom); 5] = [
     ("none", 0, ResponseFrom::None),
     ("readiness", 1, ResponseFrom::Readiness),
     ("release", 2, ResponseFrom::Release),
     ("burst_readiness", 3, ResponseFrom::BurstReadiness),
+    ("start", 4, ResponseFrom::Start),
 ];
 
 /// The `response_from` of row `i`, `{ "name": …, "value": … }`: refused
@@ -77,7 +81,8 @@ struct Observed {
     max_response_us: Option<u64>,
     response_from: Option<ResponseFrom>,
     max_exec_us: Option<u64>,
-    missed_deadlines: u64,
+    /// `None` when the file does not count misses.
+    missed_deadlines: Option<u64>,
 }
 
 /// The run a file of observations comes from.
@@ -89,6 +94,15 @@ pub struct Run {
     pub commit: Option<String>,
     /// What recorded it (`counters`, `trace`).
     pub source: String,
+    /// Records the run lost (a ring that overwrote, a gap in a capture),
+    /// when stated. Above 0, an observed maximum under its bound may have
+    /// missed a larger one, so it is a lower bound only.
+    pub lost_records: Option<u64>,
+    /// How far, µs, the producer's rounding can raise a time: an
+    /// observation must clear its bound by more than this to be a miss.
+    /// `run.rounding_margin_us` when stated, else 1 (a time floored or
+    /// raised to whole µs).
+    pub rounding_margin_us: u64,
 }
 
 /// One comparison of an observed maximum with its bound.
@@ -101,10 +115,14 @@ pub struct Check {
     pub bound_us: Option<u64>,
     /// The observed maximum, µs (for `deadline`, the misses counted).
     pub observed: u64,
-    /// `within`, `above` (an error: the bound was not one), `no bound`, or
-    /// `lower bound only` (a timer's response measured from readiness,
-    /// which starts at or after its release, so only an observation above
-    /// the bound says anything).
+    /// `within`, `above` (an error: the bound was not one), `at the bound`
+    /// (over it by no more than the run's rounding), `no bound`,
+    /// `lower bound only` (a response measured from readiness or a burst's
+    /// readiness, which may start after the message arrived, or a run that
+    /// lost records, so
+    /// only an observation above the bound says anything), or `not
+    /// measured` (missed deadlines a run that is not the executor's
+    /// counters did not count).
     pub outcome: &'static str,
 }
 
@@ -175,20 +193,25 @@ fn observed_of(v: &Value) -> Result<Vec<Observed>, String> {
                 max_response_us,
                 response_from,
                 max_exec_us: opt("max_exec_us")?,
-                missed_deadlines: opt("missed_deadlines")?.unwrap_or(0),
+                missed_deadlines: opt("missed_deadlines")?,
             })
         })
         .collect()
 }
 
-fn check(what: &'static str, bound: Option<u64>, observed: u64) -> Check {
+/// `observed` against `bound`. A producer rounds every time upward (to its
+/// clock's resolution, to whole µs), so an observation that clears the
+/// bound by no more than `margin` may be the rounding alone: it is `at the
+/// bound`, neither within nor a miss.
+fn check(what: &'static str, bound: Option<u64>, observed: u64, margin: u64) -> Check {
     Check {
         what,
         bound_us: bound,
         observed,
         outcome: match bound {
             None => "no bound",
-            Some(b) if observed > b => "above",
+            Some(b) if observed > b.saturating_add(margin) => "above",
+            Some(b) if observed > b => "at the bound",
             Some(_) => "within",
         },
     }
@@ -222,6 +245,29 @@ impl Compare {
                 .as_str()
                 .unwrap_or("unstated")
                 .to_string(),
+            rounding_margin_us: 1,
+            lost_records: match &observed["run"]["lost_records"] {
+                Value::Null => None,
+                v => Some(v.as_u64().ok_or_else(|| {
+                    format!(
+                        "the run's `lost_records` is {v}: it should be the count of records the \
+                         run lost, 0 or more"
+                    )
+                })?),
+            },
+        };
+        let lost = run.lost_records.unwrap_or(0) > 0;
+        let run = Run {
+            rounding_margin_us: match &observed["run"]["rounding_margin_us"] {
+                Value::Null => 1,
+                v => v.as_u64().ok_or_else(|| {
+                    format!(
+                        "the run's `rounding_margin_us` is {v}: it should be how far, in whole \
+                         µs, the run's rounding can raise a time"
+                    )
+                })?,
+            },
+            ..run
         };
         if run.image != levels.image {
             return Err(format!(
@@ -248,29 +294,64 @@ impl Compare {
             if let Some(r) = o.max_response_us {
                 match o.response_from {
                     None | Some(ResponseFrom::None) => {}
-                    Some(ResponseFrom::Readiness) if rec["kind"].as_str() == Some("timer") => {
-                        let mut c = check("response", r_bound, r);
+                    // GitHub #7073/#7589 (ruled 2026-12-23): readiness, and a
+                    // burst's readiness, are stamped no earlier than an
+                    // instant the message is proven present (a scan, or the
+                    // previous job's end), which may be after it arrived, and
+                    // a job's start (#7588) is later still. So the R measured
+                    // from them is a lower bound: above its bound is a real
+                    // miss, under it says nothing.
+                    Some(
+                        ResponseFrom::Readiness
+                        | ResponseFrom::BurstReadiness
+                        | ResponseFrom::Start,
+                    ) => {
+                        let mut c = check("response", r_bound, r, run.rounding_margin_us);
                         if c.outcome == "within" {
                             c.outcome = "lower bound only";
                         }
                         checks.push(c);
                     }
-                    Some(_) => checks.push(check("response", r_bound, r)),
+                    Some(_) => checks.push(check("response", r_bound, r, run.rounding_margin_us)),
                 }
             }
             if let Some(c) = o.max_exec_us {
-                checks.push(check("execution", rec["exec_us"].as_u64(), c));
+                checks.push(check(
+                    "execution",
+                    rec["exec_us"].as_u64(),
+                    c,
+                    run.rounding_margin_us,
+                ));
             }
-            if o.missed_deadlines > 0 {
+            match o.missed_deadlines {
                 // A miss against a verdict that meets is the same defect: the
                 // bound was not one. Against any other verdict the analysis
                 // already said it could miss.
-                checks.push(Check {
+                Some(m) if m > 0 => checks.push(Check {
                     what: "deadline",
                     bound_us: rec["deadline_us"].as_u64(),
-                    observed: o.missed_deadlines,
+                    observed: m,
                     outcome: if meets { "above" } else { "no bound" },
-                });
+                }),
+                Some(_) => {}
+                // GitHub #7073: the executor's counters always count misses,
+                // so only their file may leave the count out to mean none.
+                // Anything else (a trace) that leaves it out did not count
+                // them, and that is said, never read as no misses.
+                None if run.source != "counters" => checks.push(Check {
+                    what: "deadline",
+                    bound_us: rec["deadline_us"].as_u64(),
+                    observed: 0,
+                    outcome: "not measured",
+                }),
+                None => {}
+            }
+            if lost {
+                for c in &mut checks {
+                    if c.outcome == "within" {
+                        c.outcome = "lower bound only";
+                    }
+                }
             }
             rows.push(CompareRow {
                 callback,
@@ -318,13 +399,22 @@ impl Compare {
                 .as_deref()
                 .map_or_else(String::new, |c| format!(" at {c}"))
         );
+        if let Some(n) = self.run.lost_records.filter(|n| *n > 0) {
+            let _ = writeln!(
+                out,
+                "# the run lost {n} record(s): a maximum under its bound may have missed a \
+                 larger one, so it is a lower bound only"
+            );
+        }
         for r in &self.rows {
             if r.checks.is_empty() {
                 let _ = writeln!(
                     out,
                     "{}: {}",
                     r.callback,
-                    if r.jobs == 0 {
+                    if r.jobs == 0 && self.run.lost_records.is_some_and(|n| n > 0) {
+                        "not observed (the run lost records, so it may have run)"
+                    } else if r.jobs == 0 {
                         "not observed"
                     } else {
                         "observed, no maxima recorded"
@@ -333,6 +423,14 @@ impl Compare {
                 continue;
             }
             for c in &r.checks {
+                if c.outcome == "not measured" {
+                    let _ = writeln!(
+                        out,
+                        "{}: missed deadlines not measured (the {} did not count them)",
+                        r.callback, self.run.source
+                    );
+                    continue;
+                }
                 let what = match c.what {
                     "response" => "R",
                     "execution" => "C",

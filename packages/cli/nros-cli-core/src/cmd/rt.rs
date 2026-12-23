@@ -515,14 +515,16 @@ mod tests {
         };
         compare(&mut std::io::sink(), &observed(1000))
             .expect("an observation at the bound is within it");
+        compare(&mut std::io::sink(), &observed(1001))
+            .expect("1 us over is the rounding, not a miss");
         let err = format!(
             "{:#}",
-            compare(&mut std::io::sink(), &observed(1001)).expect_err("above its bound")
+            compare(&mut std::io::sink(), &observed(1002)).expect_err("above its bound")
         );
         assert!(err.contains("NROS-0066"), "{err}");
         assert!(
             err.contains(&format!(
-                "{cb}: the observed response time 1001 us is above its bound 1000 us"
+                "{cb}: the observed response time 1002 us is above its bound 1000 us"
             )),
             "{err}"
         );
