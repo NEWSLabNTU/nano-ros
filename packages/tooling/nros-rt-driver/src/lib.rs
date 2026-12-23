@@ -217,6 +217,7 @@ pub const SAFETY_DENY: &[&str] = &[
     "rt-profile-suspension",
     "rt-profile-lock-protocol",
     "rt-profile-pass-lock",
+    "rt-profile-reaction",
     // GitHub #7556 follow-up (manager ruling 2026-12-23): a plain
     // subscription on a protected topic is never told about a refused frame.
     "e2e-plain-subscription",

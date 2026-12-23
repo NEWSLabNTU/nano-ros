@@ -72,6 +72,7 @@ changes its meaning, and a retired code names the one that replaced it.
 | [NROS-0065](#NROS-0065) | the host decides the image's cores, so no response bound is a guarantee |
 | [NROS-0066](#NROS-0066) | a run observed more than the analysis bounded |
 | [NROS-0067](#NROS-0067) | a subscription on an E2E-protected topic is not told about refused frames |
+| [NROS-0068](#NROS-0068) | a fault reaction's hop is not bounded, so `within` is not shown |
 
 <a id="NROS-0001"></a>
 
@@ -1963,5 +1964,33 @@ Use `"allow"` to silence the warning as well.
 The refusal's `help` line, unless the site gives a more specific one:
 
 > subscribe with the safety form (`_with_safety`, or `_validated` in C), whose callback is handed each refusal, or accept the plain form for the image with `[lints] e2e-plain-subscription = "warn"`
+
+[Back to the list of codes](#diagnostic-codes)
+
+<a id="NROS-0068"></a>
+
+## NROS-0068: a fault reaction's hop is not bounded, so `within` is not shown
+
+A subscriber's fault reaction promises to run within `within` of the violation, and the build adds up the reaction's hop to check it: the path's `max_latency`, plus the wait for the path's next release (one period plus the release jitter for a timer path, the trigger's worst gap for a path that `reads:` the input). One of those terms is not stated, so the build knows only a floor. The floor fits `within`, so nothing is refused, but nothing shows that the hop holds either.
+
+This restriction belongs to the analysable profile, the lint group `nros::analysable`: the conditions under which the response-time analysis applies. A safety image (one with a `supervise:` path) denies every member of the group, so the build stops; on any other image it is a warning. One `[lints]` row sets the whole group, and a row naming this lint outranks it:
+
+```toml
+[lints]
+"nros::analysable" = "deny"
+rt-profile-reaction = "warn"
+```
+
+### What to do
+
+The message names the reaction and the term that is missing. State it:
+
+- a timer path's release jitter, in the target's platform file under `measured: { timers: ... }`;
+- the path's `max_latency`, in the contract;
+- for a path that `reads:` the input, a `max_outage` on the one input that triggers it.
+
+The refusal's `help` line, unless the site gives a more specific one:
+
+> state the missing term: the timer's release jitter in the target's platform file, the path's `max_latency`, or a `max_outage` on the input that triggers a reading path
 
 [Back to the list of codes](#diagnostic-codes)
