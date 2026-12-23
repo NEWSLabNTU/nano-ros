@@ -27708,6 +27708,93 @@ fn a_subscription_deadline_ends_the_park_and_runs_its_handler_as_a_job() {
     );
 }
 
+private_test_clock!(sub_deadline_burst_clock);
+
+/// GitHub #7573 -- in a burst (one message per call, GitHub #7561) each
+/// message is a take, so the requested deadline runs from the start of the
+/// burst's LAST call: three messages of 4 ms each, from t0, leave it due at
+/// t0 + 8 ms + 10 ms, never at t0 + 10 ms, which would cut the period short by
+/// the rest of the burst. The burst ends on a fourth call that takes nothing
+/// (the ring is empty), at t0 + 12 ms: that call is not a take, so it does
+/// not move the deadline either.
+#[test]
+fn a_burst_restarts_the_deadline_from_its_last_message() {
+    sub_deadline_burst_clock::claim_at_us(1_000_000);
+    let mut exec: Executor =
+        executor_with_clock_fn(MockSession::new(), sub_deadline_burst_clock::now_us);
+    let nid = exec.node_builder("burst").build().unwrap();
+    let h = exec
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/burst", |_m: &TestMsg| {
+            sub_deadline_burst_clock::advance_ms(4);
+        })
+        .unwrap();
+    assert!(exec.burst_mask.test(h.slot()), "the subscription bursts");
+    exec.register_subscription_deadline(h, core::time::Duration::from_millis(10), |_| {})
+        .expect("deadline");
+    let arena_ptr = exec.arena.as_ptr() as *const u8;
+    let off = exec.entries[h.slot()].as_ref().unwrap().offset;
+    for v in [1, 2, 3] {
+        let (d, n) = encode_test_msg(v);
+        unsafe { &*(arena_ptr.add(off) as *const MockSubscriber) }.load(d, n);
+    }
+    let _ = exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(exec.callback_counters()[h.slot()].jobs, 3, "three calls");
+    // Now t0 + 12 ms; due at t0 + 18 ms.
+    let idle_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    assert_eq!(
+        exec.next_wake_bound_attributed_us(idle_us, None),
+        (6_000, super::spin::WakeSourceId::SubscriptionDeadline),
+        "due one deadline after the last call began"
+    );
+}
+
+private_test_clock!(sub_deadline_deferred_burst_clock);
+
+/// GitHub #7573 -- the deferred dispatch of a burst restarts the deadline the
+/// same way: from the start of its last call that took a message.
+#[test]
+fn a_deferred_burst_restarts_the_deadline_from_its_last_message() {
+    sub_deadline_deferred_burst_clock::claim_at_us(1_000_000);
+    let mut exec: Executor = executor_with_clock_fn(
+        MockSession::new(),
+        sub_deadline_deferred_burst_clock::now_us,
+    );
+    let nid = exec.node_builder("burst").build().unwrap();
+    let h = exec
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/burst", |_m: &TestMsg| {
+            sub_deadline_deferred_burst_clock::advance_ms(4);
+        })
+        .unwrap();
+    assert!(exec.burst_mask.test(h.slot()), "the subscription bursts");
+    assert!(exec.set_deferred(h, true));
+    exec.register_subscription_deadline(h, core::time::Duration::from_millis(10), |_| {})
+        .expect("deadline");
+    let arena_ptr = exec.arena.as_ptr() as *const u8;
+    let off = exec.entries[h.slot()].as_ref().unwrap().offset;
+    for v in [1, 2, 3] {
+        let (d, n) = encode_test_msg(v);
+        unsafe { &*(arena_ptr.add(off) as *const MockSubscriber) }.load(d, n);
+    }
+    let _ = exec.spin_once(core::time::Duration::from_millis(0));
+    assert!(exec.is_deferred_pending(h), "the spin defers it");
+    assert_eq!(
+        exec.callback_counters()[h.slot()].jobs,
+        0,
+        "nothing ran inline"
+    );
+    let _ = exec.run_deferred();
+    assert_eq!(exec.callback_counters()[h.slot()].jobs, 3, "three calls");
+    // Now t0 + 12 ms; due at t0 + 18 ms.
+    let idle_us = super::types::ENTRY_IDLE_BUDGET.as_micros() as u64;
+    assert_eq!(
+        exec.next_wake_bound_attributed_us(idle_us, None),
+        (6_000, super::spin::WakeSourceId::SubscriptionDeadline),
+        "due one deadline after the last call began"
+    );
+}
+
 private_test_clock!(sub_deadline_release_clock);
 
 /// GitHub #7573 -- a subscription's requested deadline goes with it: once the

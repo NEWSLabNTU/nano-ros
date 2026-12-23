@@ -16421,9 +16421,17 @@ impl<'s> Executor<'s> {
                 // GitHub #7561 -- read before the window opens: `s` is not
                 // used again until it is derived afresh after the callback.
                 let bursts = matches!(meta.kind, EntryKind::Subscription) && s.burst_mask.test(i);
+                // GitHub #7573 -- the clock a burst's later calls anchor on, read
+                // only when the subscription has a deadline to re-arm.
+                let deadline_clock = deadline_anchor_us.and(s.clock_us_fn);
                 let link = window_lock.map(|_| unsafe { Self::link_window(this, &mut rec) });
                 let window = window_lock.map(super::exec_lock::Window::open);
                 let mut took = dispatch_one(&meta, i, arena_ptr, delta_us, &mut result);
+                // GitHub #7573 -- the start of the last call that took a
+                // message: the deadline restarts from it. A burst's later call
+                // replaces it with its own start, read before that call.
+                let mut deadline_take_us =
+                    deadline_anchor_us.filter(|_| matches!(took, Took::Work));
                 // GitHub #7561 -- a burst runs one message per call, so each
                 // message ends its own job: where one ends and the next begins
                 // is stamped here, and each is judged and counted below, once
@@ -16437,8 +16445,12 @@ impl<'s> Executor<'s> {
                     loop {
                         let end = start_us.map(|_| read_us());
                         let next = super::arena::BURST_NEXT | (later_jobs as u64 + 1);
+                        let call_at = deadline_clock.map(|clock| clock());
                         match dispatch_one(&meta, i, arena_ptr, next, &mut result) {
                             Took::Work => {
+                                if call_at.is_some() {
+                                    deadline_take_us = call_at;
+                                }
                                 if let Some(end) = end {
                                     // Full: the rest of the burst is counted
                                     // with its last job, a longer job and
@@ -16465,10 +16477,13 @@ impl<'s> Executor<'s> {
                 // SAFETY: the lock (if any) is held again; nothing borrowed
                 // from the executor before the callback is used after it.
                 s = unsafe { &mut *this };
-                // GitHub #7573 -- after each call that took a message, not once
-                // per burst: a burst's first message would otherwise anchor
-                // late by the rest of the burst.
-                if did_work && let Some(at) = deadline_anchor_us {
+                // GitHub #7573 -- from the start of the LAST call that took a
+                // message: in a burst, each message is a take, so the deadline
+                // runs from the latest one, never from the burst's first call
+                // (which would leave it short by the rest of the burst). The
+                // re-arm lands here, once the window has closed, which is the
+                // same as re-arming after each call: each overwrites the last.
+                if did_work && let Some(at) = deadline_take_us {
                     s.rearm_subscription_deadlines(i, at);
                 }
                 let elapsed_us: Option<u32> = start_us
