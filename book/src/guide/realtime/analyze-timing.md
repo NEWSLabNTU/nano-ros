@@ -19,6 +19,11 @@ make it unbounded:
 | blocking I/O, a missing timeout | an unbounded wait | review |
 | a large stack frame | stack overflow | `cargo-call-stack` |
 
+These bounds are about steady state: the callbacks and a component's `tick`.
+A component's `on_shutdown` runs once, at a clean stop, after the last spin,
+so no response-time bound includes it. Keep it short anyway: nothing
+schedules around it.
+
 ## Before you start
 
 - A Rust node package that builds with `nros build`.

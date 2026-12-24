@@ -182,6 +182,7 @@ impl From<NodeDeclError> for ExecutorError {
 trait ComponentSlot {
     fn dispatch(&mut self, cb_id: &str, ctx: &mut CallbackCtx<'_>);
     fn tick(&mut self, ctx: &mut TickCtx<'_>);
+    fn shutdown(&mut self, ctx: &mut TickCtx<'_>);
 }
 
 struct TypedSlot<C: ExecutableNode> {
@@ -199,6 +200,9 @@ impl<C: ExecutableNode> ComponentSlot for TypedSlot<C> {
     }
     fn tick(&mut self, ctx: &mut TickCtx<'_>) {
         C::tick(&mut self.state, ctx);
+    }
+    fn shutdown(&mut self, ctx: &mut TickCtx<'_>) {
+        C::on_shutdown(&mut self.state, ctx);
     }
 }
 
@@ -943,6 +947,11 @@ pub struct ExecutorNodeRuntime {
     /// [`register_node`](Self::register_node) has a working `tick`
     /// ([`ExecutableNode::HAS_TICK`]); see [`Self::entry_spin_budget`].
     ticking: bool,
+    /// Whether the components registered through
+    /// [`register_node`](Self::register_node) have had their
+    /// [`ExecutableNode::on_shutdown`] run (by [`close`](Self::close) or the
+    /// drop), so neither runs them twice.
+    shut_down: bool,
 }
 
 /// Bump view over the runtime's slot backing. Raw pointer, not a slice, so the
@@ -1032,6 +1041,7 @@ impl ExecutorNodeRuntime {
                 next: 0,
             },
             ticking: false,
+            shut_down: false,
         }
     }
 
@@ -1213,6 +1223,32 @@ impl ExecutorNodeRuntime {
     /// Number of registered components.
     pub fn component_count(&self) -> usize {
         self.components.len()
+    }
+
+    /// Shut down cleanly: run every component's
+    /// [`ExecutableNode::on_shutdown`] once, while the session is open, then
+    /// [`Executor::close`].
+    ///
+    /// The components registered through [`register_node`](Self::register_node)
+    /// run first, then the executor's own pre-shutdown hooks and the
+    /// components installed on the executor. Dropping the runtime does the
+    /// same if this was never called. Calling `executor_mut().close()`
+    /// directly skips this runtime's components until the drop, by which time
+    /// the session is closed.
+    pub fn close(&mut self) -> Result<(), crate::NodeError> {
+        self.run_component_shutdowns();
+        self.executor.close()
+    }
+
+    /// Run the `on_shutdown` of every component this runtime owns, once.
+    fn run_component_shutdowns(&mut self) {
+        if core::mem::replace(&mut self.shut_down, true) {
+            return;
+        }
+        let exec_ptr: *mut Executor<'static> = &mut self.executor;
+        for cell in self.components.iter() {
+            shutdown_one_cell(cell.as_ref(), exec_ptr);
+        }
     }
 
     /// Register a [`Component`](crate::node::Component) (which must also be
@@ -1508,6 +1544,36 @@ impl ExecutorNodeRuntime {
 /// disjoint, and `RuntimeActions` / `RuntimeClientDispatch` reborrow `&mut`
 /// per call (see their docs).
 fn tick_one_cell(cell: &dyn CellView, exec_ptr: *mut Executor<'static>) {
+    drive_one_cell(cell, exec_ptr, CellBody::Tick);
+}
+
+/// Run one component cell's [`ExecutableNode::on_shutdown`] against the
+/// executor, with the same context a tick gets, so a publish from it goes out
+/// on the still-open session.
+///
+/// The metadata probe registers components and drops its executor without
+/// ever running them, so a probe build skips this too: `on_shutdown` is not a
+/// declaration, and user code run there would describe nothing.
+fn shutdown_one_cell(cell: &dyn CellView, exec_ptr: *mut Executor<'static>) {
+    if cfg!(feature = "metadata-mode") {
+        return;
+    }
+    drive_one_cell(cell, exec_ptr, CellBody::Shutdown);
+}
+
+/// Which component body [`drive_one_cell`] runs.
+#[derive(Clone, Copy)]
+enum CellBody {
+    /// [`ExecutableNode::tick`], once per spin.
+    Tick,
+    /// [`ExecutableNode::on_shutdown`], once, at a clean shutdown.
+    Shutdown,
+}
+
+/// The shared body of [`tick_one_cell`] and [`shutdown_one_cell`]: build the
+/// tick context over `cell`, run the queued timer ops and requests, run
+/// `body`, then the ops and requests `body` queued.
+fn drive_one_cell(cell: &dyn CellView, exec_ptr: *mut Executor<'static>, body: CellBody) {
     let resolver = CellResolver { cell };
     let service_clients = cell.service_clients();
     let action_clients = cell.action_clients();
@@ -1536,7 +1602,10 @@ fn tick_one_cell(cell: &dyn CellView, exec_ptr: *mut Executor<'static>) {
     // ops; a call that ends here (its send failed) runs its callback first.
     flush_requests(cell, &service_clients, exec_ptr);
     expire_calls(cell, &service_clients, exec_ptr);
-    cell.try_with_slot_mut(&mut |slot| slot.tick(&mut ctx));
+    cell.try_with_slot_mut(&mut |slot| match body {
+        CellBody::Tick => slot.tick(&mut ctx),
+        CellBody::Shutdown => slot.shutdown(&mut ctx),
+    });
     apply_timer_ops(cell, exec_ptr);
     // And those a reply callback the tick's own spin ran queued.
     flush_requests(cell, &service_clients, exec_ptr);
@@ -1570,6 +1639,29 @@ unsafe extern "C" fn component_tick_trampoline<
     // so the cast target is the cell's true type.
     let cell = unsafe { &*(state as *const ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>) };
     tick_one_cell(cell, exec_ctx as *mut Executor<'static>);
+}
+
+/// Executor `ComponentSlot.shutdown` trampoline: runs the enrolled cell's
+/// [`ExecutableNode::on_shutdown`] once, from `Executor::close` or the drop
+/// sweep, before the session closes.
+///
+/// # Safety
+/// As [`component_tick_trampoline`].
+unsafe extern "C" fn component_shutdown_trampoline<
+    const PUBS: usize,
+    const SVCS: usize,
+    const ACTC: usize,
+    const ACTS: usize,
+    const SSRV: usize,
+    const TIMS: usize,
+>(
+    state: *mut core::ffi::c_void,
+    exec_ctx: *mut core::ffi::c_void,
+) {
+    // SAFETY: as `component_tick_trampoline`: the cell is live (it is dropped
+    // only after this runs) and this monomorphization was enrolled with it.
+    let cell = unsafe { &*(state as *const ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>) };
+    shutdown_one_cell(cell, exec_ctx as *mut Executor<'static>);
 }
 
 /// Phase 258 (Track 2, 2a; W5-endgame step 2b) — executor `ComponentSlot.drop`
@@ -1610,6 +1702,16 @@ unsafe extern "C" fn component_drop_trampoline<
 // executor through `executor_handle()` (a raw pointer crosses the layering wall
 // cleanly) and installs via `nros::__macro::install_node_typed`. Phase 258 (w5) retired
 // the old ~~`register_dispatch_slot_dyn`~~ four-fn-ptr bridge.
+
+#[cfg(feature = "alloc")]
+impl Drop for ExecutorNodeRuntime {
+    /// A runtime dropped without [`close`](ExecutorNodeRuntime::close) still
+    /// runs its components' `on_shutdown`, before the executor field drops
+    /// and closes the session.
+    fn drop(&mut self) {
+        self.run_component_shutdowns();
+    }
+}
 
 #[cfg(feature = "alloc")]
 impl ::nros_platform::NodeDispatchRuntime for ExecutorNodeRuntime {
@@ -3743,11 +3845,12 @@ where
     // monomorphizations match its exact type (borrow on tick, drop_in_place
     // on executor drop).
     let _ = unsafe {
-        executor.enroll_component_ticking(
+        executor.enroll_component_with_shutdown(
             raw,
             component_tick_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>,
             component_drop_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>,
             C::HAS_TICK,
+            Some(component_shutdown_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>),
         )
     };
 

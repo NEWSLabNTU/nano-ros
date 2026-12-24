@@ -4019,6 +4019,22 @@ pub trait ExecutableNode: Component {
     /// reading for a component that overrides `tick`. A component with no
     /// tick says `false`.
     const HAS_TICK: bool = true;
+
+    /// Run once when the executor shuts down cleanly, before its session
+    /// closes. Default: no-op.
+    ///
+    /// The session and every entity still work here, so this is where a node
+    /// publishes a final status, logs a summary or flushes counters through
+    /// `ctx`, exactly as from [`tick`](Self::tick). It runs on whichever task
+    /// closes or drops the executor, after the executor's own pre-shutdown
+    /// hooks, and it takes no slot of the executor's shutdown-callback table.
+    ///
+    /// A clean stop only: a reset, a hard fault or a panic does not come
+    /// through here. And it runs outside steady state, so it is not a
+    /// callback: the metadata probe records nothing for it and response-time
+    /// analysis does not include it. Keep it short; nothing schedules around
+    /// it.
+    fn on_shutdown(_state: &mut Self::State, _ctx: &mut TickCtx<'_>) {}
 }
 
 /// Emit a no-op [`ExecutableNode`] impl for a declarative-only component

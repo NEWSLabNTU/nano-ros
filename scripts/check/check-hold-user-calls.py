@@ -126,6 +126,7 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "release_entry", "(meta.drop_fn)"): ("outside-hold", 1, "an entity's removal through the API: its drop glue"),
     (SPIN, "run_primary_node_hook", "hook"): ("outside-hold", 1, "startup: the primary-node hook, when the first node opens"),
     (SPIN, "run_shutdown_hooks", "(hook.callback)"): ("outside-hold", 1, "shutdown: the hooks run once, after the last spin"),
+    (SPIN, "run_component_shutdowns", "shutdown"): ("outside-hold", 1, "shutdown: a component's `on_shutdown`, once, after the last spin and before the session closes"),
     (SPIN, "slots_have_work", "(meta.has_data)"): ("chore", 1, "the entry's own readiness probe, nano-ros code"),
     (SPIN, "spin_quantized_timers", "f"): ("outside-hold", 1, "the startup timer-quantization audit"),
     (SPIN, "spin_stop_requested", "query"): ("chore", 1, "the port's stop flag (`set_spin_stop_query`), read between passes"),

@@ -2165,6 +2165,14 @@ pub struct ComponentSlot {
     /// cadence ([`Executor::entry_spin_budget`]). `false` only for a
     /// component that states it has no tick.
     pub ticks: bool,
+    /// `nros`-side shutdown trampoline, `(state, exec_ctx)` like `tick`:
+    /// runs the component's `on_shutdown` once, in the pre-shutdown phase
+    /// (session and entities still live). `None` for a component enrolled
+    /// without one; taken (set back to `None`) before it runs, so it runs at
+    /// most once across `close()` and the drop sweep.
+    pub shutdown: Option<
+        unsafe extern "C" fn(state: *mut core::ffi::c_void, exec_ctx: *mut core::ffi::c_void),
+    >,
 }
 
 // SAFETY: two raw pointers + two extern "C" fn pointers. The `state` pointer's Send/Sync matches the owning
@@ -8984,6 +8992,7 @@ impl<'s> Executor<'s> {
     /// 1. every registered PRE-shutdown hook, while the session is still open
     ///    and every entity still works — this is where a node publishes a final
     ///    state, answers a last request, parks an actuator or releases a bus;
+    ///    then every enrolled component's `on_shutdown`, in enrol order;
     /// 2. the session close;
     /// 3. every registered ON-shutdown hook.
     ///
@@ -9003,6 +9012,8 @@ impl<'s> Executor<'s> {
     /// pull-down, a watchdog-driven output disable), not a callback.
     pub fn close(&mut self) -> Result<(), NodeError> {
         self.run_shutdown_hooks(super::types::ShutdownPhase::Pre);
+        // SAFETY: `self` is live and not otherwise borrowed here.
+        unsafe { Self::run_component_shutdowns(self) };
         // Issue 1385 — hand the callback back BEFORE closing the session that
         // holds it. `close()` leaves the executor alive, so without this a
         // later `set_wake_callback` from the drop sweep would reach a session
@@ -9230,6 +9241,28 @@ impl<'s> Executor<'s> {
         drop: unsafe extern "C" fn(*mut core::ffi::c_void),
         ticks: bool,
     ) -> Result<(), ()> {
+        unsafe { self.enroll_component_with_shutdown(state, tick, drop, ticks, None) }
+    }
+
+    /// [`enroll_component_ticking`](Self::enroll_component_ticking), plus the
+    /// component's shutdown trampoline. [`close`](Self::close) (or the drop
+    /// sweep) runs it once, right after the pre-shutdown hooks and before the
+    /// session closes, with the whole executor as `exec_ctx`. It takes no slot
+    /// of the shutdown-callback table.
+    ///
+    /// # Safety
+    /// As [`enroll_component`](Self::enroll_component); `shutdown`, when
+    /// given, must be safe to invoke once with `(state, exec_ctx)`.
+    #[doc(hidden)]
+    #[allow(clippy::result_unit_err)]
+    pub unsafe fn enroll_component_with_shutdown(
+        &mut self,
+        state: *mut core::ffi::c_void,
+        tick: unsafe extern "C" fn(*mut core::ffi::c_void, *mut core::ffi::c_void),
+        drop: unsafe extern "C" fn(*mut core::ffi::c_void),
+        ticks: bool,
+        shutdown: Option<unsafe extern "C" fn(*mut core::ffi::c_void, *mut core::ffi::c_void)>,
+    ) -> Result<(), ()> {
         let level = self.worker.registering_level;
         self.component_slots
             .push(ComponentSlot {
@@ -9238,8 +9271,42 @@ impl<'s> Executor<'s> {
                 drop,
                 level,
                 ticks,
+                shutdown,
             })
             .map_err(|_| ())
+    }
+
+    /// Run every enrolled component's shutdown trampoline, once, in enrol
+    /// order.
+    ///
+    /// Each trampoline is taken out of its slot before it is called, so a
+    /// second `close()` or the drop sweep after one finds nothing to run. The
+    /// slot is copied out and no borrow of `component_slots` is held across
+    /// the call: the trampoline reaches the executor through `exec_ctx`, as a
+    /// tick does.
+    ///
+    /// # Safety
+    /// `this` must be a live executor with no other reference to it in use.
+    unsafe fn run_component_shutdowns(this: *mut Self) {
+        let exec_ctx = this as *mut core::ffi::c_void;
+        let mut i = 0;
+        loop {
+            // SAFETY: re-derived after each call, which aliases the executor
+            // through `exec_ctx`.
+            let s: &mut Self = unsafe { &mut *this };
+            let Some(slot) = s.component_slots.get_mut(i) else {
+                break;
+            };
+            i += 1;
+            let state = slot.state;
+            let Some(shutdown) = slot.shutdown.take() else {
+                continue;
+            };
+            // SAFETY: the enroller promised `shutdown` is safe to invoke once
+            // with `(state, exec_ctx)`; it was taken above, so this is the
+            // one call.
+            unsafe { shutdown(state, exec_ctx) };
+        }
     }
 
     /// Whether an enrolled component polls from its `tick`.
@@ -22063,6 +22130,10 @@ impl<'s> Drop for Executor<'s> {
         // After a normal `close()` both tables are already empty and these two
         // calls are a pair of `None` scans.
         self.run_shutdown_hooks(super::types::ShutdownPhase::Pre);
+        // Components' `on_shutdown`, in the same place `close()` runs them:
+        // entities are still live, the cells are not dropped yet.
+        // SAFETY: `self` is live and not otherwise borrowed here.
+        unsafe { Self::run_component_shutdowns(self) };
         // Phase 258 (Track 2, 2a) — release executor-owned component cells
         // first (before the arena entries), so a component's `drop`
         // trampoline can still touch its own (cell-owned) state. Each slot

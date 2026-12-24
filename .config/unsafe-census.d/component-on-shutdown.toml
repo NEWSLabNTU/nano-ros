@@ -1,0 +1,37 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 1
+reason = "ExecutableNode::on_shutdown: the executor's component slot gains an optional extern \"C\" shutdown trampoline (enroll_component_with_shutdown), run once from close() and the drop sweep through run_component_shutdowns, which re-derives the executor from a raw pointer across the call as tick_components does; nros adds the matching component_shutdown_trampoline."
+
+[[change]]
+crate = "nros"
+kind = "extern"
+from = 33
+delta = 1
+reason = "ExecutableNode::on_shutdown: the executor's component slot gains an optional extern \"C\" shutdown trampoline (enroll_component_with_shutdown), run once from close() and the drop sweep through run_component_shutdowns, which re-derives the executor from a raw pointer across the call as tick_components does; nros adds the matching component_shutdown_trampoline."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 5
+reason = "ExecutableNode::on_shutdown: the executor's component slot gains an optional extern \"C\" shutdown trampoline (enroll_component_with_shutdown), run once from close() and the drop sweep through run_component_shutdowns, which re-derives the executor from a raw pointer across the call as tick_components does; nros adds the matching component_shutdown_trampoline."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 2
+reason = "ExecutableNode::on_shutdown: the executor's component slot gains an optional extern \"C\" shutdown trampoline (enroll_component_with_shutdown), run once from close() and the drop sweep through run_component_shutdowns, which re-derives the executor from a raw pointer across the call as tick_components does; nros adds the matching component_shutdown_trampoline."
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 4
+reason = "ExecutableNode::on_shutdown: the executor's component slot gains an optional extern \"C\" shutdown trampoline (enroll_component_with_shutdown), run once from close() and the drop sweep through run_component_shutdowns, which re-derives the executor from a raw pointer across the call as tick_components does; nros adds the matching component_shutdown_trampoline."

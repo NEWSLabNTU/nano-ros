@@ -1,0 +1,1 @@
+A Rust component can now react to a clean shutdown: `ExecutableNode::on_shutdown` runs once when the executor closes or is dropped, before its session closes, so it can publish a final status or log a summary. It takes no slot of the executor's shutdown-callback table.
