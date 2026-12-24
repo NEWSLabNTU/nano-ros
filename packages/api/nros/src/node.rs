@@ -4819,7 +4819,9 @@ mod tests {
 
         // Emits both the per-pkg `register` wrapper AND the new
         // `__nros_node_nros_dispatch_strategy` ABI symbol.
-        nros_macros::node!(DispatchProbe);
+        // Waives the crate-root rule: a probe in a test module, never called
+        // by an entry.
+        nros_macros::node!(__nros_in_module, DispatchProbe);
     }
 
     // Also `macros`: this asserts the ABI symbol the `node!` invocation above

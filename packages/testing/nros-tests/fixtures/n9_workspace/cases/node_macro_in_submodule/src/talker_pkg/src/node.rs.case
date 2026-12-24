@@ -1,0 +1,20 @@
+//! The component, with its `nros::node!` invocation in this module rather
+//! than at the crate root.
+
+use nros::{Component, NodeContext, NodeOptions, NodeResult};
+
+pub struct Talker;
+
+impl Component for Talker {
+    const NAME: &'static str = "talker";
+
+    const ENTITY_BOUNDS: nros::EntityBounds = nros::EntityBounds::exact(0, 0, 0, 0, 0);
+
+    fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        let _node = ctx.create_node(NodeOptions::new("talker"))?;
+        Ok(())
+    }
+}
+
+nros::declarative_component!(Talker);
+nros::node!(Talker);

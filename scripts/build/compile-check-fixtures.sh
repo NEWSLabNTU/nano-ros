@@ -225,9 +225,12 @@ _cc_resolver_arg=""
 #   * the `main_macro_misuse_*` verdicts reproduce a plain `cargo check` of a
 #     misused entry. `unknown_board` would make the SYNC refuse first, so the
 #     row would record nros's refusal instead of the macro's diagnostic.
+#   * `node_macro_in_submodule` likewise: the sync's metadata probe compiles
+#     the node package, so the SYNC would stop on the `nros::node!` refusal
+#     the row exists to record from `cargo check`.
 _cc_row_skips_sync() {
     case "$1" in
-        main_macro_resolves_from_inputs | main_macro_misuse_*) return 0 ;;
+        main_macro_resolves_from_inputs | main_macro_misuse_* | node_macro_in_submodule) return 0 ;;
         *) return 1 ;;
     esac
 }

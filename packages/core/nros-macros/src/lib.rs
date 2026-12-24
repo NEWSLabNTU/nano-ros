@@ -232,13 +232,75 @@ pub fn derive_ros_message(input: TokenStream) -> TokenStream {
 ///
 /// nros::node!(Talker);
 /// ```
+///
+/// Invoke it at the crate root (`src/lib.rs`): the entry calls
+/// `<package>::register`, so the function must be an item of the crate root.
+/// An invocation inside a module is a compile error at that line; a
+/// component defined in one is named by its path, `nros::node!(node::Talker);`.
 #[proc_macro]
 pub fn node(input: TokenStream) -> TokenStream {
     node_impl(input)
 }
 
+/// What `node!` was handed: the component's path, and whether the crate-root
+/// rule is waived. Only nros's own unit tests waive it, through the hidden
+/// leading `__nros_in_module,`: they stamp a probe component inside a test
+/// module, and no entry ever calls it.
+struct NodeInput {
+    in_module: bool,
+    node_ty: Path,
+}
+
+impl syn::parse::Parse for NodeInput {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let in_module = input.peek(syn::Ident) && input.peek2(syn::Token![,]) && {
+            let fork = input.fork();
+            fork.parse::<syn::Ident>()? == "__nros_in_module"
+        };
+        if in_module {
+            input.parse::<syn::Ident>()?;
+            input.parse::<syn::Token![,]>()?;
+        }
+        Ok(Self {
+            in_module,
+            node_ty: input.parse()?,
+        })
+    }
+}
+
 fn node_impl(input: TokenStream) -> TokenStream {
-    let node_ty = parse_macro_input!(input as Path);
+    let NodeInput { in_module, node_ty } = parse_macro_input!(input as NodeInput);
+
+    // GitHub #7654 -- the entry calls `<pkg>::register(runtime)`, so the
+    // `register` emitted below must be an item of the crate root. Invoked in
+    // a submodule it is `<pkg>::<module>::register`, which compiled here and
+    // failed only in the entry, as "cannot find function `register`". A crate
+    // root's `module_path!()` is the crate's name alone; a submodule's has a
+    // `::`. Evaluated in every build, the crate's own tests included.
+    let root_check = if in_module {
+        quote! {}
+    } else {
+        quote! {
+            const _: () = {
+                let bytes = ::core::module_path!().as_bytes();
+                let mut i = 0;
+                while i + 1 < bytes.len() {
+                    if bytes[i] == b':' && bytes[i + 1] == b':' {
+                        // A literal: a const panic cannot format. The
+                        // error's span is the invocation, naming its file.
+                        ::core::panic!(
+                            "`nros::node!` must be invoked at the crate root (`src/lib.rs`), \
+                             but this invocation is inside a module: the entry calls \
+                             `<package>::register`, which the macro defines where it is \
+                             invoked. Move the line to `src/lib.rs`, naming the component by \
+                             its path, e.g. `nros::node!(node::MyNode);`"
+                        );
+                    }
+                    i += 1;
+                }
+            };
+        }
+    };
 
     // Phase 212.N.7 step-3.4 — the package-name string the emitted
     // `RuntimeError::NodeRegister` / `RuntimeError::ExecutorFull` carry (it
@@ -292,6 +354,8 @@ fn node_impl(input: TokenStream) -> TokenStream {
     // as local items inside the `register(runtime)` wrapper. The
     // macro emits ONE public item: the wrapper itself.
     let expanded = quote! {
+        #root_check
+
         // Phase 212.N.7 step-3.4 — Entry-pkg-callable `register(runtime)`
         // wrapper. The codegen-emitted `run_plan(runtime)` body
         // (`nros-build::generate_run_plan`) dispatches one

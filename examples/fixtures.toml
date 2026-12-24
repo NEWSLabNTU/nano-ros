@@ -6175,6 +6175,14 @@ builder = "cargo-check-verdict"
 dir = "packages/testing/nros-tests/fixtures/n9_workspace"
 output = ".verdict"
 
+# `nros::node!` in a module, not the crate root, is refused at the invocation
+# (the entry would otherwise fail on a missing `<package>::register`).
+[[compile_check_fixture]]
+id = "node_macro_in_submodule"
+builder = "cargo-check-verdict"
+dir = "packages/testing/nros-tests/fixtures/n9_workspace"
+output = ".verdict"
+
 # Positive, and staged WITHOUT `nros configure`: the macro must resolve the model
 # from the bringup's inputs when no build system produced one (issue 0414).
 [[compile_check_fixture]]

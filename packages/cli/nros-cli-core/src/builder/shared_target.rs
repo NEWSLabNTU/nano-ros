@@ -77,6 +77,37 @@ pub fn caller_target_dir(
     Some(cwd.join(named))
 }
 
+// GitHub #7655.
+/// The `--target-dir` an image's cargo command must carry for a target dir
+/// the caller named only through the environment (`CARGO_TARGET_DIR`,
+/// `CARGO_BUILD_TARGET_DIR`), or `None` when it named none or named one after
+/// `--` (which is on the command already).
+///
+/// The image's settings file is handed to cargo with
+/// `--config`, and cargo ranks `--config` above the environment, so the
+/// settings' `[build] target-dir` silently won over `CARGO_TARGET_DIR`, while
+/// `nros build` itself ([`caller_target_dir`]) took the variable as the
+/// image's target dir: the build went to one directory and its artifacts were
+/// looked for in another. A command-line `--target-dir` outranks `--config`,
+/// so this delivers the caller's choice to cargo exactly as a `--target-dir`
+/// after `--` is delivered. Sharing that dir between images is what this
+/// module's build classes make safe.
+pub fn env_target_dir_args(
+    native_args: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+    cwd: &Path,
+) -> Option<[String; 2]> {
+    let named_on_command = native_args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--target-dir" || a.starts_with("--target-dir="));
+    if named_on_command {
+        return None;
+    }
+    let dir = caller_target_dir(&[], env, cwd)?;
+    Some(["--target-dir".to_string(), dir.display().to_string()])
+}
+
 /// Issue 2840 (c2) — a lane-wide class root. When set, every image's class dir
 /// lives under it (`<root>/nros-class/<key>`) instead of under its own
 /// `--target-dir`, so leaves whose images share a configuration share one
@@ -357,6 +388,40 @@ mod tests {
             &none
         ));
         assert!(!caller_names_build_dir(&a(&["--target-dir", "x"]), &none));
+    }
+
+    // GitHub #7655.
+    /// A target dir named only by the environment is put on
+    /// the cargo command, where it outranks the settings' `--config`; one
+    /// already on the command (before cargo's `--`) is not repeated.
+    #[test]
+    fn an_env_named_target_dir_reaches_the_command_line() {
+        let cwd = Path::new("/ws");
+        let none = |_: &str| None;
+        let env = |k: &str| (k == "CARGO_TARGET_DIR").then(|| "/big/target".to_string());
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            env_target_dir_args(&[], &env, cwd),
+            Some(["--target-dir".to_string(), "/big/target".to_string()])
+        );
+        assert_eq!(env_target_dir_args(&[], &none, cwd), None);
+        assert_eq!(
+            env_target_dir_args(&a(&["--target-dir", "t"]), &env, cwd),
+            None
+        );
+        assert_eq!(
+            env_target_dir_args(&a(&["--target-dir=t"]), &env, cwd),
+            None
+        );
+        assert_eq!(
+            env_target_dir_args(&a(&["--", "--target-dir", "t"]), &env, cwd),
+            Some(["--target-dir".to_string(), "/big/target".to_string()])
+        );
+        let build = |k: &str| (k == "CARGO_BUILD_TARGET_DIR").then(|| "rel".to_string());
+        assert_eq!(
+            env_target_dir_args(&[], &build, cwd),
+            Some(["--target-dir".to_string(), "/ws/rel".to_string()])
+        );
     }
 
     /// Issue 2840 — a lane-wide class root moves the classes out of every

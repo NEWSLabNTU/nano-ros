@@ -1,0 +1,9 @@
+//! The `node_macro_in_submodule` verdict: `nros::node!` invoked in a module
+//! (`node.rs`) instead of the crate root must be refused where it is invoked,
+//! naming the rule, rather than compiling and failing later in the entry.
+
+#![no_std]
+
+mod node;
+
+pub use node::Talker;
