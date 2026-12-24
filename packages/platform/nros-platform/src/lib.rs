@@ -36,10 +36,11 @@ mod resolve;
 // full surface (`Board`, `BoardInit`, `BoardEntry`, …) through
 // `nros_platform::board::*`.
 pub use board::{
-    Board, BoardConfig, BoardEntry, BoardExit, BoardInit, BoardPrint, DeployOverlay,
-    DispatchStrategy, LinkKind, NodeDispatchRuntime, NullNodeRuntime, PriorityDirection,
-    RticBoardEntry, RuntimeCtx, RuntimeError, SchedTaskSpec, SchedTaskSpinGap, SignaledCallback,
-    StartError, StartStopBoardEntry, boot_sched_task_index, freertos_priority_for, posix_nice_for,
+    APP_ALREADY_STARTED, APP_START_FAILED, AppStartFn, AppStopFn, Board, BoardConfig, BoardEntry,
+    BoardExit, BoardInit, BoardPrint, DeployOverlay, DispatchStrategy, LinkKind,
+    NodeDispatchRuntime, NullNodeRuntime, PriorityDirection, RticBoardEntry, RuntimeCtx,
+    RuntimeError, SchedTaskSpec, SchedTaskSpinGap, SignaledCallback, StartError,
+    StartStopBoardEntry, boot_sched_task_index, freertos_priority_for, posix_nice_for,
     rtic_dispatchers_agree, threadx_priority_for,
 };
 // GitHub #7640 -- the start/stop entry's holder for its board's `Running`.

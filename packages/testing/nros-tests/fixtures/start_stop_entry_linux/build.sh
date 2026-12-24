@@ -66,13 +66,13 @@ build_host() {
         echo "FAIL: cargo reported success but $lib is absent" >&2
         exit 1
     }
-    cc -O2 -Wall -Wextra -I "$repo_root/packages/boards/nros-board-linux/include" \
+    cc -O2 -Wall -Wextra -I "$repo_root/packages/platform/nros-platform/include" \
         -o "$out_dir/$host" "$script_dir/host/host.c" "$lib" \
         -lpthread -ldl -lm -lrt
     {
         cat "$entry/target/debug/lib$name.d"
         printf '%s: %s %s\n' "$out_dir/$host" "$script_dir/host/host.c" \
-            "$repo_root/packages/boards/nros-board-linux/include/nros/app_start_stop.h"
+            "$repo_root/packages/platform/nros-platform/include/nros/app_start_stop.h"
     } > "$out_dir/$host.d"
 }
 

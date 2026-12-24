@@ -23,6 +23,17 @@
  *    (never started, start failed, already stopped) it does nothing.
  *  - Neither call lets a panic unwind into the host: it is printed instead.
  *  - The image installs no signal handler and never exits the process.
+ *
+ * Where this header lives: beside the entry shape's board trait
+ * (`nros_platform::StartStopBoardEntry`), because the contract belongs to the
+ * shape, and every board that boots it exports the same two functions with
+ * the same meaning. It is not part of nros-c: these symbols are exported by
+ * the image's generated entry (`nros::main!`), not by the nros-c library,
+ * whose header is generated from Rust. The Rust side states the same
+ * signatures and codes once (`AppStartFn`, `AppStopFn`, `APP_START_FAILED`,
+ * `APP_ALREADY_STARTED` in `nros_platform`); the generated entry is checked
+ * against those types, and a test in nros-platform checks this header against
+ * them.
  */
 #ifndef NROS_APP_START_STOP_H
 #define NROS_APP_START_STOP_H
@@ -31,7 +42,12 @@
 extern "C" {
 #endif
 
-/* Start the image. 0: running; -1: did not start; -2: already started once. */
+/* nros_app_start(): the image did not start. */
+#define NROS_APP_START_FAILED (-1)
+/* nros_app_start(): this process already started the image once. */
+#define NROS_APP_ALREADY_STARTED (-2)
+
+/* Start the image. 0: running; NROS_APP_START_FAILED; NROS_APP_ALREADY_STARTED. */
 int nros_app_start(void);
 
 /* Stop the image and close its session. A no-op when nothing runs. */
