@@ -801,6 +801,36 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         .map_err(|e| syn::Error::new(Span::call_site(), e))?,
         None => Framework::OwnedSpin,
     };
+    // GitHub #7640 — the entry shape the IMAGE chose (`[image.<id>]
+    // entry_shape`), checked against the framework and the board's descriptor
+    // through the one resolver. `start-stop` replaces the `main` with the
+    // `nros_app_start` / `nros_app_stop` exports below.
+    let declared_entry_shape = leaf_decl.as_ref().and_then(|l| l.entry_shape.as_deref());
+    let start_stop = match deploy_for_framework.as_deref() {
+        Some(d) => {
+            let shapes = board_descriptor
+                .as_ref()
+                .map(nros_orchestration_ir::DescriptorBoot::entry_shape_list);
+            nros_orchestration_ir::image_entry_shape(
+                declared_entry_shape,
+                framework_name(framework).unwrap_or("zephyr"),
+                shapes.as_deref(),
+            )
+            .map_err(|e| {
+                syn::Error::new(Span::call_site(), format!("nros::main!: board `{d}`: {e}"))
+            })? == Some("start-stop")
+        }
+        None => false,
+    };
+    if start_stop && !package_emits_staticlib(&manifest_dir.join("Cargo.toml")) {
+        return Err(syn::Error::new(
+            Span::call_site(),
+            "nros::main!: `entry_shape = \"start-stop\"` exports `nros_app_start` / \
+             `nros_app_stop` for a host process to link, and emits no `main`: this package \
+             must build a staticlib (`[lib] crate-type = [\"staticlib\"]`, the macro in \
+             `lib.rs`).",
+        ));
+    }
     // RFC-0111 D3 (phase-562 W3) — the board TYPE follows the framework: a
     // board that boots two frameworks with two types names the type per
     // framework in its descriptor's `entry_types`. The canonical path also keys
@@ -2779,6 +2809,122 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         },
     };
 
+    // GitHub #7640 — the start/stop entry shape (RFC-0032 §3, beside Zephyr's
+    // `rust_main`): the host process owns `main`, its exit and its signals, so
+    // the image exports a start and a stop instead. nano-ros keeps Shape A
+    // (RFC-0113 D1): `StartStopBoardEntry::start` runs the board's sched-task
+    // lifecycle body on threads it spawns, every sched task at its own
+    // priority, so a single-sched-task image goes through the same table (its
+    // one synthesized task). The setup closure is the register-only one the
+    // sched-task runner takes; the board owns every spin.
+    let start_stop_body_ts: proc_macro2::TokenStream = if start_stop {
+        let sched_tasks_ts = match resolved_sched_tasks.as_ref() {
+            Some(table) => sched_task_specs_tokens(table, &node_namespaces),
+            None => quote! {
+                &[::nros::__macro_support::nros_platform::SchedTaskSpec {
+                    name: "default",
+                    groups: &[],
+                    priority: 0,
+                    stack_bytes: 0,
+                    spin_period_us: 1000,
+                    core: None,
+                    preempt_threshold: None,
+                    time_slice_us: None,
+                    class: None,
+                    period_us: None,
+                    budget_us: None,
+                    deadline_us: None,
+                    deadline_policy: None,
+                }]
+            },
+        };
+        quote! {
+            type __NrosRunning = <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::Running;
+
+            fn __nros_entry_start() -> ::core::result::Result<
+                __NrosRunning,
+                ::nros::__macro_support::nros_platform::StartError<
+                    ::nros::__macro_support::nros_platform::RuntimeError,
+                >,
+            > {
+                // The image's declared pre-boot step and its own backend
+                // registration, as in the `main` shape, before the board opens
+                // the session.
+                (|| -> ::core::result::Result<
+                    (),
+                    ::nros::__macro_support::nros_platform::RuntimeError,
+                > {
+                    #before_boot_call
+                    #image_registration_ts
+                    ::core::result::Result::Ok(())
+                })()
+                .map_err(::nros::__macro_support::nros_platform::StartError::Setup)?;
+                <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::start(
+                    &#deploy_overlay_ts,
+                    #sched_tasks_ts,
+                    |runtime: &mut ::nros::__macro_support::nros_platform::RuntimeCtx<'_>|
+                        -> ::core::result::Result<
+                            (),
+                            ::nros::__macro_support::nros_platform::RuntimeError,
+                        >
+                    {
+                        // Register-only: the board sets each sched task's
+                        // `active_groups` filter and owns the spin loop.
+                        #contract_monitors_call #declared_params_call #param_services_call
+                        #( #sched_task_register_calls )*
+                        #lifecycle_call
+                        ::core::result::Result::Ok(())
+                    },
+                )
+            }
+
+            /// The running image, between `nros_app_start` and `nros_app_stop`.
+            static __NROS_APP: ::std::sync::Mutex<::core::option::Option<__NrosRunning>> =
+                ::std::sync::Mutex::new(::core::option::Option::None);
+            /// One start per process: a second session in one process is not
+            /// a shape the board claims.
+            static __NROS_APP_STARTED: ::core::sync::atomic::AtomicBool =
+                ::core::sync::atomic::AtomicBool::new(false);
+
+            /// Start the image: spawn its sched-task threads and return once
+            /// every one is running. `0` on success; `-1` when the image did
+            /// not start (the reason is printed; nothing is left running);
+            /// `-2` when this process already started it once.
+            #[unsafe(no_mangle)]
+            pub extern "C" fn nros_app_start() -> i32 {
+                if __NROS_APP_STARTED.swap(true, ::core::sync::atomic::Ordering::SeqCst) {
+                    return -2;
+                }
+                match __nros_entry_start() {
+                    ::core::result::Result::Ok(running) => {
+                        *__NROS_APP.lock().unwrap_or_else(|p| p.into_inner()) =
+                            ::core::option::Option::Some(running);
+                        0
+                    }
+                    ::core::result::Result::Err(e) => {
+                        <#board_path as ::nros::__macro_support::nros_platform::BoardPrint>::println(
+                            format_args!("nros: nros_app_start failed: {e:?}"),
+                        );
+                        -1
+                    }
+                }
+            }
+
+            /// Stop the image: signal its sched tasks, join their threads and
+            /// close the session. A no-op when it is not running (never
+            /// started, failed to start, or already stopped).
+            #[unsafe(no_mangle)]
+            pub extern "C" fn nros_app_stop() {
+                let running = __NROS_APP.lock().unwrap_or_else(|p| p.into_inner()).take();
+                if let ::core::option::Option::Some(running) = running {
+                    <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::stop(running);
+                }
+            }
+        }
+    } else {
+        quote! {}
+    };
+
     let body_ts: proc_macro2::TokenStream = match framework {
         Framework::OwnedSpin => quote! {
             // Phase 213.C follow-up — emit two cfg-gated entry shapes so
@@ -3497,6 +3643,13 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // `own` emits nothing — the image said it brings its own.
             PanicPolicy::Own => quote! {},
         }
+    };
+
+    // GitHub #7640 — the start/stop shape replaces the framework's `main`.
+    let body_ts = if start_stop {
+        start_stop_body_ts
+    } else {
+        body_ts
     };
 
     let expanded = quote! {
