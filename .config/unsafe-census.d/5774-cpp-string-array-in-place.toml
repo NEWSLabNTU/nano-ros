@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 1
+reason = "GitHub #5774: the C-string decoder now fills the caller's value in place; its test reads it through one small unsafe test helper that wraps the decoder back into a Result."
+
+[[change]]
+crate = "nros-cpp"
+kind = "fn"
+from = 51
+delta = 1
+reason = "GitHub #5774: the C-string decoder now fills the caller's value in place; its test reads it through one small unsafe test helper that wraps the decoder back into a Result."
