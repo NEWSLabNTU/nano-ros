@@ -396,6 +396,22 @@ fn source(env: bool, baked: bool) -> &'static str {
     }
 }
 
+/// The boot line's locator field.
+///
+/// No locator is not "dial the backend's default router". The backend's
+/// session config decides what the session does: a zenoh peer that only
+/// listens opens no outbound connection at all, and the line used to read
+/// as if it would dial one. So say who decides, not what they decide.
+fn locator_text(locator: &str) -> &str {
+    if locator.is_empty() {
+        "(from the backend's session config)"
+    } else if locator.len() > 96 {
+        "(long)"
+    } else {
+        locator
+    }
+}
+
 /// The boot line: what each identity field resolved to, and FROM WHERE.
 ///
 /// A misspelled variable does nothing, and without this line nothing says so:
@@ -403,13 +419,7 @@ fn source(env: bool, baked: bool) -> &'static str {
 /// short enough for `nros_log`'s 256-byte buffer (a body that does not fit is
 /// dropped, not truncated), so the locator is the field that can be elided.
 fn report(env: &EnvRung<'_>, baked: &BootConfig<'_>, cfg: &ExecutorConfig<'_>) {
-    let locator = if cfg.locator.is_empty() {
-        "(backend default)"
-    } else if cfg.locator.len() > 96 {
-        "(long)"
-    } else {
-        cfg.locator
-    };
+    let locator = locator_text(cfg.locator);
     // phase-581 W15 — the backend named the same way on every road. A C/C++
     // image bakes its `rmw`; a Rust one with a single linked backend bakes
     // none and opens on that backend. Either way the backend is the image's
@@ -628,6 +638,18 @@ pub(crate) fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
 mod tests {
     use super::*;
     use crate::retired_env::RETIRED_ENV_VARS;
+
+    /// With no locator the boot line names the session config as what
+    /// decides, not a default the backend may never dial, and it stays one
+    /// `, `-free field so the line's readers can still split it.
+    #[test]
+    fn no_locator_names_the_session_config_not_a_default_dial() {
+        let text = locator_text("");
+        assert_eq!(text, "(from the backend's session config)");
+        assert!(!text.contains(", "));
+        assert_eq!(locator_text("tcp/10.0.0.1:7447"), "tcp/10.0.0.1:7447");
+        assert_eq!(locator_text(&"x".repeat(97)), "(long)");
+    }
 
     /// Issue 2714's user ruling, the whole grid: the environment overriding
     /// a value is reported exactly when BOTH state it and they differ — for

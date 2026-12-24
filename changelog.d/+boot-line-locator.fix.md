@@ -1,0 +1,1 @@
+The boot line no longer says `locator (backend default)` when no locator is set. It now says `locator (from the backend's session config)`, since that config decides what the session does: a zenoh peer that only listens dials nothing.
