@@ -4946,10 +4946,34 @@ setup-cli:
     # is ONE list, scripts/lib/cli-companion-packages.txt, which bootstrap.sh
     # reads too (the two had drifted). `$args` is unquoted on purpose: it is
     # the line's extra cargo arguments.
+    # GitHub #7584 -- a release build killed mid-compile can leave rustc's
+    # incremental cache for a crate inconsistent (rust-lang/rust#81280): the
+    # link then fails on undefined hidden `.llvm.<n>` symbols, and every rerun
+    # relinks the same objects. ONE cargo run is retried ONCE, and only when
+    # `incremental-poison.py` recognises exactly that link error and has moved
+    # the named crates' incremental dirs and fingerprints aside (kept under the
+    # target dir, one generation). Any other failure, or a second one, stops.
+    cargo_release() {
+        local - log rc=0 heal=0
+        set -o pipefail
+        log="$(mktemp)"
+        "$@" 2>&1 | tee "$log" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            python3 "$root/scripts/build/incremental-poison.py" "$log" || heal=$?
+            if [ "$heal" -eq 0 ]; then
+                echo "[setup-cli] rebuilding once after the repair (GitHub #7584)…" >&2
+                rc=0
+                "$@" || rc=$?
+                [ "$rc" -eq 0 ] || echo "[setup-cli] the rebuild failed again; not retrying. The moved-aside cache is under the target dir's nros-incremental-quarantine/ (GitHub #7584)." >&2
+            fi
+        fi
+        rm -f "$log"
+        return "$rc"
+    }
     while read -r manifest args; do
         case "$manifest" in ''|'#'*) continue ;; esac
         # profile-literal-ok: host tool: builds the in-tree runner and command packages
-        cargo build -q --release --locked --manifest-path "$root/$manifest" $args
+        cargo_release cargo build -q --release --locked --manifest-path "$root/$manifest" $args
     done < "$root/scripts/lib/cli-companion-packages.txt"
     # Issue 2851 -- the resolver is part of what this recipe hands over. It was
     # built only by `setup-launch-resolve`, `post-rebase` and bootstrap.sh, so
@@ -4985,7 +5009,7 @@ setup-cli:
     fi
     echo "[setup-cli] building nros CLI (packages/cli)…"
     # profile-literal-ok: host tool: builds the nros CLI itself
-    cargo build --release --locked --manifest-path "$root/packages/cli/Cargo.toml" --bin nros
+    cargo_release cargo build --release --locked --manifest-path "$root/packages/cli/Cargo.toml" --bin nros
     # phase-302 W5 added this to stop mtime-based scans flagging the CLI stale
     # FOREVER when cargo skipped a relink. Issue 0363 removed that need — those
     # scans are gone and freshness is a content stamp, which a `touch` cannot
