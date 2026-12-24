@@ -77,19 +77,22 @@ fn lone_peer_session_delivers_pubsub_and_a_service_call_to_itself() {
         ManagedProcess::spawn_image(cmd, "peer-loopback").expect("spawn the peer loopback image");
 
     // The session must open as a peer. A build without the multicast
-    // transport refuses peer mode; that is a broken fixture, not a skip.
+    // transport refuses peer mode BEFORE the session opens, so the refusal is
+    // only in the failed wait's output; that is a broken fixture, not a skip.
     let mut seen = image
         .wait_for_output_pattern(output::SESSION_OPEN_MARKER, Duration::from_secs(20))
         .unwrap_or_else(|e| {
             image.kill();
+            let e = e.to_string();
+            if e.contains(output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER) {
+                panic!(
+                    "the fixture was built without the multicast transport, so it \
+                     cannot open a peer session — the image's `[knobs.zenoh] \
+                     multicast_transport` did not reach the build: {e}"
+                );
+            }
             panic!("the peer session never opened: {e}")
         });
-    assert!(
-        !seen.contains(output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER),
-        "the fixture was built without the multicast transport, so it cannot \
-         open a peer session — the image's `[knobs.zenoh] multicast_transport` \
-         did not reach the build. Output:\n{seen}"
-    );
 
     // Both deliveries, in whichever order the image prints them.
     for (marker, what) in [
