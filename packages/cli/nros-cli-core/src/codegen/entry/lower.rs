@@ -95,6 +95,9 @@ pub struct LowerOptions<'a> {
     /// level)`, handed
     /// to the packs as [`LoweredEntry::companions`].
     pub companions: &'a [(String, u16, u8)],
+    /// GitHub #7582 -- the image's executor-kept requested deadlines, handed
+    /// to the packs as [`LoweredEntry::qos_deadlines`].
+    pub qos_deadlines: &'a [(String, String, String, u64, u16)],
 }
 
 /// phase-462 W4c -- how one executor names the sched context a sched task runs
@@ -506,6 +509,7 @@ pub fn lower_image(plan: &Plan, opts: &LowerOptions<'_>) -> Result<LoweredEntry,
             e.boot_config = Some(bc);
             e.session_properties = opts.session_properties.to_vec();
             e.companions = opts.companions.to_vec();
+            e.qos_deadlines = opts.qos_deadlines.to_vec();
             let runners: LoweredRunners =
                 family.c_abi_runners().map(Into::into).unwrap_or_default();
             let raw = family.c_abi_runners();

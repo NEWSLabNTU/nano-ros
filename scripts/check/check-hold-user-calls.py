@@ -144,7 +144,11 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (SPIN, "open_with_rmw_in", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "restart_timing", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "set_service_call_deadline", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
-    (SPIN, "register_subscription_deadline", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`), arming a subscription deadline"),
+    (SPIN, "register_subscription_deadline_with", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`), arming a subscription deadline"),
+    (SPIN, "register_subscription_deadline_with", "make"): ("outside-hold", 1, "registration: builds the deadline entry's handler"),
+    # GitHub #7582 -- the C/C++ roads' requested deadline.
+    (SPIN, "register_subscription_deadline_c", "callback"): ("callback", 1, "a C/C++ subscriber's deadline handler (rclcpp's `deadline_callback`, the C registration), inside the closure the deadline entry dispatches as a job at the subscription's level"),
+    (SPIN, "arm_subscription_deadline_c", "c"): ("chore", 1, "the board's clock hook (`clock_us_fn`), stamping the contract reaction hook's event inside the deadline job"),
     (SPIN, "pass", "clock"): ("chore", 2, "the board's clock hook (`clock_us_fn`), anchoring a subscription deadline at the dispatch that takes its message, and at each later call of a burst (GitHub #7573)"),
     (SPIN, "route_next_due_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "since_last_spin_end_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),

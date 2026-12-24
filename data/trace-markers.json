@@ -383,6 +383,14 @@
       "stand_in": null,
       "measured": {"unit": "index", "meaning": "the fallback level the hazard is now on, 0-based"},
       "declared": {"unit": "count", "meaning": "the number of levels in the hazard's ladder"}
+    },
+    {
+      "id": "qos-deadline-runtime",
+      "code": 18,
+      "endpoint": "subscription",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "how long the subscription has been silent: the missed periods times the deadline"},
+      "declared": {"unit": "ms", "meaning": "the subscription's requested deadline"}
     }
   ]
 }

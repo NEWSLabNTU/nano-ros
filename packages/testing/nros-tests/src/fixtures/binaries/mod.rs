@@ -268,6 +268,8 @@ static NATIVE_WORKSPACE_C_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT1_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_PLACED_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_CPP_COMPANION_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_C_DEADLINE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_CPP_DEADLINE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT2_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_SERVICE_SERVER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_SERVICE_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -4947,6 +4949,40 @@ pub fn build_native_workspace_cpp_companion_entry() -> TestResult<&'static Path>
                 "workspace-safety-cpp-companion",
                 "safety",
                 "linux_companion_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7582.
+/// The `linux_c_deadline` image of the `safety` workspace: its generated C
+/// entry installs the contract's requested-deadline table, and the listener's
+/// own handler runs when /chatter stays silent (cached). Consumed by
+/// tests/safety_e2e.rs.
+pub fn build_native_workspace_c_deadline_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_C_DEADLINE_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-safety-c-deadline",
+                "safety",
+                "linux_c_deadline_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7582.
+/// The `linux_cpp_deadline` image of the `safety` workspace: its generated C++
+/// entry installs the contract's requested-deadline table, and the listener's
+/// rclcpp `deadline_callback` runs when /chatter stays silent (cached).
+/// Consumed by tests/safety_e2e.rs.
+pub fn build_native_workspace_cpp_deadline_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_CPP_DEADLINE_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-safety-cpp-deadline",
+                "safety",
+                "linux_cpp_deadline_entry",
             )
         })
         .map(|p| p.as_path())

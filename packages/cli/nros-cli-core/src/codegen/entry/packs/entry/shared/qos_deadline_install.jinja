@@ -1,0 +1,11 @@
+{#-
+  GitHub #7582 -- install the requested-deadline table
+  (`qos_deadline_table.jinja`) and the reaction hook before the runner creates
+  any subscription. Nothing when the image keeps no such deadline.
+-#}
+{%- if qos_deadlines %}
+    {
+        nros_cpp_ret_t qdr = nros_cpp_install_qos_deadlines(__nros_qos_deadlines, sizeof(__nros_qos_deadlines) / sizeof(__nros_qos_deadlines[0]), __nros_qos_deadline_storage, sizeof(__nros_qos_deadline_storage), nros_app_reaction_hook, 0);
+        if (qdr != NROS_CPP_RET_OK) return (int)qdr;
+    }
+{%- endif -%}

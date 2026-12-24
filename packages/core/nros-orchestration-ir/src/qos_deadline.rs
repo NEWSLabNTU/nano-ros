@@ -25,6 +25,9 @@ pub struct QosDeadlineRuntimeRow {
     pub reaction: String,
     /// The requested deadline, microseconds (at least 1).
     pub deadline_us: u64,
+    /// The reaction's id in the model's reaction table
+    /// ([`crate::contract_monitors::model_reaction_ids`]).
+    pub reaction_id: u16,
 }
 
 /// The rows for the nodes `keep` admits (by FQN). A row whose endpoint has no
@@ -34,6 +37,7 @@ pub fn runtime_rows(
     model: &SystemModel,
     keep: impl Fn(&str) -> bool,
 ) -> Vec<QosDeadlineRuntimeRow> {
+    let ids = crate::contract_monitors::model_reaction_ids(model);
     crate::ftti_budget::qos_deadline_handlers(model)
         .into_iter()
         .filter(|h| keep(&h.node_fqn))
@@ -51,11 +55,16 @@ pub fn runtime_rows(
                 .unwrap_or(&h.reaction_path)
                 .to_string();
             let deadline_us = ((h.deadline_ms * 1000.0).ceil() as u64).max(1);
+            let reaction_id = ids
+                .iter()
+                .find(|(_, r)| *r == h.reaction_path)
+                .map_or(0, |(id, _)| *id);
             Some(QosDeadlineRuntimeRow {
                 node_fqn: h.node_fqn,
                 topic,
                 reaction,
                 deadline_us,
+                reaction_id,
             })
         })
         .collect()
@@ -78,8 +87,8 @@ pub fn render_qos_deadline_rs(rows: &[QosDeadlineRuntimeRow], paths: RenderPaths
     ));
     for r in rows {
         out.push_str(&format!(
-            "        {q}::QosDeadlineRow {{ node_fqn: {:?}, topic: {:?}, reaction: {:?}, deadline_us: {} }},\n",
-            r.node_fqn, r.topic, r.reaction, r.deadline_us
+            "        {q}::QosDeadlineRow {{ node_fqn: {:?}, topic: {:?}, reaction: {:?}, deadline_us: {}, reaction_id: {} }},\n",
+            r.node_fqn, r.topic, r.reaction, r.deadline_us, r.reaction_id
         ));
     }
     out.push_str("    ],\n};\n");
@@ -132,6 +141,7 @@ mod tests {
                 topic: "/heartbeat".into(),
                 reaction: "on_heartbeat_lost".into(),
                 deadline_us: 30_500,
+                reaction_id: 1,
             }]
         );
         assert!(
@@ -141,7 +151,7 @@ mod tests {
         let rs = render_qos_deadline_rs(&rows, RenderPaths::NROS);
         assert!(rs.contains(
             "::nros::qos_deadline::QosDeadlineRow { node_fqn: \"/watch\", topic: \"/heartbeat\", \
-             reaction: \"on_heartbeat_lost\", deadline_us: 30500 }"
+             reaction: \"on_heartbeat_lost\", deadline_us: 30500, reaction_id: 1 }"
         ), "{rs}");
         assert!(
             rs.contains("set_qos_deadline_table(&NROS_QOS_DEADLINES)"),

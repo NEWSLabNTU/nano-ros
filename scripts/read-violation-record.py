@@ -80,6 +80,10 @@ RULES = (
     # index in the ladder, declared the ladder's length (the record carries no
     # name; resolve the index through the model's degradation levels).
     "hazard-level-runtime",
+    # GitHub #7582 -- a subscription's requested deadline the executor keeps
+    # expired with no handler of the subscriber's own (the hook's rule only;
+    # the record never carries it).
+    "qos-deadline-runtime",
 )
 
 

@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- The launch file of demo_bringup's linux_cpp_deadline image. The listener's
+     contract (cpp_deadline.contract.yaml) reacts to a missed requested deadline
+     on /chatter; the talker is outside the image. -->
+<launch>
+  <node pkg="cpp_deadline_listener_pkg" exec="cpp_deadline_listener" name="cpp_deadline_listener"/>
+</launch>

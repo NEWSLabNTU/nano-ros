@@ -1,0 +1,51 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 6
+reason = "GitHub #7582: an executor-kept requested deadline on the C/C++ roads. nros-node: the C-capturing deadline registration and its handler type, the slice-based row install, the fallback reaction hook (a transmuted fn pointer) and the shared header read; nros-c: rclc_executor_add_subscription_deadline (FFI entry, capture bytes, trampoline); nros-cpp: the options deadline fields, the arm helper over every register variant, nros_cpp_install_qos_deadlines (C rows into static storage) and its hook transmute. Each block reads a pointer the C ABI hands in or the arena holds, under a stated SAFETY contract."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 3
+reason = "GitHub #7582: an executor-kept requested deadline on the C/C++ roads. nros-node: the C-capturing deadline registration and its handler type, the slice-based row install, the fallback reaction hook (a transmuted fn pointer) and the shared header read; nros-c: rclc_executor_add_subscription_deadline (FFI entry, capture bytes, trampoline); nros-cpp: the options deadline fields, the arm helper over every register variant, nros_cpp_install_qos_deadlines (C rows into static storage) and its hook transmute. Each block reads a pointer the C ABI hands in or the arena holds, under a stated SAFETY contract."
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 15
+reason = "GitHub #7582: an executor-kept requested deadline on the C/C++ roads. nros-node: the C-capturing deadline registration and its handler type, the slice-based row install, the fallback reaction hook (a transmuted fn pointer) and the shared header read; nros-c: rclc_executor_add_subscription_deadline (FFI entry, capture bytes, trampoline); nros-cpp: the options deadline fields, the arm helper over every register variant, nros_cpp_install_qos_deadlines (C rows into static storage) and its hook transmute. Each block reads a pointer the C ABI hands in or the arena holds, under a stated SAFETY contract."
+
+[[change]]
+crate = "nros-cpp"
+kind = "fn"
+from = 51
+delta = 1
+reason = "GitHub #7582: an executor-kept requested deadline on the C/C++ roads. nros-node: the C-capturing deadline registration and its handler type, the slice-based row install, the fallback reaction hook (a transmuted fn pointer) and the shared header read; nros-c: rclc_executor_add_subscription_deadline (FFI entry, capture bytes, trampoline); nros-cpp: the options deadline fields, the arm helper over every register variant, nros_cpp_install_qos_deadlines (C rows into static storage) and its hook transmute. Each block reads a pointer the C ABI hands in or the arena holds, under a stated SAFETY contract."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 5
+reason = "GitHub #7582: an executor-kept requested deadline on the C/C++ roads. nros-node: the C-capturing deadline registration and its handler type, the slice-based row install, the fallback reaction hook (a transmuted fn pointer) and the shared header read; nros-c: rclc_executor_add_subscription_deadline (FFI entry, capture bytes, trampoline); nros-cpp: the options deadline fields, the arm helper over every register variant, nros_cpp_install_qos_deadlines (C rows into static storage) and its hook transmute. Each block reads a pointer the C ABI hands in or the arena holds, under a stated SAFETY contract."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 10
+reason = "GitHub #7582: an executor-kept requested deadline on the C/C++ roads. nros-node: the C-capturing deadline registration and its handler type, the slice-based row install, the fallback reaction hook (a transmuted fn pointer) and the shared header read; nros-c: rclc_executor_add_subscription_deadline (FFI entry, capture bytes, trampoline); nros-cpp: the options deadline fields, the arm helper over every register variant, nros_cpp_install_qos_deadlines (C rows into static storage) and its hook transmute. Each block reads a pointer the C ABI hands in or the arena holds, under a stated SAFETY contract."
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 6
+reason = "GitHub #7582: an executor-kept requested deadline on the C/C++ roads. nros-node: the C-capturing deadline registration and its handler type, the slice-based row install, the fallback reaction hook (a transmuted fn pointer) and the shared header read; nros-c: rclc_executor_add_subscription_deadline (FFI entry, capture bytes, trampoline); nros-cpp: the options deadline fields, the arm helper over every register variant, nros_cpp_install_qos_deadlines (C rows into static storage) and its hook transmute. Each block reads a pointer the C ABI hands in or the arena holds, under a stated SAFETY contract."

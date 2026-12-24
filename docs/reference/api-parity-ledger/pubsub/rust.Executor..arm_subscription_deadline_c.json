@@ -1,0 +1,5 @@
+{
+  "key": "rust:Executor::arm_subscription_deadline_c",
+  "verdict": "extension",
+  "why": "GitHub #7582 -- the seam the C and C++ APIs reach to keep a subscription's requested deadline in the executor: it reconciles the QoS deadline with the image contract's row, refuses a disagreement or a handler with no deadline, and arms the subscriber's own handler or the contract's reaction hook. rclrs keeps no deadline in its executor."
+}

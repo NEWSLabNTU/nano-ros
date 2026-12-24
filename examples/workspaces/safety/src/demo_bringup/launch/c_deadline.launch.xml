@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- The launch file of demo_bringup's linux_c_deadline image. The listener's
+     contract (c_deadline.contract.yaml) reacts to a missed requested deadline
+     on /chatter; the talker is outside the image. -->
+<launch>
+  <node pkg="c_deadline_listener_pkg" exec="c_deadline_listener" name="c_deadline_listener"/>
+</launch>

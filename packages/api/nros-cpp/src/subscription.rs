@@ -356,7 +356,30 @@ pub struct nros_cpp_subscription_options_t {
     /// ignore it.
     // GitHub #6038.
     pub data_id: u16,
+    /// The subscriber's own handler for its requested deadline, which the
+    /// executor keeps: rclcpp's
+    /// `SubscriptionEventCallbacks::deadline_callback`.
+    /// `deadline_callback(status, ctx)` runs as a job at the subscription's
+    /// own level once per silent period, where `ctx` is the executor's copy
+    /// of the `deadline_capture_len` bytes at `deadline_capture` (copied at
+    /// registration; nothing of the caller's is kept, and the copy is never
+    /// destroyed, so the capture must be trivially copyable). NULL: the
+    /// image contract's reaction hook handles a deadline the contract states,
+    /// and nothing else is kept. The deadline is the QoS's, which must agree
+    /// with the contract's when both state one. Appended after `data_id`.
+    // GitHub #7582.
+    pub deadline_callback: nros_cpp_deadline_cb_t,
+    /// The capture `deadline_callback` reads; NULL for none.
+    pub deadline_capture: *const u8,
+    /// Bytes at `deadline_capture`.
+    pub deadline_capture_len: usize,
 }
+
+/// A subscription's requested-deadline handler, kept by the executor:
+/// `cb(status, ctx)`.
+// GitHub #7582.
+pub type nros_cpp_deadline_cb_t =
+    Option<unsafe extern "C" fn(status: *const nros_cpp_count_status_t, ctx: *mut c_void)>;
 
 // Not derived: that needs `Default` for a raw pointer, which is Rust 1.88, and
 // this crate's clippy MSRV is 1.87 (`clippy.toml`). The pinned stable clippy
@@ -372,7 +395,72 @@ impl Default for nros_cpp_subscription_options_t {
             callback_group: core::ptr::null(),
             max_latency_ms: 0,
             data_id: 0,
+            deadline_callback: None,
+            deadline_capture: core::ptr::null(),
+            deadline_capture_len: 0,
         }
+    }
+}
+
+// GitHub #7582.
+/// Keep the requested deadline of the subscription just registered as
+/// `handle_id`: the QoS's deadline or the image contract's row, with the
+/// subscriber's `deadline_callback` or the contract's reaction hook (see
+/// [`nros_node::Executor::arm_subscription_deadline_c`]). Called by every
+/// register variant once the subscription is bound to its sched context, so
+/// the deadline's job takes the subscription's level.
+///
+/// # Safety
+/// `options` is NULL or points at a valid `nros_cpp_subscription_options_t`
+/// whose capture, if any, is `deadline_capture_len` readable bytes.
+unsafe fn arm_subscription_deadline(
+    executor: &mut nros_node::Executor<'static>,
+    node_ref: &nros_cpp_node_t,
+    topic: &str,
+    handle_id: nros_node::HandleId,
+    qos: &nros_cpp_qos_t,
+    options: *const nros_cpp_subscription_options_t,
+) -> nros_cpp_ret_t {
+    let handler = if options.is_null() {
+        None
+    } else {
+        let o = unsafe { &*options };
+        o.deadline_callback.map(|cb| {
+            // SAFETY: the two count-status structs have one layout (asserted
+            // below `nros_cpp_count_status_t`), so the function types are
+            // ABI-identical.
+            let callback = unsafe {
+                core::mem::transmute::<
+                    unsafe extern "C" fn(*const nros_cpp_count_status_t, *mut c_void),
+                    unsafe extern "C" fn(*const nros_rmw::CountStatus, *mut c_void),
+                >(cb)
+            };
+            let capture = if o.deadline_capture.is_null() || o.deadline_capture_len == 0 {
+                None
+            } else {
+                Some(unsafe {
+                    core::slice::from_raw_parts(o.deadline_capture, o.deadline_capture_len)
+                })
+            };
+            nros_node::executor::SubscriptionDeadlineHandlerC {
+                callback,
+                capture,
+                context: core::ptr::null_mut(),
+                capture_drop: None,
+            }
+        })
+    };
+    let qos_deadline = (qos.deadline_ms != 0)
+        .then(|| core::time::Duration::from_millis(u64::from(qos.deadline_ms)));
+    match executor.arm_subscription_deadline_c(
+        crate::node_id_opt(node_ref),
+        topic,
+        handle_id,
+        qos_deadline,
+        handler,
+    ) {
+        Ok(_) => NROS_CPP_RET_OK,
+        Err(e) => crate::node_error_to_cpp_ret(e),
     }
 }
 
@@ -552,6 +640,20 @@ unsafe fn subscription_register_impl(
                 {
                     return NROS_CPP_RET_INVALID_ARGUMENT;
                 }
+            }
+            // GitHub #7582.
+            let armed = unsafe {
+                arm_subscription_deadline(
+                    ctx.executor,
+                    node_ref,
+                    topic_str,
+                    handle_id,
+                    &qos,
+                    options,
+                )
+            };
+            if armed != NROS_CPP_RET_OK {
+                return armed;
             }
             crate::issue_owned_handle(ctx.executor, node_ref, handle_id, out_handle_id);
             NROS_CPP_RET_OK
@@ -776,6 +878,20 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_with_info(
                     return NROS_CPP_RET_INVALID_ARGUMENT;
                 }
             }
+            // GitHub #7582.
+            let armed = unsafe {
+                arm_subscription_deadline(
+                    ctx.executor,
+                    node_ref,
+                    topic_str,
+                    handle_id,
+                    &qos,
+                    options,
+                )
+            };
+            if armed != NROS_CPP_RET_OK {
+                return armed;
+            }
             crate::issue_owned_handle(ctx.executor, node_ref, handle_id, out_handle_id);
             NROS_CPP_RET_OK
         }
@@ -953,6 +1069,20 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_message_info(
                     return NROS_CPP_RET_INVALID_ARGUMENT;
                 }
             }
+            // GitHub #7582.
+            let armed = unsafe {
+                arm_subscription_deadline(
+                    ctx.executor,
+                    node_ref,
+                    topic_str,
+                    handle_id,
+                    &qos,
+                    options,
+                )
+            };
+            if armed != NROS_CPP_RET_OK {
+                return armed;
+            }
             crate::issue_owned_handle(ctx.executor, node_ref, handle_id, out_handle_id);
             NROS_CPP_RET_OK
         }
@@ -1077,6 +1207,20 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_capturing_message_info(
                 {
                     return NROS_CPP_RET_INVALID_ARGUMENT;
                 }
+            }
+            // GitHub #7582.
+            let armed = unsafe {
+                arm_subscription_deadline(
+                    ctx.executor,
+                    node_ref,
+                    topic_str,
+                    handle_id,
+                    &qos,
+                    options,
+                )
+            };
+            if armed != NROS_CPP_RET_OK {
+                return armed;
             }
             crate::issue_owned_handle(ctx.executor, node_ref, handle_id, out_handle_id);
             NROS_CPP_RET_OK
@@ -1240,6 +1384,20 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
                 {
                     return NROS_CPP_RET_INVALID_ARGUMENT;
                 }
+            }
+            // GitHub #7582.
+            let armed = unsafe {
+                arm_subscription_deadline(
+                    ctx.executor,
+                    node_ref,
+                    topic_str,
+                    handle_id,
+                    &qos,
+                    options,
+                )
+            };
+            if armed != NROS_CPP_RET_OK {
+                return armed;
             }
             crate::issue_owned_handle(ctx.executor, node_ref, handle_id, out_handle_id);
             NROS_CPP_RET_OK

@@ -23,4 +23,6 @@ templates = [
     { key = "session_properties_install.jinja", file = "session_properties_install.jinja" },
     { key = "companion_table.jinja", file = "companion_table.jinja" },
     { key = "companion_install.jinja", file = "companion_install.jinja" },
+    { key = "qos_deadline_table.jinja", file = "qos_deadline_table.jinja" },
+    { key = "qos_deadline_install.jinja", file = "qos_deadline_install.jinja" },
 ]

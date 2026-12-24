@@ -128,8 +128,8 @@ pub fn reaction_ids(rows: &[MonitorRow]) -> Vec<(u16, String)> {
 }
 
 /// The reaction table for a whole MODEL: every route's
-/// supervised `reaction` and every hazard reaction path that states a
-/// `safe_state`, sorted, numbered as [`reaction_ids`] numbers them.
+/// supervised `reaction`, every hazard reaction path that states a
+/// `safe_state` and every reaction a requested deadline releases, sorted, numbered as [`reaction_ids`] numbers them.
 ///
 /// One id space for routes and hazards, and one per model rather than per
 /// executor table, so the id a hook receives names the same path whichever
@@ -138,26 +138,33 @@ pub fn reaction_ids(rows: &[MonitorRow]) -> Vec<(u16, String)> {
 /// the refs it numbered before: the supervised rows' reactions.
 #[must_use]
 pub fn model_reaction_ids(model: &SystemModel) -> Vec<(u16, String)> {
-    let mut refs: Vec<&str> = model
+    let mut refs: Vec<String> = model
         .contracts
         .node_paths
         .values()
         .filter_map(|p| p.supervise.as_ref())
-        .map(|s| s.reaction.as_str())
+        .map(|s| s.reaction.clone())
         .filter(|r| !r.is_empty())
         .collect();
     for (key, h) in &model.contracts.hazards {
         if let Ok(Some(r)) = crate::ftti_budget::reaction_path(model, key, h)
             && reaction_safe_state(model, &r).is_some()
         {
-            refs.push(r.key);
+            refs.push(r.key.to_string());
         }
     }
+    // GitHub #7582 -- a reaction a requested deadline releases, which a C/C++
+    // image's reaction hook receives when the subscriber states no handler.
+    refs.extend(
+        crate::ftti_budget::qos_deadline_handlers(model)
+            .into_iter()
+            .map(|h| h.reaction_path),
+    );
     refs.sort_unstable();
     refs.dedup();
     refs.into_iter()
         .enumerate()
-        .map(|(i, r)| ((i + 1).min(u16::MAX as usize) as u16, r.to_string()))
+        .map(|(i, r)| ((i + 1).min(u16::MAX as usize) as u16, r))
         .collect()
 }
 

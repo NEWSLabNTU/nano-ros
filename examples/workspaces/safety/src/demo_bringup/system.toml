@@ -69,6 +69,17 @@ pkg = "rust_deadline_listener_pkg"
 class = "rust_deadline_listener_pkg::DeadlineListener"
 name = "deadline_listener"
 
+# GitHub #7582.
+[[component]]
+pkg = "c_deadline_listener_pkg"
+class = "c_deadline_listener_pkg::DeadlineListener"
+name = "c_deadline_listener"
+
+[[component]]
+pkg = "cpp_deadline_listener_pkg"
+class = "cpp_deadline_listener_pkg::DeadlineListener"
+name = "cpp_deadline_listener"
+
 
 # Issue 0951 — the implicit machine this system runs on. A host says WHERE a
 # node runs; what it is built as comes from `[image.*]`. Unscoped and with no
@@ -106,6 +117,14 @@ out    = "companion_model.yaml"
 [[model]]
 launch = "deadline.launch.xml"
 out    = "deadline_model.yaml"
+
+[[model]]
+launch = "c_deadline.launch.xml"
+out    = "c_deadline_model.yaml"
+
+[[model]]
+launch = "cpp_deadline.launch.xml"
+out    = "cpp_deadline_model.yaml"
 
 
 # --- phase-383 W9 (RFC-0065 D6) — images are the buildable unit.
@@ -157,6 +176,25 @@ launch = "companion.launch.xml"
 [image.linux_deadline]
 board = "linux"
 launch = "deadline.launch.xml"
+
+# GitHub #7582 -- the same requested deadline kept on the C and C++ roads: the
+# generated entry installs the contract's table, and the subscriber states its
+# own handler (`rclc_executor_add_subscription_deadline`, and rclcpp's
+# `deadline_callback`).
+[image.linux_c_deadline]
+board = "linux"
+launch = "c_deadline.launch.xml"
+
+[image.linux_cpp_deadline]
+board = "linux"
+launch = "cpp_deadline.launch.xml"
+
+# The same C++ listener source, unchanged, built for a freestanding FreeRTOS
+# image: rclcpp's `deadline_callback` takes a callable that allocates nothing,
+# so one source serves both.
+[image.freertos_cpp_deadline]
+board = "mps2-an385-freertos"
+launch = "cpp_deadline.launch.xml"
 
 # phase-470 W5.b2 (issue 1288) — its entry and the west application around it
 # are GENERATED, under `build/<coord>/zephyr_rust_safety_entry/`. Deleting the

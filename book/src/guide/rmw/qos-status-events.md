@@ -138,6 +138,50 @@ and the subscription setters exist on `PollingSubscription` only.
    states one. On Cyclone DDS the deadline comes from the QoS profile and the
    argument is ignored.
 
+## A deadline the executor keeps
+
+The setters above hand the deadline to the backend, and its callback runs
+inside the readiness poll. A callback subscription can instead have the
+executor keep its requested deadline: on the executor's clock, the same on
+every backend, with the handler run once per silent period as a job at the
+subscription's own level. The deadline is the subscription's QoS deadline, or
+the image contract's (`qos.deadline` on the subscription); when both state one
+they must agree, or the subscription is refused.
+
+<!-- tabs -->
+
+### C
+
+```c
+static void on_lost(rcl_subscription_t* sub, rclc_count_status_t status, void* ctx) {
+    request_minimum_risk_manoeuvre();
+}
+
+rclc_executor_add_subscription_with_context(&executor, &sub, &msg, on_msg, self, ON_NEW_DATA);
+/* 0: take the deadline from the QoS or the contract. */
+rclc_executor_add_subscription_deadline(&executor, &sub, 0, on_lost, self);
+```
+
+### C++
+
+```cpp
+rclcpp::SubscriptionOptions options;
+options.event_callbacks.deadline_callback = [this](rclcpp::QOSDeadlineRequestedInfo& info) {
+    this->on_lost(info.total_count_change);
+};
+sub_ = node.create_subscription<Imu>("/imu", rclcpp::QoS(10), on_imu, options);
+```
+
+The callable allocates nothing, so the same source builds on a hosted and a
+freestanding image. Its capture must be trivially copyable, such as `[this]`.
+
+<!-- /tabs -->
+
+A generated C or C++ entry installs the contract's requested deadlines before
+any subscription exists. A subscription the contract names with no handler of
+its own calls `nros_app_reaction_hook`, if the application defines it, with
+the contract's reaction id.
+
 ## What each backend generates
 
 - **zenoh** generates the five core events and both matched and
