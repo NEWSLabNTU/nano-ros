@@ -41,9 +41,6 @@ pub(super) const NOT_CHECKED_SUSPENSION: &str = "suspension unstated";
 pub(super) const NOT_CHECKED_MISALIGNED: &str = "load bookkeeping out of step";
 /// A charged load with a carried-in job: no rlm task has one.
 pub(super) const SKIP_CARRY_IN: &str = "carry_in";
-/// A load that preempts the callback but does not delay its start: no rlm
-/// level selects it.
-pub(super) const SKIP_SYNTHESISED: &str = "synthesised load";
 
 /// What the check found for one callback.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +64,9 @@ pub enum ProvedCause {
     OwnDemand,
     /// A real disagreement.
     Arithmetic,
+    /// rlm showed the claim, but the claim's `R` is not the `R` the verdict
+    /// reports: what was checked is not what was stated.
+    Mismatch,
 }
 
 impl ProvedCause {
@@ -74,6 +74,7 @@ impl ProvedCause {
         match self {
             Self::OwnDemand => "own demand",
             Self::Arithmetic => "arithmetic",
+            Self::Mismatch => "claim R is not the verdict's R",
         }
     }
 }
@@ -86,6 +87,11 @@ pub struct ProvedRow {
     pub outcome: &'static str,
     /// Whether that outcome states a response bound.
     pub bounded: bool,
+    /// The response bound the final verdict reports, if it states one. The
+    /// claim (`r_us`) is the last round's, before the passes that run after
+    /// the rounds. Those passes are meant to withdraw a bound, never change
+    /// it; a changed one is reported as [`ProvedCause::Mismatch`].
+    pub verdict_r_us: Option<u64>,
     pub check: ProvedCheck,
     /// Why rlm did not show the bound, when it did not.
     pub cause: Option<ProvedCause>,
@@ -123,7 +129,9 @@ pub(super) struct DirectTerms<'a> {
     pub before: &'a [Load],
     pub before_suspends: &'a [Option<bool>],
     /// For each preempting load, its index in `before`.
-    pub preempt_of: &'a [Option<usize>],
+    pub preempt_of: &'a [usize],
+    /// How many preempting loads the analysis charged.
+    pub preempt_len: usize,
     pub blocker_suspends: Option<bool>,
     pub tail: bool,
     pub locks: bool,
@@ -184,23 +192,18 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
     };
     // The bookkeeping must mirror the loads one for one: a shorter list would
     // drop loads from the check silently and let a bound pass on less than
-    // the analysis charged.
-    let aligned = t.before_suspends.len() == t.before.len()
-        && t.preempt_of.iter().flatten().all(|k| *k < t.before.len());
-    debug_assert!(
-        aligned,
-        "the proved check's load bookkeeping is out of step"
-    );
-    if !aligned {
+    // the analysis charged. A preempting load with no index would be mapped
+    // as a same-level load ranked ahead, which charges it only up to the
+    // start, so rlm would show a smaller bound and the row would still agree.
+    let Some(urgent) = urgent_of(
+        t.before.len(),
+        t.before_suspends.len(),
+        t.preempt_of,
+        t.preempt_len,
+    ) else {
+        debug_assert!(false, "the proved check's load bookkeeping is out of step");
         return Claim::NotChecked(NOT_CHECKED_MISALIGNED);
-    }
-    let mut urgent = vec![false; t.before.len()];
-    for k in t.preempt_of {
-        match k {
-            Some(k) => urgent[*k] = true,
-            None => return Claim::Skipped(SKIP_SYNTHESISED),
-        }
-    }
+    };
     if t.before.iter().any(|l| l.carry_in > 0) {
         return Claim::Skipped(SKIP_CARRY_IN);
     }
@@ -290,6 +293,28 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
     }))
 }
 
+/// Which of `before` preempt the callback once it runs, from the index of
+/// each preempting load: `None` unless the bookkeeping mirrors the loads one
+/// for one (a suspension per `before`, an index per preempting load, each
+/// in range and named once).
+fn urgent_of(
+    before: usize,
+    before_suspends: usize,
+    preempt_of: &[usize],
+    preempt: usize,
+) -> Option<Vec<bool>> {
+    if before_suspends != before || preempt_of.len() != preempt {
+        return None;
+    }
+    let mut urgent = vec![false; before];
+    for &k in preempt_of {
+        if core::mem::replace(urgent.get_mut(k)?, true) {
+            return None;
+        }
+    }
+    Some(urgent)
+}
+
 /// The bound with the callback's own work charged on each job's finish too,
 /// and the findings with those finishes: `None` when a finish has no bound.
 fn with_own_on_finish(d: &DirectClaim) -> Option<(u64, Found)> {
@@ -344,6 +369,7 @@ pub(super) fn row(v: &Verdict, claim: Claim) -> ProvedRow {
         callback: v.callback.clone(),
         outcome: outcome_kind(&v.outcome),
         bounded: response_bound(&v.outcome).is_some(),
+        verdict_r_us: response_bound(&v.outcome),
         check: ProvedCheck::NotChecked(NOT_CHECKED_NO_BOUND),
         cause: None,
         r_us: None,
@@ -354,8 +380,14 @@ pub(super) fn row(v: &Verdict, claim: Claim) -> ProvedRow {
         Claim::Skipped(why) => row.check = ProvedCheck::Skipped(why),
         Claim::Direct(d) => {
             let (check, cause, r_own) = check(&d);
+            // The verdict's bound, when it states one, must be the bound
+            // checked; a bound the later passes withdrew is reported apart.
+            let mismatch = row.verdict_r_us.is_some_and(|r| r != d.r);
+            row.cause = match check {
+                ProvedCheck::Answered(Answer::Bounded) if mismatch => Some(ProvedCause::Mismatch),
+                _ => cause,
+            };
             row.check = check;
-            row.cause = cause;
             row.r_us = Some(d.r);
             row.r_own_us = r_own;
         }
@@ -375,7 +407,8 @@ pub fn proved_summary(rows: &[ProvedRow]) -> String {
     let mut agree = 0usize;
     let mut own: Vec<String> = Vec::new();
     let mut arith: Vec<String> = Vec::new();
-    let mut rlm_only: Vec<String> = Vec::new();
+    let mut mismatch: Vec<String> = Vec::new();
+    let mut withdrawn: Vec<String> = Vec::new();
     let mut why: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut errors: BTreeMap<String, usize> = BTreeMap::new();
     let mut skipped: BTreeMap<&'static str, Vec<&str>> = BTreeMap::new();
@@ -384,18 +417,26 @@ pub fn proved_summary(rows: &[ProvedRow]) -> String {
         match &r.check {
             ProvedCheck::Answered(a) => {
                 fed += 1;
-                match (a, r.bounded) {
-                    (Answer::Bounded, true) | (Answer::NotShown, false) => agree += 1,
-                    (Answer::Bounded, false) => rlm_only.push(r.callback.clone()),
-                    (Answer::NotShown, true) => {
+                // rlm answers the claim, which is the last round's bound; the
+                // final outcome only says whether a later pass withdrew it.
+                let later = (!r.bounded).then(|| format!(" (verdict: {})", r.outcome));
+                let later = later.unwrap_or_default();
+                match (a, r.cause) {
+                    (Answer::Unanalysable(w), _) => *why.entry(why_name(*w)).or_default() += 1,
+                    (_, Some(ProvedCause::Mismatch)) => mismatch.push(format!(
+                        "{} (claim {:?}, verdict {:?})",
+                        r.callback, r.r_us, r.verdict_r_us
+                    )),
+                    (Answer::Bounded, _) if r.bounded => agree += 1,
+                    (Answer::Bounded, _) => withdrawn.push(format!("{}{later}", r.callback)),
+                    (Answer::NotShown, cause) => {
                         let gap = r.own_gap().map(|g| format!(" (R' - R = {g})"));
-                        let line = format!("{}{}", r.callback, gap.unwrap_or_default());
-                        match r.cause.unwrap_or(ProvedCause::Arithmetic) {
+                        let line = format!("{}{}{later}", r.callback, gap.unwrap_or_default());
+                        match cause.unwrap_or(ProvedCause::Arithmetic) {
                             ProvedCause::OwnDemand => own.push(line),
-                            ProvedCause::Arithmetic => arith.push(line),
+                            ProvedCause::Arithmetic | ProvedCause::Mismatch => arith.push(line),
                         }
                     }
-                    (Answer::Unanalysable(w), _) => *why.entry(why_name(*w)).or_default() += 1,
                 }
             }
             ProvedCheck::Error(e) => {
@@ -421,20 +462,22 @@ pub fn proved_summary(rows: &[ProvedRow]) -> String {
             let _ = writeln!(s, "  {n}");
         }
     };
+    list(&mut s, "rlm not_shown, cause own demand", &own);
     list(
         &mut s,
-        "analysis bounded, rlm not_shown, cause own demand",
-        &own,
-    );
-    list(
-        &mut s,
-        &format!(
-            "analysis bounded, rlm not_shown, cause {}",
-            ProvedCause::Arithmetic.name()
-        ),
+        &format!("rlm not_shown, cause {}", ProvedCause::Arithmetic.name()),
         &arith,
     );
-    list(&mut s, "rlm bounded, analysis has no bound", &rlm_only);
+    list(
+        &mut s,
+        &format!("rlm bounded, cause {}", ProvedCause::Mismatch.name()),
+        &mismatch,
+    );
+    list(
+        &mut s,
+        "rlm bounded, bound withdrawn by a later pass",
+        &withdrawn,
+    );
     let _ = writeln!(s, "unanalysable: {}", why.values().sum::<usize>());
     for (w, n) in &why {
         let _ = writeln!(s, "  {w}: {n}");

@@ -151,3 +151,66 @@ fn the_other_paths_are_not_checked() {
         ProvedCheck::NotChecked(NOT_CHECKED_SUSPENSION)
     );
 }
+
+#[test]
+fn the_bookkeeping_must_mirror_the_loads_one_for_one() {
+    assert_eq!(urgent_of(3, 3, &[0, 2], 2), Some(vec![true, false, true]));
+    assert_eq!(urgent_of(0, 0, &[], 0), Some(vec![]));
+    // A preempting load with no index: it would be checked as a same-level
+    // load, charged only up to the start.
+    assert_eq!(urgent_of(3, 3, &[0], 2), None, "an index missing");
+    assert_eq!(urgent_of(3, 3, &[0, 1, 2], 2), None, "an index too many");
+    assert_eq!(urgent_of(3, 3, &[0, 0], 2), None, "a load named twice");
+    assert_eq!(urgent_of(3, 3, &[0, 3], 2), None, "an index out of range");
+    assert_eq!(urgent_of(3, 2, &[0], 1), None, "a suspension missing");
+}
+
+/// The row of `name` on [`plain`], with its verdict's outcome replaced.
+fn row_with_outcome(name: &str, outcome: Outcome) -> ProvedRow {
+    let c = plain();
+    let me = c.tasks.iter().find(|t| t.name == name).expect(name);
+    let (mut v, claim) = verdict_and_claim(&c, me, &Responses::new());
+    v.outcome = outcome;
+    row(&v, claim)
+}
+
+#[test]
+fn a_claim_whose_r_is_not_the_verdicts_is_a_mismatch_not_an_agreement() {
+    let d = claim_of(&plain(), "a");
+    let r = row_with_outcome("a", Outcome::Meets { r_us: d.r + 1 });
+    assert_eq!(r.check, ProvedCheck::Answered(Answer::Bounded), "{r:?}");
+    assert_eq!(r.cause, Some(ProvedCause::Mismatch), "{r:?}");
+    assert_eq!((r.r_us, r.verdict_r_us), (Some(d.r), Some(d.r + 1)));
+    let s = proved_summary(&[r]);
+    assert!(s.contains("agree: 0\n"), "{s}");
+    assert!(
+        s.contains("rlm bounded, cause claim R is not the verdict's R: 1\n  a (claim"),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_bound_a_later_pass_withdrew_is_reported_apart_from_the_claims_answer() {
+    let withdrawn = Outcome::Unbounded { missing: vec![] };
+    // rlm shows the claim; the verdict has no bound: neither agreement nor a
+    // gap between the two, but a later pass's withdrawal.
+    let shown = row_with_outcome("a", withdrawn.clone());
+    assert_eq!(shown.check, ProvedCheck::Answered(Answer::Bounded));
+    assert_eq!(shown.cause, None);
+    // A claim rlm does not show stays a disagreement when the verdict later
+    // has no bound (it was counted as agreement).
+    let mut not_shown = shown.clone();
+    not_shown.callback = "b".into();
+    not_shown.check = ProvedCheck::Answered(Answer::NotShown);
+    not_shown.cause = Some(ProvedCause::Arithmetic);
+    let s = proved_summary(&[shown, not_shown]);
+    assert!(s.contains("agree: 0\n"), "{s}");
+    assert!(
+        s.contains("rlm bounded, bound withdrawn by a later pass: 1\n  a (verdict: unbounded)\n"),
+        "{s}"
+    );
+    assert!(
+        s.contains("rlm not_shown, cause arithmetic: 1\n  b (verdict: unbounded)\n"),
+        "{s}"
+    );
+}

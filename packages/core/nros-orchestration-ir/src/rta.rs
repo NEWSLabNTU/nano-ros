@@ -3446,7 +3446,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
     // each of `preempt` the index in `before` of the same load, so a load is
     // matched by identity, never by value.
     let mut before_suspends: Vec<Option<bool>> = Vec::new();
-    let mut preempt_of: Vec<Option<usize>> = Vec::new();
+    let mut preempt_of: Vec<usize> = Vec::new();
     // Whether a callback that may block `me` waits mid-run.
     let mut blocker_suspends: Option<bool> = Some(false);
     let mut blocking = 0u64;
@@ -3526,7 +3526,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
             before.push(load.clone());
             if more_urgent_level {
                 outside.push(load.clone());
-                preempt_of.push(Some(before.len() - 1));
+                preempt_of.push(before.len() - 1);
                 preempt.push(load);
             }
         }
@@ -3556,7 +3556,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
         before_suspends.push(Some(false));
         before.push(load.clone());
         outside.push(load.clone());
-        preempt_of.push(Some(before.len() - 1));
+        preempt_of.push(before.len() - 1);
         preempt.push(load);
     }
     // Interrupt handlers: above every level, before κ starts and while it
@@ -3598,7 +3598,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
         before_suspends.push(Some(false));
         before.push(load.clone());
         outside.push(load.clone());
-        preempt_of.push(Some(before.len() - 1));
+        preempt_of.push(before.len() - 1);
         preempt.push(load);
     }
     // The tick handler: an interrupt at the tick period.
@@ -3611,7 +3611,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
         before_suspends.push(Some(false));
         before.push(load.clone());
         outside.push(load.clone());
-        preempt_of.push(Some(before.len() - 1));
+        preempt_of.push(before.len() - 1);
         preempt.push(load);
     }
     // GitHub #6832 -- the passes the executor's wake sources run with
@@ -3638,7 +3638,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                 before.push(load.clone());
                 outside.push(load.clone());
                 if l.preempts {
-                    preempt_of.push(Some(before.len() - 1));
+                    preempt_of.push(before.len() - 1);
                     preempt.push(load);
                 }
             }
@@ -3688,7 +3688,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                 ));
                 before.extend(l.before);
                 before.extend(l.rides);
-                preempt_of.extend(l.preempt_of.iter().map(|k| Some(base + k)));
+                preempt_of.extend(l.preempt_of.iter().map(|k| base + k));
                 preempt.extend(l.preempt);
                 for g in l.gaps {
                     if !gaps.contains(&g) {
@@ -3879,6 +3879,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                         before: &before,
                         before_suspends: &before_suspends,
                         preempt_of: &preempt_of,
+                        preempt_len: preempt.len(),
                         blocker_suspends,
                         tail: tail_work,
                         locks: rmw_locks_unaccounted(core),
