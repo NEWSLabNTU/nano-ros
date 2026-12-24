@@ -742,6 +742,11 @@ pub struct BoardDescriptor {
     /// rtic = "RticMps2An385" }`. Empty for a board with one entry type.
     #[serde(default)]
     pub entry_types: std::collections::BTreeMap<String, String>,
+    /// GitHub #7640 -- the image-chosen entry shapes this board boots
+    /// (`nros_orchestration_ir::IMAGE_ENTRY_SHAPES`), e.g. `["start-stop"]`.
+    /// Absent: none, and an image choosing one is refused.
+    #[serde(default)]
+    pub entry_shapes: Vec<String>,
     /// phase-351 W4 — the network stacks this board can actually be built with,
     /// in preference order; the first is the default when a deploy names none.
     ///
@@ -4057,6 +4062,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
             link_kind_stated: Some(LinkKind::None),
             frameworks: Vec::new(),
             entry_types: Default::default(),
+            entry_shapes: Vec::new(),
             entry_kind: EntryKind::BoardRun,
             supported_netstacks: Vec::new(),
             chip: None,
@@ -4339,6 +4345,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
             link_kind_stated: Some(LinkKind::None),
             frameworks: Vec::new(),
             entry_types: Default::default(),
+            entry_shapes: Vec::new(),
             entry_kind: EntryKind::HostedMain,
             supported_netstacks: Vec::new(),
             chip: None,

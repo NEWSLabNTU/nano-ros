@@ -145,6 +145,14 @@ pub struct ImageBlock {
     /// enters the SystemModel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framework: Option<String>,
+    /// GitHub #7640 -- an entry shape the image chooses
+    /// (`nros_orchestration_ir::IMAGE_ENTRY_SHAPES`): `start-stop` builds the
+    /// image as a staticlib exporting `nros_app_start` / `nros_app_stop` for a
+    /// host process. Absent: the framework's own entry. `nros::main!` refuses
+    /// it on a board whose descriptor's `entry_shapes` does not list it. A
+    /// nano-ros BUILD fact: it never enters the SystemModel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_shape: Option<String>,
     // RFC-0144 D2.
     /// How the image is linked on a cross Linux board: `static` (the default,
     /// a self-contained ELF) or `dynamic` (against the device's C library,
@@ -643,6 +651,7 @@ impl ImageBlock {
         ImageBlock {
             board: pick(&self.board, &base.board),
             framework: pick(&self.framework, &base.framework),
+            entry_shape: pick(&self.entry_shape, &base.entry_shape),
             link: self.link.or(base.link),
             // Issue 2520 -- never inherited: the reason is about THIS image's
             // declarations, and a shared one would state it for images that
