@@ -249,6 +249,10 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
         });
     }
     let found = &t.found;
+    // The blocker: rlm asks only that its cost fit `found.blocking`, which it
+    // charges once per busy period (no count multiplies it), and it is in no
+    // relation whose demand reads a period. So its period is filler, the
+    // callback's own, there only to keep the task valid.
     if found.blocking > 0 {
         tasks.push(TaskFacts {
             task: crate::rta_check::Task {
