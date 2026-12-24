@@ -1635,6 +1635,12 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
             "the RTOS allocators' per-node service term: five parameter-serving nodes fit the derived ThreadX byte pool and FreeRTOS heap with bytes left free (issue 2812)",
         ),
     ),
+    (
+        "peer_session_loopback_e2e",
+        NonCell::Probe(
+            "zenoh-pico same-session loopback: pub/sub and a service call on ONE peer-mode session with no router and no peer (#7614)",
+        ),
+    ),
     ("pkg_index", NonCell::CompileCheck),
     ("platform", NonCell::Static),
     ("platform_header_compile", NonCell::CompileCheck),

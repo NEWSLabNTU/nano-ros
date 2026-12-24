@@ -224,6 +224,23 @@ bringup = "src/demo_bringup"
 image = "linux_service_inprocess"
 target_dir = "target-fixtures"
 
+# GitHub #7614 — ONE image, ONE zenoh session in peer mode, no router and no
+# peer: `linux_peer_loopback_entry` boots talker + listener + add_server +
+# add_client (`peer_loopback.launch.xml`), so the listener's `I heard:` and the
+# client's `Result of add_two_ints: 5` can only come from zenoh-pico's
+# same-session loopback (`Z_FEATURE_LOCAL_SUBSCRIBER` / `Z_FEATURE_LOCAL_QUERYABLE`).
+# Own target dir: the image's `multicast_transport` knob rebuilds zpico-sys
+# (peer mode needs it, issue 0682). Consumed by tests/peer_session_loopback_e2e.rs.
+[[workspace_fixture]]
+id = "workspace-rust-native-peer-loopback"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "examples/workspaces/rust"
+bringup = "src/demo_bringup"
+image = "linux_peer_loopback"
+target_dir = "target-fixtures/linux-peer-loopback"
+
 # phase-263 A4 (Track D) — the cross-process Fibonacci action round-trip. The combined
 # showcase wires fibonacci_server + fibonacci_client into one entry, but in-process
 # node-to-node delivery does not happen (issue 0096), so the runtime round-trip runs the
