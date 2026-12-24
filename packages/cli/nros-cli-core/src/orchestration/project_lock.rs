@@ -317,6 +317,11 @@ pub struct BuildRecord {
     pub project: PathBuf,
     /// Cargo roots the build resolved (each holds a `Cargo.lock`).
     pub cargo_roots: Vec<PathBuf>,
+    /// The generated cargo settings file (`nros-cargo.toml`) a cargo root is
+    /// built with, by root. A root whose graph reaches a crate only through
+    /// those settings' patch table cannot be resolved by cargo without them,
+    /// so every `cargo update` of its lock is handed the same file.
+    pub cargo_settings: BTreeMap<PathBuf, PathBuf>,
     /// Build directories whose records name what was read (cargo target
     /// dirs, cmake/west build dirs).
     pub build_dirs: Vec<PathBuf>,

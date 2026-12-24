@@ -34,6 +34,10 @@ pub enum Drift {
         name: String,
         have: String,
         pinned: Option<String>,
+        /// The generated cargo settings file the root is built with, when it
+        /// has one: its patch table may be the only place a crate of the
+        /// graph resolves from, so the suggested `nros update` names it.
+        settings: Option<String>,
     },
     /// A checkout/store source tree at another commit than its pin.
     Source {
@@ -58,6 +62,16 @@ pub enum Drift {
     },
 }
 
+/// The ` --config <file>` a suggested `nros update` carries for a root built
+/// with a generated settings file, so the command resolves the root's graph
+/// the way its build does (GitHub #7667).
+fn config_arg(settings: &Option<String>) -> String {
+    settings
+        .as_deref()
+        .map(|s| format!(" --config {s}"))
+        .unwrap_or_default()
+}
+
 impl std::fmt::Display for Drift {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -66,20 +80,25 @@ impl std::fmt::Display for Drift {
                 name,
                 have,
                 pinned: Some(p),
+                settings,
             } => write!(
                 f,
                 "{root}: `{name}` {have}, pinned at {p} — `nros update --crate {name}` moves \
-                 the pin, or `nros update --crate {name} --precise {p}` here moves this lock back"
+                 the pin, or `nros update --crate {name} --precise {p}{}` here moves this lock \
+                 back",
+                config_arg(settings)
             ),
             Drift::Crate {
                 root,
                 name,
                 have,
                 pinned: None,
+                settings,
             } => write!(
                 f,
-                "{root}: `{name}` {have} is in no pinned range — `nros update --crate {name}` \
-                 from this leaf adds it to the pin set"
+                "{root}: `{name}` {have} is in no pinned range — `nros update --crate {name}{}` \
+                 from this leaf adds it to the pin set",
+                config_arg(settings)
             ),
             Drift::Source { name, have, pinned } => write!(
                 f,
@@ -130,9 +149,23 @@ pub fn crate_drift(root: &str, lock: &[RegistryPkg], pins: &[RegistryPkg]) -> Ve
                 name: p.name.clone(),
                 have: p.version.clone(),
                 pinned: want.map(str::to_string),
+                settings: None,
             })
         })
         .collect()
+}
+
+/// `drifts` with every crate drift naming `settings`, the cargo settings file
+/// its root is built with.
+fn with_settings(mut drifts: Vec<Drift>, settings: Option<&Path>) -> Vec<Drift> {
+    if let Some(s) = settings {
+        for d in &mut drifts {
+            if let Drift::Crate { settings: slot, .. } = d {
+                *slot = Some(s.display().to_string());
+            }
+        }
+    }
+    drifts
 }
 
 /// The cargo kind for one root: its `Cargo.lock` against the pin file.
@@ -261,20 +294,26 @@ where
 }
 
 /// `cargo update -p <name>@<have> --precise <want>` in `dir`, for [`realign`].
-pub fn cargo_precise(dir: &Path) -> impl FnMut(&Realign) -> Result<(), String> + '_ {
+pub fn cargo_precise<'a>(
+    dir: &'a Path,
+    settings: Option<&'a Path>,
+) -> impl FnMut(&Realign) -> Result<(), String> + 'a {
     move |m| {
-        let out = crate::builder::handoff::build_tool_command("cargo")
-            .current_dir(dir)
-            .args([
-                "update",
-                "-q",
-                "-p",
-                &format!("{}@{}", m.name, m.have),
-                "--precise",
-                &m.want,
-            ])
-            .output()
-            .map_err(|e| format!("run `cargo update`: {e}"))?;
+        let mut c = crate::builder::handoff::build_tool_command("cargo");
+        c.current_dir(dir).args([
+            "update",
+            "-q",
+            "-p",
+            &format!("{}@{}", m.name, m.have),
+            "--precise",
+            &m.want,
+        ]);
+        // GitHub #7667 -- the root's build settings, whose patch table may be
+        // the only source of a crate in its graph.
+        if let Some(s) = settings {
+            c.arg("--config").arg(s);
+        }
+        let out = c.output().map_err(|e| format!("run `cargo update`: {e}"))?;
         if out.status.success() {
             Ok(())
         } else {
@@ -340,8 +379,14 @@ struct Enforced {
     outer: Option<(usize, String)>,
 }
 
-fn enforce(dir: &Path, label: &str, pins_file: &Path, in_checkout: bool) -> eyre::Result<Enforced> {
-    let drifts = check_cargo_root(dir, label, pins_file)?;
+fn enforce(
+    dir: &Path,
+    label: &str,
+    pins_file: &Path,
+    in_checkout: bool,
+    settings: Option<&Path>,
+) -> eyre::Result<Enforced> {
+    let drifts = with_settings(check_cargo_root(dir, label, pins_file)?, settings);
     if !in_checkout || drifts.is_empty() {
         return Ok(Enforced {
             left: drifts,
@@ -366,7 +411,7 @@ fn enforce(dir: &Path, label: &str, pins_file: &Path, in_checkout: bool) -> eyre
         }
     }
     let lock = std::fs::read_to_string(dir.join("Cargo.lock")).unwrap_or_default();
-    let (moved, stuck, outer) = realign_root(moves, &lock, cargo_precise(dir));
+    let (moved, stuck, outer) = realign_root(moves, &lock, cargo_precise(dir, settings));
     if moved > 0 {
         eprintln!("nros:   realigned {moved} crate(s) in {label} to the pin set");
     }
@@ -386,7 +431,7 @@ fn enforce(dir: &Path, label: &str, pins_file: &Path, in_checkout: bool) -> eyre
         );
     }
     // A realignment can move a dependency in turn; what is still off is drift.
-    let again = check_cargo_root(dir, label, pins_file)?;
+    let again = with_settings(check_cargo_root(dir, label, pins_file)?, settings);
     left.retain(|d| again.contains(d));
     for d in again {
         if !left.contains(&d) {
@@ -402,13 +447,17 @@ fn enforce(dir: &Path, label: &str, pins_file: &Path, in_checkout: bool) -> eyre
 /// realigned — a crate in no pinned range, a manifest the pin does not
 /// satisfy, or a root only its outer build can resolve — is returned as drift.
 /// Outside a checkout nothing is moved.
+///
+/// `settings` is the generated cargo settings file the root is built with:
+/// every realign hands it to cargo, and every drift returned names it.
 pub fn enforce_cargo_root(
     dir: &Path,
     label: &str,
     pins_file: &Path,
     in_checkout: bool,
+    settings: Option<&Path>,
 ) -> eyre::Result<Vec<Drift>> {
-    let e = enforce(dir, label, pins_file, in_checkout)?;
+    let e = enforce(dir, label, pins_file, in_checkout, settings)?;
     if let Some((n, name)) = &e.outer {
         eprintln!(
             "nros:   {label} resolves only inside its build (`{name}` comes from the build's \
@@ -433,7 +482,7 @@ pub fn enforce_cargo_root(
 /// Issue 2183 — for such a root the re-seed is not a fallback but the only
 /// realign there is, so it is said once, with why, and not as a failure.
 pub fn realign_or_reseed(dir: &Path, label: &str, pins_file: &Path) -> eyre::Result<Vec<Drift>> {
-    let e = enforce(dir, label, pins_file, true)?;
+    let e = enforce(dir, label, pins_file, true, None)?;
     if e.left.is_empty() {
         return Ok(e.left);
     }
@@ -673,17 +722,55 @@ mod tests {
                     root: "leaf".into(),
                     name: "libc".into(),
                     have: "0.2.190".into(),
-                    pinned: Some("0.2.186".into())
+                    pinned: Some("0.2.186".into()),
+                    settings: None,
                 },
                 Drift::Crate {
                     root: "leaf".into(),
                     name: "heapless".into(),
                     have: "0.9.3".into(),
-                    pinned: None
+                    pinned: None,
+                    settings: None,
                 },
             ]
         );
         assert!(crate_drift("leaf", &pins, &pins).is_empty());
+    }
+
+    /// GitHub #7667 -- a root built with generated cargo settings gets a
+    /// suggested `nros update` that names them, so it resolves the graph the
+    /// way the build does; a root without settings gets the plain command.
+    #[test]
+    fn a_drift_suggestion_names_the_roots_build_settings() {
+        let pins = vec![pkg("pkg-config", "0.3.33")];
+        let lock = vec![pkg("pkg-config", "0.3.34"), pkg("heapless", "0.9.3")];
+        let plain = crate_drift("leaf", &lock, &pins);
+        assert!(
+            plain[0].to_string().ends_with(
+                "`nros update --crate pkg-config --precise 0.3.33` here moves this lock back"
+            ),
+            "{}",
+            plain[0]
+        );
+        let set = with_settings(
+            plain,
+            Some(Path::new("/ws/build/posix-zenoh/e/nros-cargo.toml")),
+        );
+        assert!(
+            set[0].to_string().contains(
+                "`nros update --crate pkg-config --precise 0.3.33 --config \
+                 /ws/build/posix-zenoh/e/nros-cargo.toml` here"
+            ),
+            "{}",
+            set[0]
+        );
+        assert!(
+            set[1]
+                .to_string()
+                .contains("`nros update --crate heapless --config /ws/build/posix-zenoh/e/nros-cargo.toml` from"),
+            "{}",
+            set[1]
+        );
     }
 
     #[test]

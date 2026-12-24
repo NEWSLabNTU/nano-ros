@@ -55,6 +55,13 @@ pub struct Args {
     /// semver-compatible one. A different MAJOR is a manifest edit first.
     #[arg(long, value_name = "VERSION", requires = "krate")]
     pub precise: Option<String>,
+    /// With `--crate`: the generated cargo settings file (`nros-cargo.toml`)
+    /// this leaf is built with, handed to every `cargo update` of its lock. A
+    /// leaf whose graph reaches a crate only through the build's patch table
+    /// cannot be resolved without it; `nros build` names the file in its
+    /// drift message.
+    #[arg(long, value_name = "FILE", requires = "krate")]
+    pub config: Option<PathBuf>,
 
     /// A vendored source (`[source.<name>]`). With an installed SDK: the
     /// project's lock accepts this SDK's commit. In a checkout: with `--ref`,
@@ -104,7 +111,14 @@ pub fn run(args: Args) -> Result<()> {
     if args.pins {
         update_pins(&root, &index, args.prune)
     } else if let Some(name) = &args.krate {
-        update_crate(&root, &index, name, args.precise.as_deref(), &cwd)
+        update_crate(
+            &root,
+            &index,
+            name,
+            args.precise.as_deref(),
+            &cwd,
+            args.config.as_deref(),
+        )
     } else if let Some(name) = &args.source {
         let r = args
             .git_ref
@@ -159,7 +173,12 @@ fn update_project(index: &SdkIndex, args: &Args, project: &Path) -> Result<()> {
             bail!("{} does not use `{name}`", project.display());
         }
         for v in &held {
-            cargo_update(project, &format!("{name}@{v}"), args.precise.as_deref())?;
+            cargo_update(
+                project,
+                &format!("{name}@{v}"),
+                args.precise.as_deref(),
+                args.config.as_deref(),
+            )?;
         }
         let want = args.precise.as_deref().map(compat_range);
         let now = read_lock(project)?
@@ -348,6 +367,7 @@ fn try_cargo_update(dir: &Path, spec: &str, precise: Option<&str>) -> Result<Upd
     if let Some(v) = precise {
         c.args(["--precise", v]);
     }
+    // A locked root of the checkout resolves on its own: no settings.
     let out = c.output().wrap_err("run `cargo update`")?;
     if out.status.success() {
         return Ok(Updated::Moved);
@@ -365,11 +385,22 @@ fn try_cargo_update(dir: &Path, spec: &str, precise: Option<&str>) -> Result<Upd
 
 /// `cargo update` in `dir`, with the PATH shim's `--locked` switched off: moving
 /// a lock is the one operation that flag exists to forbid everywhere else.
-fn cargo_update(dir: &Path, spec: &str, precise: Option<&str>) -> Result<()> {
+///
+/// `settings` is the leaf's generated cargo settings file, when its graph
+/// needs the build's patch table to resolve (GitHub #7667).
+fn cargo_update(
+    dir: &Path,
+    spec: &str,
+    precise: Option<&str>,
+    settings: Option<&Path>,
+) -> Result<()> {
     let mut c = crate::builder::handoff::build_tool_command("cargo");
     c.current_dir(dir).args(["update", "-p", spec]);
     if let Some(v) = precise {
         c.args(["--precise", v]);
+    }
+    if let Some(s) = settings {
+        c.arg("--config").arg(s);
     }
     let out = c.output().wrap_err("run `cargo update`")?;
     if out.status.success() {
@@ -399,6 +430,7 @@ fn update_crate(
     name: &str,
     precise: Option<&str>,
     project: &Path,
+    settings: Option<&Path>,
 ) -> Result<()> {
     let (pins_rel, pins_path) = pins_path(root, index)?;
     let pins_rel = pins_rel.as_str();
@@ -433,7 +465,7 @@ fn update_crate(
                 Updated::Moved => moved_any = true,
                 Updated::ManifestRefuses if across => stragglers.push((dir.clone(), v)),
                 Updated::ManifestRefuses => {
-                    cargo_update(dir, &format!("{name}@{v}"), precise)?;
+                    cargo_update(dir, &format!("{name}@{v}"), precise, None)?;
                 }
             }
         }
@@ -497,7 +529,7 @@ fn update_crate(
                         .into_iter()
                         .filter(|m| m.name != name),
                 );
-                let (_, stuck) = drift::realign(moves, drift::cargo_precise(project));
+                let (_, stuck) = drift::realign(moves, drift::cargo_precise(project, settings));
                 if let Some((m, why)) = stuck.iter().find(|(m, _)| m.name == name) {
                     bail!(
                         "`cargo update -p {name}@{} --precise {want}` in {} failed:\n{why}\n  \
@@ -510,7 +542,7 @@ fn update_crate(
             }
             None => {
                 for v in have {
-                    cargo_update(project, &format!("{name}@{v}"), None)?;
+                    cargo_update(project, &format!("{name}@{v}"), None, settings)?;
                 }
             }
         }
@@ -568,7 +600,7 @@ fn update_crate(
 
     // 5. The project's own (seeded) leaf lock follows the moved pins.
     if !leaf_is_root && leaf.is_file() {
-        realign_leaf(project, &new_pins)?;
+        realign_leaf(project, &new_pins, settings)?;
     }
     println!("nros update: review `git diff -- '*Cargo.lock' {pins_rel}`, then `just ci gate`.");
     Ok(())
@@ -615,7 +647,12 @@ fn loop_unify(
                         .unwrap_or_default();
                     for (lock, v) in &d.versions {
                         if *v != hi {
-                            cargo_update(&base.join(lock), &format!("{}@{v}", d.name), Some(&hi))?;
+                            cargo_update(
+                                &base.join(lock),
+                                &format!("{}@{v}", d.name),
+                                Some(&hi),
+                                None,
+                            )?;
                         }
                     }
                 }
@@ -675,8 +712,11 @@ fn off_pin_moves(dir: &Path, pins: &[RegistryPkg]) -> Result<Vec<Realign>> {
 
 /// Move every registry entry of a (seeded, untracked) leaf lock that is off the
 /// pin set back onto it. Used after a pin moves, and named by the drift check.
-pub fn realign_leaf(dir: &Path, pins: &[RegistryPkg]) -> Result<()> {
-    let (_, stuck) = drift::realign(off_pin_moves(dir, pins)?, drift::cargo_precise(dir));
+pub fn realign_leaf(dir: &Path, pins: &[RegistryPkg], settings: Option<&Path>) -> Result<()> {
+    let (_, stuck) = drift::realign(
+        off_pin_moves(dir, pins)?,
+        drift::cargo_precise(dir, settings),
+    );
     if stuck.is_empty() {
         return Ok(());
     }

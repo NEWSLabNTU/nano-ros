@@ -2084,6 +2084,15 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         }
     };
     let param_services_call: proc_macro2::TokenStream = if param_services_enabled {
+        let param_services_msg = LitStr::new(
+            &format!(
+                "this system declares the `param_services` capability but this `nros` build \
+                 does not carry the `param-services` feature — the parameter services would \
+                 be silently dropped. {}",
+                feature_remedy("param-services")
+            ),
+            Span::call_site(),
+        );
         quote! {
             // phase-314 — the system DECLARED `[param_services]`, so the entry
             // must carry the cargo feature. Without it `apply_param_services`
@@ -2094,9 +2103,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // entry's own feature set.
             const _: () = ::core::assert!(
                 ::nros::__macro_support::PARAM_SERVICES_ENABLED,
-                "this system declares the `param_services` capability but this `nros` build does not \
-                 carry the `param-services` feature — the parameter services would be \
-                 silently dropped. Add it to this pkg's nros dependency features."
+                #param_services_msg
             );
             // Issue 2777 -- and the build must carve the store the services
             // write into. Zero means no road told `nros-params` this image has
@@ -3585,6 +3592,40 @@ fn entry_adapter_crate(manifest_dir: &Path) -> Option<Ident> {
         .map(|n| Ident::new(&n, Span::call_site()))
 }
 
+/// How an entry gets an `nros` feature its system declares, for the feature
+/// asserts' messages. A generated entry states every feature itself, so the
+/// entry that fails one is an entry someone owns, and those get the features
+/// from their adapter crate (`nros configure` writes it). When the manifest
+/// does not name the adapter, the remedy is the adapter dependency, spelled
+/// out; when it does, the adapter is stale. Naming the feature by hand stays
+/// possible either way.
+fn feature_remedy(feature: &str) -> String {
+    let pkg = entry_env("CARGO_PKG_NAME")
+        .and_then(|p| p.into_string().ok())
+        .unwrap_or_else(|| "<entry>".to_string());
+    let adapter = nros_orchestration_ir::entry_names::adapter_crate_name(&pkg);
+    let names_adapter = entry_env("CARGO_MANIFEST_DIR")
+        .map(std::path::PathBuf::from)
+        .is_some_and(|d| entry_adapter_crate(&d).is_some());
+    if names_adapter {
+        format!(
+            "This entry depends on its adapter crate `{adapter}`, which carries every \
+             feature the system declares, so the adapter is older than the system: run \
+             `nros configure` to rewrite it. Or add `{feature}` to this package's `nros` \
+             dependency features."
+        )
+    } else {
+        format!(
+            "An entry you write gets the features its system declares from its adapter \
+             crate, which `nros configure` writes: add `{adapter} = {{ path = \
+             \"<workspace>/generated/{dir}/{pkg}\" }}` to this package's \
+             `[dependencies]`. Or add `{feature}` to this package's `nros` dependency \
+             features.",
+            dir = nros_orchestration_ir::entry_names::ADAPTER_DIR,
+        )
+    }
+}
+
 /// RFC-0071 D15 — the `__nros_register_backends!(image)` call an ordinary
 /// (OwnedSpin / RTIC) arm makes, registering the backends the IMAGE links
 /// because its board crate does not. The board registers every other backend
@@ -3873,8 +3914,9 @@ fn axis_assert_tokens(
         &format!(
             // issue 1766.
             "{declared} but this `nros` build does not carry the `{}` feature, so the axis \
-             would be silently dropped. Add it to this pkg's nros dependency features.",
-            axis.nros_feature
+             would be silently dropped. {}",
+            axis.nros_feature,
+            feature_remedy(axis.nros_feature)
         ),
         Span::call_site(),
     );
@@ -3951,13 +3993,20 @@ fn model_axis_assert_tokens(caps: &ModelCapabilities) -> proc_macro2::TokenStrea
 /// node needs the `lifecycle-services` feature, or the services would be
 /// silently dropped.
 fn lifecycle_feature_assert() -> proc_macro2::TokenStream {
-    quote! {
-        const _: () = ::core::assert!(
-            ::nros::__macro_support::LIFECYCLE_SERVICES_ENABLED,
+    let msg = LitStr::new(
+        &format!(
             "this system manages a lifecycle node (a launch `<lifecycle_node>`, or \
              `lifecycle` in a self-bringup's `[system] features`) but this `nros` build \
              does not carry the `lifecycle-services` feature, so the lifecycle services \
-             would be silently dropped. Add it to this pkg's nros dependency features."
+             would be silently dropped. {}",
+            feature_remedy("lifecycle-services")
+        ),
+        Span::call_site(),
+    );
+    quote! {
+        const _: () = ::core::assert!(
+            ::nros::__macro_support::LIFECYCLE_SERVICES_ENABLED,
+            #msg
         );
     }
 }
@@ -7220,6 +7269,47 @@ mod bridge_rmw_tests {
             super::registration_source(&dir)
                 .expect("generated")
                 .is_empty()
+        );
+        super::ENTRY_ENV_OVERRIDE.with(|m| m.borrow_mut().clear());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// GitHub #7666 -- a feature assert names how an entry someone wrote gets
+    /// the feature: without the adapter dependency, the dependency itself,
+    /// spelled for this package; with it, a stale adapter. Naming the feature
+    /// by hand is offered either way.
+    #[test]
+    fn a_missing_feature_names_the_entrys_adapter_crate() {
+        let dir = std::env::temp_dir().join(format!("nros-macros-remedy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        super::ENTRY_ENV_OVERRIDE.with(|m| {
+            let mut m = m.borrow_mut();
+            m.insert("CARGO_PKG_NAME".into(), "ap-sitl-entry".into());
+            m.insert("CARGO_MANIFEST_DIR".into(), dir.display().to_string());
+        });
+        let write = |deps: &str| {
+            std::fs::write(
+                dir.join("Cargo.toml"),
+                format!("[package]\nname = \"ap-sitl-entry\"\n\n[dependencies]\n{deps}"),
+            )
+            .unwrap();
+        };
+        write("nros = \"*\"\n");
+        let missing = super::feature_remedy("param-services");
+        assert!(
+            missing.contains(
+                "add `ap_sitl_entry_nros_derived = { path = \
+                 \"<workspace>/generated/nros-derived/ap-sitl-entry\" }`"
+            ),
+            "{missing}"
+        );
+        assert!(missing.contains("`param-services`"), "{missing}");
+        write("ap_sitl_entry_nros_derived = { path = \"x\" }\n");
+        let stale = super::feature_remedy("param-services");
+        assert!(stale.contains("run `nros configure`"), "{stale}");
+        assert!(
+            !stale.contains("add `ap_sitl_entry_nros_derived"),
+            "{stale}"
         );
         super::ENTRY_ENV_OVERRIDE.with(|m| m.borrow_mut().clear());
         std::fs::remove_dir_all(&dir).unwrap();
