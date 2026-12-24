@@ -67,6 +67,10 @@ branch's are. A pull request whose last pull-request run came before this
 rule, or before its inputs moved, would otherwise merge a stale snapshot.
 A merge-group run with no payload to read (the pristine checkout's clone,
 which clears the CI identity) passes: the job's own run judges the entry.
+A host batch gate (a chain of merges of several pull requests onto main,
+GitHub #7687) judges each member over its own range, the range its
+pull-request run and queue entry judge, and each commit between the merges
+alone: judged as one branch, two members' trailers matched neither's digest.
 A push, schedule or dispatch run judges no branch (the events and the base
 are changelog-audit.py's, one spelling) and passes.
 
@@ -194,6 +198,61 @@ def judge(cwd, base, head="HEAD"):
     return False, "\n".join(lines)
 
 
+def batch_members(cwd, base, head):
+    """GitHub #7687: the pull requests a host batch gate merged, or None when
+    base..head is no batch.
+
+    A host builds a batch as a chain: main, then a merge of each pull request
+    in turn, sometimes with a resolution commit between
+    (`full_gate_record.merged_chain`). Judged as one branch, two members that
+    each carry their own trailer hash together to a digest neither states, so
+    the batch is refused though each member passes alone. Returns
+    `(heads, others)`: each merge's second parent, oldest first, and the
+    non-merge commits on the chain. Fewer than two merges is no batch: a
+    branch never merges (GL-0060), and a pull-request run's single merge
+    already judges as its own range."""
+    heads, others = [], []
+    at = _git(cwd, "rev-parse", head).strip()
+    while True:
+        on_base = git_history.ancestry(str(cwd), at, base)
+        if on_base is git_history.UNKNOWN:
+            raise git_history.HistoryUnknown(
+                "is %s in %s's history? this clone cannot tell" % (at[:10], base[:10]))
+        if on_base:
+            break
+        parents = _git(cwd, "rev-list", "--parents", "-n", "1", at).split()[1:]
+        if not parents:
+            raise RuntimeError("%s reaches no commit of %s" % (at[:10], base[:10]))
+        if len(parents) > 1:
+            heads.extend(parents[1:])
+        else:
+            others.append(at)
+        at = parents[0]
+    if len(heads) < 2:
+        return None
+    return heads[::-1], others[::-1]
+
+
+def judge_batch(cwd, base, head="HEAD"):
+    """(ok, message): `judge` on base..head, or, for a host batch
+    (`batch_members`), on each member over its own range (its merge base with
+    `base` to its head) -- the range its pull-request run and its queue entry
+    judge -- and on each commit between the merges over that commit alone."""
+    batch = batch_members(cwd, base, head)
+    if batch is None:
+        return judge(cwd, base, head)
+    heads, others = batch
+    ok, lines = True, ["%s: a batch of %d merged pull request(s) onto %s, each judged over "
+                       "its own range (#7687):" % (NAME, len(heads), base[:10])]
+    ranges = [(_git(cwd, "merge-base", h, base).strip(), h, "member") for h in heads]
+    ranges += [(c + "^", c, "commit between the merges") for c in others]
+    for lo, hi, what in ranges:
+        one_ok, msg = judge(cwd, lo, hi)
+        ok = ok and one_ok
+        lines.append("  %s %s: %s" % (what, hi[:10], msg.replace("\n", "\n    ")))
+    return ok, "\n".join(lines)
+
+
 def queue_entry():
     """(base, head) of the merge-queue entry this run tests, from the event
     payload, or None when this is no merge-group run or the payload is not
@@ -231,7 +290,8 @@ def require(argv, cwd=ROOT):
         if base is None:
             return check_skip.unverified(NAME, why)
     try:
-        ok, msg = judge(cwd, base, head)
+        judged = judge if entry is not None else judge_batch
+        ok, msg = judged(cwd, base, head)
     except (git_history.HistoryUnknown, RuntimeError, OSError) as e:
         return check_skip.unverified(NAME, "cannot read the branch here: %s" % e)
     if entry is not None and not ok:
@@ -450,6 +510,52 @@ def self_test():
             write(FIX.FIXTURE + "/CMakeCache.txt", "NROS_RESOLVED_X:STRING=2\n")
             commit("regen")
             case("an edited input with the snapshot regenerated", True)
+
+            # GitHub #7687: a host batch merges two members onto main, each
+            # editing a different input with its own trailer. Judged as one
+            # range the two changes hash to a digest neither states; judged
+            # per member, each passes, and a member with no trailer is still
+            # refused, by name.
+            both = ["zephyr/Kconfig", "zephyr/other.cmake"]
+
+            def member(name, path, text, trailer=True):
+                git("checkout", "-q", "-b", name, base2)
+                write(path, text)
+                commit("%s edits %s" % (name, path))
+                if trailer:
+                    write("notes-%s" % name, "%s\n" % name)
+                    git("commit", "-q", "-m", "%s\n\n%s: checked %s" % (
+                        name, FIX.TRAILER, FIX.branch_digest(str(repo), both, base2, "HEAD")))
+                return subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True,
+                                      capture_output=True, text=True, env=env).stdout.strip()
+
+            def batch(name, heads):
+                git("checkout", "-q", "-b", name, base2)
+                for h in heads:
+                    git("merge", "-q", "--no-ff", "--no-edit", h)
+
+            m1 = member("m1", "zephyr/Kconfig", "k-m1\n")
+            m2 = member("m2", "zephyr/other.cmake", "o-m2\n")
+            m3 = member("m3", "zephyr/other.cmake", "o-m3\n", trailer=False)
+            batch("batch-ok", [m1, m2])
+            if judge(repo, base2, "HEAD")[0]:
+                print("self-test: the two-member batch no longer reproduces #7687 as one range")
+                failures += 1
+            ok, msg = judge_batch(repo, base2, "HEAD")
+            if not ok or msg.count("checked live for this branch's change") != 2:
+                print("self-test: a batch of two trailered members, judged per member:\n" + msg)
+                failures += 1
+            batch("batch-bad", [m1, m3])
+            ok, msg = judge_batch(repo, base2, "HEAD")
+            if ok or ("member %s: %s: this branch edits" % (m3[:10], NAME)) not in msg:
+                print("self-test: a batch member with no trailer is not refused by name:\n" + msg)
+                failures += 1
+            git("checkout", "-q", "batch-ok")
+            write("zephyr/Kconfig", "k-resolved\n")
+            commit("a resolution commit that edits an input")
+            if judge_batch(repo, base2, "HEAD")[0]:
+                print("self-test: a commit between the merges that edits an input passes")
+                failures += 1
 
             git("checkout", "-q", "-b", "nolist", base)
             git("rm", "-q", FIX.FIXTURE + "/" + FIX.INPUTS)
