@@ -264,6 +264,11 @@ pub struct LeafSystem {
     /// `[image_defaults]`), as written. `None` when the image names none, so
     /// the board's first `frameworks` entry applies.
     pub framework: Option<String>,
+    // GitHub #7640.
+    /// `[image.<id>] entry_shape` (over `[image_defaults]`), as written: an
+    /// entry shape the image chooses ([`crate::IMAGE_ENTRY_SHAPES`]). `None`
+    /// when the image names none, so the framework's own entry applies.
+    pub entry_shape: Option<String>,
     // GitHub #3899 (issue 2593).
     /// `[image.<id>] profile` (over `[image_defaults]`), as written: a cargo
     /// profile or a CMake build type. `None` when the image names none.
@@ -1030,6 +1035,7 @@ fn image_system(
         )
     })?;
     let framework = pick("framework");
+    let entry_shape = pick("entry_shape");
     let profile = pick("profile");
     let link = pick("link")
         .map(|s| crate::link_mode::LinkMode::parse(&s))
@@ -1259,6 +1265,7 @@ fn image_system(
         image: Some(id.to_string()),
         board: Some(board),
         framework,
+        entry_shape,
         profile,
         link,
         build_cmake_args,

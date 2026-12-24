@@ -367,8 +367,73 @@ pub const DEFAULT_FRAMEWORK: &str = "owned-spin";
 /// owns `main`, so the entry is a `rust_main` staticlib export whatever the
 /// image says. `nros::main!` still dispatches on the shape, but it reads it
 /// from the BOARD ([`BoardBoot::entry_shape`]), never from the image's
-/// `framework`.
+/// `framework`. The shapes an image chooses are [`IMAGE_ENTRY_SHAPES`].
 pub const ENTRY_SHAPES: &[&str] = &["zephyr"];
+
+// GitHub #7640 (RFC-0032 §3, RFC-0113 D1).
+/// Entry shapes an IMAGE chooses, with `[image.<id>] entry_shape`, each
+/// refused where the board cannot boot it ([`image_entry_shape`]). The other
+/// half of the entry-shape table: [`ENTRY_SHAPES`] are the ones a board's
+/// platform imposes.
+///
+/// `start-stop`: the image is a staticlib inside a host process that owns
+/// `main`, its exit and its signals, and it exports `nros_app_start` /
+/// `nros_app_stop` instead of a `main`. nano-ros still owns its sched-task
+/// threads (Shape A), so it composes only with `owned-spin`. A board boots
+/// it when its descriptor lists it in `entry_shapes`.
+pub const IMAGE_ENTRY_SHAPES: &[&str] = &["start-stop"];
+
+/// The entry shape an image chose, checked against what the board boots.
+///
+/// `declared` is `[image.<id>] entry_shape`; `framework` is the image's
+/// resolved framework or board-imposed shape ([`image_framework`]);
+/// `board_shapes` is the board descriptor's `entry_shapes`, `None` when no
+/// descriptor reached the caller. `Ok(None)` when the image names none.
+pub fn image_entry_shape(
+    declared: Option<&str>,
+    framework: &str,
+    board_shapes: Option<&[&str]>,
+) -> Result<Option<&'static str>, String> {
+    let Some(d) = declared.map(str::trim).filter(|d| !d.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(shape) = IMAGE_ENTRY_SHAPES.iter().copied().find(|s| *s == d) else {
+        let imposed = if ENTRY_SHAPES.contains(&d) {
+            " (the board's platform decides that one; an image never states it)"
+        } else {
+            ""
+        };
+        return Err(format!(
+            "`entry_shape = \"{d}\"` is not an entry shape an image chooses{imposed}. Known: {}",
+            IMAGE_ENTRY_SHAPES.join(", ")
+        ));
+    };
+    if framework != DEFAULT_FRAMEWORK {
+        return Err(format!(
+            "`entry_shape = \"{shape}\"` runs nano-ros's own sched-task threads inside a host \
+             process, so it composes with `framework = \"{DEFAULT_FRAMEWORK}\"` only; this image \
+             boots `{framework}`"
+        ));
+    }
+    let Some(board_shapes) = board_shapes else {
+        return Err(format!(
+            "`entry_shape = \"{shape}\"`: no board descriptor reached this step (`{BOARD_DESCRIPTOR_ENV}` \
+             is unset), so whether the board boots it is unknown. `nros build` names it."
+        ));
+    };
+    if !board_shapes.contains(&shape) {
+        return Err(format!(
+            "`entry_shape = \"{shape}\"`: this board cannot boot it (its descriptor's \
+             `entry_shapes` does not list it). It boots: {}",
+            if board_shapes.is_empty() {
+                "no image-chosen entry shape".to_string()
+            } else {
+                board_shapes.join(", ")
+            }
+        ));
+    }
+    Ok(Some(shape))
+}
 
 // RFC-0111 D1.
 /// Names an image may not write as its `framework` because the board decides
@@ -448,6 +513,10 @@ pub struct DescriptorBoot {
     pub frameworks: Vec<String>,
     /// `entry_types`: framework -> the board crate's type for it.
     pub entry_types: BTreeMap<String, String>,
+    // GitHub #7640.
+    /// `entry_shapes`: the image-chosen entry shapes ([`IMAGE_ENTRY_SHAPES`])
+    /// the board boots. Empty when the key is absent.
+    pub entry_shapes: Vec<String>,
     // Issue 3049 -- read so an out-of-tree board has a family at all.
     /// `platform`: the software platform (`zephyr`, `freertos`, …). It is
     /// what decides the board's RTOS family, for an in-tree board and an
@@ -501,6 +570,13 @@ impl DescriptorBoot {
                     .insert(fw.clone(), ty.as_str().ok_or(NOT_TABLE)?.to_string());
             }
         }
+        if let Some(v) = board.get("entry_shapes") {
+            const NOT_SHAPES: &str = "`entry_shapes` is not a list of strings";
+            for f in v.as_array().ok_or(NOT_SHAPES)? {
+                out.entry_shapes
+                    .push(f.as_str().ok_or(NOT_SHAPES)?.to_string());
+            }
+        }
         if let Some(v) = board.get("platform") {
             out.platform = Some(v.as_str().ok_or("`platform` is not a string")?.to_string());
         }
@@ -513,6 +589,12 @@ impl DescriptorBoot {
             );
         }
         Ok(Some(out))
+    }
+
+    /// `entry_shapes` as a borrowed list, for [`image_entry_shape`].
+    #[must_use]
+    pub fn entry_shape_list(&self) -> Vec<&str> {
+        self.entry_shapes.iter().map(String::as_str).collect()
     }
 
     /// `frameworks` as the borrowed list [`BoardBoot::for_key`] takes.
@@ -1904,6 +1986,46 @@ pub fn sched_task_from_model(
         posix: t.posix.as_ref().map(rtos_spec_from_model),
         // The model has no `rtic` sub-table; only the derivation fills one.
         rtic: None,
+    }
+}
+
+#[cfg(test)]
+mod entry_shape_tests {
+    use super::{DescriptorBoot, image_entry_shape};
+
+    /// GitHub #7640 -- an image chooses `start-stop`; the board's descriptor
+    /// must list it, the framework must be `owned-spin`, and no descriptor is
+    /// a refusal, never a guess.
+    #[test]
+    fn start_stop_is_chosen_by_the_image_and_refused_where_the_board_cannot_boot_it() {
+        let linux: &[&str] = &["start-stop"];
+        assert_eq!(image_entry_shape(None, "owned-spin", None), Ok(None));
+        assert_eq!(
+            image_entry_shape(Some("start-stop"), "owned-spin", Some(linux)),
+            Ok(Some("start-stop"))
+        );
+        let e = image_entry_shape(Some("start-stop"), "owned-spin", Some(&[])).unwrap_err();
+        assert!(e.contains("cannot boot it"), "{e}");
+        let e = image_entry_shape(Some("start-stop"), "owned-spin", None).unwrap_err();
+        assert!(e.contains("NROS_BOARD_TOML"), "{e}");
+        let e = image_entry_shape(Some("start-stop"), "rtic", Some(linux)).unwrap_err();
+        assert!(e.contains("owned-spin"), "{e}");
+        let e = image_entry_shape(Some("zephyr"), "owned-spin", Some(linux)).unwrap_err();
+        assert!(e.contains("platform decides"), "{e}");
+        let e = image_entry_shape(Some("spin-once"), "owned-spin", Some(linux)).unwrap_err();
+        assert!(e.contains("Known: start-stop"), "{e}");
+    }
+
+    #[test]
+    fn a_descriptor_states_its_entry_shapes() {
+        let d = DescriptorBoot::read(
+            "[[board]]\nnames = [\"linux\"]\nentry_shapes = [\"start-stop\"]\n",
+            "linux",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(d.entry_shape_list(), ["start-stop"]);
+        assert!(DescriptorBoot::read("[[board]]\nentry_shapes = 1\n", "x").is_err());
     }
 }
 

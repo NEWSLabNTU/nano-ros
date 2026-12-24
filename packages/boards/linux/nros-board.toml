@@ -31,6 +31,10 @@ names = ["linux"]
 platform = "posix"
 toolchain = "stable"
 entry_kind = "hosted-main"
+# GitHub #7640 -- an image may choose the start/stop entry shape here: a
+# staticlib inside a host process, exporting `nros_app_start` / `nros_app_stop`
+# (`nros_platform::StartStopBoardEntry`, implemented by `nros-board-linux`).
+entry_shapes = ["start-stop"]
 # phase-351 W4 — this board makes NO netstack choice: the host kernel owns the stack. An empty
 # list is a statement, not an omission: a deploy naming one is refused.
 supported_netstacks = []

@@ -2035,6 +2035,7 @@ mod tests {
             image: Some("linux".into()),
             board: Some("linux".into()),
             framework: None,
+            entry_shape: None,
             profile: None,
             link: None,
             build_cmake_args: Vec::new(),
