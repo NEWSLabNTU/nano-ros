@@ -1,0 +1,36 @@
+[system]
+name = "start_stop"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "system.launch.xml"
+
+# Each node's callback group runs on its own sched task: the talker's timer on
+# `talk`, the listener's subscription on `listen`.
+[[component]]
+pkg = "talker_pkg"
+class = "talker_pkg::Talker"
+name = "talker"
+group_tasks = { talk = "talk" }
+
+[[component]]
+pkg = "listener_pkg"
+class = "listener_pkg::Listener"
+name = "listener"
+group_tasks = { listen = "listen" }
+
+# GitHub #7640 -- the image is a staticlib a host process links: no `main`, an
+# exported `nros_app_start` / `nros_app_stop`. Claimed by `src/ss_entry`
+# (`<id>_entry`).
+[image.ss]
+board = "linux"
+entry_shape = "start-stop"
+
+[tasks.talk]
+spin_period = "500ms"
+[tasks.talk.posix]
+priority = 20
+
+[tasks.listen]
+spin_period = "500ms"
+[tasks.listen.posix]
+priority = 10

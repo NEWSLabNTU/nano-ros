@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- GitHub #7640 fixture: a talker and a listener in one start/stop image. The
+     node `name`s match the system.toml `[[component]].name`s. -->
+<launch>
+    <node pkg="talker_pkg" exec="talker" name="talker"/>
+    <node pkg="listener_pkg" exec="listener" name="listener"/>
+</launch>

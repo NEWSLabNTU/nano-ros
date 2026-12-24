@@ -1544,6 +1544,12 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
             "Linux/Rust/Zenoh/RealtimeSchedTasks/Workspace — answered by realtime_sched_tasks_e2e",
         ),
     ),
+    (
+        "linux_start_stop_entry",
+        NonCell::Probe(
+            "the start/stop entry shape: a host process starts and stops a Linux image, D2 per thread",
+        ),
+    ),
     ("loc_budgets", NonCell::Static),
     (
         "log_arena_knob",
