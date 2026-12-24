@@ -430,13 +430,8 @@ impl ParameterValue {
     where
         I: IntoIterator<Item = &'a str>,
     {
-        let mut out = Vec::new();
-        for value in values {
-            let mut s = String::new();
-            s.push_str(value).ok()?;
-            out.push(s).ok()?;
-        }
-        Some(Self::StringArray(out))
+        let mut v = Self::StringArray(Vec::new());
+        v.assign_string_array(values).then_some(v)
     }
 
     /// Set `self` to a string, IN PLACE: the `from_*`
@@ -456,6 +451,34 @@ impl ParameterValue {
             }
             _ => false,
         }
+    }
+
+    /// Set `self` to a string array in place; `false`, with `self` left as an
+    /// EMPTY string array, past [`MAX_STRING_ARRAY_LEN`] elements or when one
+    /// element exceeds [`MAX_STRING_VALUE_LEN`] -- never a shortened list.
+    /// See [`assign_string`](Self::assign_string).
+    // GitHub #5774: `from_string_array` built its list in a local and then
+    // moved it into the value, two ~8 KiB values in one frame (16,960 B on
+    // Cortex-M); a caller that holds the slot fills it here instead.
+    pub fn assign_string_array<'a, I>(&mut self, values: I) -> bool
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        if !matches!(self, Self::StringArray(_)) {
+            *self = Self::StringArray(Vec::new());
+        }
+        let Self::StringArray(out) = self else {
+            return false;
+        };
+        out.clear();
+        for value in values {
+            let mut s = String::new();
+            if s.push_str(value).is_err() || out.push(s).is_err() {
+                out.clear();
+                return false;
+            }
+        }
+        true
     }
 
     /// Set `self` to a bool array in place; `false` past [`MAX_ARRAY_LEN`].
@@ -1704,6 +1727,33 @@ mod issue_0323_tests {
             .map(|i| i.to_string())
             .collect();
         assert!(big.try_to_parameter_value().is_err());
+    }
+
+    /// GitHub #5774: a string array filled in place replaces whatever the
+    /// slot held, and a list past either bound leaves an EMPTY string array,
+    /// never a shortened one.
+    #[test]
+    fn a_string_array_assigned_in_place_is_whole_or_empty() {
+        let mut v = ParameterValue::Integer(7);
+        assert!(v.assign_string_array(["stop", "go"]));
+        match &v {
+            ParameterValue::StringArray(a) => {
+                assert_eq!(
+                    a.iter().map(|s| s.as_str()).collect::<alloc::vec::Vec<_>>(),
+                    ["stop", "go"]
+                )
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let too_many: alloc::vec::Vec<alloc::string::String> =
+            (0..=MAX_STRING_ARRAY_LEN).map(|i| i.to_string()).collect();
+        assert!(!v.assign_string_array(too_many.iter().map(|s| s.as_str())));
+        assert!(matches!(&v, ParameterValue::StringArray(a) if a.is_empty()));
+        let long = "w".repeat(MAX_STRING_VALUE_LEN + 1);
+        assert!(v.assign_string_array(["ok"]));
+        assert!(!v.assign_string_array(["fits", long.as_str()]));
+        assert!(matches!(&v, ParameterValue::StringArray(a) if a.is_empty()));
+        assert!(ParameterValue::from_string_array(["fits", long.as_str()]).is_none());
     }
 
     // -- phase-446 F2: a description has its own capacity and never vanishes --
