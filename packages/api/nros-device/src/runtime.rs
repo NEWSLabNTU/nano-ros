@@ -223,9 +223,8 @@ impl<C: JobClass> Stage<C> {
                 on_result(StageResult { raw });
             })
             .map_err(|_| DeviceError::Registration)?;
-        // The Rust registration route's census entry; the C route counts in
-        // `nros_executor_register_device` (issue 2984).
-        nros::census_hooks::on_device_create();
+        // The census counts this slot in `register_device_on`, where it is
+        // written (GitHub #7600), so this route records nothing.
         Ok(Self {
             worker: device,
             done,
@@ -318,8 +317,6 @@ impl<C: SourceClass> Source<C> {
                 }
             })
             .map_err(|_| DeviceError::Registration)?;
-        // Issue 2984 -- the Rust route's census entry, as for a stage.
-        nros::census_hooks::on_device_create();
         let ops = device.ops();
         let ready = sys::nros_completion_t {
             _slot: ready.as_raw(),

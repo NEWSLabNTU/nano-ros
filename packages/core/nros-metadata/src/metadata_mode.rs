@@ -484,7 +484,8 @@ pub fn listen_for_registrations() {
         }
     });
     // #5778 -- every timer and guard condition, whichever route created it:
-    // the executor's two slot primitives report each one here, once.
+    // the executor's slot primitives report each one here, once. GitHub #7600:
+    // device event sources too.
     nros_node::executor::registration_observer::set_callback_slot_observer(|reg| {
         use crate::node_metadata::TimerKind;
         use nros_node::executor::registration_observer::CallbackSlotKind as K;
@@ -494,6 +495,7 @@ pub fn listen_for_registrations() {
             K::Clock => TimerKind::Clock,
             K::Oneshot => TimerKind::Oneshot,
             K::InGroup => TimerKind::InGroup,
+            K::Device => TimerKind::Device,
         };
         crate::census_hooks::on_callback_slot(kind, reg.seq, reg.period_ms);
     });

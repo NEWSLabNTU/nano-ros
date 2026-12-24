@@ -48,8 +48,8 @@ WHAT THIS REFUSES
    callback slot the RMW never sees is counted where it is WRITTEN, not where
    a route asks for it. Every `nros-node` function that writes a
    `kind: EntryKind::Timer` / `EntryKind::GuardCondition` / `EntryKind::Deadline`
-   slot must call `observe_callback_slot`, nothing else may call it, and no
-   node API records a timer or guard itself -- so each route (C, C++, declarative and imperative
+   / `EntryKind::Device` slot must call `observe_callback_slot`, nothing else may call it, and no
+   node API records a timer, guard or device itself -- so each route (C, C++, declarative and imperative
    Rust, a Rust caller of the public `Executor::register_*` forms) is counted
    once. Issue 2985's per-route rows had missed every Rust `Node` method, and
    then a direct caller of the primitives.
@@ -105,6 +105,10 @@ C_NODE = "packages/api/nros-c/src/node.rs"
 C_EXEC = "packages/api/nros-c/src/executor.rs"
 C_GUARD = "packages/api/nros-c/src/guard_condition.rs"
 C_PARAMS = "packages/api/nros-c/src/parameter.rs"
+# GitHub #7600 -- the two device routes, read so a retired per-route device
+# hook there is refused.
+C_DEVICE = "packages/api/nros-c/src/device.rs"
+DEVICE_RUNTIME = "packages/api/nros-device/src/runtime.rs"
 RUST_SINK = "packages/api/nros/src/node_runtime.rs"
 NODE_SPIN = "packages/core/nros-node/src/executor/spin.rs"
 NODE_NODE = "packages/core/nros-node/src/executor/node.rs"
@@ -123,6 +127,8 @@ SUBJECTS = (
     C_EXEC,
     C_GUARD,
     C_PARAMS,
+    C_DEVICE,
+    DEVICE_RUNTIME,
     RUST_SINK,
     NODE_SPIN,
     NODE_NODE,
@@ -166,13 +172,15 @@ ENTRY_HOOKS: tuple[tuple[str, str, str], ...] = (
 # GitHub #7573 -- a subscription's executor-kept deadline (`EntryKind::Deadline`)
 # is the same class: its slot never reaches the RMW, its writer reports it (as a
 # guard condition, the row its fixed part is priced in), and nothing else does.
-SLOT_WRITER = re.compile(r"\bkind\s*:\s*EntryKind::(?:Timer|GuardCondition|Deadline)\b")
+# GitHub #7600 -- a device event source (`EntryKind::Device`) too: its writer
+# reports it as a device row, and the per-route `on_device_create` is retired.
+SLOT_WRITER = re.compile(r"\bkind\s*:\s*EntryKind::(?:Timer|GuardCondition|Deadline|Device)\b")
 SLOT_OBSERVER = "observe_callback_slot("
 SLOT_OBSERVER_CALL = re.compile(r"(?<!fn )\bobserve_callback_slot\s*\(")
 # The hook the observer is routed to, and the per-route hooks it retired. Only
 # `nros::metadata_mode`'s observer sink may call the first; nothing the others.
 SLOT_HOOK = "on_callback_slot("
-RETIRED_SLOT_HOOKS = ("on_timer_create(", "on_guard_condition_create(")
+RETIRED_SLOT_HOOKS = ("on_timer_create(", "on_guard_condition_create(", "on_device_create(")
 
 # The RMW seams: each must record, and must pass the profile it received.
 RMW_SEAMS = ("create_publisher", "create_subscription", "create_service", "create_client")
@@ -466,8 +474,8 @@ def check(files: dict[str, str]) -> tuple[list[str], dict[str, int]]:
     ]
     if len(writers) < 2:
         errs.append(
-            f"{NODE_SRC}: found {len(writers)} function(s) writing a timer or guard slot, "
-            "expected at least the timer and the guard primitive -- the slot writers moved "
+            f"{NODE_SRC}: found {len(writers)} function(s) writing a timer, guard or device "
+            "slot, expected at least the timer and the guard primitive -- the slot writers moved "
             "and this gate did not follow, which is the vacuous-gate class"
         )
     for rel, name in writers:
@@ -475,7 +483,7 @@ def check(files: dict[str, str]) -> tuple[list[str], dict[str, int]]:
         if not SLOT_OBSERVER_CALL.search(bodies[rel][name]):
             errs.append(
                 f"{rel}:{line_of(stripped[rel], f'fn {name}')}: `{name}` writes a timer, "
-                f"guard-condition or deadline slot and never calls `{SLOT_OBSERVER})` -- the census would "
+                f"guard-condition, deadline or device slot and never calls `{SLOT_OBSERVER})` -- the census would "
                 "be one callback slot short for every route that reaches it"
             )
     writer_set = set(writers)
@@ -496,7 +504,7 @@ def check(files: dict[str, str]) -> tuple[list[str], dict[str, int]]:
                     continue  # its own definition's module may name it
                 errs.append(
                     f"{rel}:{code.count(chr(10), 0, m.start()) + 1}: `{hook})` records a "
-                    "timer or guard slot at a route -- the executor primitive that writes "
+                    "timer, guard or device slot at a route -- the executor primitive that writes "
                     "the slot reports it already, so this counts it twice"
                 )
 
@@ -666,6 +674,25 @@ def self_test(files: dict[str, str]) -> None:
     )
     red("unreported slot writer", m, "`register_timer_burst`")
 
+    # 14. GitHub #7600 -- the device primitive stops reporting.
+    m = dict(files)
+    body_start = m[NODE_SPIN].find("pub fn register_device_on<")
+    call = m[NODE_SPIN].find("super::registration_observer::observe_callback_slot(", body_start)
+    call_end = m[NODE_SPIN].find(");", call) + 2
+    m[NODE_SPIN] = m[NODE_SPIN][:call] + m[NODE_SPIN][call_end:]
+    red("device primitive unobserved", m, "`register_device_on`")
+
+    # 15. GitHub #7600 -- the C device route records its slot itself again.
+    m = dict(files)
+    drop_once(
+        C_DEVICE,
+        m,
+        "match rust_exec.register_device(wrapper) {",
+        "nros::census_hooks::on_device_create();\n    "
+        "match rust_exec.register_device(wrapper) {",
+    )
+    red("C device recorded at the route", m, "counts it twice")
+
 
 def main() -> int:
     try:
@@ -691,7 +718,7 @@ def main() -> int:
     print(
         "check-census-hooks-complete: OK "
         f"({stats['entry_points']} entry points hooked, {stats['rmw_seams']} RMW seams record "
-        f"QoS, {stats['hooks']} hooks reach the recorder, layer rule clean; 14 mutations red)"
+        f"QoS, {stats['hooks']} hooks reach the recorder, layer rule clean; 16 mutations red)"
     )
     return 0
 

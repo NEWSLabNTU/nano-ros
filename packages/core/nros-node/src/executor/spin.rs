@@ -14783,6 +14783,21 @@ impl<'s> Executor<'s> {
     where
         F: FnMut() + 'static,
     {
+        // GitHub #7600 -- the census hears every device here, as every timer
+        // and guard condition in their primitives; no route records it.
+        #[cfg(any(
+            feature = "registration-observer",
+            all(any(has_rmw, test), feature = "profile-mode")
+        ))]
+        let device_seq = next_device_seq();
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::observe_callback_slot(
+            super::registration_observer::ObservedCallbackSlot {
+                kind: super::registration_observer::CallbackSlotKind::Device,
+                period_ms: None,
+                seq: device_seq,
+            },
+        );
         let slot = self.next_entry_slot()?;
         let offset = self.arena_alloc::<DeviceEntry<F>>()?;
 
@@ -14825,6 +14840,8 @@ impl<'s> Executor<'s> {
                 drop_fn: drop_entry::<DeviceEntry<F>>,
             };
             self.emplace_entry(slot, meta, TraceName::Slot("device", slot));
+            #[cfg(all(any(has_rmw, test), feature = "profile-mode"))]
+            super::profile::label_last(&alloc::format!("device{device_seq}"));
             self.apply_node_default_sched(slot, node_id, None);
 
             Ok((self.handle_for(slot), completion))
@@ -23591,6 +23608,20 @@ mod band_wake_routing_tests {
     any(feature = "registration-observer", feature = "profile-mode")
 ))]
 fn next_callback_slot_seq() -> usize {
+    static SEQ: portable_atomic::AtomicUsize = portable_atomic::AtomicUsize::new(0);
+    SEQ.fetch_add(1, portable_atomic::Ordering::Relaxed)
+}
+
+// GitHub #7600.
+/// The number of the next device event source this process registers. Its own
+/// sequence, not the timer and guard one, so a census row id (`device<n>`) and
+/// the host profile's label agree, and a device keeps its id when a timer is
+/// added before it.
+#[cfg(all(
+    any(has_rmw, test),
+    any(feature = "registration-observer", feature = "profile-mode")
+))]
+fn next_device_seq() -> usize {
     static SEQ: portable_atomic::AtomicUsize = portable_atomic::AtomicUsize::new(0);
     SEQ.fetch_add(1, portable_atomic::Ordering::Relaxed)
 }
