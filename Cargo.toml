@@ -471,6 +471,9 @@ exclude = [
     # package's walk-up, which would otherwise land here.
     "packages/testing/nros-tests/fixtures/orchestration_sched_tasks_native",
     "packages/testing/nros-tests/fixtures/orchestration_sched_tasks_freertos",
+    # GitHub #7640 — the start/stop entry-shape fixture: a workspace-road tree
+    # whose entry is a staticlib a C host links; one prefix covers its packages.
+    "packages/testing/nros-tests/fixtures/start_stop_entry_linux",
     # GitHub #7057 — a workspace-road tree whose root `Cargo.toml` is an
     # AUTHORED `[workspace]` (the shape under test). It must sit under no
     # member's directory: cargo resolves `*.workspace = true` against a root it

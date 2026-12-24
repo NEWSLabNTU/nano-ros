@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Build-stage fixture for `tests/linux_start_stop_entry.rs` (GitHub #7640): a
+# start/stop entry-shape image and the foreign host process that links it.
+#
+#   build.sh <out-dir>
+#
+# This is the `fixture-script` builder's script for the
+# `start_stop_entry_linux` `[[compile_check_fixture]]` row. Into <out-dir>:
+#   ws/             this tree, staged (`@NROS_REPO_DIR@` rewritten) and
+#                   configured with `nros configure`
+#   host            the host binary: `host/host.c` linked against the image's
+#                   `libss_entry.a`
+#   host.d          the host's dep-info: cargo's for the staticlib plus
+#                   `host/host.c`, so the row's signature and the test's
+#                   staleness probe (`<binary>.d`) cover what the build read
+#
+# The staticlib builds through the image's own cargo settings
+# (the `nros-cargo.toml` `nros configure` writes under `build/`), the same road a
+# generated entry takes: they name the board descriptor `nros::main!` reads the
+# image's `entry_shape` against.
+set -euo pipefail
+
+out_dir="${1:?usage: build.sh <out-dir>}"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "$script_dir/../../../../.." && pwd)"
+# shellcheck source=../../../../../scripts/build/cargo.sh
+source "$repo_root/scripts/build/cargo.sh"
+
+echo "== start-stop-entry-linux fixture =="
+cli="$(nros_cli_bin)" || {
+    echo "start-stop-entry-linux: nros CLI not found (just setup-cli)" >&2
+    exit 2
+}
+ws="$out_dir/ws"
+mkdir -p "$out_dir"
+rm -rf "$ws" "$out_dir/host" "$out_dir/host.d"
+mkdir -p "$ws"
+cp -r "$script_dir/src" "$script_dir/.colcon_workspace" "$ws/"
+find "$ws" -type f -exec grep -lZ '@NROS_REPO_DIR@' {} + 2>/dev/null \
+    | xargs -0 -r sed -i "s#@NROS_REPO_DIR@#$repo_root#g" || true
+
+(cd "$ws" && "$cli" configure)
+# The image's settings: exactly one, wherever its build coordinate puts them.
+mapfile -t cfgs < <(find "$ws/build" -path '*/target' -prune -o -name nros-cargo.toml -print)
+[ "${#cfgs[@]}" -eq 1 ] || {
+    echo "FAIL: \`nros configure\` wrote ${#cfgs[@]} nros-cargo.toml files under $ws/build, not one" >&2
+    exit 1
+}
+cfg="${cfgs[0]}"
+entry="$ws/src/ss_entry"
+NROS_REPO_ROOT="$repo_root" nros_seed_leaf_lock "$entry"
+cargo build --manifest-path "$entry/Cargo.toml" --config "$cfg" --target-dir "$entry/target"
+lib="$entry/target/debug/libss_entry.a"
+[ -f "$lib" ] || {
+    echo "FAIL: cargo reported success but $lib is absent" >&2
+    exit 1
+}
+
+cc -O2 -Wall -Wextra -o "$out_dir/host" "$script_dir/host/host.c" "$lib" \
+    -lpthread -ldl -lm -lrt
+{
+    cat "$entry/target/debug/libss_entry.d"
+    printf '%s: %s\n' "$out_dir/host" "$script_dir/host/host.c"
+} > "$out_dir/host.d"

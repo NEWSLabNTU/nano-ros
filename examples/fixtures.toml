@@ -6493,6 +6493,17 @@ dir = "packages/testing/nros-tests/fixtures/freertos-posix-tick-drift"
 platform = "freertos-posix"
 output = "tick-drift"
 
+# GitHub #7640 -- the start/stop entry shape: a `linux` image built as a
+# staticlib exporting `nros_app_start` / `nros_app_stop`, and the C host that
+# links it (`host`), run by `tests/linux_start_stop_entry.rs`. `<dir>/build.sh`
+# stages the tree, runs `nros configure` and builds both.
+[[compile_check_fixture]]
+id = "start_stop_entry_linux"
+builder = "fixture-script"
+dir = "packages/testing/nros-tests/fixtures/start_stop_entry_linux"
+platform = "linux"
+output = "host"
+
 # --- cargo-build: the binary is the point; tests run it.
 [[compile_check_fixture]]
 id = "orch_sched_tasks_multi"
