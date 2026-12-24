@@ -252,11 +252,17 @@ pub enum CallbackSlotKind {
     InGroup,
     /// A guard condition: one slot, no period.
     GuardCondition,
+    // GitHub #7600.
+    /// A device event source: one guard-shaped slot, no period. Its row id
+    /// (`device<seq>`) comes from a sequence of its own, so device ids do not
+    /// move when a timer is added.
+    Device,
 }
 
-// #5778 -- the two slot writers report here; the per-route hooks are gone.
-/// One timer or guard condition the executor is about to take a callback slot
-/// for.
+// #5778 -- the slot writers report here; the per-route hooks are gone. GitHub
+// #7600 added the device writer.
+/// One timer, guard condition or device event source the executor is about to
+/// take a callback slot for.
 ///
 /// Timers and guard conditions never reach the RMW, so the census counts them
 /// only when something reports them. The two executor primitives that write a
@@ -273,12 +279,12 @@ pub struct ObservedCallbackSlot {
     /// The kind of slot.
     pub kind: CallbackSlotKind,
     /// A timer's period in milliseconds, as the code passed it; `None` for a
-    /// guard condition.
+    /// guard condition or a device.
     pub period_ms: Option<u64>,
     /// This slot's number among every timer and guard condition the process
-    /// registered. The census names the row from it (`timer<seq>` /
-    /// `guard<seq>`) and the host profile labels its row the same way, so the
-    /// two join.
+    /// registered, or for a device among every device. The census names the
+    /// row from it (`timer<seq>` / `guard<seq>` / `device<seq>`) and the host
+    /// profile labels its row the same way, so the two join.
     pub seq: usize,
 }
 

@@ -173,10 +173,13 @@ pub fn on_node_create(_name: &str, _namespace: &str, _domain_id: u32) {
     }
 }
 
-/// A timer or guard condition took a callback slot: one `timers[]` row.
+// GitHub #7600 -- devices joined this model; ~~`on_device_create`~~, the
+// per-route hook they had, is retired.
+/// A timer, guard condition or device event source took a callback slot: one
+/// `timers[]` row.
 ///
-/// Not called by any node API (#5778). The two `nros-node` executor primitives
-/// that write a timer or guard-condition slot report it through
+/// Not called by any node API (#5778). The `nros-node` executor primitives
+/// that write a timer, guard-condition or device slot report it through
 /// `registration_observer::observe_callback_slot`, and
 /// [`metadata_mode::listen_for_registrations`](crate::metadata_mode::listen_for_registrations)
 /// routes that report here, so the C, C++, declarative and imperative Rust
@@ -188,16 +191,21 @@ pub fn on_node_create(_name: &str, _namespace: &str, _domain_id: u32) {
 /// executor's slot sequence, which the host profile labels its row with too.
 /// A guard condition is `TimerKind::GuardCondition`, so the census does not
 /// read it as a timer of period 0.
+///
+/// A device event source is `TimerKind::Device` (`kind: "device"`), a row every
+/// sizing consumer counts as one guard-shaped slot. Its id is `device<seq>`,
+/// from the executor's device sequence, which the host profile labels its row
+/// with too.
 #[cfg(feature = "metadata-mode")]
 pub(crate) fn on_callback_slot(
     kind: crate::node_metadata::TimerKind,
     seq: usize,
     period_ms: Option<u64>,
 ) {
-    let prefix = if matches!(kind, crate::node_metadata::TimerKind::GuardCondition) {
-        "guard"
-    } else {
-        "timer"
+    let prefix = match kind {
+        crate::node_metadata::TimerKind::GuardCondition => "guard",
+        crate::node_metadata::TimerKind::Device => "device",
+        _ => "timer",
     };
     record(
         crate::node_metadata::EntityKind::Timer,
@@ -205,34 +213,6 @@ pub(crate) fn on_callback_slot(
         &alloc::format!("{prefix}{seq}"),
         period_ms,
     );
-}
-
-/// A device event source was registered on the executor. One callback slot,
-/// as a guard condition.
-///
-/// Recorded as `TimerKind::Device`: a `timers[]` row (which every sizing
-/// consumer counts as one slot) with `kind: "device"`, so a census does not
-/// read it as a timer of period 0. Called by the C layer-1 registration, which
-/// the companion package's C and C++ routes reach; a Rust route registering on
-/// the executor directly calls it itself.
-#[inline]
-pub fn on_device_create() {
-    #[cfg(any(
-        feature = "metadata-mode",
-        all(feature = "profile-mode", feature = "rmw-cffi")
-    ))]
-    {
-        let id = synthetic_id("device");
-        #[cfg(feature = "metadata-mode")]
-        record(
-            crate::node_metadata::EntityKind::Timer,
-            crate::node_metadata::TimerKind::Device,
-            &id,
-            None,
-        );
-        #[cfg(all(feature = "profile-mode", feature = "rmw-cffi"))]
-        profile::label_last(&id);
-    }
 }
 
 // GitHub #7001 -- Autoware's polling subscribers had no registration fact, so
@@ -336,21 +316,6 @@ fn ensure_scope() {
     if !crate::metadata_mode::has_current_node() {
         on_node_create(EXECUTOR_SCOPE, "/", 0);
     }
-}
-
-/// The synthetic id of a device event source (`device<n>`): ONE sequence shared
-/// by the census and the profile, so a profile run and a census run of the same
-/// image name every device identically (phase-463 W7). A timer or guard
-/// condition takes its id from the executor's slot sequence instead (#5778).
-#[cfg(any(
-    feature = "metadata-mode",
-    all(feature = "profile-mode", feature = "rmw-cffi")
-))]
-fn synthetic_id(prefix: &str) -> alloc::string::String {
-    use core::sync::atomic::{AtomicUsize, Ordering};
-    static SEQ: AtomicUsize = AtomicUsize::new(0);
-    let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    alloc::format!("{prefix}{n}")
 }
 
 /// A node's fully-qualified name, as the profile attributes rows to it.

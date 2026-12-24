@@ -166,3 +166,37 @@ fn a_rust_caller_of_the_executor_primitives_reaches_the_census() {
         "one row per primitive call, counted once: {json}"
     );
 }
+
+// GitHub #7600.
+/// A Rust caller of `Executor::register_device*`, with no census hook call of
+/// its own, gets one device row per registration: the slot is reported where
+/// the executor writes it. Before, only the routes that called a per-route
+/// hook were counted, and this image's census was two slots short.
+#[test]
+fn a_rust_caller_of_register_device_reaches_the_census() {
+    let _turn = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = nros_rmw_metadata::nros_rmw_metadata_register();
+    nros::metadata_mode::reset();
+    nros::metadata_mode::listen_for_registrations();
+
+    let config = nros::ExecutorConfig::new("").rmw("metadata");
+    let mut executor = nros::Executor::open(&config).expect("the metadata backend must open");
+    let id = executor
+        .node_builder("devices")
+        .build()
+        .expect("node devices registers");
+    let _ = executor.register_device(|| {}).expect("device");
+    let _ = executor
+        .register_device_on(Some(id), || {})
+        .expect("node-bound device");
+
+    let export = nros::node_metadata::SourceMetadataExport::new("fixture_pkg", "devices")
+        .executable("devices")
+        .language("rust");
+    let json = nros::metadata_mode::to_json(&export).expect("serialize");
+    assert_eq!(
+        timer_kinds(&json),
+        vec!["device", "device"],
+        "one device row per registration, counted once: {json}"
+    );
+}

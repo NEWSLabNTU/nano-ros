@@ -512,8 +512,8 @@ pub enum CallbackKind {
     /// phase-463 W1 (schema v2) -- a guard condition's callback. A v1
     /// recorder spelled it `timer`.
     GuardCondition,
-    /// A device event source's continuation (phase 579 W3a): what
-    /// `census_hooks::on_device_create` records, as its `timers[]` row's kind.
+    /// A device event source's continuation (phase 579 W3a): the kind of the
+    /// `timers[]` row the executor's device registration reports.
     Device,
 }
 
