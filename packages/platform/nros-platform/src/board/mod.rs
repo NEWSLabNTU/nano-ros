@@ -69,7 +69,9 @@ pub use sched_task::{
 };
 #[cfg(target_has_atomic = "8")]
 pub use start_stop::RunningSlot;
-pub use start_stop::{StartError, StartStopBoardEntry};
+pub use start_stop::{
+    APP_ALREADY_STARTED, APP_START_FAILED, AppStartFn, AppStopFn, StartError, StartStopBoardEntry,
+};
 
 // Phase 313 W1 (issue #0243) — the phase-214.K.1 `NodeRuntime` →
 // `NodeDispatchRuntime` deprecation alias is removed (its one-release cycle long

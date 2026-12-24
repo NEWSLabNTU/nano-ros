@@ -2888,13 +2888,14 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 ::nros::__macro_support::nros_platform::RunningSlot::new();
 
             /// Start the image: spawn its sched-task threads and return once
-            /// every one is running. `0` on success; `-1` when the image did
-            /// not start (the reason is printed; nothing is left running);
-            /// `-2` when this process already started it once.
+            /// every one is running. `0` on success; `APP_START_FAILED` when
+            /// the image did not start (the reason is printed; nothing is left
+            /// running); `APP_ALREADY_STARTED` when this process already
+            /// started it once.
             #[unsafe(no_mangle)]
-            pub extern "C" fn nros_app_start() -> i32 {
+            pub extern "C" fn nros_app_start() -> ::core::ffi::c_int {
                 if !__NROS_APP.claim() {
-                    return -2;
+                    return ::nros::__macro_support::nros_platform::APP_ALREADY_STARTED;
                 }
                 // A panic never crosses the host's C ABI: the board catches
                 // and reports it, and the start counts as failed.
@@ -2904,14 +2905,14 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                             ::core::result::Result::Ok(()) => 0,
                             ::core::result::Result::Err(running) => {
                                 <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::stop(running);
-                                -1
+                                ::nros::__macro_support::nros_platform::APP_START_FAILED
                             }
                         },
                         ::core::result::Result::Err(e) => {
                             <#board_path as ::nros::__macro_support::nros_platform::BoardPrint>::println(
                                 format_args!("nros: nros_app_start failed: {e:?}"),
                             );
-                            -1
+                            ::nros::__macro_support::nros_platform::APP_START_FAILED
                         }
                     }
                 });
@@ -2919,10 +2920,15 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     ::core::option::Option::Some(0) => 0,
                     _ => {
                         __NROS_APP.fail();
-                        -1
+                        ::nros::__macro_support::nros_platform::APP_START_FAILED
                     }
                 }
             }
+
+            // The exports are the shape's ABI (`nros/app_start_stop.h`): held
+            // to the one Rust statement of their signatures.
+            const _: ::nros::__macro_support::nros_platform::AppStartFn = nros_app_start;
+            const _: ::nros::__macro_support::nros_platform::AppStopFn = nros_app_stop;
 
             /// Stop the image: signal its sched tasks, join their threads and
             /// close the session. A no-op when it is not running (never

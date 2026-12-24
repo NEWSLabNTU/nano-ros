@@ -11,8 +11,11 @@
 //! void nros_app_stop(void);   /* signals them, joins, closes the session */
 //! ```
 //!
-//! The host includes `nros/app_start_stop.h` (shipped in `nros-board-linux`'s
-//! `include/`), which states the calling contract.
+//! The host includes `nros/app_start_stop.h` (this crate's `include/`), which
+//! states the calling contract. [`AppStartFn`], [`AppStopFn`],
+//! [`APP_START_FAILED`] and [`APP_ALREADY_STARTED`] are the Rust side of it:
+//! the generated entry is type-checked against them, and a test holds the
+//! header to them.
 //!
 //! The host never spins. nano-ros still owns the loop: every sched
 //! task runs on a thread nano-ros spawns, at its own priority, parked on its
@@ -37,6 +40,18 @@
 //! `nros::main!` before the trait bound is ever reached.
 
 use super::{BoardEntry, DeployOverlay, RuntimeCtx, SchedTaskSpec};
+
+/// `int nros_app_start(void)`: the start export's signature. The generated
+/// entry assigns its export to a constant of this type, so the two cannot
+/// drift.
+pub type AppStartFn = extern "C" fn() -> core::ffi::c_int;
+/// `void nros_app_stop(void)`: the stop export's signature.
+pub type AppStopFn = extern "C" fn();
+/// `nros_app_start` result: the image did not start (`NROS_APP_START_FAILED`).
+pub const APP_START_FAILED: core::ffi::c_int = -1;
+/// `nros_app_start` result: this process already started the image once
+/// (`NROS_APP_ALREADY_STARTED`).
+pub const APP_ALREADY_STARTED: core::ffi::c_int = -2;
 
 /// Why [`StartStopBoardEntry::start`] did not start the image.
 #[derive(Debug)]
@@ -173,6 +188,59 @@ impl<R> RunningSlot<R> {
         // SAFETY: this thread won RUNNING -> DONE, so it alone reads the cell,
         // after the claimant's write (ordered by the Acquire above).
         unsafe { (*self.running.get()).take() }
+    }
+}
+
+// The header-mirror guard: `include/nros/app_start_stop.h` against the
+// definitions above, both directions. A side that moved is named.
+#[cfg(test)]
+mod header_mirror {
+    use super::{APP_ALREADY_STARTED, APP_START_FAILED, AppStartFn, AppStopFn};
+
+    const HEADER: &str = include_str!("../../include/nros/app_start_stop.h");
+
+    /// The Rust types are what the header's prototypes say: a change to
+    /// `AppStartFn` / `AppStopFn` fails to compile here, which names the Rust
+    /// side; a change to the header fails the text check below.
+    #[test]
+    fn the_header_prototypes_match_the_rust_export_types() {
+        extern "C" fn start() -> core::ffi::c_int {
+            0
+        }
+        extern "C" fn stop() {}
+        let _: AppStartFn = start;
+        let _: AppStopFn = stop;
+        for proto in ["int nros_app_start(void);", "void nros_app_stop(void);"] {
+            assert!(
+                HEADER.lines().any(|l| l.trim() == proto),
+                "include/nros/app_start_stop.h no longer declares `{proto}`, which \
+                 `AppStartFn` / `AppStopFn` (start_stop.rs) state: the header moved"
+            );
+        }
+    }
+
+    #[test]
+    fn the_header_return_codes_match_the_rust_constants() {
+        let define = |name: &str| -> core::ffi::c_int {
+            let line = HEADER
+                .lines()
+                .find(|l| l.split_whitespace().take(2).eq(["#define", name]))
+                .unwrap_or_else(|| panic!("include/nros/app_start_stop.h defines no `{name}`"));
+            line.split_whitespace()
+                .nth(2)
+                .and_then(|v| v.trim_matches(|c| c == '(' || c == ')').parse().ok())
+                .unwrap_or_else(|| panic!("`{name}` is not a plain integer: {line}"))
+        };
+        assert_eq!(
+            define("NROS_APP_START_FAILED"),
+            APP_START_FAILED,
+            "the header's NROS_APP_START_FAILED and start_stop.rs's APP_START_FAILED differ"
+        );
+        assert_eq!(
+            define("NROS_APP_ALREADY_STARTED"),
+            APP_ALREADY_STARTED,
+            "the header's NROS_APP_ALREADY_STARTED and start_stop.rs's APP_ALREADY_STARTED differ"
+        );
     }
 }
 
