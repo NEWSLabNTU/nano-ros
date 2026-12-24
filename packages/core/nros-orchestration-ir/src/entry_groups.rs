@@ -249,7 +249,7 @@ pub fn derived_table(
             (
                 name.clone(),
                 (
-                    crate::rtos_spec(def, target_rtos).map(|s| s.priority),
+                    crate::rtos_spec(def, target_rtos).map(|s| crate::priority_level(s.priority)),
                     Vec::new(),
                 ),
             )

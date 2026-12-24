@@ -84,7 +84,12 @@ fn priorities(derived: &DerivedSchedule) -> BTreeMap<String, i64> {
         let spec = sched_task.zephyr.as_ref().unwrap_or_else(|| {
             panic!("sched task `{sched_task_name}` has no [tasks.*.zephyr] sub-table")
         });
-        out.insert(ov.name.clone(), spec.priority);
+        out.insert(
+            ov.name.clone(),
+            spec.priority
+                .level()
+                .expect("a derived sched task runs at a level"),
+        );
     }
     out
 }

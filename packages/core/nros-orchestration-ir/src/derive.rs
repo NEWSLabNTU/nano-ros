@@ -787,11 +787,11 @@ fn derive_sched_tasks_with_caps(
                         out.shadowed.push(ShadowedPlacement {
                             node: node.clone(),
                             sched_task: g.sched_task.clone(),
-                            authored: authored.priority,
+                            authored: crate::priority_level(authored.priority),
                             allocated: n.priority,
                         });
                         let pin = pins.entry(g.sched_task.clone()).or_insert((
-                            Some(authored.priority),
+                            Some(crate::priority_level(authored.priority)),
                             authored.core,
                             Vec::new(),
                         ));
@@ -1154,7 +1154,10 @@ fn derive_sched_tasks_with_caps(
         out.placements.insert(
             sched_task,
             SchedTaskRtosSpec {
-                priority,
+                priority: crate::Priority::Level(priority),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 // A kernel threshold is authored, never allocated: RFC-0108
                 // derives thresholds per level (`levels.rs`), not per sched task.
                 preempt_threshold: None,
@@ -1214,7 +1217,10 @@ fn level_sched_task(
         None
     };
     let spec = SchedTaskRtosSpec {
-        priority: lead.priority,
+        priority: crate::Priority::Level(lead.priority),
+        cpus: None,
+        nice: None,
+        uclamp: None,
         stack_bytes: None,
         // RFC-0108's threshold is the level's (`Level::threshold`); a kernel
         // threshold reaches a sched task only when authored.
@@ -1476,7 +1482,7 @@ mod tests {
         d.sched_tasks
             .iter()
             .map(|(n, t)| {
-                let p = t.zephyr.as_ref().map(|z| z.priority);
+                let p = t.zephyr.as_ref().and_then(|z| z.priority.level());
                 (
                     n.clone(),
                     p.expect("a derived zephyr sched task carries a priority"),
@@ -2577,7 +2583,7 @@ mod tests {
         );
         let shared = &d.sched_tasks["derived-level-1"];
         assert_eq!(
-            shared.zephyr.as_ref().map(|z| z.priority),
+            shared.zephyr.as_ref().and_then(|z| z.priority.level()),
             Some(prio(&d, "/telem_node")),
             "the level runs at its most urgent member's priority"
         );

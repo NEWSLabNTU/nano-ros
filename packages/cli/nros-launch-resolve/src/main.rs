@@ -188,6 +188,10 @@ fn main() -> Result<()> {
         // [process] }` is judged against. An image runs every node it holds
         // in one address space, so `false` (shared) is the honest answer.
         process_per_composable: false,
+        // play_launch #104: the contract errors a run may proceed under. An
+        // image is built from its contract, so no error is accepted here: a
+        // refused contract stops the build.
+        accept_errors: &[],
     })?;
 
     let yaml = model.to_yaml_string()?;

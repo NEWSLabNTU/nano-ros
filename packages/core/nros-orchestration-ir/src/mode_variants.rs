@@ -544,7 +544,7 @@ pub fn derived_sched_task_deadlines(
         .into_iter()
         .map(|(name, def)| {
             let spec = crate::rtos_spec(&def, target_rtos);
-            let priority = spec.map(|p| p.priority);
+            let priority = spec.map(|p| crate::priority_level(p.priority));
             (
                 name,
                 SchedTaskTiming {

@@ -194,12 +194,16 @@ fn a_declared_sched_task_with_no_placement_has_its_priority_allocated() {
         .placements
         .get("ctrl")
         .unwrap_or_else(|| panic!("`ctrl` must get an allocated placement: {derived:?}"));
+    let spec_priority = spec
+        .priority
+        .level()
+        .expect("a derived placement is a level");
     assert!(
-        POOL.0 <= spec.priority && spec.priority <= POOL.1,
+        POOL.0 <= spec_priority && spec_priority <= POOL.1,
         "the allocated priority {} must be inside the board's application pool \
          {POOL:?} - a derived sched task may not outrank the transport that feeds it \
          (issue 1427)",
-        spec.priority
+        spec_priority
     );
     assert!(
         derived.groupless_notes.is_empty(),
@@ -299,7 +303,9 @@ fn a_sched_task_that_names_the_transport_is_allocated_above_it() {
             .placements
             .get("ctrl")
             .unwrap_or_else(|| panic!("`ctrl` must get an allocated placement: {derived:?}"))
-            .priority;
+            .priority
+            .level()
+            .expect("a derived placement is a level");
 
         if names_it {
             assert!(

@@ -445,7 +445,10 @@ impl ModelSpec {
         }
         for t in &self.tasks {
             let spec = TaskPlatformSpec {
-                priority: 1,
+                priority: ros_launch_manifest_sched::types::Priority::Level(1),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: None,
                 core: t.core,
                 sched_class: None,
