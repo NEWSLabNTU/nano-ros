@@ -351,6 +351,9 @@ pub(super) struct PieceLoad {
     /// Of those, the ones that preempt `me` once it runs: a more urgent
     /// level's.
     pub preempt: Vec<Load>,
+    /// For each of `preempt`, the index in `before` of the same load: which
+    /// loads both delay `me`'s start and preempt it, by identity.
+    pub preempt_of: Vec<usize>,
     // GitHub #7428.
     /// Work that runs before `me` starts and that a callback of `me`'s own
     /// level releases: its component's tick, its pass's own work. Apart from
@@ -374,6 +377,7 @@ pub(super) struct PieceLoad {
 impl PieceLoad {
     fn push(&mut self, load: Load, more_urgent: bool) {
         if more_urgent {
+            self.preempt_of.push(self.before.len());
             self.preempt.push(load.clone());
         }
         self.before.push(load);
