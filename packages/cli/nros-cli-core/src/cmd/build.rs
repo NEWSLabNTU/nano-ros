@@ -2457,18 +2457,18 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         ),
                     }
                 });
-                output = Some(crate::cmd::build_next::BuildOutput::Cargo {
+                output = Some(crate::cmd::build_next::cargo_output(
                     target_dir,
-                    triple: descriptor.target.as_deref().map(|t| {
+                    descriptor.target.as_deref().map(|t| {
                         crate::orchestration::board_descriptor::triple_of_build_target(t)
                             .to_string()
                     }),
-                    profile_dir: crate::cmd::build_next::cargo_profile_dir(
+                    crate::cmd::build_next::cargo_profile_dir(
                         cargo_profile_arg(image.profile.as_deref(), &platform, &args.native_args),
                         &args.native_args,
                     ),
-                    bin: crate::cmd::build_next::cargo_bin_name(&manifest_dir),
-                });
+                    &manifest_dir,
+                ));
                 // From the workspace root, which no longer carries anything: the
                 // manifest and the settings are both NAMED. cargo still reads
                 // `.cargo/config.toml` from the cwd's ancestors (it always does),
@@ -4466,20 +4466,19 @@ fn plan_leaf_image(
         .flatten(),
     );
     a.extend(args.native_args.iter().cloned());
-    let output = crate::cmd::build_next::BuildOutput::Cargo {
-        target_dir: crate::builder::shared_target::caller_target_dir(
+    let output = crate::cmd::build_next::cargo_output(
+        crate::builder::shared_target::caller_target_dir(
             &args.native_args,
             &|k| std::env::var(k).ok(),
             &cwd,
         )
         .unwrap_or_else(|| crate::cmd::leaf_settings::target_dir(&img.leaf, &img.image_id)),
-        triple: img
-            .target
+        img.target
             .as_deref()
             .map(|t| crate::orchestration::board_descriptor::triple_of_build_target(t).to_string()),
-        profile_dir: crate::cmd::build_next::cargo_profile_dir(leaf_profile, &args.native_args),
-        bin: crate::cmd::build_next::cargo_bin_name(&img.leaf),
-    };
+        crate::cmd::build_next::cargo_profile_dir(leaf_profile, &args.native_args),
+        &img.leaf,
+    );
     Ok(Some(vec![ResolvedBuild {
         qualified: qual,
         board: img.board.clone(),
@@ -5115,7 +5114,13 @@ fn print_next_steps(args: &Args, plans: &[ResolvedBuild]) {
             flash: m.flash,
             ram: m.ram,
         });
-        print_size(&p.qualified, steps.artifact.as_deref(), budget.as_ref());
+        // GitHub #7649 -- an archive is no linked image: the host process's
+        // link decides its size, so there is nothing here to measure.
+        let linked = match &p.output {
+            Some(crate::cmd::build_next::BuildOutput::CargoStaticlib { .. }) => None,
+            _ => steps.artifact.as_deref(),
+        };
+        print_size(&p.qualified, linked, budget.as_ref());
         print!("{}", crate::cmd::build_next::render(&p.qualified, &steps));
     }
 }
@@ -5585,7 +5590,7 @@ fn perform(hand: &Handoff) -> Result<()> {
 fn log_path(p: &ResolvedBuild) -> Option<PathBuf> {
     use crate::cmd::build_next::BuildOutput as O;
     let dir = match p.output.as_ref()? {
-        O::Cargo { target_dir, .. } => target_dir.clone(),
+        O::Cargo { target_dir, .. } | O::CargoStaticlib { target_dir, .. } => target_dir.clone(),
         O::CMake { build_dir, .. } => build_dir.clone(),
         O::West { build_dir, .. } => build_dir.clone()?,
     };
@@ -7180,6 +7185,22 @@ fn generate_entry(
         toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw)
             .map_err(|e| eyre::eyre!("parsing {}: {e}", toml_path.display()))?
     };
+    // GitHub #7649 -- the entry shape the image chose, through the one
+    // resolver `nros::main!` asks too: a start/stop image's generated entry is
+    // a staticlib, and an unbootable choice is refused here, at the image,
+    // rather than as a compile error in a package nobody wrote.
+    let entry_shape = nros_orchestration_ir::image_entry_shape(
+        image.entry_shape.as_deref(),
+        framework,
+        Some(
+            &descriptor
+                .entry_shapes
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        ),
+    )
+    .map_err(|e| eyre::eyre!("`[image.{image_id}]` on board `{board_name}`: {e}"))?;
     let mut spec = EntrySpec {
         image_id: image_id.to_string(),
         launch,
@@ -7277,6 +7298,7 @@ fn generate_entry(
             ),
             _ => None,
         },
+        entry_shape,
     };
     let mut facts = BoardFacts::from_descriptor_for(descriptor, &candidates);
     // phase-470 W5.b2 (issue 1288) — the board-crate features this IMAGE's

@@ -16,10 +16,13 @@
 #   host-idle       the same host linked against `libidle_entry.a`: an idle
 #                   listener image that declares no sched tasks (+ host-idle.d)
 #
-# The staticlib builds through the image's own cargo settings
-# (the `nros-cargo.toml` `nros configure` writes under `build/`), the same road a
-# generated entry takes: they name the board descriptor `nros::main!` reads the
-# image's `entry_shape` against.
+# The two images take the two entry roads. `ss`'s entry is hand-written
+# (`src/ss_entry`) and its staticlib builds through the image's own cargo
+# settings (the `nros-cargo.toml` `nros configure` writes under `build/`), which
+# name the board descriptor `nros::main!` reads the image's `entry_shape`
+# against. `idle` has no entry in the tree (GitHub #7649): `nros build idle`
+# generates one, a staticlib because the image is start/stop, and the archive
+# linked is the artifact that build reports.
 set -euo pipefail
 
 out_dir="${1:?usage: build.sh <out-dir>}"
@@ -35,7 +38,8 @@ cli="$(nros_cli_bin)" || {
 }
 ws="$out_dir/ws"
 mkdir -p "$out_dir"
-rm -rf "$ws" "$out_dir"/host "$out_dir"/host.d "$out_dir"/host-idle "$out_dir"/host-idle.d
+rm -rf "$ws" "$out_dir"/host "$out_dir"/host.d "$out_dir"/host-idle "$out_dir"/host-idle.d \
+    "$out_dir"/host-idle.nros-build.log
 mkdir -p "$ws"
 cp -r "$script_dir/src" "$script_dir/.colcon_workspace" "$ws/"
 find "$ws" -type f -exec grep -lZ '@NROS_REPO_DIR@' {} + 2>/dev/null \
@@ -43,9 +47,24 @@ find "$ws" -type f -exec grep -lZ '@NROS_REPO_DIR@' {} + 2>/dev/null \
 
 (cd "$ws" && "$cli" configure)
 
-# build_host <entry> <host>: build <entry>'s staticlib through its image's
-# settings (the one `nros-cargo.toml` under `build/` beside that entry's name)
-# and link `host/host.c` against it as <out-dir>/<host>, with <host>.d.
+# link_host <lib> <host>: link `host/host.c` against the staticlib <lib> as
+# <out-dir>/<host>, with <host>.d (cargo's dep-info for <lib>, beside it, plus
+# the host's own inputs).
+link_host() {
+    local lib="$1" host="$2"
+    cc -O2 -Wall -Wextra -I "$repo_root/packages/platform/nros-platform/include" \
+        -o "$out_dir/$host" "$script_dir/host/host.c" "$lib" \
+        -lpthread -ldl -lm -lrt
+    {
+        cat "${lib%.a}.d"
+        printf '%s: %s %s\n' "$out_dir/$host" "$script_dir/host/host.c" \
+            "$repo_root/packages/platform/nros-platform/include/nros/app_start_stop.h"
+    } > "$out_dir/$host.d"
+}
+
+# build_host <entry> <host>: build the hand-written <entry>'s staticlib through
+# its image's settings (the one `nros-cargo.toml` under `build/` beside that
+# entry's name) and link the host against it.
 build_host() {
     local name="$1" host="$2" entry="$ws/src/$1" cfgs cfg lib
     mapfile -t cfgs < <(find "$ws/build" -path '*/target' -prune -o \
@@ -66,17 +85,38 @@ build_host() {
         echo "FAIL: cargo reported success but $lib is absent" >&2
         exit 1
     }
-    cc -O2 -Wall -Wextra -I "$repo_root/packages/platform/nros-platform/include" \
-        -o "$out_dir/$host" "$script_dir/host/host.c" "$lib" \
-        -lpthread -ldl -lm -lrt
-    {
-        cat "$entry/target/debug/lib$name.d"
-        printf '%s: %s %s\n' "$out_dir/$host" "$script_dir/host/host.c" \
-            "$repo_root/packages/platform/nros-platform/include/nros/app_start_stop.h"
-    } > "$out_dir/$host.d"
+    link_host "$lib" "$host"
 }
 
-# The talker + listener image on two sched tasks, and the idle listener image
-# that declares none.
+# build_generated <image> <host>: `nros build <image>`, whose entry is
+# generated, and link the host against the artifact that build reports. The
+# report is the contract a user reads, so the archive is taken from it rather
+# than from a path this script derives.
+build_generated() {
+    local image="$1" host="$2" log lib
+    log="$out_dir/$host.nros-build.log"
+    (cd "$ws" && "$cli" build "$image") > "$log" 2>&1 || {
+        cat "$log" >&2
+        echo "FAIL: \`nros build $image\` failed" >&2
+        exit 1
+    }
+    lib="$(sed -n 's/^  artifact: //p' "$log")"
+    case "$lib" in
+        *.a) ;;
+        *)
+            cat "$log" >&2
+            echo "FAIL: \`nros build $image\` reported no staticlib artifact (got \`$lib\`)" >&2
+            exit 1
+            ;;
+    esac
+    [ -f "$lib" ] || {
+        echo "FAIL: \`nros build $image\` reported $lib, which is absent" >&2
+        exit 1
+    }
+    link_host "$lib" "$host"
+}
+
+# The talker + listener image on two sched tasks (hand-written entry), and the
+# idle listener image that declares none (generated entry).
 build_host ss_entry host
-build_host idle_entry host-idle
+build_generated idle host-idle

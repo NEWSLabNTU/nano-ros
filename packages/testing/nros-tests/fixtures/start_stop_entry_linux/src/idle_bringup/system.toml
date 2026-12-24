@@ -11,8 +11,8 @@ name = "listener"
 
 # GitHub #7640 -- a start/stop image that declares no `[tasks.*]`: it runs as
 # one synthesized sched task with no cadence, so idle it wakes only for its
-# data and deadlines (#7648 is the 1 ms default this must not take). Claimed by
-# `src/idle_entry` (`<id>_entry`).
+# data and deadlines (#7648 is the 1 ms default this must not take). No entry
+# claims it: `nros build` generates `idle_entry`, a staticlib (GitHub #7649).
 [image.idle]
 board = "linux"
 entry_shape = "start-stop"

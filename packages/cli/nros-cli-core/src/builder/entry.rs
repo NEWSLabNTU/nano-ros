@@ -113,6 +113,22 @@ pub struct EntrySpec {
     /// cargo through this manifest instead. [`super::west_app`] derives them
     /// and explains each one.
     pub west: Option<super::west_app::WestApp>,
+    /// `[image.<id>] entry_shape`, already resolved against the image's
+    /// framework and its board's descriptor by
+    /// `nros_orchestration_ir::image_entry_shape`. `Some("start-stop")` makes
+    /// the entry a staticlib a host process links: `nros::main!` then exports
+    /// `nros_app_start` / `nros_app_stop` and emits no `main`.
+    // GitHub #7649.
+    pub entry_shape: Option<&'static str>,
+}
+
+impl EntrySpec {
+    /// The image chose the start/stop shape: the entry is a staticlib with no
+    /// `main`, linked by a foreign build.
+    #[must_use]
+    pub fn is_start_stop(&self) -> bool {
+        self.entry_shape == Some("start-stop")
+    }
 }
 
 /// Issue 1419 — the host board crate, whose generated entry turns on its
@@ -754,25 +770,44 @@ pub fn render_manifest(
         spec.image_id
     ));
 
-    match board.entry_kind {
-        // Zephyr owns `main`, so the entry is a staticlib exporting `rust_main`
-        // for `rust_cargo_application()`. `[[bin]]` here would produce a
-        // Zephyr-forbidden Rust `fn main`.
-        EntryKind::ZephyrStaticlib => {
-            // `name = "rustapp"` is NOT a choice: zephyr-lang-rust's
-            // `rust_cargo_application()` links `librustapp.a` by that fixed
-            // name, so a lib named after the package silently produces an
-            // archive the Zephyr build never finds. `rlib` rides alongside
-            // because the workspace still needs to depend on it as a Rust
-            // crate. Both facts read off the hand-written zephyr_entry.
-            out.push_str("[lib]\n");
-            out.push_str("name = \"rustapp\"\n");
-            out.push_str("path = \"src/lib.rs\"\ncrate-type = [\"staticlib\", \"rlib\"]\n\n"); // source-root: writes
+    // GitHub #7649 -- the start/stop shape on a hosted board: the host
+    // process owns `main` and links this archive, so the package builds a
+    // staticlib and no `[[bin]]`. `nros::main!` refuses a start/stop image in
+    // a package that builds none. Only `rlib`-free `staticlib`: nothing
+    // depends on an entry as a Rust crate.
+    if spec.is_start_stop() {
+        if board.entry_kind != EntryKind::HostedMain {
+            return Err(format!(
+                "`[image.{}] entry_shape = \"start-stop\"`: a generated start/stop entry is a \
+                 hosted staticlib, and this board's entry is not a hosted `main`. Write the \
+                 entry by hand (`src/{}`, `[lib] crate-type = [\"staticlib\"]`) until its \
+                 board boots the shape.",
+                spec.image_id, pkg,
+            ));
         }
-        EntryKind::HostedMain | EntryKind::BoardRun => {
-            out.push_str("[[bin]]\n");
-            out.push_str(&format!("name = \"{pkg}\"\n"));
-            out.push_str("path = \"src/main.rs\"\n\n"); // source-root: writes
+        out.push_str("[lib]\n");
+        out.push_str("path = \"src/lib.rs\"\ncrate-type = [\"staticlib\"]\n\n"); // source-root: writes
+    } else {
+        match board.entry_kind {
+            // Zephyr owns `main`, so the entry is a staticlib exporting `rust_main`
+            // for `rust_cargo_application()`. `[[bin]]` here would produce a
+            // Zephyr-forbidden Rust `fn main`.
+            EntryKind::ZephyrStaticlib => {
+                // `name = "rustapp"` is NOT a choice: zephyr-lang-rust's
+                // `rust_cargo_application()` links `librustapp.a` by that fixed
+                // name, so a lib named after the package silently produces an
+                // archive the Zephyr build never finds. `rlib` rides alongside
+                // because the workspace still needs to depend on it as a Rust
+                // crate. Both facts read off the hand-written zephyr_entry.
+                out.push_str("[lib]\n");
+                out.push_str("name = \"rustapp\"\n");
+                out.push_str("path = \"src/lib.rs\"\ncrate-type = [\"staticlib\", \"rlib\"]\n\n"); // source-root: writes
+            }
+            EntryKind::HostedMain | EntryKind::BoardRun => {
+                out.push_str("[[bin]]\n");
+                out.push_str(&format!("name = \"{pkg}\"\n"));
+                out.push_str("path = \"src/main.rs\"\n\n"); // source-root: writes
+            }
         }
     }
 
@@ -1127,7 +1162,8 @@ fn with_backend_features(line: &str, entry_dir: &Path, features: &[String]) -> S
     }
 }
 
-/// Render `src/main.rs` (or `src/lib.rs` for a Zephyr staticlib).
+/// Render `src/main.rs` (or `src/lib.rs` for a staticlib: Zephyr's, or a
+/// start/stop image's).
 #[must_use]
 pub fn render_source(spec: &EntrySpec, board: &BoardFacts) -> String {
     let board = &board.for_image_panic(spec.panic.as_deref());
@@ -1210,7 +1246,10 @@ pub fn render_source(spec: &EntrySpec, board: &BoardFacts) -> String {
     // `NROS_ENTRY_SPIN_MS` still bounds the run, so test fixtures keep their
     // per-run control. Only `HostedMain`: a `board-run` / Zephyr entry's board
     // owns the loop, and the macro emits no hosted spin there at all.
-    if matches!(board.entry_kind, EntryKind::HostedMain) {
+    // GitHub #7649 -- a start/stop image has no process of its own to keep
+    // alive: the host calls `nros_app_start` and its threads run until
+    // `nros_app_stop`.
+    if matches!(board.entry_kind, EntryKind::HostedMain) && !spec.is_start_stop() {
         out.push_str("    spin = \"forever\",\n");
     }
     out.push_str(");\n");
@@ -1236,6 +1275,7 @@ pub fn write(spec: &EntrySpec, board: &BoardFacts, parent: &Path) -> Result<Path
     let source = render_source(spec, board);
     let src_name = match board.entry_kind {
         EntryKind::ZephyrStaticlib => "lib.rs",
+        _ if spec.is_start_stop() => "lib.rs",
         _ => "main.rs",
     };
 
@@ -1481,6 +1521,7 @@ mod tests {
             selection: None,
             bringup_deps: Vec::new(),
             west: None,
+            entry_shape: None,
         }
     }
 
@@ -1730,6 +1771,53 @@ mod tests {
         // register-and-exit, and the book's first node never ticked a timer.
         let s = render_source(&spec(), &hosted());
         assert!(s.contains("spin = \"forever\""), "{s}");
+    }
+
+    /// GitHub #7649 -- a start/stop image's generated entry is the staticlib
+    /// a host process links: a `[lib]` building `staticlib` and no `[[bin]]`,
+    /// the macro in `src/lib.rs`, std (the hosted board), and no hosted spin,
+    /// since the host's calls to the two exports own the lifetime.
+    #[test]
+    fn a_start_stop_image_generates_a_staticlib_entry() {
+        let mut s = spec();
+        s.entry_shape = Some("start-stop");
+        let m = render_manifest(&s, &hosted(), Path::new(DIR)).expect("renders");
+        assert!(
+            m.contains("[lib]\npath = \"src/lib.rs\"\ncrate-type = [\"staticlib\"]\n"),
+            "{m}"
+        );
+        assert!(
+            !m.contains("[[bin]]"),
+            "a start/stop entry has no main: {m}"
+        );
+        let src = render_source(&s, &hosted());
+        assert!(!src.contains("no_std") && !src.contains("no_main"), "{src}");
+        assert!(src.contains("nros::main!("), "{src}");
+        assert!(!src.contains("spin ="), "{src}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = write(&s, &hosted(), tmp.path()).expect("writes");
+        assert!(dir.join("src/lib.rs").is_file());
+        assert!(!dir.join("src/main.rs").exists());
+        assert_eq!(
+            crate::cmd::build_next::cargo_staticlib_name(&dir).as_deref(),
+            Some("linux_entry"),
+            "the build road reads the archive the manifest builds"
+        );
+    }
+
+    /// GitHub #7649 -- only a hosted board's generated entry takes the shape;
+    /// any other refuses, naming the hand-written road, rather than writing a
+    /// staticlib with a shell nobody measured.
+    #[test]
+    fn a_start_stop_image_on_a_board_run_entry_is_refused() {
+        let mut s = spec();
+        s.entry_shape = Some("start-stop");
+        let e = render_manifest(&s, &freertos(), Path::new(DIR)).expect_err("refused");
+        assert!(
+            e.contains("entry_shape = \"start-stop\"") && e.contains("crate-type"),
+            "{e}"
+        );
     }
 
     #[test]

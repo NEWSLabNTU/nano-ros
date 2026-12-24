@@ -1818,6 +1818,9 @@ pub fn build_elf(
             }))
         }
         BuildOutput::CMake { .. } => output.resolve_artifact_for(exec),
+        // GitHub #7649 -- an archive a host process links is no program:
+        // there is nothing to run or to read as one.
+        BuildOutput::CargoStaticlib { .. } => Ok(None),
         o => Ok(o.artifact()),
     }
 }

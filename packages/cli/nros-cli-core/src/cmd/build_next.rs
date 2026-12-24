@@ -44,6 +44,21 @@ pub enum BuildOutput {
         /// or several.
         bin: Option<String>,
     },
+    /// A staticlib a foreign build links, in cargo's layout:
+    /// `<target_dir>[/<triple>]/<profile_dir>/lib<lib>.a`. A start/stop
+    /// image's entry, which has no `main` of its own.
+    // GitHub #7649.
+    CargoStaticlib {
+        /// As [`BuildOutput::Cargo`].
+        target_dir: PathBuf,
+        /// As [`BuildOutput::Cargo`].
+        triple: Option<String>,
+        /// As [`BuildOutput::Cargo`].
+        profile_dir: String,
+        /// The library's crate name: `[lib] name`, else the package name with
+        /// `-` as `_`.
+        lib: String,
+    },
     /// An executable in a cmake binary dir.
     CMake {
         /// Absolute cmake binary dir.
@@ -143,6 +158,8 @@ impl BuildOutput {
                     .join(bin),
             ),
             BuildOutput::Cargo { bin: None, .. } => None,
+            // The host process's link, not ours, places the archive's code.
+            BuildOutput::CargoStaticlib { .. } => None,
             BuildOutput::CMake { build_dir, .. } => {
                 Some(build_dir.join("nros").join("stack-floor"))
             }
@@ -172,6 +189,19 @@ impl BuildOutput {
                 }
                 p.push(profile_dir);
                 Some(p.join(bin.as_ref()?))
+            }
+            BuildOutput::CargoStaticlib {
+                target_dir,
+                triple,
+                profile_dir,
+                lib,
+            } => {
+                let mut p = target_dir.clone();
+                if let Some(t) = triple {
+                    p.push(t);
+                }
+                p.push(profile_dir);
+                Some(p.join(format!("lib{lib}.a")))
             }
             BuildOutput::CMake {
                 build_dir,
@@ -273,6 +303,57 @@ pub fn cargo_profile_dir(profile: Option<&str>, native_args: &[String]) -> Strin
         Some("bench") => "release".to_string(),
         Some(other) => other.to_string(),
     }
+}
+
+/// What a cargo build of `<manifest_dir>/Cargo.toml` leaves behind: its one
+/// binary ([`cargo_bin_name`]), else the staticlib it builds
+/// ([`cargo_staticlib_name`]), else [`BuildOutput::Cargo`] with no bin. The
+/// one rule for every cargo road: a generated entry and a hand-written one
+/// answer the same way.
+// GitHub #7649.
+#[must_use]
+pub fn cargo_output(
+    target_dir: PathBuf,
+    triple: Option<String>,
+    profile_dir: String,
+    manifest_dir: &Path,
+) -> BuildOutput {
+    let bin = cargo_bin_name(manifest_dir);
+    match (bin, cargo_staticlib_name(manifest_dir)) {
+        (None, Some(lib)) => BuildOutput::CargoStaticlib {
+            target_dir,
+            triple,
+            profile_dir,
+            lib,
+        },
+        (bin, _) => BuildOutput::Cargo {
+            target_dir,
+            triple,
+            profile_dir,
+            bin,
+        },
+    }
+}
+
+/// The staticlib `<manifest_dir>/Cargo.toml` builds: its `[lib]`'s name (else
+/// the package name, `-` as `_`) when `crate-type` lists `staticlib`. `None`
+/// for any other package.
+#[must_use]
+pub fn cargo_staticlib_name(manifest_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).ok()?;
+    let doc = text.parse::<toml::Table>().ok()?;
+    let lib = doc.get("lib")?;
+    let staticlib = lib
+        .get("crate-type")
+        .and_then(|t| t.as_array())
+        .is_some_and(|a| a.iter().any(|t| t.as_str() == Some("staticlib")));
+    if !staticlib {
+        return None;
+    }
+    lib.get("name")
+        .and_then(|n| n.as_str())
+        .or_else(|| doc.get("package")?.get("name")?.as_str())
+        .map(|n| n.replace('-', "_"))
 }
 
 /// The one binary `<manifest_dir>/Cargo.toml` builds: its single `[[bin]]`,
@@ -513,6 +594,17 @@ pub fn next_steps(
                 ),
             ));
         }
+        return out;
+    }
+    // GitHub #7649 -- a staticlib has nothing to run: a host process links it
+    // and calls the two exports the start/stop shape defines.
+    if let BuildOutput::CargoStaticlib { .. } = output {
+        out.notes.push(
+            "this image is a staticlib (`entry_shape = \"start-stop\"`): link it into the \
+             host process, which calls `nros_app_start()` and `nros_app_stop()` as \
+             `nros/app_start_stop.h` declares (in nros-platform's `include/`)"
+                .to_string(),
+        );
         return out;
     }
     // Printing a command needs no device on this machine's bus.
@@ -1471,6 +1563,65 @@ mod tests {
             bin: Some("linux_entry".into()),
         };
         assert_eq!(host.artifact(), Some(PathBuf::from("/t/debug/linux_entry")));
+    }
+
+    /// GitHub #7649 -- a package that builds a staticlib and no binary
+    /// records the archive: `lib<name>.a`, the `[lib] name` else the package
+    /// name with `-` as `_`, in cargo's layout. It has no stack-floor walk
+    /// and no program to run, and the next step says how a host links it. A
+    /// package with a binary is unchanged.
+    #[test]
+    fn a_staticlib_package_records_its_archive_and_nothing_to_run() {
+        let t = tempfile::tempdir().unwrap();
+        let write = |body: &str| std::fs::write(t.path().join("Cargo.toml"), body).unwrap();
+        let out = || {
+            cargo_output(
+                "/t".into(),
+                Some("x86_64-unknown-linux-gnu".into()),
+                "debug".into(),
+                t.path(),
+            )
+        };
+
+        write("[package]\nname = \"ss-entry\"\n[lib]\ncrate-type = [\"staticlib\"]\n");
+        let lib = out();
+        assert_eq!(
+            lib.artifact(),
+            Some(PathBuf::from(
+                "/t/x86_64-unknown-linux-gnu/debug/libss_entry.a"
+            ))
+        );
+        assert_eq!(lib.stack_floor_dir(), None);
+        assert_eq!(crate::cmd::run_plan::build_elf(&lib, true, None), Ok(None));
+        let cat = catalog();
+        let s = next_steps(
+            &plan("linux", Driver::Cargo, lib),
+            &descriptor(&cat, "linux"),
+            &store_qemu,
+            None,
+        );
+        assert!(s.commands.is_empty(), "{:?}", s.commands);
+        assert!(
+            s.notes.iter().any(|n| n.contains("nros_app_start()")),
+            "{:?}",
+            s.notes
+        );
+
+        write(
+            "[package]\nname = \"p\"\n[lib]\nname = \"rustapp\"\ncrate-type = [\"staticlib\", \"rlib\"]\n",
+        );
+        assert_eq!(cargo_staticlib_name(t.path()).as_deref(), Some("rustapp"));
+
+        write("[package]\nname = \"p\"\n[lib]\ncrate-type = [\"rlib\"]\n[[bin]]\nname = \"p\"\n");
+        assert_eq!(
+            out(),
+            BuildOutput::Cargo {
+                target_dir: "/t".into(),
+                triple: Some("x86_64-unknown-linux-gnu".into()),
+                profile_dir: "debug".into(),
+                bin: Some("p".into()),
+            }
+        );
     }
 
     // ── --board ──
