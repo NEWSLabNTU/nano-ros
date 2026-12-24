@@ -163,17 +163,37 @@ pub fn runtime_read_names<'a>(
     let mut read = BTreeSet::new();
     for (path, text) in corpus {
         for line in text.lines() {
-            if !line.contains("NROS_") {
-                continue;
-            }
-            for name in wanted {
-                if !read.contains(name) && reads_at_runtime(path, line, name) {
-                    read.insert(name.clone());
+            // Every way `reads_at_runtime` can answer yes names the variable
+            // whole on the line (`"NAME"`, `$NAME`, `${NAME`, `$ENV{NAME}`,
+            // `(&path::NAME`), so only the whole `NROS_` names the line holds
+            // are asked about, not every wanted name. Asking about every one
+            // was lines x names calls, each formatting its patterns: seconds
+            // of CPU alone, and past nextest's 60 s cap on a loaded host.
+            for name in whole_nros_names(line) {
+                if wanted.contains(name)
+                    && !read.contains(name)
+                    && reads_at_runtime(path, line, name)
+                {
+                    read.insert(name.to_string());
                 }
             }
         }
     }
     read
+}
+
+/// The whole `NROS_…` names on `line`: each `NROS_` that does not continue a
+/// longer name, through the last name character after it.
+fn whole_nros_names(line: &str) -> impl Iterator<Item = &str> {
+    line.match_indices("NROS_").filter_map(move |(at, _)| {
+        if line[..at].chars().next_back().is_some_and(is_name_char) {
+            return None;
+        }
+        let len = line[at..]
+            .find(|c: char| !is_name_char(c))
+            .unwrap_or(line.len() - at);
+        Some(&line[at..at + len])
+    })
 }
 
 /// The sets in `sets` whose name nothing in `corpus` reads at run time.
@@ -297,6 +317,17 @@ mod tests {
             "f(&NROS_ENTRY_SPIN_STEP_MS)",
             name
         ));
+    }
+
+    #[test]
+    fn only_whole_nros_names_are_asked_about() {
+        let line = r#"let a = var("NROS_A"); f(&rows::NROS_B_C); x("XNROS_D"); ${NROS_E}"#;
+        let names: Vec<&str> = whole_nros_names(line).collect();
+        assert_eq!(names, ["NROS_A", "NROS_B_C", "NROS_E"]);
+        // A wanted name that is only the start of a longer one is not read.
+        let wanted: BTreeSet<String> = ["NROS_B".to_string(), "NROS_A".to_string()].into();
+        let read = runtime_read_names([("x.rs", line)], &wanted);
+        assert_eq!(read, BTreeSet::from(["NROS_A".to_string()]));
     }
 
     #[test]
