@@ -1235,6 +1235,7 @@ pub mod test_support {
 
 mod backend;
 mod executors;
+mod proved;
 mod reaction;
 mod tail;
 mod wake;
@@ -1246,6 +1247,11 @@ pub use executors::{
     ExecutorFacts, ExecutorPass, apply_executor_facts, component_key, executors_by_node,
     port_handoff_applies, with_port_handoff,
 };
+use proved::{
+    Claim, DirectTerms, NOT_CHECKED_EXECUTOR_SERVER, NOT_CHECKED_KERNEL_SERVER,
+    NOT_CHECKED_NO_BOUND, NOT_CHECKED_WAITING, direct_claim, rmw_locks_unaccounted, suspends_of,
+};
+pub use proved::{PROVED_SUMMARY_HEADER, ProvedCause, ProvedCheck, ProvedRow, proved_summary};
 pub use reaction::{ReactionHook, reaction_hook};
 #[cfg(test)]
 pub(crate) use tail::stated;
@@ -2507,24 +2513,32 @@ fn charge_reconnect(core: &mut Core, boot: usize, reconnect: Option<&SessionReco
 }
 
 pub fn analyse(core: &Core) -> Vec<Verdict> {
+    analyse_proved(core).0
+}
+
+/// [`analyse`], and for each callback a row of the proved check
+/// ([`crate::rta_check`]) of the bound its last round gave: report only, the
+/// verdicts are [`analyse`]'s, unchanged. [`proved_summary`] counts the rows.
+pub fn analyse_proved(core: &Core) -> (Vec<Verdict>, Vec<ProvedRow>) {
     let core = &with_tick_jitter(core);
     let core = &shared_slots_refused(core);
-    let judge = |known: &Responses| -> Vec<Verdict> {
+    let judge = |known: &Responses| -> (Vec<Verdict>, Vec<Claim>) {
         core.tasks
             .iter()
-            .map(|t| verdict_of(core, t, known))
-            .collect()
+            .map(|t| verdict_and_claim(core, t, known))
+            .unzip()
     };
-    let mut verdicts = judge(&Responses::new());
+    let (mut verdicts, mut claims) = judge(&Responses::new());
     // GitHub #7428 -- a member's own bound says how late one of its jobs can
     // still be running, so how much of it a waiting callback can meet
     // ([`Member::within`]). Every round's bounds hold, whatever round they
     // come from, so stopping early is safe; most cores settle in the second.
     for _ in 0..MEMBER_ROUNDS {
         let known = responses(&verdicts);
-        let next = judge(&known);
+        let (next, next_claims) = judge(&known);
         let settled = responses(&next) == known;
         verdicts = next;
+        claims = next_claims;
         if settled {
             break;
         }
@@ -2539,7 +2553,12 @@ pub fn analyse(core: &Core) -> Vec<Verdict> {
     for v in &mut verdicts {
         losses_void_tolerance(v);
     }
-    verdicts
+    let rows = verdicts
+        .iter()
+        .zip(claims)
+        .map(|(v, c)| proved::row(v, c))
+        .collect();
+    (verdicts, rows)
 }
 
 /// The core with the kernel tick in every tick-released task's release
@@ -3212,6 +3231,19 @@ fn responses(verdicts: &[Verdict]) -> Responses {
 
 /// `known`: the bounds an earlier round gave, empty in the first.
 fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
+    verdict_and_claim(core, me, known).0
+}
+
+/// [`verdict_of`], and the claim its bound makes for the proved check
+/// ([`crate::rta_check`]): the terms the plain direct path charged, or why
+/// the callback is not checked.
+fn verdict_and_claim(core: &Core, me: &Task, known: &Responses) -> (Verdict, Claim) {
+    let mut claim = Claim::NotChecked(NOT_CHECKED_NO_BOUND);
+    let v = verdict_with_claim(core, me, known, &mut claim);
+    (v, claim)
+}
+
+fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Claim) -> Verdict {
     let mut gaps = Vec::new();
     let ov = &core.overheads;
     let unstated = ov.unstated_costs();
@@ -3410,6 +3442,13 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
     };
     let mut before = Vec::new(); // interferes before `me` starts
     let mut preempt = Vec::new(); // and after it starts
+    // For the proved check: whether each of `before` waits mid-run, and for
+    // each of `preempt` the index in `before` of the same load, so a load is
+    // matched by identity, never by value.
+    let mut before_suspends: Vec<Option<bool>> = Vec::new();
+    let mut preempt_of: Vec<Option<usize>> = Vec::new();
+    // Whether a callback that may block `me` waits mid-run.
+    let mut blocker_suspends: Option<bool> = Some(false);
     let mut blocking = 0u64;
     // GitHub #7428 -- the same for a callback that waits for the rest of a
     // pass, whose own level is charged per pass: `before` and `blocking`
@@ -3470,6 +3509,10 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
             });
         }
         if blocks {
+            blocker_suspends = match (blocker_suspends, suspends_of(o)) {
+                (None, _) | (_, None) => None,
+                (Some(a), Some(b)) => Some(a || b),
+            };
             // One started job, of at most its full C (a served one too).
             if same_level {
                 let run = own_blocking.entry(dispatch_of(o)).or_default();
@@ -3479,9 +3522,11 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
                 blocking_outside = blocking_outside.max(oc + charge);
             }
         } else {
+            before_suspends.push(suspends_of(o));
             before.push(load.clone());
             if more_urgent_level {
                 outside.push(load.clone());
+                preempt_of.push(Some(before.len() - 1));
                 preempt.push(load);
             }
         }
@@ -3508,8 +3553,10 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
             arrival: b.arrival,
             carry_in: 0,
         };
+        before_suspends.push(Some(false));
         before.push(load.clone());
         outside.push(load.clone());
+        preempt_of.push(Some(before.len() - 1));
         preempt.push(load);
     }
     // Interrupt handlers: above every level, before κ starts and while it
@@ -3548,8 +3595,10 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
             arrival,
             carry_in: 0,
         };
+        before_suspends.push(Some(false));
         before.push(load.clone());
         outside.push(load.clone());
+        preempt_of.push(Some(before.len() - 1));
         preempt.push(load);
     }
     // The tick handler: an interrupt at the tick period.
@@ -3559,8 +3608,10 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
             arrival,
             carry_in: 0,
         };
+        before_suspends.push(Some(false));
         before.push(load.clone());
         outside.push(load.clone());
+        preempt_of.push(Some(before.len() - 1));
         preempt.push(load);
     }
     // GitHub #6832 -- the passes the executor's wake sources run with
@@ -3583,9 +3634,11 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
                     arrival: l.arrival,
                     carry_in: 0,
                 };
+                before_suspends.push(Some(false));
                 before.push(load.clone());
                 outside.push(load.clone());
                 if l.preempts {
+                    preempt_of.push(Some(before.len() - 1));
                     preempt.push(load);
                 }
             }
@@ -3611,6 +3664,9 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
     // hold after it, so it is κ's own demand on its later jobs, never a load
     // with κ's own R as its jitter, which ratcheted each round.
     let mut own = 0u64;
+    // Whether the executor does work of its own after a pass's callbacks
+    // that this bound charges: rlm's `tail` premise.
+    let mut tail_work = tail::one_tail(core, me.level) > 0;
     for loads in [
         tail::piece_loads(core, me, os, preemption),
         tail::pass_overhead_loads(core, me),
@@ -3620,9 +3676,19 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
                 if let Some(e) = l.evidence {
                     evidence = evidence.min(e);
                 }
+                tail_work |= !l.before.is_empty()
+                    || !l.rides.is_empty()
+                    || !l.preempt.is_empty()
+                    || l.own > 0;
                 outside.extend(l.before.iter().cloned());
+                let base = before.len();
+                before_suspends.extend(std::iter::repeat_n(
+                    Some(false),
+                    l.before.len() + l.rides.len(),
+                ));
                 before.extend(l.before);
                 before.extend(l.rides);
+                preempt_of.extend(l.preempt_of.iter().map(|k| Some(base + k)));
                 preempt.extend(l.preempt);
                 for g in l.gaps {
                     if !gaps.contains(&g) {
@@ -3650,6 +3716,7 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
     match tail::pass_tail_blocking(core, me) {
         Ok(None) => {}
         Ok(Some(charge)) => {
+            tail_work = true;
             if let Some(e) = charge.evidence {
                 weaken(&mut evidence, e, &|| Weakest::Term {
                     what: "a less urgent level's pass tail".to_string(),
@@ -3792,9 +3859,11 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
         Service::Direct => (
             "S7.R1",
             match if waits {
+                // GitHub #7428 -- the waiting path is not mapped to rlm yet.
+                *claim = Claim::NotChecked(NOT_CHECKED_WAITING);
                 level.waiting_jobs(me.arrival.unwrap(), c + os, own, &preempt)
             } else {
-                busy_period_jobs(
+                busy_period_found(
                     me.arrival.unwrap(),
                     c + os,
                     own,
@@ -3802,17 +3871,33 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
                     &before,
                     &preempt,
                 )
+                .map(|(per_job, found)| {
+                    *claim = direct_claim(DirectTerms {
+                        me,
+                        c: c + os,
+                        own,
+                        before: &before,
+                        before_suspends: &before_suspends,
+                        preempt_of: &preempt_of,
+                        blocker_suspends,
+                        tail: tail_work,
+                        locks: rmw_locks_unaccounted(core),
+                        found,
+                        r: per_job.iter().copied().max().unwrap_or(0),
+                    });
+                    per_job
+                })
             } {
                 Ok(per_job) => misses_tolerated(&per_job, d, me),
                 Err(o) => o,
             },
         ),
-        Service::KernelServer { q, p } => (
-            "S7.R2",
-            kernel_server(c, d, q, p, os, jitter, blocking, &before, &preempt),
-        ),
-        Service::ExecutorServer { q, p } => (
-            "S7.R2b",
+        Service::KernelServer { q, p } => ("S7.R2", {
+            *claim = Claim::NotChecked(NOT_CHECKED_KERNEL_SERVER);
+            kernel_server(c, d, q, p, os, jitter, blocking, &before, &preempt)
+        }),
+        Service::ExecutorServer { q, p } => ("S7.R2b", {
+            *claim = Claim::NotChecked(NOT_CHECKED_EXECUTOR_SERVER);
             executor_server(
                 c,
                 d,
@@ -3825,8 +3910,8 @@ fn verdict_of(core: &Core, me: &Task, known: &Responses) -> Verdict {
                 blocking,
                 &before,
                 &preempt,
-            ),
-        ),
+            )
+        }),
     };
     let mut runs = ov.runs();
     runs.extend(tail_runs);
@@ -4599,6 +4684,29 @@ fn busy_period_jobs(
     before: &[Load],
     preempt: &[Load],
 ) -> Result<Vec<u64>, Outcome> {
+    busy_period_found(me, c, own, blocking, before, preempt).map(|(per_job, _)| per_job)
+}
+
+/// What [`busy_period_jobs`] found besides each job's bound, in the terms of
+/// rlm's `Check.Found`: the blocking it charged, the busy period's length,
+/// and each job's start and finish from the start of the busy period.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BusyFound {
+    blocking: u64,
+    length: u64,
+    starts: Vec<u64>,
+    ends: Vec<u64>,
+}
+
+/// [`busy_period_jobs`], and what it found ([`BusyFound`]).
+fn busy_period_found(
+    me: Arrival,
+    c: u64,
+    own: u64,
+    blocking: u64,
+    before: &[Load],
+    preempt: &[Load],
+) -> Result<(Vec<u64>, BusyFound), Outcome> {
     if me.period_us == 0 {
         return Err(Outcome::Refused {
             construct: "an invalid fact: its period".into(),
@@ -4637,6 +4745,12 @@ fn busy_period_jobs(
         return Err(never_lets_up());
     }
     let mut per_job = Vec::with_capacity(jobs as usize);
+    let mut found = BusyFound {
+        blocking,
+        length: len,
+        starts: Vec::with_capacity(jobs as usize),
+        ends: Vec::with_capacity(jobs as usize),
+    };
     for q in 0..jobs {
         // Its start: everything ahead of it released by then.
         let mut s = blocking + q * (c + own) + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
@@ -4655,8 +4769,10 @@ fn busy_period_jobs(
         let f = finish_after(s, c, preempt)?;
         // Job q is released at q·T at the latest, J before at the earliest.
         per_job.push((f + me.jitter_us).saturating_sub(q * me.period_us));
+        found.starts.push(s);
+        found.ends.push(f);
     }
-    Ok(per_job)
+    Ok((per_job, found))
 }
 
 /// S7.R2: a callback alone behind the kernel's server. The server itself
