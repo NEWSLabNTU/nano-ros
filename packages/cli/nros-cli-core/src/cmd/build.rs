@@ -12728,7 +12728,67 @@ pub(crate) fn check_declared_depends(
     if let Some(m) = test_only_note(&unresolved_test_only) {
         eprintln!("nros build: {m}");
     }
-    report_declared_depends(unresolved, wrong_role, from_snapshot, snapshot_ref)
+    let vendored = vendored_trees_note(root, &unresolved);
+    report_declared_depends(
+        unresolved,
+        wrong_role,
+        from_snapshot,
+        snapshot_ref,
+        vendored,
+    )
+}
+
+// GitHub #7653.
+/// The note for unresolved names declared from inside a nested git checkout
+/// under `root` (a vendored submodule), or `None` when no declarer sits in
+/// one. Package discovery searches the whole workspace, as colcon does, so a
+/// vendored tree's `package.xml` files are workspace packages and their
+/// `<depend>`s are checked like any other. The note names each
+/// such tree and how to leave it out. A checkout is the OUTERMOST directory
+/// below `root` with a `.git` entry (either shape: a submodule's is a file).
+pub fn vendored_trees_note(
+    root: &std::path::Path,
+    unresolved: &[crate::orchestration::prereq_resolve::Unresolved],
+) -> Option<String> {
+    let mut trees: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for u in unresolved {
+        for file in &u.declared_by {
+            let file = root.join(file);
+            let Ok(rel) = file.strip_prefix(root) else {
+                continue;
+            };
+            let mut dir = root.to_path_buf();
+            for part in rel.parent().into_iter().flat_map(|p| p.components()) {
+                dir.push(part);
+                if dir.join(".git").exists() {
+                    trees.entry(dir.clone()).or_default().insert(u.name.clone());
+                    break;
+                }
+            }
+        }
+    }
+    if trees.is_empty() {
+        return None;
+    }
+    let mut m = String::from(
+        "\nSome of these are declared by packages inside a nested git checkout \
+         (a vendored tree). Package discovery searches the whole workspace, as colcon \
+         does, so its packages are workspace packages and their <depend>s are checked:\n",
+    );
+    for (tree, names) in &trees {
+        let shown = tree.strip_prefix(root).unwrap_or(tree);
+        m.push_str(&format!(
+            "  {}/ — {}\n",
+            shown.display(),
+            names.iter().cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    m.push_str(
+        "If no image uses a tree's packages, put an empty `COLCON_IGNORE` file at its \
+         root, or pass `--base-paths` with the directories that hold your own packages.\n",
+    );
+    Some(m)
 }
 
 /// The note for names declared only as `<test_depend>` that resolve to
@@ -12987,6 +13047,7 @@ fn report_declared_depends(
     )>,
     from_snapshot: Vec<String>,
     snapshot_ref: Option<String>,
+    vendored: Option<String>,
 ) -> Result<()> {
     if !wrong_role.is_empty() {
         let mut m = format!(
@@ -13052,6 +13113,9 @@ fn report_declared_depends(
             u.name,
             u.declared_by.join(", ")
         ));
+    }
+    if let Some(v) = &vendored {
+        msg.push_str(v);
     }
     msg.push_str(
         "\nEach must be one of: a package in this workspace, a message package \

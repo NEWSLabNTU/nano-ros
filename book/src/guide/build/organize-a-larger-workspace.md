@@ -273,6 +273,13 @@ entry. A `set()` of your own in the entry still replaces it.
   `nros configure --migrate` in the workspace; it moves the file into a
   bringup package, creating `src/<package>_bringup` when there is none, and
   prints every file it moves.
+- **A bringup outside `src/` is "in no workspace".** Put an empty
+  `.colcon_workspace` file at the workspace root; a bringup anywhere below it,
+  such as `images/<bringup>/`, then belongs to it.
+- **`<depend>` names resolve to nothing, declared by packages you never
+  wrote.** Package discovery searches the whole workspace, as colcon does,
+  including vendored trees such as a git submodule under `external/`. If no
+  image uses a tree's packages, put an empty `COLCON_IGNORE` file at its root.
 - **`nros run <node>` lists images instead of running.** The bringup has
   more than one node or image. Name `<bringup>:<image>`.
 - **An edit to the image row changes nothing.** A hand-written
