@@ -72,3 +72,122 @@ pub trait StartStopBoardEntry: BoardEntry {
     /// close the session. Returns once nothing of the image runs.
     fn stop(running: Self::Running);
 }
+
+/// Where a start/stop entry keeps its board's [`StartStopBoardEntry::Running`]
+/// between the two exports, with the exports' rules: one start per process
+/// ([`Self::claim`] answers `false` after the first), a stop with nothing
+/// running is a no-op ([`Self::take`] answers `None`), and so is a stop that
+/// races a start still in progress. `nros::main!` emits one as a `static`;
+/// it needs no `std`, so the entry it is emitted into needs none either.
+#[cfg(target_has_atomic = "8")]
+pub struct RunningSlot<R> {
+    state: core::sync::atomic::AtomicU8,
+    running: core::cell::UnsafeCell<Option<R>>,
+}
+
+#[cfg(target_has_atomic = "8")]
+const SLOT_NEVER: u8 = 0;
+#[cfg(target_has_atomic = "8")]
+const SLOT_STARTING: u8 = 1;
+#[cfg(target_has_atomic = "8")]
+const SLOT_RUNNING: u8 = 2;
+#[cfg(target_has_atomic = "8")]
+const SLOT_DONE: u8 = 3;
+
+// SAFETY: `running` is written only by the one thread that won `claim`, before
+// `state` is released as RUNNING, and read only by the one thread that wins
+// RUNNING -> DONE; the atomic orders the two.
+#[cfg(target_has_atomic = "8")]
+unsafe impl<R: Send> Sync for RunningSlot<R> {}
+
+#[cfg(target_has_atomic = "8")]
+impl<R> Default for RunningSlot<R> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_has_atomic = "8")]
+impl<R> RunningSlot<R> {
+    /// An empty slot, never started.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            state: core::sync::atomic::AtomicU8::new(SLOT_NEVER),
+            running: core::cell::UnsafeCell::new(None),
+        }
+    }
+
+    /// Claim this process's one start. `false` once any start has claimed it.
+    pub fn claim(&self) -> bool {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire};
+        self.state
+            .compare_exchange(SLOT_NEVER, SLOT_STARTING, AcqRel, Acquire)
+            .is_ok()
+    }
+
+    /// The claimed start succeeded: hold `running` until [`Self::take`].
+    /// Called only by the thread whose [`Self::claim`] answered `true`;
+    /// anything else hands `running` back.
+    pub fn put(&self, running: R) -> Result<(), R> {
+        use core::sync::atomic::Ordering::{Acquire, Release};
+        if self.state.load(Acquire) != SLOT_STARTING {
+            return Err(running);
+        }
+        // SAFETY: STARTING is held by the claimant alone, and no `take` reads
+        // the cell before the RUNNING store below.
+        unsafe { *self.running.get() = Some(running) };
+        self.state.store(SLOT_RUNNING, Release);
+        Ok(())
+    }
+
+    /// The claimed start failed; the slot stays empty for good.
+    pub fn fail(&self) {
+        self.state
+            .store(SLOT_DONE, core::sync::atomic::Ordering::Release);
+    }
+
+    /// What a successful start put, once. `None` when nothing is running.
+    pub fn take(&self) -> Option<R> {
+        use core::sync::atomic::Ordering::{AcqRel, Acquire};
+        if self
+            .state
+            .compare_exchange(SLOT_RUNNING, SLOT_DONE, AcqRel, Acquire)
+            .is_err()
+        {
+            return None;
+        }
+        // SAFETY: this thread won RUNNING -> DONE, so it alone reads the cell,
+        // after the claimant's write (ordered by the Acquire above).
+        unsafe { (*self.running.get()).take() }
+    }
+}
+
+#[cfg(all(test, target_has_atomic = "8"))]
+mod tests {
+    use super::RunningSlot;
+
+    #[test]
+    fn a_slot_starts_once_and_stops_once() {
+        let slot = RunningSlot::<u32>::new();
+        assert_eq!(slot.take(), None, "a stop before any start is a no-op");
+        assert!(slot.claim());
+        assert_eq!(slot.take(), None, "a stop racing a start finds nothing");
+        assert!(!slot.claim(), "one start per process");
+        assert_eq!(slot.put(7), Ok(()));
+        assert_eq!(slot.put(8), Err(8), "a second put is handed back");
+        assert_eq!(slot.take(), Some(7));
+        assert_eq!(slot.take(), None, "a second stop is a no-op");
+        assert!(!slot.claim(), "no restart after a stop");
+    }
+
+    #[test]
+    fn a_failed_start_leaves_the_slot_empty_for_good() {
+        let slot = RunningSlot::<u32>::new();
+        assert!(slot.claim());
+        slot.fail();
+        assert_eq!(slot.take(), None);
+        assert!(!slot.claim());
+        assert_eq!(slot.put(1), Err(1));
+    }
+}

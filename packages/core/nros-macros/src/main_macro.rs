@@ -2878,13 +2878,11 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 )
             }
 
-            /// The running image, between `nros_app_start` and `nros_app_stop`.
-            static __NROS_APP: ::std::sync::Mutex<::core::option::Option<__NrosRunning>> =
-                ::std::sync::Mutex::new(::core::option::Option::None);
-            /// One start per process: a second session in one process is not
-            /// a shape the board claims.
-            static __NROS_APP_STARTED: ::core::sync::atomic::AtomicBool =
-                ::core::sync::atomic::AtomicBool::new(false);
+            /// The running image, between `nros_app_start` and `nros_app_stop`:
+            /// one start per process, and a stop with nothing running is a
+            /// no-op (`RunningSlot`'s rules).
+            static __NROS_APP: ::nros::__macro_support::nros_platform::RunningSlot<__NrosRunning> =
+                ::nros::__macro_support::nros_platform::RunningSlot::new();
 
             /// Start the image: spawn its sched-task threads and return once
             /// every one is running. `0` on success; `-1` when the image did
@@ -2892,16 +2890,19 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             /// `-2` when this process already started it once.
             #[unsafe(no_mangle)]
             pub extern "C" fn nros_app_start() -> i32 {
-                if __NROS_APP_STARTED.swap(true, ::core::sync::atomic::Ordering::SeqCst) {
+                if !__NROS_APP.claim() {
                     return -2;
                 }
                 match __nros_entry_start() {
-                    ::core::result::Result::Ok(running) => {
-                        *__NROS_APP.lock().unwrap_or_else(|p| p.into_inner()) =
-                            ::core::option::Option::Some(running);
-                        0
-                    }
+                    ::core::result::Result::Ok(running) => match __NROS_APP.put(running) {
+                        ::core::result::Result::Ok(()) => 0,
+                        ::core::result::Result::Err(running) => {
+                            <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::stop(running);
+                            -1
+                        }
+                    },
                     ::core::result::Result::Err(e) => {
+                        __NROS_APP.fail();
                         <#board_path as ::nros::__macro_support::nros_platform::BoardPrint>::println(
                             format_args!("nros: nros_app_start failed: {e:?}"),
                         );
@@ -2912,11 +2913,10 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
 
             /// Stop the image: signal its sched tasks, join their threads and
             /// close the session. A no-op when it is not running (never
-            /// started, failed to start, or already stopped).
+            /// started, failed to start, still starting, or already stopped).
             #[unsafe(no_mangle)]
             pub extern "C" fn nros_app_stop() {
-                let running = __NROS_APP.lock().unwrap_or_else(|p| p.into_inner()).take();
-                if let ::core::option::Option::Some(running) = running {
+                if let ::core::option::Option::Some(running) = __NROS_APP.take() {
                     <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::stop(running);
                 }
             }
