@@ -30,7 +30,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use eyre::{Result, WrapErr, bail, eyre};
@@ -99,9 +99,10 @@ pub struct Observed {
     pub refused: Vec<Refusal>,
 }
 
-// The model carries no image name and no digest, so this check reads the
-// model's LOCATION. GitHub #7587 replaces it: the tir level file gains the
-// model's sha256, and the check compares that instead.
+// The model carries no image name, so which image it belongs to is read from
+// its LOCATION. That alone passes a model rebuilt after the levels were
+// written, so [`model_matches_levels`] also compares the model's sha256 with
+// the one the image's tir level records (GitHub #7587).
 
 /// What the image check found: the image the model belongs to.
 pub fn image_of_model(model: &Path, image: Option<&str>) -> Result<String> {
@@ -181,6 +182,63 @@ pub fn image_of_model(model: &Path, image: Option<&str>) -> Result<String> {
 }
 
 /// Read the model at `path`.
+/// The build directory a model `nros configure` resolved into
+/// `<build>/nros/models/<bringup>/` sits in, where the image's levels are
+/// written too; `None` for a model anywhere else.
+fn build_root_of(model: &Path) -> Option<PathBuf> {
+    let models = model.parent()?.parent()?;
+    let nros = models.parent()?;
+    let build = nros.parent()?;
+    (models.file_name()? == "models"
+        && nros.file_name()? == "nros"
+        && build.file_name()? == "build")
+        .then(|| build.to_path_buf())
+}
+
+/// Refuse a model that is not the one `image`'s real-time levels were derived
+/// from: the tir level records the sha256 of its model (GitHub #7587), and a
+/// model edited or rebuilt since hashes differently. Checked against every
+/// current tir level of the image in the model's build directory; it passes
+/// when one of them names this model. Levels that state no hash (`null`, or
+/// written before the field existed) leave the location check to answer, as
+/// does a model outside a build directory.
+pub fn model_matches_levels(model: &Path, image: &str) -> Result<()> {
+    let Some(root) = build_root_of(model) else {
+        return Ok(());
+    };
+    let mut stated = Vec::new();
+    for f in crate::cmd::rt_levels::find(&root, &[nros_rt_driver::Emit::Tir])? {
+        if f.image != image || f.stale {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f.path)
+            .wrap_err_with(|| format!("reading {}", f.path.display()))?;
+        let level: Value =
+            serde_json::from_str(&text).map_err(|e| eyre!("reading {}: {e}", f.path.display()))?;
+        if let Some(h) = level["model_sha256"].as_str() {
+            stated.push((f.path, h.to_string()));
+        }
+    }
+    if stated.is_empty() {
+        return Ok(());
+    }
+    let mine = crate::codegen::entry::model_sha256(model).map_err(|e| eyre!(e))?;
+    if stated.iter().any(|(_, h)| *h == mine) {
+        return Ok(());
+    }
+    let levels = stated
+        .iter()
+        .map(|(p, h)| format!("{} names {h}", p.display()))
+        .collect::<Vec<_>>()
+        .join("; ");
+    bail!(
+        "{} (sha256 {mine}) is not the model image `{image}`'s real-time levels were derived \
+         from: {levels}. It was edited or rebuilt after them; rebuild the image, so the levels \
+         are its own, or pass the model they name",
+        model.display()
+    )
+}
+
 pub fn read_model(path: &Path) -> Result<SystemModel> {
     let text =
         std::fs::read_to_string(path).wrap_err_with(|| format!("reading {}", path.display()))?;
@@ -870,6 +928,7 @@ pub fn write(
     out: &Path,
 ) -> Result<Observed> {
     let image = image_of_model(model_path, image)?;
+    model_matches_levels(model_path, &image)?;
     let model = read_model(model_path)?;
     let o = reduce(d, &model, &image, commit)?;
     let mut text = serde_json::to_string_pretty(&o.doc)?;
@@ -1397,6 +1456,55 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("declares no image `nope`"), "{err}");
+    }
+
+    /// The image's tir level names the sha256 of its model: the same model
+    /// passes, one edited after the levels were written is refused naming
+    /// both hashes, and levels that state none leave the location check to
+    /// answer (GitHub #7587).
+    #[test]
+    fn a_model_edited_after_its_levels_is_refused() {
+        let (_tmp, model) =
+            bringup("[system]\nname = \"demo\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n[image.host]\n");
+        let build = build_root_of(&model).expect("a resolved model's build directory");
+        let rt = build.join("demo_bringup/nros/rt");
+        std::fs::create_dir_all(&rt).unwrap();
+        let tir = |hash: Value| {
+            let level = serde_json::json!({"schema": "nros-rt-tir", "version": 5,
+                "safety": false, "model_sha256": hash, "tir": {}});
+            std::fs::write(rt.join("host.tir.json"), level.to_string()).unwrap();
+        };
+        let built = crate::codegen::entry::model_sha256(&model).unwrap();
+
+        tir(serde_json::json!(built));
+        model_matches_levels(&model, "host").expect("the levels' own model");
+        // Another image's levels say nothing about this one.
+        model_matches_levels(&model, "other").expect("no levels of `other`");
+
+        std::fs::write(&model, "meta:\n  version: 6\nstructure: {nodes: []}\n").unwrap();
+        let err = model_matches_levels(&model, "host")
+            .unwrap_err()
+            .to_string();
+        let edited = crate::codegen::entry::model_sha256(&model).unwrap();
+        assert!(err.contains(&format!("(sha256 {edited})")), "{err}");
+        assert!(
+            err.contains(&format!("host.tir.json names {built}")),
+            "{err}"
+        );
+        assert!(err.contains("edited or rebuilt after them"), "{err}");
+
+        // A stale level (its run stopped before the compiler) is not the
+        // image's current one, and is not read.
+        std::fs::write(
+            rt.join(nros_rt_driver::LevelsTo::pending_file_name("host")),
+            "",
+        )
+        .unwrap();
+        model_matches_levels(&model, "host").expect("a stale level is not compared");
+        std::fs::remove_file(rt.join(nros_rt_driver::LevelsTo::pending_file_name("host"))).unwrap();
+
+        tir(Value::Null);
+        model_matches_levels(&model, "host").expect("no hash stated: the location check answers");
     }
 
     #[test]
