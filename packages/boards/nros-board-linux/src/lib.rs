@@ -1273,7 +1273,8 @@ fn boot_level_index(sched_tasks: &[SchedTaskSpec<'_>]) -> usize {
     (0..n).max_by_key(|&i| (level_of(i), i)).unwrap_or(0)
 }
 
-/// GitHub #7640 -- a running start/stop image: the boot level's thread, which
+// GitHub #7640.
+/// A running start/stop image: the boot level's thread, which
 /// owns the session and the other level threads, and what stopping it takes.
 pub struct LinuxRunning {
     ext_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,

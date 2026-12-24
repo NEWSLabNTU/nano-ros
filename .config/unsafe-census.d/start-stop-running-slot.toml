@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-platform"
+kind = "block"
+from = 17
+delta = 2
+reason = "GitHub #7640: nros_platform::RunningSlot holds a start/stop entry's Running between nros_app_start and nros_app_stop without std; one UnsafeCell write (the start claimant) and one read (the stop that wins RUNNING->DONE), ordered by an atomic state, plus the Sync impl that state justifies"
+
+[[change]]
+crate = "nros-platform"
+kind = "impl"
+from = 1
+delta = 1
+reason = "GitHub #7640: nros_platform::RunningSlot holds a start/stop entry's Running between nros_app_start and nros_app_stop without std; one UnsafeCell write (the start claimant) and one read (the stop that wins RUNNING->DONE), ordered by an atomic state, plus the Sync impl that state justifies"
