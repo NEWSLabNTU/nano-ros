@@ -1,18 +1,26 @@
 # The rta_check differential
 
 `src/rta_check.rs` ports rlm's proved response-time check
-(`RlmProofs.Check.answer` and `answerAll`) to Rust. This directory holds the
-evidence that the port answers as the Lean checker does:
+(`RlmProofs.Check.answer` and `answerAll`, and `answerTail` and
+`answerAllTail`, which charge a pass's tail to the jobs before it) to Rust.
+This directory holds the evidence that the port answers as the Lean checker
+does:
 
-- `cases.jsonl`: 600 cores in rlm's `rta-check` case format (version 1),
-  written by `scripts/dev/gen-rta-check-cases.py` (fixed seed). Each claim
+- `cases.jsonl`: 800 cores in rlm's `rta-check` case format, written by
+  `scripts/dev/gen-rta-check-cases.py` (fixed seed). Each claim
   holds the analysis's own fixed points for its task, left as found or
   perturbed (a bound one too small, an early start, a dropped job, less
   blocking, a shorter busy period, one unit less of the pass count than
   the check asks, a burst's bound at its period, or larger numbers than
   needed), and some cores state a premise as broken or leave it unstated.
+  The first 600 are version 1. The last 200 are version 2 and state a tail
+  with each level's cost (`facts.tail_cost`): most claims hold the fixed
+  points over the charged costs, some over the plain ones (so the charge
+  breaks the bound), and some cores have a task holding a level above its
+  own on a charged level (refused), leave a level's cost unlisted (cost 0),
+  or state no tail at all (the costs are not read).
 - `lean-answers.jsonl`: what rlm's `lake exe rta-check` prints for those
-  cases, at rlm commit `a8eb06b`.
+  cases, at rlm commit `v0.3.67`.
 
 The test `rta_check::tests::the_port_answers_every_generated_case_as_the_lean_checker_does`
 compares the port's answer to every one of them, and fails if the cases stop
