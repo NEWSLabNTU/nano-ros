@@ -233,6 +233,21 @@
       "bytes": 4288
     },
     {
+      "function": "_RNvMNtNtC14nros_rmw_zenoh4shim7sessionNtB_12ZenohSession24names_and_types_filtered",
+      "image": "demo_bringup@mps3-an536-freertos (examples/workspaces/levels-cpp/build/freertos-zenoh-mps3-an536-freertos-cfg476864784d-demo_bringup-mps3_an536/cmake/nros/stack-floor)",
+      "bytes": 4296
+    },
+    {
+      "function": "_RNvMNtNtC14nros_rmw_zenoh4shim7sessionNtB_12ZenohSession24names_and_types_filtered",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 4288
+    },
+    {
+      "function": "_RNvMNtNtC14nros_rmw_zenoh4shim7sessionNtB_12ZenohSession24names_and_types_filtered",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 4288
+    },
+    {
       "function": "_RNvMNtNtC9nros_node8executor4spinNtB_8Executor22ensure_parameter_store",
       "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
       "bytes": 8824
@@ -251,6 +266,166 @@
       "function": "_RNvYNtNtNtC9nros_node8executor4node4NodeNtNtC4nros4node15DeclarativeNode28declare_timer_with_autostart",
       "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
       "bytes": 5720
+    },
+    {
+      "function": "nros_cpp_node_declare_param_bool",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8392
+    },
+    {
+      "function": "nros_cpp_node_declare_param_bool",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8392
+    },
+    {
+      "function": "nros_cpp_node_declare_param_bool",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-rclcpp-compat-smoke-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_bool",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-topic-state-monitor-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_bool_array",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8448
+    },
+    {
+      "function": "nros_cpp_node_declare_param_bool_array",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8448
+    },
+    {
+      "function": "nros_cpp_node_declare_param_bool_array",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-rclcpp-compat-smoke-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_bool_array",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-topic-state-monitor-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_double",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8392
+    },
+    {
+      "function": "nros_cpp_node_declare_param_double",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8392
+    },
+    {
+      "function": "nros_cpp_node_declare_param_double",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-rclcpp-compat-smoke-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_double",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-topic-state-monitor-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_double_array",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8912
+    },
+    {
+      "function": "nros_cpp_node_declare_param_double_array",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8912
+    },
+    {
+      "function": "nros_cpp_node_declare_param_double_array",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-rclcpp-compat-smoke-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_double_array",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-topic-state-monitor-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_integer",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8392
+    },
+    {
+      "function": "nros_cpp_node_declare_param_integer",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8392
+    },
+    {
+      "function": "nros_cpp_node_declare_param_integer",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-rclcpp-compat-smoke-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_integer",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-topic-state-monitor-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_integer_array",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8912
+    },
+    {
+      "function": "nros_cpp_node_declare_param_integer_array",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8912
+    },
+    {
+      "function": "nros_cpp_node_declare_param_integer_array",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-rclcpp-compat-smoke-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_integer_array",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-topic-state-monitor-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_string",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8912
+    },
+    {
+      "function": "nros_cpp_node_declare_param_string",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8912
+    },
+    {
+      "function": "nros_cpp_node_declare_param_string",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-rclcpp-compat-smoke-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_string",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-topic-state-monitor-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_string_array",
+      "image": "rclcpp_compat_smoke@mps2-an385-freertos (examples/templates/rclcpp-compat-smoke/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8400
+    },
+    {
+      "function": "nros_cpp_node_declare_param_string_array",
+      "image": "topic_state_monitor@mps2-an385-freertos (examples/templates/topic-state-monitor-port/mps2-an385-freertos/build-zenoh/nros/stack-floor)",
+      "bytes": 8400
+    },
+    {
+      "function": "nros_cpp_node_declare_param_string_array",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-rclcpp-compat-smoke-zenoh/nros/stack-floor)",
+      "bytes": 8424
+    },
+    {
+      "function": "nros_cpp_node_declare_param_string_array",
+      "image": "zephyr@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-cpp-port-topic-state-monitor-zenoh/nros/stack-floor)",
+      "bytes": 8424
     }
   ]
 }
