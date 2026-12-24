@@ -2271,7 +2271,7 @@ Commands:
   chains       The chain waterfall: per event chain and input route, each step's terms, their sum against the chain's `max_latency`, and whether the requirement is met, missed or not shown (naming what is missing)
   sensitivity  Sensitivity: per callback with a stated C, how far that C can grow before a verdict that holds today is lost, and which callback is first not shown to meet its deadline
   compare      Bound against observation: per callback, the observed maxima of a run (response time, execution time, missed deadlines) beside the bounds the analysis gave. An observation above its bound is an error: the bound was not one, so a fact it rests on is wrong
-  export       Export the image's levels for other tools: `json` (the four levels in one versioned document) or `dot` (a Graphviz graph: the levels, the topics, or the event chains)
+  export       Export the image's levels for other tools: `json` (the four levels in one versioned document), `dot` (a Graphviz graph: the levels, the topics, or the event chains) or `amalthea` (an Eclipse APP4MC model for a third-party timing tool)
   report       Write every view and the findings into one self-contained HTML page that needs no network, for review or to attach to a pull request
   help         Print this message or the help of the given subcommand(s)
 
@@ -2387,7 +2387,7 @@ Options:
 #### `nros rt export`
 
 ```text
-Export the image's levels for other tools: `json` (the four levels in one versioned document) or `dot` (a Graphviz graph: the levels, the topics, or the event chains)
+Export the image's levels for other tools: `json` (the four levels in one versioned document), `dot` (a Graphviz graph: the levels, the topics, or the event chains) or `amalthea` (an Eclipse APP4MC model for a third-party timing tool)
 
 Usage: nros rt export [OPTIONS] --format <FORMAT> [IMAGE]
 
@@ -2405,8 +2405,9 @@ Options:
           What to write
 
           Possible values:
-          - json: The four level files in one versioned document
-          - dot:  A Graphviz graph (`--graph`)
+          - json:     The four level files in one versioned document
+          - dot:      A Graphviz graph (`--graph`)
+          - amalthea: An Eclipse APP4MC AMALTHEA model (XMI, `.amxmi`): cores, tasks, runnables, priorities, activations and event chains
 
       --graph <GRAPH>
           With `--format dot`, which graph
