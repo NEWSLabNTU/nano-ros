@@ -463,6 +463,10 @@ fn built_row_binary(
 /// is a red naming the row, never a silent drop; one with no stamp was not
 /// built here and counts as not located.
 ///
+/// GitHub #7668 -- the red names EVERY stale row at once, each with its own
+/// rebuild command. It used to panic on the first, so a reused fixture tree
+/// took one run per leftover row to clear.
+///
 /// One batched signature run for every row (release blocker B39): checked one
 /// row at a time, ~0.2 s of bash each, the tier2-nightly lane's ~400 rows
 /// spent this test's whole 60 s before a symbol was read.
@@ -478,15 +482,22 @@ fn current_builds(
         ids.len(),
         started.elapsed()
     );
-    located
-        .into_iter()
-        .zip(verdicts)
-        .filter_map(|(located, verdict)| match verdict {
-            Ok(true) => Some(located),
-            Ok(false) => None,
-            Err(e) => panic!("rmw-coordinate-truth: {e}"),
-        })
-        .collect()
+    let mut current = Vec::new();
+    let mut stale = Vec::new();
+    for (located, verdict) in located.into_iter().zip(verdicts) {
+        match verdict {
+            Ok(true) => current.push(located),
+            Ok(false) => {}
+            Err(e) => stale.push(e.to_string()),
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "rmw-coordinate-truth: {} located build(s) are not this checkout's:\n  {}",
+        stale.len(),
+        stale.join("\n  ")
+    );
+    current
 }
 
 /// Issue 1875 -- can this ELF run as a process on THIS machine? Compares the
@@ -1033,21 +1044,24 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
             targets.push((row, bin));
         }
     }
-    let targets: Vec<_> = current_builds(targets)
-        .into_iter()
-        .filter(|(_, bin)| {
-            // Issue 1875 -- an image for another machine is not a host process.
-            // A host that registers `qemu-arm` in binfmt_misc STARTS an ARM
-            // firmware under user-mode QEMU, where it dies before its session,
-            // so every cross row read as "did not reach node registration".
-            // Its own QEMU cell boots it; this test asks the host-runnable ones.
-            let host = runs_on_this_host(bin);
-            if !host {
-                cross += 1;
-            }
-            host
-        })
-        .collect();
+    // Issue 1875 -- an image for another machine is not a host process.
+    // A host that registers `qemu-arm` in binfmt_misc STARTS an ARM
+    // firmware under user-mode QEMU, where it dies before its session,
+    // so every cross row read as "did not reach node registration".
+    // Its own QEMU cell boots it; this test asks the host-runnable ones.
+    //
+    // GitHub #7668 -- filtered BEFORE the freshness check: a stale stamp on
+    // an image this test never runs is that image's QEMU cell's concern, and
+    // failing here on one made a reused fixture tree red for rows the run
+    // could not have judged anyway.
+    targets.retain(|(_, bin)| {
+        let host = runs_on_this_host(bin);
+        if !host {
+            cross += 1;
+        }
+        host
+    });
+    let targets: Vec<_> = current_builds(targets);
     let located = targets.len();
     // Issue 1933 — every row's baked locator, read once, here, on the test
     // thread: an `unmet!` names its row instead of failing a pool worker.

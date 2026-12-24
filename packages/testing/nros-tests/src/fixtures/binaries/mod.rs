@@ -2805,12 +2805,7 @@ pub fn workspace_row_build_is_current(fixture_id: &str) -> TestResult<bool> {
     if actual.trim_end() == expected {
         Ok(true)
     } else {
-        Err(TestError::BuildFailed(format!(
-            "Workspace fixture {fixture_id} is stale: {} records a build of other \
-             inputs than this checkout's. Rebuild it (`just linux \
-             build-workspace-fixtures`, or the lane's own build).",
-            stamp.display()
-        )))
+        Err(stale_workspace_row(fixture_id, &stamp))
     }
 }
 
@@ -2856,15 +2851,42 @@ pub fn workspace_rows_build_are_current(fixture_ids: &[&str]) -> TestResult<Vec<
             if actual.trim_end() == expected {
                 Ok(true)
             } else {
-                Err(TestError::BuildFailed(format!(
-                    "Workspace fixture {id} is stale: {} records a build of other \
-                     inputs than this checkout's. Rebuild it (`just linux \
-                     build-workspace-fixtures`, or the lane's own build).",
-                    stamp.display()
-                )))
+                Err(stale_workspace_row(id, &stamp))
             }
         })
         .collect())
+}
+
+/// The STALE verdict for a workspace row, naming the command that rebuilds
+/// that one row. GitHub #7668: the message used to name `just linux
+/// build-workspace-fixtures` for every row, which builds none of the
+/// threadx, nuttx, freertos or baremetal rows a stale stamp can belong to.
+fn stale_workspace_row(fixture_id: &str, stamp: &Path) -> TestError {
+    TestError::BuildFailed(format!(
+        "Workspace fixture {fixture_id} is stale: {} records a build of other \
+         inputs than this checkout's. Rebuild it (`{}`).",
+        stamp.display(),
+        workspace_row_rebuild_command(fixture_id)
+    ))
+}
+
+/// The command that rebuilds ONE workspace row: the row's own platform and
+/// language, narrowed to its id. Only rows this script builds write the
+/// `.inputsig` stamp a stale verdict reads (the Zephyr west rows do not), so
+/// this is the builder for every row such a verdict can name.
+fn workspace_row_rebuild_command(fixture_id: &str) -> String {
+    match crate::fixtures::lane::manifest_rows()
+        .iter()
+        .find(|row| row.kind == "workspace_fixture" && row.id == fixture_id)
+    {
+        Some(row) => format!(
+            "scripts/build/workspace-fixtures-build.sh {} {} --id {fixture_id}",
+            row.coord.0, row.coord.1
+        ),
+        None => {
+            format!("scripts/build/workspace-fixtures-build.sh <platform> <lang> --id {fixture_id}")
+        }
+    }
 }
 
 /// `id -> signature` for each manifest record, from one `--batch` run.
@@ -9961,6 +9983,27 @@ pub fn build_qemu_rtic_action_client() -> TestResult<&'static Path> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub #7668 -- a stale row's verdict names the command that rebuilds
+    /// THAT row (its own platform and language), not the linux recipe, which
+    /// builds no threadx, nuttx, freertos or baremetal row.
+    #[test]
+    fn a_stale_row_names_its_own_rebuild_command() {
+        let row = crate::fixtures::lane::manifest_rows()
+            .iter()
+            .find(|r| r.kind == "workspace_fixture" && r.coord.0 == "threadx-linux")
+            .expect("the manifest declares a threadx-linux workspace row");
+        let msg = stale_workspace_row(&row.id, Path::new("/stamp")).to_string();
+        let want = format!(
+            "scripts/build/workspace-fixtures-build.sh threadx-linux {} --id {}",
+            row.coord.1, row.id
+        );
+        assert!(msg.contains(&want), "{msg}");
+        assert!(
+            !msg.contains("just linux build-workspace-fixtures"),
+            "{msg}"
+        );
+    }
 
     /// Issue 2707 -- both CMake spellings of the `RERUN_CMAKE` edge are found,
     /// and an edge that only NAMES `build.ninja` as an input is not.
