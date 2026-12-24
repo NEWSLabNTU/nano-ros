@@ -51,6 +51,7 @@ pub mod print;
 pub mod rtic_entry;
 pub mod runtime;
 pub mod sched_task;
+pub mod start_stop;
 
 pub use config::BoardConfig;
 pub use dispatch::DispatchStrategy;
@@ -66,6 +67,7 @@ pub use sched_task::{
     PriorityDirection, SchedTaskSpec, SchedTaskSpinGap, boot_sched_task_index,
     freertos_priority_for, posix_nice_for, threadx_priority_for,
 };
+pub use start_stop::{StartError, StartStopBoardEntry};
 
 // Phase 313 W1 (issue #0243) — the phase-214.K.1 `NodeRuntime` →
 // `NodeDispatchRuntime` deprecation alias is removed (its one-release cycle long
