@@ -24,6 +24,12 @@ The published rustdoc is built from the current `main` branch with the
 - Executor-driven app? → [`nros::Executor`](../api/rust/nros/struct.Executor.html)
 - Polling or callbacks? → [Two ways to receive](../background/execution-model.md#two-ways-to-receive),
   the two layers of the API and when to use each.
+- Waiting, or backing off a retry? → a timer, never a sleep. Node code has
+  no sleep in any of the three languages: a callback that sleeps stops the
+  transport on its thread for the whole wait. Declare a timer and reset or
+  cancel it from the callback. A thread you start yourself, which no executor
+  runs, uses its operating system's own sleep.
+  [`nros::time`](../api/rust/nros/time/index.html) is the monotonic clock.
 
 ## How to read the rustdoc
 

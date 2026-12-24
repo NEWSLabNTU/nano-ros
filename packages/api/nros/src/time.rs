@@ -38,6 +38,17 @@
 //! while nobody compares them, and the whole purpose of this module is `dt`
 //! across callbacks the executor scheduled.
 
+//! # No sleep
+//!
+//! There is deliberately no `sleep` or `yield_now` here, and neither the C nor
+//! the C++ API has one either. A callback that sleeps stops the transport on
+//! its thread for the whole wait, so node code waits with a timer instead:
+//! declare one and reset or cancel it from the callback for a back-off. A
+//! thread you start yourself, which no executor runs, uses its operating
+//! system's own sleep (`std::thread::sleep`, or the RTOS's delay). The
+//! platform's `nros_platform_sleep_*` symbols belong to the board layer;
+//! node code that declares them ties itself to one platform's linkage.
+
 #![allow(clippy::module_name_repetitions)]
 
 use core::time::Duration;
