@@ -38,6 +38,9 @@ In `pre-push` (NROS_PRE_PUSH=1, set by .githooks/pre-push) a refusal is a
 WARNING and exits 0 (#5382 ruling 2): pull-request CI and the merge queue run
 the same judge and refuse, and refusing the push left an author with no west
 workspace no way to reach the dispatch route, which needs the branch pushed.
+The gate harness captures a passing gate's output, so the WARNING is shown
+only because the harness's nextest config prints this gate's output after the
+run (GitHub #7620); the self-test refuses that override's removal.
 
 The census half of the snapshot (the NROS_DERIVED_* counts, issue 2886's
 class) needs no listing: `island-shaped-workspace` diffs it against the
@@ -78,6 +81,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python < 3.11
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
@@ -241,6 +249,29 @@ def require(argv, cwd=ROOT):
         return 0
     print(msg, file=sys.stdout if ok else sys.stderr)
     return 0 if ok else 1
+
+
+GATE_NEXTEST = ROOT / "packages" / "testing" / "nros-gates" / ".config" / "nextest.toml"
+GATE_ID = "fast::check::%s" % NAME
+SHOWN_ON_PASS = {"final", "immediate", "immediate-final"}
+
+
+def warning_shown_on_pass(path=GATE_NEXTEST):
+    """True when the gate harness prints this gate's output on a pass, else
+    why not. The pre-push WARNING is a PASSING run's output, which nextest
+    captures and drops unless an override shows it (GitHub #7620)."""
+    try:
+        with open(path, "rb") as f:
+            cfg = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        return "cannot read %s: %s" % (path, e)
+    want = "test(=%s)" % GATE_ID
+    for o in cfg.get("profile", {}).get("default", {}).get("overrides", []):
+        if o.get("filter") == want and o.get("success-output") in SHOWN_ON_PASS:
+            return True
+    return ("%s has no override with filter %r and success-output in %s, so the pre-push "
+            "WARNING would be captured and never shown (GitHub #7620)"
+            % (path, want, sorted(SHOWN_ON_PASS)))
 
 
 def self_test():
@@ -477,6 +508,10 @@ def self_test():
         failures += 1
     # The shared rule for every machine-read trailer, run on the fast line here.
     if commit_trailers.self_test() != 0:
+        failures += 1
+    shown = warning_shown_on_pass()
+    if shown is not True:
+        print("self-test: %s" % shown)
         failures += 1
     print("%s self-test: %s" % (NAME, "FAILED (%d)" % failures if failures else "ok"))
     return 1 if failures else 0

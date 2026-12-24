@@ -30,6 +30,19 @@ default-filter = "not test(/^(post-build|live|manual|verb)::/)"
 filter = "test(=build::check::built-feature-sets-clippy)"
 slow-timeout = { period = "120s", terminate-after = 40 }
 
+# GitHub #7620. In pre-push (`NROS_PRE_PUSH=1`) this gate turns a missing
+# `Island-Snapshot:` trailer into a WARNING and passes, as #5382 ruled: refusing
+# the push would leave an author with no west workspace no way to reach the
+# dispatch route. A passing test's output is captured, so the warning never
+# reached the author, and the first sign was the hosted `check / fast` going
+# red. "final" prints this gate's output after the run's summary, where the
+# `git push` output ends; on a branch that edits no island input it is two
+# lines. `check-island-snapshot-inputs.py --self-test` refuses this override's
+# removal.
+[[profile.default.overrides]]
+filter = "test(=fast::check::island-snapshot-inputs)"
+success-output = "final"
+
 [profile.default.junit]
 path = "junit.xml"
 store-success-output = false
