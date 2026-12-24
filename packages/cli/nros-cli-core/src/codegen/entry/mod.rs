@@ -2645,6 +2645,98 @@ contracts: {}
         );
     }
 
+    /// GitHub #7692 -- a node the stock ament macros register declares no
+    /// callback groups, so `group_tasks = { default = "<task>" }` is the
+    /// binding it can carry: it places the whole node on that sched task. A
+    /// node that declares groups and also binds its default group keeps both
+    /// rows, on the task each names.
+    #[test]
+    fn a_default_group_binding_places_a_node_that_declares_no_groups() {
+        use crate::orchestration::cargo_metadata_schema::{SchedTaskDef, SchedTaskRtosSpec};
+        use nros_orchestration_ir::DEFAULT_CALLBACK_GROUP as DEFAULT;
+        use std::path::PathBuf;
+
+        let task = |period_us: u64, priority: i64| SchedTaskDef {
+            spin_period_us: Some(period_us),
+            posix: Some(SchedTaskRtosSpec {
+                priority: nros_orchestration_ir::Priority::Level(priority),
+                cpus: None,
+                nice: None,
+                uclamp: None,
+                stack_bytes: None,
+                preempt_threshold: None,
+                time_slice_us: None,
+                sched_class: None,
+                core: None,
+                deadline_us: None,
+                budget_us: None,
+                period_us: None,
+            }),
+            ..Default::default()
+        };
+        let node = |name: &str, declared: &[&str], bound: &[(&str, &str)]| PlanNode {
+            pkg: format!("{name}_pkg"),
+            exec: format!("{name}_node"),
+            name: Some(name.into()),
+            namespace: None,
+            class_name: None,
+            class_header: None,
+            class_factory: true,
+            lang: Some(Lang::Cpp),
+            shape: None,
+            qos_overrides: Vec::new(),
+            params: Vec::new(),
+            remaps: Vec::new(),
+            callback_groups: declared.iter().map(|g| (*g).to_string()).collect(),
+            sched_context: None,
+            group_tasks: bound
+                .iter()
+                .map(|(g, t)| ((*g).to_string(), (*t).to_string()))
+                .collect(),
+            stack_bytes: None,
+        };
+        let mut plan = Plan {
+            board: "linux".into(),
+            nodes: vec![
+                node("stock", &[], &[(DEFAULT, "low")]),
+                node("mixed", &["ctrl"], &[("ctrl", "high"), (DEFAULT, "high")]),
+            ],
+            depfile_paths: vec![],
+            bringup: "demo".into(),
+            launch_file: PathBuf::from("/tmp/x.launch.xml"),
+            managed_nodes: Vec::new(),
+            param_services: false,
+            safety: None,
+            sched_tasks: BTreeMap::from([
+                ("high".to_string(), task(10_000, 80)),
+                ("low".to_string(), task(100_000, 10)),
+            ]),
+            node_overrides: Vec::new(),
+            resolved_sched_tasks: None,
+            session: Default::default(),
+        };
+
+        resolve_plan_sched(&mut plan, "posix").expect("resolve_plan_sched should succeed");
+
+        let table = plan.resolved_sched_tasks.as_ref().expect("resolved");
+        assert_eq!(table.sched_tasks[0].name, "high");
+        assert_eq!(table.sched_tasks[1].name, "low");
+        let member = |node: &str, group: &str| (node.to_string(), group.to_string());
+        assert_eq!(table.sched_tasks[1].members, vec![member("stock", DEFAULT)]);
+        assert_eq!(plan.nodes[0].sched_context, Some(1), "stock runs on low");
+        assert!(
+            table.sched_tasks[0]
+                .members
+                .contains(&member("mixed", "ctrl"))
+                && table.sched_tasks[0]
+                    .members
+                    .contains(&member("mixed", DEFAULT)),
+            "both of mixed's rows are high members: {:?}",
+            table.sched_tasks[0].members
+        );
+        assert_eq!(plan.nodes[1].sched_context, Some(0), "mixed runs on high");
+    }
+
     /// Phase 269 (W4) — resolve_plan_sched on a plan with no sched tasks, no overrides,
     /// and no callback groups is a no-op (resolved_sched_tasks stays None).
     /// issue 0794 — the emitter set `NROS_BOOT_SET_NODE_NAME` and nothing else,

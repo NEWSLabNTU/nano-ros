@@ -54,6 +54,26 @@ rate-monotonic assignment, EDF, priority inversion) belongs to
    group_tasks = { telem = "low" }
    ```
 
+   The group id `default` names the node's default group: every callback
+   its code creates in no named group. Every node has one, so binding it
+   needs no change to the code. It is how you place a node whose package
+   registers it with `rclcpp_components_register_node` or
+   `autoware_agnocast_wrapper_register_node`, which declare no callback
+   groups. Such a node runs all its callbacks on the task you name:
+
+   ```toml
+   [[component]]
+   pkg = "stop_mode_pkg"
+   class = "stop_mode_pkg::StopModeOperator"
+   name = "stop_mode_operator"
+   group_tasks = { default = "high" }
+   ```
+
+   A node that also has named groups keeps the `default` binding beside
+   them. If its groups then name more than one task, it is a node whose
+   groups span sched tasks, and runs on one executor (see
+   [NROS-0069](../../reference/diagnostic-codes.md#NROS-0069)).
+
 3. Declare the sched tasks. A key on `[tasks.<name>]` applies on every
    platform; a key on `[tasks.<name>.<rtos>]` applies only there:
 
