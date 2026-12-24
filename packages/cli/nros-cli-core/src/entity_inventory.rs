@@ -1116,9 +1116,14 @@ impl Declaration {
 /// One component's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComponentEntities {
-    /// ament package the component lives in.
+    /// ament package the component lives in. A row only the model states
+    /// (no registered component behind it) carries the node FQN here instead,
+    /// because the model names nodes, not packages.
     pub pkg: String,
-    /// The `NAME` the register call gave it -- the launch `exec`.
+    /// On a registration-side row, the `NAME` the register call gave it -- the
+    /// launch `exec`. Once composed with a model, a launched component's row is
+    /// keyed by the launch NODE name, with the executable in `class` when the
+    /// two differ (GitHub #7629, #7699).
     pub component: String,
     /// The qualified C++ class, so a refusal names something a user can grep.
     pub class: String,
@@ -1146,6 +1151,9 @@ enum LaunchPairing<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct NodeLaunch {
     node: String,
+    // GitHub #7699 -- the node's FQN, which `entity_inventory.json` states
+    // beside the row so a consumer never re-derives it.
+    fqn: String,
     pkg: Option<String>,
     exec: String,
 }
@@ -5074,6 +5082,7 @@ impl EntityInventory {
             .filter_map(|(fqn, n)| {
                 Some(NodeLaunch {
                     node: fqn.rsplit('/').next().unwrap_or(fqn).to_string(),
+                    fqn: fqn.clone(),
                     pkg: n.pkg.clone(),
                     exec: n.exec.clone()?,
                 })
@@ -5739,12 +5748,18 @@ impl EntityInventory {
                 continue;
             };
             seen.push(key);
-            out.insert(merged_instance(
-                decl_row,
-                model_row,
-                &decl_row.component,
-                &decl_row.class,
-            ));
+            // GitHub #7699 -- a component the launch tree runs under another
+            // node name is keyed by that NODE name, with the executable in
+            // `class`, exactly as the several-instance arm above keys each
+            // instance. Keyed by the executable, its row disagreed with every
+            // file that names launch nodes (the priority plan's members, the
+            // model), and a consumer joining the two lost the node.
+            let (component, class) = if key == decl_row.component {
+                (decl_row.component.as_str(), decl_row.class.as_str())
+            } else {
+                (model_row.component.as_str(), decl_row.component.as_str())
+            };
+            out.insert(merged_instance(decl_row, model_row, component, class));
         }
 
         for (name, row) in &model_rows {
@@ -5792,6 +5807,19 @@ impl EntityInventory {
             [one] => LaunchPairing::Name(one),
             _ => LaunchPairing::Each(via),
         }
+    }
+
+    /// GitHub #7699 -- the launch node a row describes, when exactly one does:
+    /// a launched row is keyed by its node name, and its `pkg` is either the
+    /// node FQN (a model-only row) or the ament package the launch node runs
+    /// from. `None` for a row no launch node runs (a registered component the
+    /// image does not start) and for an inventory that saw no model.
+    fn launch_of(&self, c: &ComponentEntities) -> Option<&NodeLaunch> {
+        let mut hits = self.node_launch.iter().filter(|l| {
+            l.node == c.component && (l.fqn == c.pkg || l.pkg.as_deref().is_none_or(|p| p == c.pkg))
+        });
+        let one = hits.next()?;
+        hits.next().is_none().then_some(one)
     }
 
     /// phase-454 W12 -- this inventory with its component ROWS replaced.
@@ -7007,6 +7035,16 @@ impl EntityInventory {
                 m.insert("component".into(), c.component.clone().into());
                 m.insert("class".into(), c.class.clone().into());
                 m.insert("declaration".into(), c.declaration.tag().into());
+                if let Some(l) = self.launch_of(c) {
+                    let mut launch = serde_json::Map::new();
+                    launch.insert("node".into(), l.node.clone().into());
+                    launch.insert("fqn".into(), l.fqn.clone().into());
+                    if let Some(p) = &l.pkg {
+                        launch.insert("pkg".into(), p.clone().into());
+                    }
+                    launch.insert("exec".into(), l.exec.clone().into());
+                    m.insert("launch".into(), launch.into());
+                }
                 m.insert(
                     "entities".into(),
                     c.declaration
@@ -15666,17 +15704,57 @@ contracts:
             "the contract describes the node this component runs as: {:?}",
             merged.derive()
         );
+        // GitHub #7699 -- the row is keyed by the NODE name, the name the
+        // priority plan's members and the model use, with the executable in
+        // `class`; and the executable's name is no row of its own.
         let row = merged
             .components()
             .into_iter()
-            .find(|c| c.component == "stop_mode_operator_node")
-            .expect("the registered row");
+            .find(|c| c.component == "stop_mode_operator")
+            .expect("the registered row, keyed by its launch node");
+        assert_eq!(
+            (row.pkg.as_str(), row.class.as_str()),
+            ("op_pkg", "stop_mode_operator_node"),
+            "the ament package and the executable stay on the row: {row:?}"
+        );
+        assert!(
+            merged
+                .components()
+                .iter()
+                .all(|c| c.component != "stop_mode_operator_node"),
+            "the executable's name is no row of its own"
+        );
+        assert_eq!(
+            merged
+                .instances_of("op_pkg", "stop_mode_operator_node")
+                .len(),
+            1,
+            "the component's instance is still found by its registered name"
+        );
         assert!(
             row.declaration
                 .entities()
                 .iter()
                 .any(|e| e.kind == EntityKind::Publisher),
             "its declaration is the contract's: {row:?}"
+        );
+        // And `entity_inventory.json` states the launch node beside the row.
+        let doc: serde_json::Value =
+            serde_json::from_str(&merged.to_json()).expect("the inventory is JSON");
+        let rows = doc["components"].as_array().expect("components");
+        let json_row = rows
+            .iter()
+            .find(|r| r["component"] == "stop_mode_operator")
+            .expect("the JSON row");
+        assert_eq!(
+            json_row["launch"],
+            serde_json::json!({
+                "node": "stop_mode_operator",
+                "fqn": "/stop_mode_operator",
+                "pkg": "op_pkg",
+                "exec": "stop_mode_operator_node",
+            }),
+            "{json_row}"
         );
 
         // The package is part of the key: the same executable name in another
