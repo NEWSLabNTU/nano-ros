@@ -109,6 +109,8 @@ packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/declare_calls.ji
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/launch_remap_install.jinja
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/launch_remap_table.jinja
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/pack.toml
+packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/qos_deadline_install.jinja
+packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/qos_deadline_table.jinja
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/session_properties_install.jinja
 packages/cli/nros-cli-core/src/codegen/entry/packs/entry/shared/session_properties_table.jinja
 packages/cli/nros-cli-core/testdata/entry-packs/zig/entry.zig.jinja
