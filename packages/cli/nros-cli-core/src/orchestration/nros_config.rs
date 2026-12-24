@@ -377,13 +377,18 @@ impl NrosConfig {
                         message: format!("{e:#}"),
                     }
                 })?;
+            // An absent `[system] rmw` has nothing to check here: every image
+            // then states its own, and the build refuses the one that does
+            // not (GitHub #7693).
             for (name, entry) in &bringup_packages {
-                rmws.resolve(&entry.system.system.rmw).map_err(|source| {
-                    NrosConfigError::InvalidSystemRmw {
+                let Some(rmw) = entry.system.system.stated_rmw() else {
+                    continue;
+                };
+                rmws.resolve(rmw)
+                    .map_err(|source| NrosConfigError::InvalidSystemRmw {
                         package: name.clone(),
                         source,
-                    }
-                })?;
+                    })?;
             }
         }
 
@@ -1315,7 +1320,7 @@ board = "linux"
             .get("demo_bringup")
             .expect("demo_bringup present");
         assert_eq!(bringup.system.system.name, "demo");
-        assert_eq!(bringup.system.system.rmw, "zenoh");
+        assert_eq!(bringup.system.system.rmw.as_deref(), Some("zenoh"));
         assert_eq!(bringup.system.system.domain_id, 0);
         assert_eq!(
             bringup.system.system.locator.as_deref(),

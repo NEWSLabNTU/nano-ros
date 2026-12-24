@@ -1546,7 +1546,7 @@ impl SystemToml {
             nros_zenoh_session_config::refuse_device_facts(loc)
                 .map_err(|e| format!("`[system]`: {e}"))?;
         }
-        let rmw = img.rmw.clone().unwrap_or_else(|| self.system.rmw.clone());
+        let rmw = self.rmw_for_image(id)?;
         // The image's own file, else the bringup's (`[system] rmw_config`),
         // else the backend's conventional one.
         let explicit = img
@@ -1733,6 +1733,34 @@ impl SystemToml {
         self.image_for(id).and_then(|img| img.rmw)
     }
 
+    /// The backend image `id` links: its own `rmw` (over `[image_defaults]`),
+    /// else `[system] rmw`. `Err` names the image when neither states one —
+    /// the one refusal every reader shares, so no road invents a default.
+    pub fn rmw_for_image(&self, id: &str) -> Result<String, String> {
+        self.image_rmw_for(id)
+            .or_else(|| self.system.stated_rmw().map(str::to_string))
+            .ok_or_else(|| {
+                format!(
+                    "image `{id}` names no backend: state `rmw` in `[image.{id}]` (or \
+                     `[image_defaults]`), or a default in `[system] rmw`"
+                )
+            })
+    }
+
+    /// `[system] rmw`, else the one backend every image states, else `None`
+    /// (no system default and the images disagree, or there are none). For a
+    /// reader with no image in hand that wants the system's backend.
+    #[must_use]
+    pub fn system_or_common_rmw(&self) -> Option<String> {
+        if let Some(r) = self.system.stated_rmw() {
+            return Some(r.to_string());
+        }
+        let mut rmws = self.resolved_images().into_iter().map(|(_, img)| img.rmw);
+        let first = rmws.next()??;
+        rmws.all(|r| r.as_deref() == Some(first.as_str()))
+            .then_some(first)
+    }
+
     /// `[image.<id>]` folded over `[image_defaults]` — the one place that
     /// performs the merge.
     ///
@@ -1846,11 +1874,11 @@ impl SystemToml {
         {
             return r;
         }
-        if self.system.rmw.is_empty() {
-            "zenoh".to_string()
-        } else {
-            self.system.rmw.clone()
-        }
+        // `[system] rmw`, else the backend every image states (a system that
+        // keeps `[system]` target-neutral, GitHub #7693), else the built-in
+        // default for a system that names none at all.
+        self.system_or_common_rmw()
+            .unwrap_or_else(|| "zenoh".to_string())
     }
 
     /// The serialization format for `target`, by provider name — phase-421 W4,
@@ -1927,7 +1955,13 @@ impl SystemToml {
 #[serde(deny_unknown_fields)]
 pub struct SystemHeader {
     pub name: String,
-    pub rmw: String,
+    /// The backend every image that states none of its own links. Optional
+    /// when every `[image.<id>]` (over `[image_defaults]`) states `rmw`, so a
+    /// multi-target system keeps `[system]` target-neutral; read it through
+    /// [`SystemToml::rmw_for_image`], which refuses an image left with no
+    /// backend, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rmw: Option<String>,
     pub domain_id: u32,
     /// Target ROS 2 edition (`humble` | `iron` | `jazzy`) — the
     /// RFC-0056 axis, declared ONCE here and lowered (phase-304 W2) to the
@@ -1999,6 +2033,16 @@ pub struct SystemHeader {
     /// key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entities: Option<SystemEntities>,
+}
+
+impl SystemHeader {
+    /// `[system] rmw` when it names a backend. Absent and `rmw = ""` both
+    /// read as "not stated" (the empty spelling predates the field being
+    /// optional).
+    #[must_use]
+    pub fn stated_rmw(&self) -> Option<&str> {
+        self.rmw.as_deref().filter(|r| !r.is_empty())
+    }
 }
 
 /// `[system] entities`: the words a system table takes.
@@ -2860,7 +2904,7 @@ to = "zenoh:default"
 "#;
         let v1: SystemToml = toml::from_str(raw).expect("parse system.toml");
         assert_eq!(v1.system.name, "demo");
-        assert_eq!(v1.system.rmw, "zenoh");
+        assert_eq!(v1.system.rmw.as_deref(), Some("zenoh"));
         assert_eq!(v1.system.domain_id, 0);
         assert_eq!(v1.system.locator.as_deref(), Some("tcp/127.0.0.1:7447"));
         assert_eq!(v1.components.len(), 2);
@@ -3062,6 +3106,68 @@ board = "linux"
         let bare: SystemToml =
             toml::from_str("[system]\nname=\"d\"\nrmw=\"\"\ndomain_id=0\n").unwrap();
         assert_eq!(bare.resolved_rmw(None, None), "zenoh");
+    }
+
+    // GitHub #7693 -- `[system] rmw` is a default: a system whose every
+    // image states `rmw` parses without it, and only an image left with no
+    // backend at all is refused, by name.
+    #[test]
+    fn system_rmw_is_optional_when_every_image_states_one() {
+        let parse = |body: &str| -> SystemToml {
+            toml::from_str(&format!("[system]\nname = \"s\"\ndomain_id = 0\n{body}"))
+                .expect("parses without [system] rmw")
+        };
+
+        // Every image states its own: no refusal, each keeps its backend.
+        let split = parse(
+            "[image.a]\nboard = \"linux\"\nrmw = \"zenoh\"\n\
+             [image.b]\nboard = \"linux\"\nrmw = \"cyclonedds\"\n",
+        );
+        assert_eq!(split.system.rmw, None);
+        assert_eq!(split.rmw_for_image("a").unwrap(), "zenoh");
+        assert_eq!(split.rmw_for_image("b").unwrap(), "cyclonedds");
+        assert_eq!(split.resolved_rmw(Some("b"), None), "cyclonedds");
+        // The images disagree, so there is no one system backend.
+        assert_eq!(split.system_or_common_rmw(), None);
+
+        // One backend on every image is the system's backend too.
+        let same = parse("[image.spike]\nboard = \"linux\"\nrmw = \"xrce\"\n");
+        assert_eq!(same.system_or_common_rmw().as_deref(), Some("xrce"));
+        assert_eq!(same.resolved_rmw(None, None), "xrce");
+
+        // `[image_defaults] rmw` states it for an image that does not.
+        let defaults = parse("[image_defaults]\nrmw = \"zenoh\"\n[image.a]\nboard = \"linux\"\n");
+        assert_eq!(defaults.rmw_for_image("a").unwrap(), "zenoh");
+
+        // An image with no backend and no system default: refused, by name.
+        let gap = parse(
+            "[image.a]\nboard = \"linux\"\nrmw = \"zenoh\"\n\
+             [image.lonely]\nboard = \"linux\"\n",
+        );
+        let e = gap.rmw_for_image("lonely").unwrap_err();
+        assert!(
+            e.contains("image `lonely`")
+                && e.contains("[image.lonely]")
+                && e.contains("[system] rmw"),
+            "{e}"
+        );
+        assert!(
+            gap.rmw_for_image("a").is_ok(),
+            "the image that states one builds"
+        );
+
+        // A system default covers that image.
+        let covered = parse("[image.lonely]\nboard = \"linux\"\n");
+        let mut covered = covered;
+        covered.system.rmw = Some("cyclonedds".to_string());
+        assert_eq!(covered.rmw_for_image("lonely").unwrap(), "cyclonedds");
+
+        // `rmw = ""` reads as not stated, as it always did.
+        let empty: SystemToml = toml::from_str(
+            "[system]\nname = \"s\"\nrmw = \"\"\ndomain_id = 0\n[image.a]\nboard = \"linux\"\n",
+        )
+        .unwrap();
+        assert!(empty.rmw_for_image("a").is_err());
     }
 
     /// phase-421 W4 — `resolved_serdes` mirrors `resolved_rmw`'s ladder:

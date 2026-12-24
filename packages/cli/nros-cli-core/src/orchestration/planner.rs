@@ -975,6 +975,10 @@ fn resolve_bridge_endpoint(
     };
     let domain = sys.domains.iter().find(|d| d.name == domain_name);
     let domain_id = domain.map(|d| d.id).unwrap_or(sys.system.domain_id);
+    // The system's own backend: `[system] rmw`, else the one every image
+    // states (GitHub #7693 -- `[system]` may stay target-neutral).
+    let system_rmw = sys.system_or_common_rmw();
+    let on_system_rmw = system_rmw.as_deref() == Some(rmw.as_str());
     let file = match dir {
         Some(dir) => {
             let own = match domain {
@@ -985,7 +989,7 @@ fn resolve_bridge_endpoint(
             };
             match own {
                 Some(f) => Some(f),
-                None if rmw == sys.system.rmw => super::rmw_config::resolve(
+                None if on_system_rmw => super::rmw_config::resolve(
                     dir,
                     Some(rmw.as_str()),
                     sys.system.rmw_config.as_deref(),
@@ -1006,7 +1010,7 @@ fn resolve_bridge_endpoint(
     // The endpoint on the system's own rmw uses `[system].locator`; any other
     // side uses its `[[domain]].locator` when set (xrce agent addr — phase-267),
     // else `None` (a DDS/multicast peer discovered by domain id).
-    let locator = if rmw == sys.system.rmw {
+    let locator = if on_system_rmw {
         sys.system.locator.clone()
     } else {
         domain.and_then(|d| d.locator.clone())

@@ -1863,10 +1863,11 @@ fn render_plan_json(
     // Phase 256 Wave 8 — resolve domain/locator for the selected target (deploy
     // override → system default), matching the C-define bake.
     let resolved_locator = bringup.system.resolved_locator(target);
+    let system_rmw = bringup.system.system_or_common_rmw().unwrap_or_default();
     let doc = PlanDoc {
         bringup: &bringup.name,
         system: &bringup.system.system.name,
-        rmw: &bringup.system.system.rmw,
+        rmw: &system_rmw,
         domain_id: bringup.system.resolved_domain_id(target),
         locator: resolved_locator.as_deref(),
         target,
@@ -1933,7 +1934,7 @@ fn render_vendor_hint(bringup: &BringupPackageEntry, mode: AheadOfVendor) -> Str
     ));
     out.push_str(&format!(
         "  \"rmw\": \"{}\",\n",
-        json_escape(&bringup.system.system.rmw)
+        json_escape(&bringup.system.system_or_common_rmw().unwrap_or_default())
     ));
     out.push_str("  \"components\": [");
     for (i, c) in components.iter().enumerate() {

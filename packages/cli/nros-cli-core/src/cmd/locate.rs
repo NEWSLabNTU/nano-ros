@@ -1914,7 +1914,13 @@ fn check_nuttx_project(
         .image
         .rmw
         .clone()
-        .unwrap_or_else(|| chosen.sys.system.rmw.clone());
+        .or_else(|| chosen.sys.system.stated_rmw().map(str::to_string))
+        .ok_or_else(|| {
+            format!(
+                "{file}: image `{id}` names no backend: state `rmw` in `[image.{id}]`, or a \
+                 default in `[system] rmw`"
+            )
+        })?;
     let rmw_field = if chosen
         .sys
         .image

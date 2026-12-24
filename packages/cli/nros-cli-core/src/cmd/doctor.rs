@@ -662,7 +662,11 @@ fn support_report(config: Option<&Path>, workspace: Option<PathBuf>) -> Result<(
                 r.evidence_text(runs.as_ref(), &today, status.stale_days)
             );
         }
-        let rmw = img.rmw.clone().unwrap_or_else(|| system.system.rmw.clone());
+        let rmw = img
+            .rmw
+            .clone()
+            .or_else(|| system.system.stated_rmw().map(str::to_string))
+            .unwrap_or_else(|| "(none stated)".to_string());
         match system.image_ros_edition(Some(id)) {
             Ok(e) => println!("    edition    ROS 2 {}", e.as_str()),
             Err(e) => println!("    edition    invalid: {e:#}"),

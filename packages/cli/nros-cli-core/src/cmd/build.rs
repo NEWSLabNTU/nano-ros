@@ -1289,6 +1289,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             // check below trusts them.
             sys.validate_image_alternatives()
                 .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
+            // GitHub #7693 -- a backend from the image or `[system] rmw`;
+            // neither is a refusal naming the image, never a guessed default.
+            sys.rmw_for_image(&image_id)
+                .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
             // RFC-0140 D10 (phase-581 W15) — an image whose board has no
             // process environment does not read the shell's variables: say
             // so, once per variable, for every RESPECT row the shell sets.
@@ -1306,7 +1310,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         ),
                         "rmw" => (
                             "rmw",
-                            Some(image.rmw.clone().unwrap_or_else(|| sys.system.rmw.clone())),
+                            image
+                                .rmw
+                                .clone()
+                                .or_else(|| sys.system.stated_rmw().map(str::to_string)),
                         ),
                         _ => return None,
                     };
@@ -10344,8 +10351,7 @@ fn batch_burst_warnings(
         };
         let mut sides = Vec::new();
         for (b, bd, id, img) in plan::all_images(bringups) {
-            if &b != bringup || img.rmw.clone().unwrap_or_else(|| sys.system.rmw.clone()) != "zenoh"
-            {
+            if &b != bringup || img.rmw.as_deref().or(sys.system.stated_rmw()) != Some("zenoh") {
                 continue;
             }
             let Ok((_, loaded)) = coordinate_member_model(&bd, &id, &img, stale) else {
