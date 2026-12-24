@@ -20,8 +20,7 @@
 #include <string.h>
 #include <time.h>
 
-int nros_app_start(void);
-void nros_app_stop(void);
+#include <nros/app_start_stop.h>
 
 #define MAX_THREADS 64
 

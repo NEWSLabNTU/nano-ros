@@ -1,0 +1,18 @@
+[system]
+name = "start_stop_idle"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "system.launch.xml"
+
+[[component]]
+pkg = "listener_pkg"
+class = "listener_pkg::Listener"
+name = "listener"
+
+# GitHub #7640 -- a start/stop image that declares no `[tasks.*]`: it runs as
+# one synthesized sched task with no cadence, so idle it wakes only for its
+# data and deadlines (#7648 is the 1 ms default this must not take). Claimed by
+# `src/idle_entry` (`<id>_entry`).
+[image.idle]
+board = "linux"
+entry_shape = "start-stop"

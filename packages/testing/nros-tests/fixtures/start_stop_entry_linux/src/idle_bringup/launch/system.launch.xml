@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!-- GitHub #7640 fixture: one listener, idle (nothing publishes), in a start/stop
+     image with no sched tasks. -->
+<launch>
+    <node pkg="listener_pkg" exec="listener" name="listener"/>
+</launch>
