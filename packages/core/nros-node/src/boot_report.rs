@@ -407,6 +407,12 @@ mod enabled {
         /// zero with source `Derived` is a finding about the declaration (it
         /// holds no client or no server); a zero with source `Default` means
         /// the inventory could not answer.
+        ///
+        /// With source `NotRecorded` (a road with no knob resolver) the value
+        /// is still the compiled one: the build reads it from the same
+        /// function zenoh-pico's config writer does. In an image built with
+        /// another backend nothing compiles the flag, and the value means
+        /// nothing.
         rmw_local_queryable: AtomicU32,
 
         /// The ROS domain the session was opened on, and who stated it: bits

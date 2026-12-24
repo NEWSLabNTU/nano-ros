@@ -449,6 +449,7 @@ pub fn config_header(
     tx_batch: bool,
     tx_split_lock: bool,
     matched_only_wire: bool,
+    local_queryable: bool,
 ) -> String {
     let mut header = String::new();
     writeln!(header, "/**").unwrap();
@@ -719,17 +720,16 @@ pub fn config_header(
     // the host build. The flags are purely additive:
     // a local match sets the write filter to OFF (filtering.c), so the network
     // publication to external subscribers is preserved.
-    let local_loopback = 1;
-    writeln!(
-        header,
-        "#define Z_FEATURE_LOCAL_SUBSCRIBER {}",
-        local_loopback
-    )
-    .unwrap();
+    writeln!(header, "#define Z_FEATURE_LOCAL_SUBSCRIBER 1").unwrap();
+    // GitHub #7641 -- the query half is the `rmw.local_queryable` knob,
+    // resolved by `nros_zephyr_build::rmw_local_queryable` (on unless stated
+    // off), the same function the boot record reads, so the record states what
+    // this header compiled. It was a literal 1 here while the record defaulted
+    // to 0. It gates struct fields, so it is always written, 0 or 1.
     writeln!(
         header,
         "#define Z_FEATURE_LOCAL_QUERYABLE {}",
-        local_loopback
+        u8::from(local_queryable)
     )
     .unwrap();
     // #7108 (RFC-0125 D2) -- the `rmw.matched_only_wire` knob. The fork's
@@ -1685,7 +1685,7 @@ int32_t zpico_init(void);\n";
             let l = link(ivc, rpmsg);
             let on = ivc || rpmsg;
             assert_eq!(point_to_point_peer_derived(&l), on);
-            let header = config_header(&l, &buf, false, false, false, false);
+            let header = config_header(&l, &buf, false, false, false, false, true);
             let want = format!("#define Z_FEATURE_UNICAST_PEER {}", u8::from(on));
             assert!(
                 header.contains(&want),
@@ -1718,7 +1718,7 @@ int32_t zpico_init(void);\n";
             rx_task_budget: None,
         };
 
-        let header = config_header(&link, &buf, true, false, false, false);
+        let header = config_header(&link, &buf, true, false, false, false, true);
 
         assert!(header.contains("#define Z_FRAG_MAX_SIZE 4096"));
         // NuttX takes the same receive timeout as every other port (issue 2094).
@@ -1738,7 +1738,7 @@ int32_t zpico_init(void);\n";
         // Issue 3107 -- on in every build, unstable API or not.
         assert!(header.contains("#define Z_FEATURE_SOURCE_INFO_OPTIONS"));
         assert!(
-            config_header(&link, &buf, false, false, false, false)
+            config_header(&link, &buf, false, false, false, false, true)
                 .contains("#define Z_FEATURE_SOURCE_INFO_OPTIONS")
         );
         // phase-337 W7.b — both were 0 only under the ~~`orin_spe`~~ flag this
@@ -1778,15 +1778,23 @@ int32_t zpico_init(void);\n";
             rx_task_budget: None,
         };
 
-        let header = config_header(&link, &buf, false, false, false, false);
+        let header = config_header(&link, &buf, false, false, false, false, true);
 
         assert!(header.contains("#define Z_FEATURE_LOCAL_SUBSCRIBER 1"));
         assert!(header.contains("#define Z_FEATURE_LOCAL_QUERYABLE 1"));
         // #7108: the matched-only knob reaches zenoh-pico through this
         // header, stated either way (the shim refuses a disagreement).
         assert!(header.contains("#define Z_FEATURE_MATCHED_ONLY_WIRE 0"));
-        let on = config_header(&link, &buf, false, false, false, true);
+        let on = config_header(&link, &buf, false, false, false, true, true);
         assert!(on.contains("#define Z_FEATURE_MATCHED_ONLY_WIRE 1"), "{on}");
+        // GitHub #7641: the query loopback follows the knob, the topic one
+        // stays on.
+        let off = config_header(&link, &buf, false, false, false, false, false);
+        assert!(off.contains("#define Z_FEATURE_LOCAL_QUERYABLE 0"), "{off}");
+        assert!(
+            off.contains("#define Z_FEATURE_LOCAL_SUBSCRIBER 1"),
+            "{off}"
+        );
     }
 
     /// RFC-0074 / phase-462 W6a — the read-task budget reaches zenoh-pico only
@@ -1812,11 +1820,11 @@ int32_t zpico_init(void);\n";
             batch_multicast_size: 1024,
             rx_task_budget: None,
         };
-        let unstated = config_header(&link, &buf, false, false, false, false);
+        let unstated = config_header(&link, &buf, false, false, false, false, true);
         assert!(!unstated.contains("Z_RX_TASK_BUDGET"), "{unstated}");
 
         buf.rx_task_budget = RxTaskBudget::from_knobs(Some(8), 1000).unwrap();
-        let stated = config_header(&link, &buf, false, false, false, false);
+        let stated = config_header(&link, &buf, false, false, false, false, true);
         assert!(
             stated.contains("#define Z_RX_TASK_BUDGET_FRAMES 8"),
             "{stated}"

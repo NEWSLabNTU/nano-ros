@@ -1568,6 +1568,39 @@ pub fn kconfig_enabled(kconfig_key: &str) -> bool {
     dotconfig_str(kconfig_key).is_some_and(|v| v == "y")
 }
 
+// GitHub #7641 -- the boot record stated `local_queryable = 0` on the cargo
+// road while zenoh-pico was compiled with the flag on: the header writer
+// hardcoded 1 and the boot record read the environment with a default of 0.
+// Both now ask this one function, so they cannot disagree.
+/// `Z_FEATURE_LOCAL_QUERYABLE` as this build compiles it, from
+/// `NROS_RMW_LOCAL_QUERYABLE` in the environment: `0` off, `1` on.
+///
+/// Unset, empty or `-1` (derive) is ON. On the Zephyr road the configure
+/// resolves the knob (deriving it from the entity inventory) and always
+/// forwards `0` or `1`, so this arm is the other roads, where zenoh-pico's
+/// generated config has compiled same-session queries in since the
+/// single-session entry put every node of a launch on one session.
+///
+/// # Panics
+///
+/// On any other value: a feature flag nobody can read is refused.
+#[must_use]
+pub fn rmw_local_queryable() -> bool {
+    local_queryable_from(knob("NROS_RMW_LOCAL_QUERYABLE").stated_env().as_deref())
+}
+
+/// Pure core of [`rmw_local_queryable`].
+fn local_queryable_from(stated: Option<&str>) -> bool {
+    match stated.map(str::trim) {
+        None | Some("" | "-1" | "1") => true,
+        Some("0") => false,
+        Some(other) => panic!(
+            "nros-zephyr-build: NROS_RMW_LOCAL_QUERYABLE={other}: takes 0, 1 or -1 \
+             (derive), the switch for Z_FEATURE_LOCAL_QUERYABLE"
+        ),
+    }
+}
+
 /// Pure core of [`dotconfig`]: `.config` body → the key's integer value.
 ///
 /// A bool option reads `y` (an unset bool is absent from the file, never `n`),
@@ -1601,6 +1634,17 @@ fn kconfig_raw(body: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    // GitHub #7641 -- what zenoh-pico's header writer and the boot record
+    // both read: unstated or derive is on, a stated value wins.
+    #[test]
+    fn local_queryable_is_on_unless_stated_off() {
+        for on in [None, Some(""), Some("-1"), Some("1"), Some(" 1 ")] {
+            assert!(super::local_queryable_from(on), "{on:?}");
+        }
+        assert!(!super::local_queryable_from(Some("0")));
+        assert!(std::panic::catch_unwind(|| super::local_queryable_from(Some("2"))).is_err());
+    }
+
     // GitHub #6820.
     #[test]
     fn a_switch_reads_every_spelling_the_same_way() {

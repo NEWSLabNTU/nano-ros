@@ -2171,6 +2171,11 @@ knob. Where the inventory cannot answer (a component that declares
 nothing), the knob keeps zenoh-pico's own default, 0, and the
 configure says so.
 
+The derivation is the Zephyr configure's. On every other road
+(cargo, and cmake outside Zephyr) nothing derives it: unstated or
+-1 compiles it ON, because a single-entry image puts every node on
+one session; a stated 0 turns it off.
+
 The name is the RMW's, not zenoh's, because the boot record in
 nros-node carries the resolved value and its rung, and a core crate
 names no backend. Only the zenoh backend consumes it.

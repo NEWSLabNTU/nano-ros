@@ -45,7 +45,8 @@ Today every topic in a nano-ros image pays for the wire, whatever its readers:
 
 - zenoh-pico's local loopback (`Z_FEATURE_LOCAL_SUBSCRIBER`,
   `Z_FEATURE_LOCAL_QUERYABLE`) is compiled on for every target
-  (`packages/rmw/zenoh/nros-zpico-build/src/lib.rs`, `local_loopback = 1`;
+  (`packages/rmw/zenoh/nros-zpico-build/src/lib.rs`: the subscriber flag is
+  a literal 1, the queryable flag the `rmw.local_queryable` knob, on by default;
   `zephyr/cmake/nros_rmw_zenoh.cmake`). It is ADDITIVE: the local subscriber
   fires and the wire publish still happens.
 - Every declared publisher holds a slot in a fixed table, and the sizing
@@ -206,7 +207,8 @@ and needs no rlm grammar. W1, W3 and W4 wait for the rlm release.
 - Area: kept as workspace-system-model, beside RFC-0074 (both realize a
   contract fact on the board); the mechanism is rmw-wire.
 - Checked against the code:
-  - `local_loopback = 1` in `packages/rmw/zenoh/nros-zpico-build/src/lib.rs`;
+  - both flags on by default in `packages/rmw/zenoh/nros-zpico-build/src/lib.rs`
+    (the queryable one through `nros_zephyr_build::rmw_local_queryable`);
     `zephyr/cmake/nros_rmw_zenoh.cmake` exists; zenoh-pico `version.txt` is
     `1.10.1`, as D2 says.
   - `from_intra_process` is in the ABI and the C++ message info; no backend
