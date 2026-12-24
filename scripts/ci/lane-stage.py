@@ -136,6 +136,13 @@ LABELS = {
     # whose every built cell passed `cells ran and passed` while rows did not
     # build: green-looking text on a red lane.
     "verdict-build-rows": "VERDICT: cells ran, and fixture row(s) FAILED to build",
+    # GitHub #5363/#5364. Every cell passed, and a lane step AFTER the cells
+    # failed: `check::max-frame` in tier 2 (run 51595304123, "Real failures:
+    # 0 / 0", then max-frame FAIL). The lane is red, so it stays a failing
+    # verdict, but `cells ran and FAILED` sent weeks of triage to cells that
+    # had passed. Worded so no reader matching `cells ran and passed` takes
+    # it for green.
+    "verdict-after-cells": "VERDICT: the cells passed; a step after them FAILED",
     "no-verdict-provisioning": "NO VERDICT: stopped in provisioning",
     "no-verdict-build": "NO VERDICT: stopped in the build",
     # phase-441 W4. The cells STEP ran and failed, and the runner it invoked
@@ -201,6 +208,18 @@ Result = collections.namedtuple(
 
 PREFLIGHT = "preflight"
 LANE_GATE = "lane-gate"
+
+
+def _after_the_cells(inner):
+    """Whether the first inner step that FAILED is a non-cell step that started
+    after a cell step: the cells finished without a failure (the runner stops
+    at the first red step, so a failing cell would have been first), and a gate
+    or measurement after them is what went red."""
+    step = inner.failed_step
+    if not step or step in lane_step_markers.CELL_STEPS or step not in inner.started:
+        return False
+    at = inner.started.index(step)
+    return any(s in lane_step_markers.CELL_STEPS for s in inner.started[:at])
 
 
 def classify(steps, job_conclusion=None, cells_ran=None, inner=None):
@@ -272,6 +291,9 @@ def classify(steps, job_conclusion=None, cells_ran=None, inner=None):
             return Result("no-verdict", PREFLIGHT,
                           LABELS["no-verdict-preflight"],
                           f"{first_failing} -> {inner.failed_step}", False)
+        if inner is not None and inner.cells_ran and _after_the_cells(inner):
+            return Result("verdict-fail", CELLS, LABELS["verdict-after-cells"],
+                          f"{first_failing} -> {inner.failed_step}", True)
         return Result("verdict-fail", CELLS, LABELS["verdict-fail"],
                       first_failing, True)
 
@@ -1552,6 +1574,26 @@ def selftest(verbose=False):
         "<== ci tier2 [3/4] test-all — FAILED after 40m00s (at 01:51:13Z)\n")
     chk("a lane whose `test-all` ran and failed is still a VERDICT",
         classify(run_37685900447, "failure", inner=ran).kind == "verdict-fail")
+    # GitHub #5363/#5364 -- run 51595304123's tier 2: `test-all` ran its cells
+    # and passed, then `check::max-frame` failed. A failing verdict, named for
+    # the step that failed, never `cells ran and FAILED`.
+    after = lane_step_markers.reached_cells(
+        "==> ci tier2 [1/6] check::cli-fresh — started 13:40:00Z\n"
+        "<== ci tier2 [1/6] check::cli-fresh — ok after 0m10s (at 13:40:10Z)\n"
+        "==> ci tier2 [3/6] test-all — started 13:41:00Z (cells marked)\n"
+        "=== ci tier2 [3/6] test-all — cells started 13:41:05Z\n"
+        "<== ci tier2 [3/6] test-all — ok after 117m00s (at 15:38:06Z)\n"
+        "==> ci tier2 [6/6] check::max-frame — started 15:45:36Z (cells marked)\n"
+        "<== ci tier2 [6/6] check::max-frame — FAILED after 0m07s (at 15:45:43Z)\n")
+    got = classify(run_37685900447, "failure", inner=after)
+    chk("51595304123: cells passed and max-frame failed is a failing verdict "
+        "that says so",
+        got.kind == "verdict-fail" and got.label == LABELS["verdict-after-cells"]
+        and got.failing_step.endswith("check::max-frame") and got.reached_cells is True)
+    chk("...and its label is never read as green",
+        "cells ran and passed" not in got.label)
+    chk("a lane whose `test-all` failed keeps `cells ran and FAILED`",
+        classify(run_37685900447, "failure", inner=ran).label == LABELS["verdict-fail"])
     chk("no markers at all keeps the step-outcome answer (nobody said)",
         lane_step_markers.reached_cells("").cells_ran is None)
     _lane_gate_refusal(chk)
