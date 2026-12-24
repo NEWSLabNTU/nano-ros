@@ -146,6 +146,12 @@ pub struct ProbeFailure {
     /// Where the full text is: the component's failure marker, when one was
     /// written.
     pub log: Option<PathBuf>,
+    /// The component's launch instances disagree on some keys, so the probe
+    /// ran on its declaration defaults for them and failed. Its default sizes
+    /// are then known to be wrong for at least one image that launches it, so
+    /// [`RefreshReport::check_failures`] refuses it under either policy.
+    // GitHub #7684.
+    pub seed_conflict: bool,
 }
 
 impl ProbeFailure {
@@ -154,6 +160,16 @@ impl ProbeFailure {
             node,
             first_error: first_error_line(text),
             log,
+            seed_conflict: false,
+        }
+    }
+
+    /// [`Self::new`] for a probe seeded by `seeding`: a seed conflict when its
+    /// launch instances disagree ([`Seeding::Disagree`]).
+    fn seeded(node: String, text: &str, log: Option<PathBuf>, seeding: &Seeding) -> Self {
+        Self {
+            seed_conflict: matches!(seeding, Seeding::Disagree { .. }),
+            ..Self::new(node, text, log)
         }
     }
 }
@@ -178,12 +194,32 @@ impl RefreshReport {
     /// never an error. A failed probe is an error under
     /// [`ProbeFailurePolicy::Refuse`], and under `Warn` when NO probe of the
     /// run succeeded (nothing was rebuilt or current), because then every
-    /// component is on default sizes.
+    /// component is on default sizes. A seed conflict
+    /// ([`ProbeFailure::seed_conflict`]) is an error under either policy.
     pub fn check_failures(&self, policy: ProbeFailurePolicy) -> Result<()> {
         if self.failed.is_empty() {
             return Ok(());
         }
         let all_failed = self.total() == 0;
+        // GitHub #7684 -- launch instances that disagree, on a probe that then
+        // failed: the default sizes a warning would keep are known to be
+        // wrong for an image that launches the component (a board image
+        // measured an 8-slot parameter store against 149 declared parameters,
+        // and refused to boot), so no policy keeps them.
+        let seed_conflicts: Vec<&ProbeFailure> =
+            self.failed.iter().filter(|f| f.seed_conflict).collect();
+        if !seed_conflicts.is_empty() {
+            let mut msg = format!(
+                "{} metadata probe(s) failed because the component's launch instances \
+                 disagree, so the default sizes they would keep are wrong for an image \
+                 that launches it. This is refused under any NROS_PROBE_FAILURE:",
+                seed_conflicts.len()
+            );
+            for f in &seed_conflicts {
+                msg.push_str(&format!("\n  {f}"));
+            }
+            eyre::bail!(msg)
+        }
         if policy == ProbeFailurePolicy::Warn && !all_failed {
             return Ok(());
         }
@@ -343,6 +379,7 @@ pub fn refresh_stale_sidecars(
                 node: format!("{}::{}", decl.config.package, decl.config.component),
                 first_error: format!("this host cannot build it: {why}"),
                 log: None,
+                seed_conflict: false,
             });
             continue;
         }
@@ -385,12 +422,13 @@ pub fn refresh_stale_sidecars(
                             decl.config.package, decl.config.component
                         ));
                     } else {
-                        report.failed.push(ProbeFailure::new(
+                        report.failed.push(ProbeFailure::seeded(
                             format!("{}::{}", decl.config.package, decl.config.component),
                             &format!(
                                 "{why} (recorded on an earlier sync; the source is unchanged)"
                             ),
                             Some(unprobeable_marker(&opts.output_path)),
+                            &seeding,
                         ));
                     }
                     if verbose {
@@ -676,10 +714,11 @@ pub fn refresh_stale_sidecars(
                                 compile_root().as_deref(),
                                 &text,
                             );
-                            report.failed.push(ProbeFailure::new(
+                            report.failed.push(ProbeFailure::seeded(
                                 node.clone(),
                                 &text,
                                 Some(unprobeable_marker(&opts.output_path)),
+                                &seeding,
                             ));
                         }
                     }
@@ -3155,6 +3194,68 @@ mod tests {
         let line = report.failure_summary().expect("a summary");
         assert!(line.starts_with("1 metadata probe(s) FAILED"), "{line}");
         assert!(report.check_failures(ProbeFailurePolicy::Refuse).is_err());
+    }
+
+    /// GitHub #7684 -- a probe that failed because its launch instances
+    /// disagree is refused under `warn` too, even beside a probe that worked:
+    /// the default sizes it would keep are known to be wrong for an image
+    /// that launches it. Only a disagreement counts; an ordinary failure
+    /// beside it stays the warning above.
+    #[test]
+    fn a_seed_conflict_failure_is_refused_under_warn() {
+        let disagree = SeedModels::for_test(&[
+            (
+                "ctl",
+                "controller",
+                "/a/controller",
+                &[("ctrl_period", "0.03")],
+            ),
+            (
+                "ctl",
+                "controller",
+                "/b/controller",
+                &[("ctrl_period", "0.25")],
+            ),
+        ])
+        .seeding("ctl", "controller", None);
+        assert!(matches!(disagree, Seeding::Disagree { .. }));
+        let conflict =
+            ProbeFailure::seeded("ctl::controller".into(), "error: boom", None, &disagree);
+        let report = RefreshReport {
+            rebuilt: vec![PathBuf::from("ok.json")],
+            failed: vec![conflict, one_failure()],
+            ..Default::default()
+        };
+        let err = format!(
+            "{:#}",
+            report.check_failures(ProbeFailurePolicy::Warn).unwrap_err()
+        );
+        assert!(
+            err.contains("launch instances disagree")
+                && err.contains("ctl::controller")
+                && !err.contains("p::n"),
+            "{err}"
+        );
+
+        // Agreeing (or absent) instances: an ordinary failure, still a warning.
+        let agree = SeedModels::for_test(&[(
+            "ctl",
+            "controller",
+            "/a/controller",
+            &[("ctrl_period", "0.03")],
+        )])
+        .seeding("ctl", "controller", None);
+        let plain = RefreshReport {
+            rebuilt: vec![PathBuf::from("ok.json")],
+            failed: vec![ProbeFailure::seeded(
+                "ctl::controller".into(),
+                "error: boom",
+                None,
+                &agree,
+            )],
+            ..Default::default()
+        };
+        assert!(plain.check_failures(ProbeFailurePolicy::Warn).is_ok());
     }
 
     /// Issue 2608's minimum — a run where EVERY probe failed refuses even
