@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!-- GitHub #7614 — one image, one zenoh session in PEER mode, no router, no
+     peer. The talker and listener exchange /chatter and add_client calls
+     add_server on /add_two_ints, all on that one session, so every delivery
+     goes through zenoh-pico's same-session loopback (local subscriber and
+     local queryable). Boot with the `linux_peer_loopback_entry` pkg;
+     `peer_session_loopback_e2e` runs it. -->
+<launch>
+  <node pkg="talker_pkg" exec="talker" name="talker"/>
+  <node pkg="listener_pkg" exec="listener" name="listener"/>
+  <node pkg="service_server_pkg" exec="add_server" name="add_server"/>
+  <node pkg="service_client_pkg" exec="add_client" name="add_client"/>
+</launch>

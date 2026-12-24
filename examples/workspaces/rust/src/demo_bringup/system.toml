@@ -161,6 +161,16 @@ nic = { bridge = "qemu-br" }
 board = "linux"
 launch = "service_inprocess.launch.xml"
 
+# GitHub #7614 — the lone peer session: talker + listener + add_server +
+# add_client on ONE session in peer mode, with no router and no peer. Peer
+# mode rests on the multicast transport (issue 0682), compiled out by default.
+[image.linux_peer_loopback]
+board = "linux"
+launch = "peer_loopback.launch.xml"
+
+[image.linux_peer_loopback.knobs.zenoh]
+multicast_transport = true
+
 [image.linux_showcase]
 board = "linux"
 launch = "showcase.launch.xml"

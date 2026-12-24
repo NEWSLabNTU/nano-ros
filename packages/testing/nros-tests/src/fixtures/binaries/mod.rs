@@ -234,6 +234,9 @@ static NATIVE_WORKSPACE_RUST_SERVICE_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = On
 /// issue 0096 (regression guard) — cached path to the in-process service entry.
 static NATIVE_WORKSPACE_RUST_SERVICE_INPROCESS_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
+/// GitHub #7614 — cached path to the lone-peer-session loopback entry.
+static NATIVE_WORKSPACE_RUST_PEER_LOOPBACK_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+
 /// phase-263 A4 (Track D) — cached paths to the cross-process Fibonacci action entries.
 static NATIVE_WORKSPACE_RUST_ACTION_SERVER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_RUST_ACTION_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -3363,6 +3366,22 @@ pub fn build_native_workspace_rust_service_inprocess_entry() -> TestResult<&'sta
                 "workspace-rust-native-service-inprocess",
                 "rust",
                 "linux_service_inprocess_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #7614 — the lone peer session (cached): talker, listener, `add_server`
+/// and `add_client` on ONE zenoh session in peer mode, built with the multicast
+/// transport its image's `[knobs.zenoh]` states. `peer_session_loopback_e2e` runs
+/// it with no router and no peer.
+pub fn build_native_workspace_rust_peer_loopback_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_RUST_PEER_LOOPBACK_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_rust_entry(
+                "workspace-rust-native-peer-loopback",
+                "rust",
+                "linux_peer_loopback_entry",
             )
         })
         .map(|p| p.as_path())
