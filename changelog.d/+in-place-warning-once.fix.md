@@ -1,0 +1,1 @@
+A build whose backends do not claim in-place dispatch now prints one warning naming every subscription its sizing descriptor priced `in_place`, instead of one warning per subscription. `zpico.h` no longer trips `-Wcomment`.

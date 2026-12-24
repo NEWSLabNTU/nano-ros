@@ -94,6 +94,9 @@ pub(crate) fn descriptor_subscriptions(
     }
     // Known, whatever its value (see the guard list above).
     desc.meta.undeclared_endpoints().get()?;
+    // The topics whose `in_place` row this build re-prices: one build-level
+    // cause, so one warning naming them all, not one line per subscription.
+    let mut overridden_topics: Vec<&str> = Vec::new();
     let rows: Vec<SubEndpoint> = desc
         .endpoints
         .iter()
@@ -108,15 +111,7 @@ pub(crate) fn descriptor_subscriptions(
             // the executor then claims — `BufferTooSmall` at registration.
             let overridden = !in_place_trusted && ep.claims_no_receive_region();
             if overridden {
-                // History: issue 1577.
-                println!(
-                    "cargo::warning=nros-node: subscription `{}`: the sizing descriptor says \
-                     `registration_path = \"in_place\"`, but this build's backends do not \
-                     claim in-place dispatch (`nros-rmw/in-place-dispatch` must be on and \
-                     `nros-rmw/buffered-dispatch` off), so it is priced at a full receive \
-                     region",
-                    ep.topic
-                );
+                overridden_topics.push(ep.topic.as_str());
             }
             SubEndpoint {
                 topic: ep.topic.clone(),
@@ -127,6 +122,18 @@ pub(crate) fn descriptor_subscriptions(
             }
         })
         .collect();
+    if !overridden_topics.is_empty() {
+        // History: issue 1577.
+        println!(
+            "cargo::warning=nros-node: the sizing descriptor says \
+             `registration_path = \"in_place\"` for {} subscription(s) ({}), but this \
+             build's backends do not claim in-place dispatch \
+             (`nros-rmw/in-place-dispatch` must be on and `nros-rmw/buffered-dispatch` \
+             off), so each is priced at a full receive region",
+            overridden_topics.len(),
+            overridden_topics.join(", ")
+        );
+    }
     Some(rows)
 }
 
