@@ -12383,6 +12383,47 @@ fn a_message_queued_behind_a_job_responds_from_that_jobs_end() {
     assert_eq!(c.response_from, ResponseFrom::Readiness, "{c:?}");
 }
 
+private_test_clock!(counters_drained_clock);
+
+/// GitHub #7589 -- the other side of the job-end stamp: a subscription with
+/// NOTHING left queued when its job ends is not stamped ready at that end.
+/// Its next message arrives 10 ms later and responds from the pass that sees
+/// it, in the callback's 1 ms; stamped at the first job's end it would read
+/// about 11 ms, the idle gap counted as waiting.
+#[test]
+fn a_subscription_drained_by_its_job_is_not_stamped_ready_at_that_jobs_end() {
+    counters_drained_clock::claim_at_us(1_000_000);
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), counters_drained_clock::now_us);
+    let nid = executor.node_builder("drained").build().unwrap();
+    let h = executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/drained", move |_m: &TestMsg| {
+            counters_drained_clock::advance_ms(1);
+        })
+        .unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let off = executor.entries[h.slot()].as_ref().unwrap().offset;
+    let sub = unsafe { arena_ptr.add(off) } as *const MockSubscriber;
+    let (d, n) = encode_test_msg(1);
+    unsafe { &*sub }.load(d, n);
+
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    let first = executor.callback_counters()[h.slot()];
+    assert_eq!(first.jobs, 1, "{first:?}");
+
+    counters_drained_clock::advance_ms(10);
+    let (d, n) = encode_test_msg(2);
+    unsafe { &*sub }.load(d, n);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!(c.jobs, 2, "{c:?}");
+    assert!(
+        c.resp_max_us < 5_000,
+        "the second message responds from its own pass, not the first job's end: {c:?}"
+    );
+}
+
 private_test_clock!(counters_timer_release_clock);
 
 /// #6572 -- a steady-clock timer's release is its due instant, exactly: a
