@@ -99,3 +99,4 @@
 - packages/tooling/nros-platform-config/tests
 - packages/tooling/nros-rt-driver/tests
 - packages/tooling/nros-rt-ir/tests
+- packages/tooling/nros-rt-views/tests
