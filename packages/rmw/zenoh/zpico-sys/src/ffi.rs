@@ -593,7 +593,7 @@ mod cbindgen_stubs {
     /// `keyexpr` (`**` under `<subscription keyexpr>/@adv/`) whose replies land in the
     /// ring subscription `handle` beside its live samples, sent now and again
     /// whenever a publisher's `@adv` liveliness token appears under
-    /// `<subscription keyexpr>/@adv/pub/**`. Older-or-equal samples from a
+    /// `<subscription keyexpr>/@adv/pub/` (at any depth). Older-or-equal samples from a
     /// publisher already delivered are dropped for the subscription's life.
     ///
     /// # Returns
