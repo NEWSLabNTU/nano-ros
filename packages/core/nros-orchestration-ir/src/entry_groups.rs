@@ -34,12 +34,12 @@ use std::collections::BTreeMap;
 
 use ros_launch_manifest_model::SystemModel;
 
-use crate::{CallbackGroupDecl, DEFAULT_SCHED_TASK, derive::DerivedSchedule};
+use crate::{CallbackGroupDecl, DEFAULT_CALLBACK_GROUP, derive::DerivedSchedule};
 
 /// The model's resolved bindings for ONE node, as `group id -> sched task`.
 ///
 /// A `<fqn>/<group>` key binds that group. A bare `<fqn>` key binds the whole
-/// node, i.e. its default group ([`DEFAULT_SCHED_TASK`] as the group id).
+/// node, i.e. its default group ([`DEFAULT_CALLBACK_GROUP`]).
 pub fn node_group_bindings(model: &SystemModel, fqn: &str) -> BTreeMap<String, String> {
     let prefix = format!("{fqn}/");
     let mut out = BTreeMap::new();
@@ -47,7 +47,7 @@ pub fn node_group_bindings(model: &SystemModel, fqn: &str) -> BTreeMap<String, S
         if let Some(group) = key.strip_prefix(&prefix) {
             out.insert(group.to_string(), sched_task.clone());
         } else if key == fqn {
-            out.insert(DEFAULT_SCHED_TASK.to_string(), sched_task.clone());
+            out.insert(DEFAULT_CALLBACK_GROUP.to_string(), sched_task.clone());
         }
     }
     out
@@ -60,8 +60,12 @@ pub fn node_group_bindings(model: &SystemModel, fqn: &str) -> BTreeMap<String, S
 /// [`node_group_bindings`] or the equivalent `group_tasks` map.
 ///
 /// * Declared groups come first, each on its bound sched task or, unbound, on
-///   [`DEFAULT_SCHED_TASK`] — `derive::placement_is_unauthored` rule 4, the
+///   [`crate::DEFAULT_SCHED_TASK`] — `derive::placement_is_unauthored` rule 4, the
 ///   shape the rate-monotonic derivation keys on.
+/// * A bound [`DEFAULT_CALLBACK_GROUP`] the code does not declare follows
+///   them: every node has a default group, so its binding is kept whatever
+///   else the node declares. Dropping it would leave the node's ungrouped
+///   callbacks unplaced while `system.toml` reads as if they were placed.
 /// * With nothing declared, the bound groups are the node's groups.
 ///
 /// This is `codegen entry`'s rule, which predates the module; the macro now
@@ -71,7 +75,7 @@ pub fn node_callback_groups(
     bound: &BTreeMap<String, String>,
 ) -> Vec<CallbackGroupDecl> {
     if !declared.is_empty() {
-        return crate::groups_at_default_sched_task(declared)
+        let mut rows: Vec<CallbackGroupDecl> = crate::groups_at_default_sched_task(declared)
             .into_iter()
             .map(|mut d| {
                 if let Some(sched_task) = bound.get(&d.id) {
@@ -80,6 +84,17 @@ pub fn node_callback_groups(
                 d
             })
             .collect();
+        // GitHub #7692 -- the default group is never declared, only bound.
+        if let Some(sched_task) = bound.get(DEFAULT_CALLBACK_GROUP)
+            && !rows.iter().any(|d| d.id == DEFAULT_CALLBACK_GROUP)
+        {
+            rows.push(CallbackGroupDecl {
+                id: DEFAULT_CALLBACK_GROUP.to_string(),
+                r#type: "MutuallyExclusive".to_string(),
+                sched_task: sched_task.clone(),
+            });
+        }
+        return rows;
     }
     bound
         .iter()
@@ -273,6 +288,7 @@ pub fn derived_table(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DEFAULT_SCHED_TASK;
 
     fn bound(rows: &[(&str, &str)]) -> BTreeMap<String, String> {
         rows.iter()
@@ -312,6 +328,46 @@ mod tests {
         );
         assert_eq!(ids, vec!["ctrl".to_string(), "telem".to_string()]);
         assert!(groups_of_component(&serde_json::json!({"callbacks": []})).is_none());
+    }
+
+    /// GitHub #7692 -- a node that declares groups and also binds its default
+    /// group keeps that binding, after the declared rows. An undeclared NAMED
+    /// group is still not a group of the node.
+    #[test]
+    fn a_bound_default_group_is_kept_beside_declared_groups() {
+        let rows = node_callback_groups(
+            &["ctrl".to_string()],
+            &bound(&[
+                ("ctrl", "high"),
+                (DEFAULT_CALLBACK_GROUP, "low"),
+                ("typo", "low"),
+            ]),
+        );
+        let got: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|d| (d.id.as_str(), d.sched_task.as_str()))
+            .collect();
+        assert_eq!(got, vec![("ctrl", "high"), (DEFAULT_CALLBACK_GROUP, "low")]);
+        // Declared by the code as well: one row, the declared one, bound.
+        let rows = node_callback_groups(
+            &[DEFAULT_CALLBACK_GROUP.to_string()],
+            &bound(&[(DEFAULT_CALLBACK_GROUP, "low")]),
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sched_task, "low");
+    }
+
+    /// GitHub #7692 -- a node the stock ament macros register declares no
+    /// groups; binding its default group places the whole node, from the
+    /// model's bare-fqn key or from `group_tasks = { default = .. }` alike.
+    #[test]
+    fn a_groupless_node_is_placed_by_its_default_group() {
+        let rows = node_callback_groups(&[], &bound(&[(DEFAULT_CALLBACK_GROUP, "p0")]));
+        let got: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|d| (d.id.as_str(), d.sched_task.as_str()))
+            .collect();
+        assert_eq!(got, vec![(DEFAULT_CALLBACK_GROUP, "p0")]);
     }
 
     #[test]

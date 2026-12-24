@@ -2735,3 +2735,84 @@ fn two_nodes_of_one_factory_built_class_are_refused() {
         assert!(e.contains(want), "{want} not in {e}");
     }
 }
+
+/// GitHub #7692 -- a node registered with `rclcpp_components_register_node`
+/// (or `autoware_agnocast_wrapper_register_node`, which forwards to it) is an
+/// rclcpp-shape class built through its factory, with no declared callback
+/// groups. `group_tasks = { default = "<task>" }` places the whole node: from
+/// the binding through `resolve_plan_sched` to the rendered entry, it is
+/// built in its task's setup and its task's group filter names it, on the
+/// host and on FreeRTOS.
+#[test]
+fn a_stock_registered_node_is_placed_by_its_default_group() {
+    use crate::orchestration::cargo_metadata_schema::{SchedTaskDef, SchedTaskRtosSpec};
+    use nros_orchestration_ir::DEFAULT_CALLBACK_GROUP as DEFAULT;
+
+    let spec = |priority: i64| SchedTaskRtosSpec {
+        priority: nros_orchestration_ir::Priority::Level(priority),
+        cpus: None,
+        nice: None,
+        uclamp: None,
+        stack_bytes: None,
+        preempt_threshold: None,
+        time_slice_us: None,
+        sched_class: None,
+        core: None,
+        deadline_us: None,
+        budget_us: None,
+        period_us: None,
+    };
+    let task = |period_us: u64, posix: i64, freertos: i64| SchedTaskDef {
+        spin_period_us: Some(period_us),
+        posix: Some(spec(posix)),
+        freertos: Some(spec(freertos)),
+        ..Default::default()
+    };
+    for (board, rtos, runner) in [
+        ("linux", "posix", "LinuxBoard::run_levels("),
+        ("freertos", "freertos", "FreertosBoard::run_levels("),
+    ] {
+        let mut plan = fixture_plan_rclcpp(&[
+            ("stock_pkg", "stock_node", "stock", "stock_pkg::Stock", ""),
+            ("other_pkg", "other_node", "other", "other_pkg::Other", ""),
+        ]);
+        plan.board = board.into();
+        for (n, t) in plan.nodes.iter_mut().zip(["low", "high"]) {
+            n.class_header = None;
+            n.class_factory = true;
+            n.group_tasks =
+                std::collections::BTreeMap::from([(DEFAULT.to_string(), t.to_string())]);
+        }
+        plan.sched_tasks = std::collections::BTreeMap::from([
+            ("high".to_string(), task(10_000, 80, 3)),
+            ("low".to_string(), task(100_000, 10, 1)),
+        ]);
+        crate::codegen::entry::resolve_plan_sched(&mut plan, rtos).expect("resolves");
+        let src = emit_typed(&plan).expect("rclcpp emit ok");
+
+        // high is task 0, low task 1: each filter names its node's default group.
+        for (i, node) in [(0, "other"), (1, "stock")] {
+            let groups =
+                format!("__nros_sched_task_{i}_groups[] = {{\"{node}\", \"/\", \"{DEFAULT}\", }};");
+            assert!(
+                src.contains(&groups),
+                "{board}: missing `{groups}`; src:\n{src}"
+            );
+            let setup = src
+                .find(&format!("__nros_entry_setup_sched_task_{i}_nodes("))
+                .expect("the task's setup");
+            let next = src[setup..]
+                .find("static int32_t __nros_entry_setup_sched_task_")
+                .map_or(src.len(), |o| setup + o);
+            let built = format!("*__nros_at = \"{node}\";");
+            assert!(
+                src[setup..next].contains(&built),
+                "{board}: {node} is not built in task {i}'s setup; src:\n{src}"
+            );
+        }
+        assert!(
+            src.contains(runner),
+            "{board}: runner `{runner}`; src:\n{src}"
+        );
+    }
+}

@@ -1247,6 +1247,16 @@ pub struct CallbackGroupOverride {
 /// declared at all). It needs no `[tasks.default]` table.
 pub const DEFAULT_SCHED_TASK: &str = "default";
 
+/// The group id that names a node's DEFAULT callback group: every callback
+/// the code creates in no named group. Every node has one, so binding it is a
+/// statement about the node, not a member list: `[[component]] group_tasks =
+/// { default = "<task>" }` places a whole node, which is the only binding a
+/// node registered through the stock ament macros can carry, since they
+/// declare no `CALLBACK_GROUPS`. A bare-fqn key in the model's bindings means
+/// the same thing.
+// GitHub #7692.
+pub const DEFAULT_CALLBACK_GROUP: &str = "default";
+
 /// Install an ALLOCATED `[tasks.<name>.<rtos>]` on a sched task whose
 /// head the AUTHOR wrote.
 ///
