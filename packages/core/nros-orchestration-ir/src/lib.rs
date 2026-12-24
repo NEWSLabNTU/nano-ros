@@ -43,6 +43,19 @@ mod test_scratch;
 // RFC-0151 D6: the driver (`nros-rt-driver`) names the model type through this crate,
 // so the ros-launch-manifest tag is stated once.
 pub use ros_launch_manifest_model;
+/// A sched task's authored priority: a level, or `default`, the scheduler's
+/// default policy (rlm v0.3.66). Re-exported so every consumer of
+/// [`SchedTaskRtosSpec`] names one type.
+pub use ros_launch_manifest_sched::types::{Priority, Uclamp};
+
+/// The number a [`Priority`] sorts and allocates as. A level is itself;
+/// `default` reads as 0, which on the host is what the Linux board gives a
+/// sched task with no real-time level (`SCHED_OTHER`), below every
+/// `SCHED_FIFO` level. On an RTOS 0 is a real level, so
+/// [`resolve_sched_tasks`] refuses `default` there before anything runs at it.
+pub fn priority_level(p: Priority) -> i64 {
+    p.level().unwrap_or(0)
+}
 pub mod blocking_calls;
 pub mod image_facts;
 pub mod type_descriptor_sizing;
@@ -1001,11 +1014,13 @@ pub struct SchedTaskDef {
 }
 
 /// `[tasks.<name>.<rtos>]` — concrete per-RTOS task knobs. One shape for all
-/// RTOSes; `priority` is `i64` to admit Zephyr's negative coop priorities.
+/// RTOSes. `priority` is a level (an `i64`, to admit Zephyr's negative coop
+/// priorities) or `default`, the scheduler's default policy: on the host that
+/// is `SCHED_OTHER`, and on an RTOS [`resolve_sched_tasks`] refuses it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchedTaskRtosSpec {
-    pub priority: i64,
+    pub priority: Priority,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack_bytes: Option<u32>,
     /// ThreadX preemption threshold (ignored on other RTOSes).
@@ -1024,6 +1039,20 @@ pub struct SchedTaskRtosSpec {
     /// POSIX scheduler class (e.g. `"SCHED_FIFO"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sched_class: Option<String>,
+    // Issue 0380: a mirror narrower than the resolver's defines what users
+    // can write, so this one carries every key `TaskPlatformSpec` has.
+    /// Linux placement keys rlm v0.3.66 added to `TaskPlatformSpec`: a CPU set
+    /// (`cpus`, beside the one-CPU `core`), a `nice` value for a
+    /// default-policy task, and a utilisation clamp. They parse, so the
+    /// schema stays as wide as the resolver's. No board applies them yet, so
+    /// [`resolve_sched_tasks`] refuses a sched task that states one rather
+    /// than run it without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<Vec<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nice: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uclamp: Option<Uclamp>,
 
     // phase-330 W1.a (RFC-0063) — PLATFORM-SCOPED policy dims.
     //
@@ -1369,6 +1398,29 @@ pub enum SchedTaskResolveError {
     NoRtosFamily { sched_task: String },
     #[error("`[[node_overrides]]` targets node `{node}` which is not a component in the system")]
     UnknownOverrideNode { node: String },
+    /// `priority: default` names the scheduler's default policy. On the host
+    /// that is `SCHED_OTHER`, which the Linux board already gives a sched task
+    /// with no real-time level. No RTOS port carries "the priority the
+    /// scheduler would give" to a sched task's thread yet, and reading it as a
+    /// level would run the sched task at whatever number was picked.
+    #[error(
+        "sched task `{sched_task}` states `priority: default` for `{rtos}`, which names the \
+         scheduler's default policy. Only the host target has one (`SCHED_OTHER`); on an \
+         RTOS every sched task runs at a level. State the level in \
+         `[tasks.{sched_task}.{rtos}] priority`."
+    )]
+    DefaultPriorityOnRtos { sched_task: String, rtos: String },
+    /// A placement key the resolver parses and no nano-ros board applies yet.
+    #[error(
+        "sched task `{sched_task}` states `{key}` in `[tasks.{sched_task}.{rtos}]`, which no \
+         nano-ros board applies yet. Running the sched task without it would ignore what was \
+         written, so remove it, or use `core` and a priority level instead."
+    )]
+    UnappliedPlacementKey {
+        sched_task: String,
+        rtos: String,
+        key: &'static str,
+    },
 }
 
 /// Pick a sched task's per-RTOS spec by target name.
@@ -1474,9 +1526,34 @@ pub fn resolve_sched_tasks(
                 }
             }
         })?;
+        for (key, stated) in [
+            ("cpus", spec.cpus.is_some()),
+            ("nice", spec.nice.is_some()),
+            ("uclamp", spec.uclamp.is_some()),
+        ] {
+            if stated {
+                return Err(SchedTaskResolveError::UnappliedPlacementKey {
+                    sched_task: name,
+                    rtos: target_rtos.to_string(),
+                    key,
+                });
+            }
+        }
+        // The host's default policy is what the Linux board already gives a
+        // sched task whose level is 0 or below (`apply_sched_task_priority`).
+        let priority = match spec.priority {
+            Priority::Level(p) => p,
+            Priority::Default if matches!(target_rtos, "posix" | "native") => 0,
+            Priority::Default => {
+                return Err(SchedTaskResolveError::DefaultPriorityOnRtos {
+                    sched_task: name,
+                    rtos: target_rtos.to_string(),
+                });
+            }
+        };
         out.push(ResolvedSchedTask {
             name,
-            priority: spec.priority,
+            priority,
             stack_bytes: spec.stack_bytes,
             spin_period_us: def.spin_period_us,
             preempt_threshold: spec.preempt_threshold,
@@ -1849,6 +1926,9 @@ fn rtos_spec_from_model(spec: &ros_launch_manifest_sched::TaskPlatformSpec) -> S
         preempt_threshold: spec.preempt_threshold,
         time_slice_us: spec.time_slice.map(|d| d.as_micros()),
         sched_class: spec.sched_class.clone(),
+        cpus: spec.cpus.clone(),
+        nice: spec.nice,
+        uclamp: spec.uclamp,
         // phase-330 W1.a — these four were DROPPED here, because this crate's
         // `SchedTaskRtosSpec` had nowhere to put them. This is the ONE conversion
         // from the resolved model into the IR the proc-macro and
@@ -2174,7 +2254,10 @@ mod tests {
             spin_period: Some(Duration::from_micros(250)),
             above: Some(ros_launch_manifest_sched::ReservedBand::Transport),
             posix: Some(TaskPlatformSpec {
-                priority: 80,
+                priority: crate::Priority::Level(80),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: Some(65536),
                 core: Some(2),
                 sched_class: Some("SCHED_FIFO".to_string()),
@@ -2185,7 +2268,10 @@ mod tests {
                 time_slice: None,
             }),
             freertos: Some(TaskPlatformSpec {
-                priority: 5,
+                priority: crate::Priority::Level(5),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: Some(32768),
                 core: None,
                 sched_class: None,
@@ -2197,7 +2283,10 @@ mod tests {
             }),
             zephyr: None,
             threadx: Some(TaskPlatformSpec {
-                priority: 4,
+                priority: crate::Priority::Level(4),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: None,
                 core: Some(1),
                 sched_class: None,
@@ -2262,7 +2351,10 @@ mod tests {
         SchedTaskDef {
             spin_period_us: spin,
             posix: Some(SchedTaskRtosSpec {
-                priority,
+                priority: Priority::Level(priority),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: stack,
                 preempt_threshold: None,
                 time_slice_us: None,
@@ -2322,6 +2414,80 @@ mod tests {
         );
     }
 
+    /// rlm v0.3.66: `priority: default` is the scheduler's default policy.
+    /// The host runs it as the Linux board runs any sched task with no
+    /// real-time level (0, below every `SCHED_FIFO` level); an RTOS has no
+    /// such policy, so the same table is refused there rather than run at a
+    /// level nobody wrote.
+    #[test]
+    fn a_default_priority_runs_on_the_host_and_is_refused_on_an_rtos() {
+        let mut bg = posix_sched_task(0, None, None);
+        bg.posix.as_mut().unwrap().priority = Priority::Default;
+        bg.freertos = bg.posix.clone();
+        let mut sched_tasks = BTreeMap::new();
+        sched_tasks.insert("bg".to_string(), bg);
+        sched_tasks.insert("rt".to_string(), {
+            let mut t = posix_sched_task(10, None, None);
+            t.freertos = t.posix.clone();
+            t
+        });
+        let mut cbgs = BTreeMap::new();
+        cbgs.insert("n".to_string(), vec![cbg("a", "bg"), cbg("b", "rt")]);
+
+        let host = resolve_sched_tasks(&sched_tasks, &[], &names(&["n"]), &cbgs, "posix").unwrap();
+        let order: Vec<(&str, i64)> = host
+            .sched_tasks
+            .iter()
+            .map(|t| (t.name.as_str(), t.priority))
+            .collect();
+        assert_eq!(order, [("rt", 10), ("bg", 0)]);
+
+        let err =
+            resolve_sched_tasks(&sched_tasks, &[], &names(&["n"]), &cbgs, "freertos").unwrap_err();
+        assert_eq!(
+            err,
+            SchedTaskResolveError::DefaultPriorityOnRtos {
+                sched_task: "bg".into(),
+                rtos: "freertos".into(),
+            }
+        );
+    }
+
+    /// rlm v0.3.66's `cpus`, `nice` and `uclamp` parse (the mirror is as wide
+    /// as the resolver's), and a sched task that states one is refused, since
+    /// no board applies them yet.
+    #[test]
+    fn a_placement_key_no_board_applies_is_refused() {
+        for key in ["cpus", "nice", "uclamp"] {
+            let mut t = posix_sched_task(10, None, None);
+            let spec = t.posix.as_mut().unwrap();
+            match key {
+                "cpus" => spec.cpus = Some(vec![0, 1]),
+                "nice" => spec.nice = Some(5),
+                _ => spec.uclamp = Some(Uclamp::default()),
+            }
+            let mut sched_tasks = BTreeMap::new();
+            sched_tasks.insert("rt".to_string(), t);
+            let mut cbgs = BTreeMap::new();
+            cbgs.insert("n".to_string(), vec![cbg("a", "rt")]);
+            let err =
+                resolve_sched_tasks(&sched_tasks, &[], &names(&["n"]), &cbgs, "posix").unwrap_err();
+            assert_eq!(
+                err,
+                SchedTaskResolveError::UnappliedPlacementKey {
+                    sched_task: "rt".into(),
+                    rtos: "posix".into(),
+                    key,
+                }
+            );
+        }
+        let parsed: SchedTaskRtosSpec =
+            toml::from_str("priority = \"default\"\nnice = 5\ncpus = [0, 1]\n").unwrap();
+        assert_eq!(parsed.priority, Priority::Default);
+        assert_eq!(parsed.nice, Some(5));
+        assert_eq!(parsed.cpus, Some(vec![0, 1]));
+    }
+
     /// Phase 256 W4 (decision A) — a `[tasks.<name>]` carrying the RTOS-agnostic
     /// real-time policy parses, and `resolve_sched_tasks` carries those fields onto the
     /// `ResolvedSchedTask` (the data the planner lowers to a `PlanSchedContext`).
@@ -2336,7 +2502,10 @@ mod tests {
             deadline_policy: Some("fault".to_string()),
             core: Some(1),
             posix: Some(SchedTaskRtosSpec {
-                priority: 80,
+                priority: crate::Priority::Level(80),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: Some(8192),
                 preempt_threshold: None,
                 time_slice_us: None,
@@ -2714,7 +2883,10 @@ mod tests {
             SchedTaskDef {
                 // only freertos declared; resolving for posix must fail.
                 freertos: Some(SchedTaskRtosSpec {
-                    priority: 5,
+                    priority: crate::Priority::Level(5),
+                    cpus: None,
+                    nice: None,
+                    uclamp: None,
                     stack_bytes: None,
                     preempt_threshold: None,
                     time_slice_us: None,

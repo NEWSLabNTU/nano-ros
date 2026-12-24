@@ -2368,7 +2368,10 @@ contracts: {}
         let high_sched_task = SchedTaskDef {
             spin_period_us: Some(10_000),
             posix: Some(SchedTaskRtosSpec {
-                priority: 80,
+                priority: nros_orchestration_ir::Priority::Level(80),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: None,
                 preempt_threshold: None,
                 time_slice_us: None,
@@ -2383,7 +2386,10 @@ contracts: {}
         let low_sched_task = SchedTaskDef {
             spin_period_us: Some(100_000),
             posix: Some(SchedTaskRtosSpec {
-                priority: 10,
+                priority: nros_orchestration_ir::Priority::Level(10),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: None,
                 preempt_threshold: None,
                 time_slice_us: None,
@@ -2511,7 +2517,10 @@ contracts: {}
             SchedTaskDef {
                 spin_period_us: Some(10_000),
                 posix: Some(SchedTaskRtosSpec {
-                    priority: 80,
+                    priority: nros_orchestration_ir::Priority::Level(80),
+                    cpus: None,
+                    nice: None,
+                    uclamp: None,
                     stack_bytes: None,
                     preempt_threshold: None,
                     time_slice_us: None,
@@ -2529,7 +2538,10 @@ contracts: {}
             SchedTaskDef {
                 spin_period_us: Some(100_000),
                 posix: Some(SchedTaskRtosSpec {
-                    priority: 10,
+                    priority: nros_orchestration_ir::Priority::Level(10),
+                    cpus: None,
+                    nice: None,
+                    uclamp: None,
                     stack_bytes: None,
                     preempt_threshold: None,
                     time_slice_us: None,
@@ -2934,7 +2946,10 @@ contracts: {}
         let sched_task_def = |priority: i64| SchedTaskDef {
             spin_period_us: Some(10_000),
             posix: Some(SchedTaskRtosSpec {
-                priority,
+                priority: nros_orchestration_ir::Priority::Level(priority),
+                cpus: None,
+                nice: None,
+                uclamp: None,
                 stack_bytes: None,
                 preempt_threshold: None,
                 time_slice_us: None,

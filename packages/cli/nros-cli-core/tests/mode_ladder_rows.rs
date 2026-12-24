@@ -16,7 +16,8 @@
 //!
 //! The expected rows are play_launch's on the same files, measured with
 //! `play_launch check --explain ladder.launch.xml` (1a87cccb, rlm v0.3.61);
-//! the pinned resolver (play_launch 6d0e3025, rlm v0.3.65) gives the same
+//! the pinned resolver (play_launch 6d0e3025, rlm v0.3.65; still at f291bf7c,
+//! rlm v0.3.66) gives the same
 //! `lane_keep_hold` row in `a_missed_within_is_refused_on_the_same_row`:
 //!
 //! ```text

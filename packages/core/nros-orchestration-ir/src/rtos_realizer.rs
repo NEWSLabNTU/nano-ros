@@ -668,7 +668,7 @@ pub fn rtos_plan_to_sched_task_table(
             };
             ResolvedTask {
                 name: n.name.clone(),
-                priority: n.priority,
+                priority: ros_launch_manifest_sched::types::Priority::Level(n.priority),
                 // rlm v0.1.5 added the typed POSIX placement. The RTOS realizer
                 // lowers to an RTOS sched task table, so there is no host placement to
                 // carry — `None` is the accurate answer, not a placeholder.
