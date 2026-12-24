@@ -1721,6 +1721,7 @@ fn generate_config_header(
     tx_batch: bool,
     tx_split_lock: bool,
     matched_only_wire: bool,
+    local_queryable: bool,
 ) {
     let config_dir = out_dir.join("zenoh-config");
     std::fs::create_dir_all(&config_dir).unwrap();
@@ -1731,6 +1732,7 @@ fn generate_config_header(
         tx_batch,
         tx_split_lock,
         matched_only_wire,
+        local_queryable,
     );
     std::fs::write(config_dir.join("zenoh_generic_config.h"), header).unwrap();
 }
@@ -2360,6 +2362,9 @@ pub fn run() {
         tx_knobs.batch.value,
         tx_knobs.split_lock.value,
         shim_config.matched_only_wire,
+        // GitHub #7641 -- the knob's one reader on this road, shared with the
+        // boot record in nros-node.
+        nros_zephyr_build::rmw_local_queryable(),
     );
 
     // Phase 136.4 — manifest-driven unified consumer. The TOML

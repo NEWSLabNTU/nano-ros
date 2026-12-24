@@ -1999,20 +1999,15 @@ fn knob_source_code(knob: &str) -> u32 {
 }
 
 /// Issue 1549 -- the knob words of the boot record: value in bits 0..7, the
-/// `KnobSource` in bits 8..15. Only the cmake resolver road forwards a value
-/// and a rung; a lane that forwards neither records 0/`NotRecorded`, never a
-/// guess.
+/// `KnobSource` in bits 8..15. Only the cmake resolver road forwards a rung;
+/// a lane that forwards none records `NotRecorded`, never a guess. The value is
+/// what zenoh-pico's generated config compiles on every road (GitHub #7641).
 fn boot_record_knobs() -> String {
-    let lq_value = match env_opt_string("NROS_RMW_LOCAL_QUERYABLE").as_deref() {
-        None => 0,
-        Some("0") => 0,
-        Some("1") => 1,
-        Some(other) => panic!(
-            // issue 1549.
-            "NROS_RMW_LOCAL_QUERYABLE={other}: a 0/1 feature flag \
-             (Z_FEATURE_LOCAL_QUERYABLE)"
-        ),
-    };
+    // GitHub #7641 -- the value zenoh-pico's generated config compiles, read
+    // by the same function its writer calls. This read the environment with a
+    // default of 0 while the writer compiled 1, so an image that stated
+    // nothing recorded the flag off.
+    let lq_value = u32::from(nros_zephyr_build::rmw_local_queryable());
     let lq = lq_value | (knob_source_code("NROS_RMW_LOCAL_QUERYABLE") << 8);
     // Issue 1550 -- the DOMAIN's value is stamped at boot from what the
     // resolver used; only its rung is a build fact.

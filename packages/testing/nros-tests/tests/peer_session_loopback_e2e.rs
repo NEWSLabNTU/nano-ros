@@ -12,11 +12,14 @@
 //! loopback (`Z_FEATURE_LOCAL_SUBSCRIBER` for the topic,
 //! `Z_FEATURE_LOCAL_QUERYABLE` for the call).
 //!
-//! The native build compiles both flags on unconditionally
-//! (`nros-zpico-build`, `local_loopback = 1`); this test asserts the deliveries
+//! The native build compiles both flags on by default (`nros-zpico-build`:
+//! the subscriber flag is a literal 1, the queryable flag follows
+//! `nros_zephyr_build::rmw_local_queryable`, on unless
+//! `NROS_RMW_LOCAL_QUERYABLE=0` is stated); this test asserts the deliveries
 //! the flags exist for. Proving that it FAILS with either flag off needs a way
-//! to build with one off, which the native road does not offer — that half of
-//! #7614 waits on a maintainer ruling. Measured by hand instead: with
+//! to build with one off; the native road offers it only for the queryable
+//! flag, and no fixture row builds that variant — that half of #7614 waits on
+//! a maintainer ruling. Measured by hand instead: with
 //! `nros-zpico-build` writing `Z_FEATURE_LOCAL_SUBSCRIBER 0` this test fails on
 //! `I heard:`, and with `Z_FEATURE_LOCAL_QUERYABLE 0` it fails on
 //! `Result of add_two_ints:`.
