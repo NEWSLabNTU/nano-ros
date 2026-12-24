@@ -219,7 +219,8 @@ pub fn enclosing_workspace(dir: &std::path::Path) -> Option<PathBuf> {
 /// Issue 2862 -- the root is `model_location::workspace_root`, the one rule
 /// the model readers and `nros build`'s generated files place a bringup by
 /// (the nearest `.colcon_workspace` whose `src/` holds `start`, else the
-/// nearest `src/` outside a package). A BRINGUP that rule places nowhere is
+/// nearest of a `src/` outside a package and a `.colcon_workspace` above it).
+/// A BRINGUP that rule places nowhere is
 /// refused with its reason: nothing else may guess a root for it. A start
 /// that is not under its nearest workspace's `src/` -- the workspace root
 /// itself, or a build directory below it -- is that workspace, found by

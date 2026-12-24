@@ -346,3 +346,71 @@ fn an_unresolvable_test_depend_is_reported_not_refused() {
     );
     assert!(both.unresolved_test_only.is_empty());
 }
+
+/// GitHub #7653 -- a vendored tree (a nested git checkout, here a submodule's
+/// `.git` FILE) holding ROS packages with their own unresolvable `<depend>`s.
+/// The refusal names the tree and how to leave it out; a package of the
+/// workspace's own declaring the same name is not attributed to it, and once
+/// the tree carries `COLCON_IGNORE` nothing of it is checked.
+#[test]
+fn a_vendored_trees_unresolved_depends_name_the_tree() {
+    let repo = repo_root();
+    let ws = repo
+        .join("tmp")
+        .join(format!("declared-depends-vendored-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    let write = |rel: &str, pkg: &str, deps: &str| {
+        let d = ws.join(rel);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("package.xml"),
+            format!(
+                r#"<?xml version="1.0"?>
+<package format="3">
+  <name>{pkg}</name>
+  <version>0.1.0</version>
+  <description>vendored tree control</description>
+  <maintainer email="dev@example.com">dev</maintainer>
+  <license>Apache-2.0</license>
+  {deps}
+  <export><build_type>ament_cmake</build_type></export>
+</package>
+"#
+            ),
+        )
+        .unwrap();
+    };
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join(".colcon_workspace"), "").unwrap();
+    write("src/mine", "mine", "<depend>nros_no_such_own_dep</depend>");
+    write(
+        "external/vendor/Tools/ros2/vendored_pkg",
+        "vendored_pkg",
+        "<depend>nros_no_such_vendored_dep</depend>",
+    );
+    std::fs::write(
+        ws.join("external/vendor/.git"),
+        "gitdir: ../../.git/modules/vendor\n",
+    )
+    .unwrap();
+
+    let r = report_for(&ws, &repo);
+    let note = nros_cli_core::cmd::build::vendored_trees_note(&ws, &r.unresolved);
+    std::fs::write(ws.join("external/vendor/COLCON_IGNORE"), "").unwrap();
+    let ignored = report_for(&ws, &repo);
+    let _ = std::fs::remove_dir_all(&ws);
+
+    let note = note.expect("a declarer inside a nested checkout is named");
+    assert!(
+        note.contains("external/vendor/ — nros_no_such_vendored_dep\n"),
+        "{note}"
+    );
+    assert!(!note.contains("nros_no_such_own_dep"), "{note}");
+    assert!(note.contains("COLCON_IGNORE"), "{note}");
+    let names: Vec<_> = ignored.unresolved.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(names, ["nros_no_such_own_dep"]);
+    assert_eq!(
+        nros_cli_core::cmd::build::vendored_trees_note(&ws, &ignored.unresolved),
+        None
+    );
+}

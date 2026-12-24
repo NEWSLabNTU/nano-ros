@@ -174,7 +174,7 @@ pub fn generated_launch_root(bringup_dir: &Path) -> Option<PathBuf> {
 /// (`nros new` writes it; `nros_pkg_index::detect_workspace_root` reads it).
 pub const WORKSPACE_MARKER: &str = ".colcon_workspace";
 
-// Issue 2862.
+// Issue 2862; a marked bringup outside `src/`: GitHub #7652.
 /// The workspace a (non-leaf) bringup belongs to. The one
 /// answer every rule that places a bringup's build output asks
 /// ([`generated_launch_root`], the build-output rung of
@@ -183,10 +183,17 @@ pub const WORKSPACE_MARKER: &str = ".colcon_workspace";
 ///
 /// 1. The nearest ancestor holding [`WORKSPACE_MARKER`] whose `src/` holds
 ///    the bringup (at any depth): the structural statement.
-/// 2. Else the nearest ancestor named `src` whose parent is not itself a
-///    package (no `package.xml`), as colcon finds packages at any depth under
-///    `<ws>/src/`: `<ws>/src/<bringup>` and `<ws>/src/test_bringup/<bringup>`
-///    both answer `<ws>`, and a `src/` inside a package is passed over.
+/// 2. Else the nearest ancestor that is either the parent of a `src/` holding
+///    the bringup and not itself a package (no `package.xml`), as colcon finds
+///    packages at any depth under `<ws>/src/` (`<ws>/src/<bringup>` and
+///    `<ws>/src/test_bringup/<bringup>` both answer `<ws>`, and a `src/`
+///    inside a package is passed over), or holds [`WORKSPACE_MARKER`] with the
+///    bringup anywhere below it. The second is a bringup outside `src/`
+///    (`<ws>/images/<bringup>`): package discovery searches the whole marked
+///    workspace, so the bringup is found there, and its build output belongs
+///    under that workspace too. Nearest first, so a nearer
+///    `src/` still wins over a marker further up, and a marker wins over a
+///    `src/` further up, such as a `~/src` the workspace was cloned into.
 ///
 /// A single-package leaf is its own root and never asks (see
 /// [`generated_launch_dir`]).
@@ -214,20 +221,18 @@ pub fn workspace_root(bringup_dir: &Path) -> Result<PathBuf, String> {
     {
         return Ok(ws.to_path_buf());
     }
-    if let Some(ws) = ancestors()
-        .filter(|a| a.file_name().is_some_and(|n| n == "src"))
-        .filter_map(Path::parent)
-        // The checkout directory itself may be named `src`.
-        .filter(|ws| inside(ws))
-        .find(|ws| !ws.join("package.xml").is_file())
-    {
+    let parent_of_src = |a: &Path| {
+        let src = a.join("src");
+        src != bringup_dir && bringup_dir.starts_with(&src) && !a.join("package.xml").is_file()
+    };
+    if let Some(ws) = ancestors().find(|a| a.join(WORKSPACE_MARKER).is_file() || parent_of_src(a)) {
         return Ok(ws.to_path_buf());
     }
     Err(format!(
-        "the bringup {} is in no workspace: no ancestor holds `{WORKSPACE_MARKER}` with the \
-         bringup under its `src/`, and no ancestor `src/` sits outside a package. Put the \
-         bringup under `<workspace>/src/` (at any depth), or add `{WORKSPACE_MARKER}` at the \
-         workspace root",
+        "the bringup {} is in no workspace: no ancestor holds `{WORKSPACE_MARKER}`, and no \
+         ancestor `src/` sits outside a package. Add `{WORKSPACE_MARKER}` at the workspace \
+         root (the bringup may then sit anywhere below it), or put the bringup under \
+         `<workspace>/src/` (at any depth)",
         bringup_dir.display()
     ))
 }
@@ -1184,7 +1189,13 @@ mod tests {
         touch("decoy/.colcon_workspace");
         // A flat layout: no `src/`, no marker.
         mk("flat/demo_bringup");
-        let cases: [(&str, Option<&str>); 7] = [
+        // GitHub #7652 -- a bringup outside `src/` in a marked workspace, and
+        // the same workspace cloned under a `~/src`: the marker is nearer.
+        mk("proj/images/spike");
+        touch("proj/.colcon_workspace");
+        mk("home3/src/proj/images/spike");
+        touch("home3/src/proj/.colcon_workspace");
+        let cases: [(&str, Option<&str>); 9] = [
             ("ws/src/demo_bringup", Some("ws")),
             ("ws/src/test_bringup/unit_test", Some("ws")),
             ("ws/src/test_bringup/../test_bringup/unit_test", Some("ws")),
@@ -1192,6 +1203,8 @@ mod tests {
             ("marked/src/group/src/b", Some("marked")),
             ("decoy/other/src/b", Some("decoy/other")),
             ("flat/demo_bringup", None),
+            ("proj/images/spike", Some("proj")),
+            ("home3/src/proj/images/spike", Some("home3/src/proj")),
         ];
         for (rel, want) in cases {
             let got = workspace_root(&t.join(rel));
@@ -1224,6 +1237,10 @@ mod tests {
             Some(t.join("ws/build/nros/launch/unit_test"))
         );
         assert_eq!(generated_launch_root(&t.join("flat/demo_bringup")), None);
+        assert_eq!(
+            generated_launch_root(&t.join("proj/images/spike")),
+            Some(t.join("proj/build/nros/launch/spike"))
+        );
         let paths = model_search_paths(&t.join("ws/src/test_bringup/unit_test"), "config/m.yaml");
         assert!(
             paths.contains(&t.join("ws/build/nros/models/unit_test/m.yaml")),
