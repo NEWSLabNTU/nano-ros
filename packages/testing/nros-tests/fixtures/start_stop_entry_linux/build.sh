@@ -42,6 +42,10 @@ find "$ws" -type f -exec grep -lZ '@NROS_REPO_DIR@' {} + 2>/dev/null \
 (cd "$ws" && "$cli" configure)
 # The image's settings: exactly one, wherever its build coordinate puts them.
 mapfile -t cfgs < <(find "$ws/build" -path '*/target' -prune -o -name nros-cargo.toml -print)
+wait $! || {
+    echo "FAIL: listing the image settings under $ws/build failed" >&2
+    exit 1
+}
 [ "${#cfgs[@]}" -eq 1 ] || {
     echo "FAIL: \`nros configure\` wrote ${#cfgs[@]} nros-cargo.toml files under $ws/build, not one" >&2
     exit 1

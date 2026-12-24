@@ -3002,11 +3002,12 @@ pub const BOARD_IMPORT_SMOKE_OK: &str = "nros: smoke ok";
 pub const CHAIN_MERGES_BOOT_MARKER: &str = "chain-merges: pair_source registered";
 
 /// GitHub #7640 -- what the start/stop fixture's C host
-/// (`fixtures/start_stop_entry_linux/host/host.c`) prints. `START` is followed
-/// by the export's return code; each `THREAD` line by `tid= name=`<comm>`
-/// policy= prio= wakes= window_ms=` for one thread over the measured window;
-/// `ALIVE_AFTER_STOP` by the name of a thread still alive once
-/// `nros_app_stop` returned.
+/// (`fixtures/start_stop_entry_linux/host/host.c`) prints.
+/// [`START_STOP_HOST_START`] is followed by the export's return code; each
+/// [`START_STOP_HOST_THREAD`] line by `tid= name=`<comm>` policy= prio= wakes=
+/// window_ms=` for one thread over the measured window;
+/// [`START_STOP_HOST_ALIVE_AFTER_STOP`] by the name of a thread still alive
+/// once `nros_app_stop` returned.
 pub const START_STOP_HOST_START: &str = "host: nros_app_start -> ";
 pub const START_STOP_HOST_THREAD: &str = "host: thread ";
 pub const START_STOP_HOST_STOPPED: &str = "host: nros_app_stop returned";
