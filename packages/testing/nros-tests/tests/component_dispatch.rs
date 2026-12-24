@@ -247,3 +247,232 @@ fn signaled_callback_reaches_an_installed_component(zenohd_unique: ZenohRouter) 
         "dispatch_callback must reach the component the register(runtime) seam installed"
     );
 }
+
+// =============================================================================
+// `ExecutableNode::on_shutdown` — runs once, before the session closes, on
+// both paths a component reaches the executor by.
+// =============================================================================
+
+/// What `Finisher::on_shutdown` publishes, so the peer can tell it apart.
+const FINAL_STATUS: i32 = 4242;
+
+mod finisher {
+    use super::*;
+
+    pub static SHUTDOWN_RUNS: AtomicU32 = AtomicU32::new(0);
+    pub static SHUTDOWN_PUB_ERRORS: AtomicU32 = AtomicU32::new(0);
+
+    /// One publisher and no callbacks: everything it does is in `on_shutdown`.
+    pub struct Finisher;
+    impl Component for Finisher {
+        const NAME: &'static str = "finisher";
+        const ENTITY_BOUNDS: nros::EntityBounds = nros::EntityBounds::exact(1, 0, 0, 0, 0);
+
+        fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+            let mut node = ctx.create_node(NodeOptions::new("finisher_node"))?;
+            let _p = node.create_publisher_for_topic::<TestMsg>("/final_status")?;
+            Ok(())
+        }
+    }
+    impl ExecutableNode for Finisher {
+        type State = ();
+        const HAS_TICK: bool = false;
+        fn init() -> Self::State {}
+        fn on_callback(_state: &mut (), _cb: Callback<'_>, _ctx: &mut CallbackCtx<'_>) {}
+        fn on_shutdown(_state: &mut (), ctx: &mut TickCtx<'_>) {
+            SHUTDOWN_RUNS.fetch_add(1, Ordering::SeqCst);
+            let msg = TestMsg { data: FINAL_STATUS };
+            if ctx
+                .publish_to_topic::<TestMsg, 64>("/final_status", &msg)
+                .is_err()
+            {
+                SHUTDOWN_PUB_ERRORS.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// How the test ends the component's executor.
+#[derive(Debug, Clone, Copy)]
+enum Stop {
+    /// `ExecutorNodeRuntime::close`, then the drop.
+    Close,
+    /// Drop the runtime without closing it.
+    Drop,
+}
+
+/// How the component reached the executor.
+#[derive(Debug, Clone, Copy)]
+enum Path {
+    /// The typed install seam the generated entry uses (`nros::node!`'s
+    /// wrapper calls it): enrolled on the executor.
+    Installed,
+    /// `ExecutorNodeRuntime::register_node`: held by the runtime.
+    Owned,
+}
+
+/// Set in the environment of the child process that plays the peer: the
+/// router locator it connects to.
+const PEER_LOCATOR_ENV: &str = "NROS_TEST_FINAL_STATUS_PEER_LOCATOR";
+/// What the peer prints once its subscription exists.
+const PEER_READY: &str = "FINAL_STATUS_PEER_READY";
+/// What the peer prints for each status it receives, followed by the value.
+const PEER_GOT: &str = "FINAL_STATUS_PEER_GOT ";
+
+/// The peer half, run in a child process: a zenoh image opens one session per
+/// process, so the subscriber cannot share the component's. Subscribes, says
+/// so, prints what arrives, and exits.
+fn run_final_status_peer(locator: &str) -> ! {
+    let cfg = ExecutorConfig::new(locator).node_name("final_status_peer");
+    let mut peer = Executor::open(&cfg).expect("peer Executor::open");
+    let node = peer
+        .node_builder("final_status_peer")
+        .build()
+        .expect("peer node");
+    peer.node_mut(node)
+        .create_subscription::<TestMsg, _>("/final_status", |m: &TestMsg| {
+            println!("{PEER_GOT}{}", m.data);
+        })
+        .expect("peer subscription");
+    println!("{PEER_READY}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        let _ = peer.spin_once(Duration::from_millis(20));
+    }
+    std::process::exit(0);
+}
+
+/// `on_shutdown` runs exactly once whichever way the executor ends, and a
+/// publish from it reaches a peer in another process: it ran while the
+/// session was still open.
+///
+/// The peer is this same test case, re-run as a child with
+/// [`PEER_LOCATOR_ENV`] set (see [`run_final_status_peer`]).
+#[rstest]
+#[case::installed_close(Path::Installed, Stop::Close)]
+#[case::installed_drop(Path::Installed, Stop::Drop)]
+#[case::owned_close(Path::Owned, Stop::Close)]
+#[case::owned_drop(Path::Owned, Stop::Drop)]
+fn on_shutdown_runs_once_and_its_publish_reaches_a_peer(#[case] path: Path, #[case] stop: Stop) {
+    if let Ok(locator) = std::env::var(PEER_LOCATOR_ENV) {
+        run_final_status_peer(&locator);
+    }
+    require_zenohd();
+    let router = zenohd_unique::default();
+    let locator = router.locator();
+    finisher::SHUTDOWN_RUNS.store(0, Ordering::SeqCst);
+    finisher::SHUTDOWN_PUB_ERRORS.store(0, Ordering::SeqCst);
+
+    // The peer: this test case again, in its own process.
+    let case = std::thread::current()
+        .name()
+        .expect("libtest names the test thread")
+        .to_owned();
+    let mut child = std::process::Command::new(std::env::current_exe().expect("current_exe"))
+        .args([case.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+        .env(PEER_LOCATOR_ENV, &locator)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .expect("spawn the peer");
+    let stdout = child.stdout.take().expect("peer stdout");
+    /// Kills the peer however the test ends, a failed assertion included.
+    struct KillOnDrop(std::process::Child);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _child = KillOnDrop(child);
+    let (lines_tx, lines) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::BufRead as _;
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if lines_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let wait_for = |want: &str, within: Duration| -> Option<String> {
+        let deadline = std::time::Instant::now() + within;
+        while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+            match lines.recv_timeout(left) {
+                // A marker can share its line with libtest's `test <name> ... `.
+                Ok(line) if line.contains(want) => {
+                    return line.split_once(want).map(|(_, rest)| rest.to_owned());
+                }
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    };
+    assert!(
+        wait_for(PEER_READY, Duration::from_secs(10)).is_some(),
+        "the peer never subscribed"
+    );
+
+    let cfg = ExecutorConfig::new(&locator).node_name("finisher_host");
+    let executor = Executor::open(&cfg).expect("Executor::open");
+    let mut runtime = ExecutorNodeRuntime::from_executor(executor);
+    match path {
+        Path::Installed => {
+            let handle = runtime.executor_mut() as *mut Executor<'static> as *mut core::ffi::c_void;
+            // SAFETY: a live executor, valid for the call.
+            let rc = unsafe { nros::__macro::install_node_typed::<finisher::Finisher>(handle) };
+            assert_eq!(rc, 0, "install_node_typed");
+            assert_eq!(runtime.executor().component_slot_count(), 1);
+        }
+        Path::Owned => {
+            runtime
+                .register_node::<finisher::Finisher>()
+                .expect("register_node");
+        }
+    }
+
+    // Let the publisher's declaration reach the router while spinning.
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_millis(20));
+        runtime
+            .spin_once(Duration::from_millis(0))
+            .expect("spin_once");
+    }
+    assert_eq!(
+        finisher::SHUTDOWN_RUNS.load(Ordering::SeqCst),
+        0,
+        "on_shutdown must not run while the executor is spinning"
+    );
+
+    match stop {
+        Stop::Close => {
+            runtime.close().expect("close");
+            assert_eq!(finisher::SHUTDOWN_RUNS.load(Ordering::SeqCst), 1);
+            drop(runtime);
+        }
+        Stop::Drop => drop(runtime),
+    }
+    assert_eq!(
+        finisher::SHUTDOWN_RUNS.load(Ordering::SeqCst),
+        1,
+        "on_shutdown must run exactly once ({path:?}, {stop:?})"
+    );
+    assert_eq!(
+        finisher::SHUTDOWN_PUB_ERRORS.load(Ordering::SeqCst),
+        0,
+        "the publish from on_shutdown must be accepted: the session is still open"
+    );
+
+    let got = wait_for(PEER_GOT, Duration::from_secs(10));
+    let got = got.unwrap_or_else(|| {
+        panic!("the peer received nothing on_shutdown published ({path:?}, {stop:?})")
+    });
+    assert_eq!(
+        got.trim(),
+        FINAL_STATUS.to_string(),
+        "the peer must receive the status on_shutdown published"
+    );
+}
