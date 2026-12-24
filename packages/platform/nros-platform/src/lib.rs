@@ -42,6 +42,9 @@ pub use board::{
     StartError, StartStopBoardEntry, boot_sched_task_index, freertos_priority_for, posix_nice_for,
     rtic_dispatchers_agree, threadx_priority_for,
 };
+// GitHub #7640 -- the start/stop entry's holder for its board's `Running`.
+#[cfg(target_has_atomic = "8")]
+pub use board::RunningSlot;
 // Phase 313 W1 (issue #0243) — the deprecated `NodeRuntime` crate-root alias is
 // removed; consumers use `NodeDispatchRuntime`.
 // Phase 212.N.2 — `NetworkError` is the error a board's link-up wait
