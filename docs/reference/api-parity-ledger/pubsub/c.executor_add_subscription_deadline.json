@@ -1,0 +1,5 @@
+{
+  "key": "c:executor_add_subscription_deadline",
+  "verdict": "extension",
+  "why": "GitHub #7582 -- the C form of rclcpp's `SubscriptionEventCallbacks::deadline_callback`: a requested deadline the EXECUTOR keeps for a subscription already added to it, run on its clock whatever the backend, with the handler run once per silent period as a job at the subscription's own level. rclc has no executor-kept deadline; its nearest is `rclc_subscription_set_requested_deadline_missed_callback`, which hands the deadline to the backend and runs inside the readiness poll. The deadline is the argument, the QoS's or the image contract's, and two that disagree are refused."
+}

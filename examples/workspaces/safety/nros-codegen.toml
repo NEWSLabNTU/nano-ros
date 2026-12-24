@@ -1,0 +1,12 @@
+# RFC-0033 capacities for stock string types, at WORKSPACE scope (issue 1470:
+# each stock type has exactly one bound, for every consumer in the workspace).
+#
+# `std_msgs/String` is what the native talker publishes on /chatter and what
+# the C and C++ deadline listeners subscribe to. 256 is the bound the standalone
+# examples and the C and C++ workspaces chose for the tutorial pair: the payload
+# is one short line ("Hello World: N").
+#
+# A sample above its bound is refused by `_deserialize` and never dispatched.
+
+[fields]
+"std_msgs/String.data" = 256

@@ -359,6 +359,23 @@ unsafe fn take_default_backing(exec: &mut Executor<'_>, backing: *mut [MaybeUnin
     exec.owned_backing = unsafe { super::backing::OwnedBacking::owned(backing) };
 }
 
+// GitHub #7582.
+/// A C/C++ subscriber's own deadline handler, for
+/// [`Executor::arm_subscription_deadline_c`]: `callback(status, ctx)`, where
+/// `ctx` is the arena's copy of `capture` (or `context` when there is none),
+/// and `capture_drop` runs once on that copy when the deadline is released.
+#[derive(Clone, Copy)]
+pub struct SubscriptionDeadlineHandlerC<'a> {
+    /// The handler.
+    pub callback: unsafe extern "C" fn(*const nros_rmw::CountStatus, *mut core::ffi::c_void),
+    /// Bytes copied into the deadline's arena entry; `None` for none.
+    pub capture: Option<&'a [u8]>,
+    /// The context passed when there is no capture.
+    pub context: *mut core::ffi::c_void,
+    /// The capture's destructor, if it has one.
+    pub capture_drop: Option<unsafe extern "C" fn(*mut core::ffi::c_void)>,
+}
+
 #[cfg(feature = "rmw-cffi")]
 impl<'s> Executor<'s> {
     /// Open a new executor session over caller-supplied `backing`,
@@ -14640,6 +14657,59 @@ impl<'s> Executor<'s> {
     where
         F: FnMut(nros_rmw::CountStatus) + 'static,
     {
+        self.register_subscription_deadline_with(
+            subscription,
+            deadline,
+            None,
+            core::ptr::null_mut(),
+            move |_| callback,
+        )
+    }
+
+    // GitHub #7582.
+    /// [`register_subscription_deadline`](Self::register_subscription_deadline)
+    /// for a C/C++ handler: `callback(status, ctx)`, where `ctx` is the arena's
+    /// copy of `capture` (or `context` when there is none). `capture_drop`, if
+    /// any, runs once on that copy when the deadline is released. The capture
+    /// lives in the entry's own region, so nothing of the caller's is kept.
+    pub(crate) fn register_subscription_deadline_c(
+        &mut self,
+        subscription: HandleId,
+        deadline: core::time::Duration,
+        callback: unsafe extern "C" fn(*const nros_rmw::CountStatus, *mut core::ffi::c_void),
+        capture: Option<&[u8]>,
+        context: *mut core::ffi::c_void,
+        capture_drop: Option<unsafe extern "C" fn(*mut core::ffi::c_void)>,
+    ) -> Result<HandleId, NodeError> {
+        self.register_subscription_deadline_with(subscription, deadline, capture, context, {
+            move |ctx| {
+                let guard = super::arena::CaptureGuard {
+                    ctx,
+                    drop: capture_drop,
+                };
+                move |status: nros_rmw::CountStatus| {
+                    // Borrow the WHOLE guard, so its `Drop` lives as long as
+                    // this closure (see `register_timer_c_capturing_with_info`).
+                    let guard = &guard;
+                    // SAFETY: the registrant's contract -- `callback` reads its
+                    // capture through `ctx`, and `status` outlives the call.
+                    unsafe { callback(&status, guard.ctx) }
+                }
+            }
+        })
+    }
+
+    fn register_subscription_deadline_with<F>(
+        &mut self,
+        subscription: HandleId,
+        deadline: core::time::Duration,
+        capture: Option<&[u8]>,
+        context: *mut core::ffi::c_void,
+        make: impl FnOnce(*mut core::ffi::c_void) -> F,
+    ) -> Result<HandleId, NodeError>
+    where
+        F: FnMut(nros_rmw::CountStatus) + 'static,
+    {
         let sub_slot = self.live_slot(subscription);
         let is_subscription = matches!(
             self.entries.get(sub_slot),
@@ -14682,7 +14752,18 @@ impl<'s> Executor<'s> {
             },
         );
         let slot = self.next_entry_slot()?;
-        let offset = self.arena_alloc::<super::arena::DeadlineEntry<F>>()?;
+        let capture_len = Self::capture_trailing_len(capture);
+        let (offset, context) = if capture_len == 0 {
+            (
+                self.arena_alloc::<super::arena::DeadlineEntry<F>>()?,
+                context,
+            )
+        } else {
+            let (offset, at) =
+                self.arena_alloc_with_trailing::<super::arena::DeadlineEntry<F>>(capture_len)?;
+            (offset, self.place_capture(at, capture, context))
+        };
+        let callback = make(context);
         // SAFETY: `offset` was just allocated for a `DeadlineEntry<F>`.
         unsafe {
             let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
@@ -14742,6 +14823,15 @@ impl<'s> Executor<'s> {
         node: super::node_record::NodeId,
         topic_name: &str,
     ) -> Option<&'static crate::qos_deadline::QosDeadlineRow> {
+        self.qos_deadline_row_indexed_for(node, topic_name)
+            .map(|(_, r)| r)
+    }
+
+    fn qos_deadline_row_indexed_for(
+        &self,
+        node: super::node_record::NodeId,
+        topic_name: &str,
+    ) -> Option<(usize, &'static crate::qos_deadline::QosDeadlineRow)> {
         let (name, ns, _) = self.entity_identity(Some(node)).ok()?;
         let mut fqn = heapless::String::<160>::new();
         core::fmt::write(
@@ -14750,7 +14840,116 @@ impl<'s> Executor<'s> {
         )
         .ok()?;
         let topic = crate::companion::resolved_topic(&ns, topic_name);
-        crate::qos_deadline::qos_deadline_row(&fqn, &topic)
+        crate::qos_deadline::qos_deadline_row_indexed(&fqn, &topic)
+    }
+
+    // GitHub #7582.
+    /// Keep the requested deadline of a C/C++ subscription, the way the
+    /// declarative runtime keeps one for a Rust subscription.
+    ///
+    /// The deadline is `qos_deadline` (the subscription's QoS) when it states
+    /// one, and otherwise the image contract's row for the subscription
+    /// ([`crate::qos_deadline`]); when both state one they must agree. The
+    /// expiry runs `handler` (the subscriber's own:
+    /// `SubscriptionEventCallbacks::deadline_callback`, or the C
+    /// registration) when there is one, and otherwise the contract row's
+    /// reaction through the fallback reaction hook
+    /// ([`crate::qos_deadline::set_qos_deadline_hook`]).
+    ///
+    /// `Ok(None)` when nothing states a deadline and no handler is given: the
+    /// subscription keeps none.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::InvalidArgument`] when the QoS and the contract row
+    /// state different deadlines, or a handler is given with no deadline
+    /// anywhere; otherwise as
+    /// [`register_subscription_deadline`](Self::register_subscription_deadline).
+    #[cfg(any(has_rmw, test))]
+    pub fn arm_subscription_deadline_c(
+        &mut self,
+        node: Option<super::node_record::NodeId>,
+        topic_name: &str,
+        subscription: HandleId,
+        qos_deadline: Option<core::time::Duration>,
+        handler: Option<SubscriptionDeadlineHandlerC<'_>>,
+    ) -> Result<Option<HandleId>, NodeError> {
+        let row = node.and_then(|n| self.qos_deadline_row_indexed_for(n, topic_name));
+        let qos_us = qos_deadline
+            .map(|d| d.as_micros().min(u64::MAX as u128) as u64)
+            .filter(|us| *us != 0);
+        if let (Some(q), Some((_, r))) = (qos_us, row)
+            && q != r.deadline_us
+        {
+            nros_log::log_error!(
+                nros_log::get_logger("nros_node"),
+                "refused the requested deadline of a subscription on {}: its QoS states {} us \
+                 and the image contract states {} us; state one deadline",
+                topic_name,
+                q,
+                r.deadline_us
+            );
+            return Err(NodeError::Transport(TransportError::InvalidArgument));
+        }
+        let Some(deadline_us) = qos_us.or(row.map(|(_, r)| r.deadline_us)) else {
+            // The metadata probe runs a component without its generated
+            // entry, so the contract's table is never installed there and "no
+            // deadline anywhere" is no evidence of a fault: a handler that
+            // takes its deadline from the contract alone is recorded, not
+            // refused. A running image always has its entry's table.
+            if handler.is_some() && cfg!(feature = "registration-observer") {
+                return Ok(None);
+            }
+            if handler.is_some() {
+                nros_log::log_error!(
+                    nros_log::get_logger("nros_node"),
+                    "refused a deadline callback on a subscription on {}: neither its QoS nor \
+                     the image contract states a deadline",
+                    topic_name
+                );
+                return Err(NodeError::Transport(TransportError::InvalidArgument));
+            }
+            return Ok(None);
+        };
+        let deadline = core::time::Duration::from_micros(deadline_us);
+        // A handler of the subscriber's own replaces the contract's fallback
+        // armed when the subscription was registered (the C road states its
+        // handler in a second call), so one deadline runs one handler.
+        if handler.is_some() {
+            let sub_slot = self.live_slot(subscription);
+            for i in 0..self.entries.len() {
+                if self.disarm_deadline_of(i, sub_slot) {
+                    // SAFETY: `i` is a live deadline entry; nothing holds its
+                    // handle (the fallback's is never handed out).
+                    unsafe { self.release_entry(i, EntryKind::Deadline) };
+                }
+            }
+        }
+        let handle = match (handler, row) {
+            (Some(h), _) => self.register_subscription_deadline_c(
+                subscription,
+                deadline,
+                h.callback,
+                h.capture,
+                h.context,
+                h.capture_drop,
+            )?,
+            (None, Some((index, r))) => {
+                let clock = self.clock_us_fn;
+                self.register_subscription_deadline(subscription, deadline, move |status| {
+                    let now = clock.map_or(0, |c| c());
+                    let silent = r
+                        .deadline_us
+                        .saturating_mul(u64::from(status.total_count_change));
+                    crate::qos_deadline::fire_qos_deadline_hook(index, r, silent, now);
+                })?
+            }
+            // A QoS deadline with no handler and no contract row: rclcpp's
+            // own behaviour, the backend's event, is what the subscriber asked
+            // for, so the executor keeps nothing.
+            (None, None) => return Ok(None),
+        };
+        Ok(Some(handle))
     }
 
     /// Register a device event source on no particular node: a fixed slot whose

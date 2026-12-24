@@ -1331,6 +1331,85 @@ fn both_entry_packs_check_every_sched_binding() {
     );
 }
 
+// GitHub #7582.
+/// An image whose contract releases a reaction on a subscription's requested
+/// deadline bakes the rows as one table, in both C and C++ entries, and
+/// installs it with the reaction hook before the runner is called, so before
+/// any subscription exists. An image with no such row emits nothing.
+#[test]
+fn a_qos_deadline_table_is_baked_and_installed_before_the_runner() {
+    for lang in [Lang::C, Lang::Cpp] {
+        let p = if lang == Lang::Cpp {
+            plan("linux", vec![typed_node("talker_pkg", "talker")])
+        } else {
+            plan("linux", vec![c_node("c_talker_pkg", "talker")])
+        };
+        let rows = vec![(
+            "/watch".to_string(),
+            "/heartbeat".to_string(),
+            "on_heartbeat_lost".to_string(),
+            30_000u64,
+            2u16,
+        )];
+        let (src, lowered) = super::emit::emit_typed_image_companions_lowered(
+            lang,
+            &p,
+            &[],
+            &[],
+            None,
+            &[],
+            &super::emit::ModeSchedTask::default(),
+            &[],
+            &[],
+            &[],
+            &rows,
+        )
+        .unwrap_or_else(|e| panic!("{lang:?}: {e}"));
+        assert_eq!(lowered.qos_deadlines, rows, "{lang:?}");
+        assert!(
+            src.contains("__nros_qos_deadlines[1] = {")
+                && src.contains(r#"{"/watch", "/heartbeat", "on_heartbeat_lost", 30000u, 2u},"#)
+                && src.contains("NROS_CPP_QOS_DEADLINE_ROW_STORAGE"),
+            "{lang:?}: the table is baked:\n{src}"
+        );
+        let table = src.find("__nros_qos_deadlines[1]").unwrap();
+        let install = src
+            .find("nros_cpp_install_qos_deadlines(")
+            .unwrap_or_else(|| panic!("{lang:?}: installed:\n{src}"));
+        let runner = src
+            .rfind("run_components")
+            .unwrap_or_else(|| panic!("{lang:?}: a runner call:\n{src}"));
+        assert!(table < install, "{lang:?}: table before its install");
+        assert!(
+            install < runner,
+            "{lang:?}: installed before the runner creates anything:\n{src}"
+        );
+        assert!(
+            src[install..].contains("nros_app_reaction_hook, 0)"),
+            "{lang:?}: the reaction hook is the fallback:\n{src}"
+        );
+
+        let (plain, _) = super::emit::emit_typed_image_companions_lowered(
+            lang,
+            &p,
+            &[],
+            &[],
+            None,
+            &[],
+            &super::emit::ModeSchedTask::default(),
+            &[],
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(
+            !plain.contains("qos_deadline"),
+            "{lang:?}: no row, nothing emitted"
+        );
+    }
+}
+
 // GitHub #7556.
 /// An image whose contract carries topics as E2E companion frames bakes them
 /// as one table, in both C and C++ entries, and installs it before the runner
@@ -1361,6 +1440,7 @@ fn a_companion_table_is_baked_and_installed_before_the_runner() {
             &[],
             &[],
             &rows,
+            &[],
         )
         .unwrap_or_else(|e| panic!("{lang:?}: {e}"));
         assert_eq!(lowered.companions, rows, "{lang:?}");
@@ -1396,6 +1476,7 @@ fn a_companion_table_is_baked_and_installed_before_the_runner() {
             None,
             &[],
             &super::emit::ModeSchedTask::default(),
+            &[],
             &[],
             &[],
             &[],

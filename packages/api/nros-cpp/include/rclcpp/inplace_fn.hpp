@@ -195,6 +195,65 @@ template <typename R, typename... A, tr::size_type Cap> class InplaceFn<R(A...),
     Storage storage_;
 };
 
+/// `InplaceFn`'s copyable sibling: inline storage and the same capacity, for
+/// a callable that is TRIVIALLY COPYABLE (a plain function, or a lambda over
+/// pointers and plain values: `[this]`, `[this, id]`).
+///
+/// For a callback that sits in an OPTIONS struct, which a caller copies and
+/// reuses (`rclcpp::SubscriptionOptions`), so the struct must stay copyable,
+/// and which the registration copies into the executor arena byte for byte,
+/// so the copy must need no destructor. A capture that owns something (a
+/// `std::shared_ptr`, a `std::string`) is a compile error naming this rule.
+template <typename Sig, tr::size_type Cap = NROS_CPP_CALLBACK_CAPACITY> class TrivialFn;
+
+template <typename R, typename... A, tr::size_type Cap> class TrivialFn<R(A...), Cap> {
+  public:
+    constexpr TrivialFn() : invoke_(nullptr), storage_() {}
+    constexpr TrivialFn(decltype(nullptr)) : TrivialFn() {}
+
+    template <typename F,
+              typename tr::enable_if<!tr::is_same<typename tr::decay<F>::type, TrivialFn>::value,
+                                     int>::type = 0>
+    TrivialFn(F&& f) : invoke_(&invoke_impl<typename tr::decay<F>::type>), storage_() {
+        using D = typename tr::decay<F>::type;
+        static_assert(__is_trivially_copyable(D),
+                      "this callback is copied byte for byte and never destroyed: capture "
+                      "only pointers and plain values (e.g. [this])");
+        static_assert(sizeof(D) <= Cap,
+                      "callback capture too large -- raise NROS_CPP_CALLBACK_CAPACITY");
+        static_assert(alignof(D) <= alignof(MaxAlign),
+                      "callback capture is over-aligned for the inline storage");
+        new (static_cast<void*>(&storage_)) D(static_cast<F&&>(f));
+    }
+
+    R operator()(A... args) const {
+        return invoke_(const_cast<Storage*>(&storage_), static_cast<A&&>(args)...);
+    }
+
+    /// Whether a callable is stored. An empty one must not be invoked.
+    constexpr bool valid() const { return invoke_ != nullptr; }
+    explicit constexpr operator bool() const { return invoke_ != nullptr; }
+
+  private:
+    union MaxAlign {
+        long long a;
+        double b;
+        void* c;
+        void (*d)();
+    };
+
+    struct alignas(MaxAlign) Storage {
+        unsigned char bytes[Cap];
+    };
+
+    template <typename D> static R invoke_impl(Storage* s, A... args) {
+        return (*reinterpret_cast<D*>(s))(static_cast<A&&>(args)...);
+    }
+
+    R (*invoke_)(Storage*, A...);
+    Storage storage_;
+};
+
 } // namespace rclcpp
 
 #endif // NROS_RCLCPP_INPLACE_FN_HPP

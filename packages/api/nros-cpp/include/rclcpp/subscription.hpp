@@ -25,7 +25,8 @@
 #include "rclcpp/result.hpp"
 #include "rclcpp/subscription_handle.hpp"
 #include "rclcpp/inplace_fn.hpp"
-#include "rclcpp/size_bound.hpp" // rclcpp::rx_buffer_capacity<M> — the receive-buffer size
+#include "rclcpp/event_handler.hpp" // `QOSDeadlineRequestedInfo`, read by `apply_event_callbacks`
+#include "rclcpp/size_bound.hpp"    // rclcpp::rx_buffer_capacity<M> — the receive-buffer size
 // NROS_CPP_ASSERT_MESSAGE_FORMAT, expanded in the creators below.
 #include "rclcpp/detail/serialization_format.hpp"
 #include "rclcpp/stream.hpp"
@@ -145,6 +146,31 @@ using IntegrityStatus = ::nros_cpp_integrity_status_t;
 /// Stays in `rclcpp::`: the namespace flip moves the nine TYPES, and this is an
 /// implementation bound of one of them, not a name upstream declares.
 static constexpr size_t SUBSCRIPTION_TOPIC_NAME_MAX = 256;
+
+namespace detail {
+
+/// Hand a subscription's `options.event_callbacks` to its registration.
+///
+/// `deadline_callback` is a `rclcpp::TrivialFn`, so its bytes are the whole
+/// callable: the runtime copies them into the deadline's arena entry (nothing
+/// of `options` is kept), and the trampoline calls that copy. A template so a
+/// header that has not yet seen `rclcpp::SubscriptionOptions` can name it.
+template <typename Opts>
+inline void apply_event_callbacks(nros_cpp_subscription_options_t& o, const Opts& options) {
+    using Cb = decltype(options.event_callbacks.deadline_callback);
+    if (!options.event_callbacks.deadline_callback) return;
+    o.deadline_callback = [](const nros_cpp_count_status_t* status, void* ctx) {
+        // `ctx` is the ARENA's copy of the callback, not the options'.
+        ::rclcpp::QOSDeadlineRequestedInfo info{static_cast<int32_t>(status->total_count),
+                                                static_cast<int32_t>(status->total_count_change)};
+        (*static_cast<const Cb*>(ctx))(info);
+    };
+    o.deadline_capture =
+        reinterpret_cast<const uint8_t*>(&options.event_callbacks.deadline_callback);
+    o.deadline_capture_len = sizeof(Cb);
+}
+
+} // namespace detail
 
 } // namespace rclcpp
 
@@ -519,6 +545,7 @@ Result Node::create_subscription(Subscription<M>& out, const char* topic, const 
     // `sched_context` is a FIELD now. `callback_group` stays unset,
     // i.e. the default group.
     nros_cpp_subscription_options_t ffi_options = nros_cpp_subscription_default_options();
+    ::rclcpp::detail::apply_event_callbacks(ffi_options, options);
     ffi_options.sched_context = sched;
     // State the bound. `M` is a template parameter of this
     // function, so the number was always available here; leaving it at the
@@ -574,6 +601,7 @@ Result Node::create_subscription_in_group(const ::rclcpp::CallbackGroup& group,
     size_t handle = static_cast<size_t>(-1);
     // Both the sched slot and the callback-group name are FIELDS now.
     nros_cpp_subscription_options_t ffi_options = nros_cpp_subscription_default_options();
+    ::rclcpp::detail::apply_event_callbacks(ffi_options, options);
     ffi_options.sched_context = sched;
     ffi_options.callback_group = group.get_name();
     // See the ungrouped form above. A grouped subscription costs
@@ -629,6 +657,7 @@ Result Node::create_subscription_with_info(Subscription<M>& out, const char* top
     size_t handle = static_cast<size_t>(-1);
     // `sched_context` is a FIELD now.
     nros_cpp_subscription_options_t ffi_options = nros_cpp_subscription_default_options();
+    ::rclcpp::detail::apply_event_callbacks(ffi_options, options);
     ffi_options.sched_context = sched;
     // The attachment rides beside the sample and does not change
     // how many bytes the sample itself needs, so this is the same bound the
@@ -686,6 +715,7 @@ Result Node::create_subscription_with_safety(Subscription<M>& out, const char* t
     size_t handle = static_cast<size_t>(-1);
     // `sched_context` is a FIELD now.
     nros_cpp_subscription_options_t ffi_options = nros_cpp_subscription_default_options();
+    ::rclcpp::detail::apply_event_callbacks(ffi_options, options);
     ffi_options.sched_context = sched;
     // The validated path deserializes the same bytes; the safety
     // status is computed from them, not received alongside them.
@@ -925,9 +955,10 @@ template <typename M, typename F, int Shape> struct subscription_info_adapter {
 /// `clear()`s the arena's copy on release. Each sample is taken WITH its
 /// metadata (`nros_cpp_subscription_register_capturing_message_info`).
 template <typename M, typename Fn>
-inline Result register_subscription_capturing_message_info(::rclcpp::Node& node, const char* topic,
-                                                           const QoS& qos, const Fn& fn,
-                                                           size_t* out_handle_id) {
+inline Result
+register_subscription_capturing_message_info(::rclcpp::Node& node, const char* topic,
+                                             const QoS& qos, const Fn& fn, size_t* out_handle_id,
+                                             const SubscriptionOptions* options = nullptr) {
     const nros_cpp_node_t* h = node.ffi_handle();
     if (h == nullptr) return Result(ErrorCode::NotInitialized);
     void (*invoke)(const uint8_t*, size_t, const nros_cpp_message_info_t*, void*) =
@@ -943,6 +974,7 @@ inline Result register_subscription_capturing_message_info(::rclcpp::Node& node,
     nros_cpp_subscription_options_t opts = {};
     opts.rx_buffer_hint = static_cast<uint32_t>(::rclcpp::rx_buffer_capacity<M>::value);
     opts.stamp_offset = ::rclcpp::stamp_offset<M>::value;
+    if (options != nullptr) detail::apply_event_callbacks(opts, *options);
     return Result(nros_cpp_subscription_register_capturing_message_info(
         h, topic, M::TYPE_NAME, M::TYPE_HASH, ffi_qos, invoke,
         reinterpret_cast<const uint8_t*>(&fn), sizeof(Fn), destroy, out_handle_id, &opts));
@@ -961,7 +993,8 @@ inline Result register_subscription_capturing_message_info(::rclcpp::Node& node,
 /// could not be stored there.
 template <typename M, typename Fn>
 inline Result register_subscription_capturing(::rclcpp::Node& node, const char* topic,
-                                              const QoS& qos, const Fn& fn, size_t* out_handle_id) {
+                                              const QoS& qos, const Fn& fn, size_t* out_handle_id,
+                                              const SubscriptionOptions* options = nullptr) {
     // The per-entry capture budget this used to assert is GONE.
     // It read `sizeof(Fn) <= NROS_CPP_CALLBACK_CAPACITY + 2 * sizeof(void*)` and
     // named ~~`CALLBACK_CAPTURE_BYTES`~~, an arena constant that no longer exists:
@@ -991,6 +1024,7 @@ inline Result register_subscription_capturing(::rclcpp::Node& node, const char* 
     nros_cpp_subscription_options_t opts = {};
     opts.rx_buffer_hint = static_cast<uint32_t>(::rclcpp::rx_buffer_capacity<M>::value);
     opts.stamp_offset = ::rclcpp::stamp_offset<M>::value;
+    if (options != nullptr) detail::apply_event_callbacks(opts, *options);
     return Result(nros_cpp_subscription_register_capturing(
         h, topic, M::TYPE_NAME, M::TYPE_HASH, ffi_qos, invoke,
         reinterpret_cast<const uint8_t*>(&fn), sizeof(Fn), destroy, out_handle_id, &opts));

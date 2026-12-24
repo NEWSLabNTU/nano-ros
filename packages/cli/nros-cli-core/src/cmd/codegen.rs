@@ -702,6 +702,9 @@ fn run_entry(args: EntryArgs) -> Result<()> {
     let mut companions: Vec<nros_orchestration_ir::e2e_companion::CompanionRow> = Vec::new();
     // What a road that installs no table (the PX4 module entry) says instead.
     let mut companion_refusal: Option<String> = None;
+    // GitHub #7582 -- the subscriptions whose requested deadline the executor
+    // keeps, installed by the generated entry before any entity exists.
+    let mut qos_deadlines: Vec<(String, String, String, u64, u16)> = Vec::new();
     let (monitor_rows, age_rows, hazard_model, mode_rows) = match &args.model {
         Some(model_path) => {
             let model =
@@ -713,6 +716,20 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 nros_orchestration_ir::overlay::placed_here(&model, n)
             })
             .map_err(|e| eyre!("codegen entry: model `{}`: {e}", model_path.display()))?;
+            qos_deadlines = nros_orchestration_ir::qos_deadline::runtime_rows(&model, |n| {
+                nros_orchestration_ir::overlay::placed_here(&model, n)
+            })
+            .into_iter()
+            .map(|r| {
+                (
+                    r.node_fqn,
+                    r.topic,
+                    r.reaction,
+                    r.deadline_us,
+                    r.reaction_id,
+                )
+            })
+            .collect();
             companion_refusal =
                 nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "PX4 module entry")
                     .err()
@@ -1017,6 +1034,15 @@ fn run_entry(args: EntryArgs) -> Result<()> {
             if let Some(why) = &companion_refusal {
                 bail!("codegen entry: {why}");
             }
+            // GitHub #7582 -- nor a requested deadline it would not keep: the
+            // analysis would charge a deadline that never runs.
+            if let Some((node, topic, ..)) = qos_deadlines.first() {
+                bail!(
+                    "codegen entry: the PX4 module entry keeps no requested deadline, and the \
+                     contract releases a reaction on the deadline of {node}'s subscription to \
+                     {topic}; detect it another way (`max_outage`)"
+                );
+            }
             entry_codegen::px4::emit_px4_lowered(
                 &plan,
                 main,
@@ -1031,6 +1057,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                     node_ranks: &node_ranks,
                     session_properties: &session_properties,
                     companions: &[],
+                    qos_deadlines: &[],
                 },
             )
             .map_err(|e| eyre!("{e}"))?
@@ -1046,6 +1073,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 &node_ranks,
                 &session_properties,
                 &companions,
+                &qos_deadlines,
             )
             .map_err(|e| eyre!("{e}"))?
         }

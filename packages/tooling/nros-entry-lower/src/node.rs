@@ -264,6 +264,15 @@ pub struct LoweredEntry {
     // GitHub #7556.
     #[serde(default)]
     pub companions: Vec<(String, u16, u8)>,
+    /// The subscriptions whose requested deadline the executor keeps, as the
+    /// image contract states them: `(node FQN, fully resolved topic,
+    /// reaction, deadline us, reaction id)`, from the rows the timing
+    /// analysis charges (`nros_orchestration_ir::qos_deadline`). The packs
+    /// emit one `static const` table and install it, with the reaction hook,
+    /// before the runner creates any entity. Empty: no such subscription here.
+    // GitHub #7582.
+    #[serde(default)]
+    pub qos_deadlines: Vec<(String, String, String, u64, u16)>,
 }
 
 impl LoweredEntry {

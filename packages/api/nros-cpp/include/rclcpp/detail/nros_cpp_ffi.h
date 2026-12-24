@@ -49,6 +49,13 @@
 #define NROS_CPP_AGE_ROW_STORAGE (sizeof(void *) == 8 ? 88 : 64)
 
 /**
+ * Bytes of caller storage ONE requested-deadline row needs
+ * (`nros_cpp_install_qos_deadlines`): 64 on a 64-bit host, 40 on a 32-bit
+ * target.
+ */
+#define NROS_CPP_QOS_DEADLINE_ROW_STORAGE (sizeof(void *) == 8 ? 64 : 40)
+
+/**
  * Bytes of caller storage ONE hazard row needs (its
  * `HazardCell` plus its `HazardSpec`), the same kind of bound: 112 on a 64-bit
  * host, 80 on a 32-bit target. `nros_cpp_install_hazards` checks the real
@@ -182,6 +189,12 @@
  * [`nros_cpp_executor_route_next_due_us`] (catches a stuck callback too).
  */
 #define NROS_CPP_MECHANISM_TIMER 1
+
+/**
+ * [`nros_cpp_reaction_event_t::mechanism`] of a subscription's requested
+ * deadline the executor keeps (rule `qos-deadline-runtime`).
+ */
+#define NROS_CPP_MECHANISM_QOS 2
 
 /**
  * Which deadline source bounded a park, as
@@ -679,6 +692,86 @@ typedef struct nros_cpp_sched_context_t {
 } nros_cpp_sched_context_t;
 
 /**
+ * One subscription whose requested deadline the executor keeps, as the
+ * image contract states it: the C spelling of
+ * `nros::qos_deadline::QosDeadlineRow`.
+ */
+typedef struct nros_cpp_qos_deadline_row_t {
+  /**
+   * The subscriber's node, fully qualified (`/ns/node`).
+   */
+  const char *node_fqn;
+  /**
+   * The topic it subscribes to, fully resolved.
+   */
+  const char *topic;
+  /**
+   * The reaction path's name on the node, for logs.
+   */
+  const char *reaction;
+  /**
+   * The requested deadline, microseconds.
+   */
+  uint64_t deadline_us;
+  /**
+   * The reaction's id, what `nros_app_reaction_hook` receives when the
+   * subscriber states no handler of its own (1-based; 0 = none).
+   */
+  uint32_t reaction_id;
+} nros_cpp_qos_deadline_row_t;
+
+/**
+ * What the reaction hook receives: the C spelling of
+ * `nros_node::executor::monitor::ReactionEvent`, field for field (the layout
+ * is asserted equal below, which is what lets the hook be handed to the
+ * executor unchanged).
+ */
+typedef struct nros_cpp_reaction_event_t {
+  /**
+   * The row's `reaction_id` (1-based; 0 = none named).
+   */
+  uint32_t reaction_id;
+  /**
+   * Index of the row in the installed table (the sched-context slot for a
+   * `fault` deadline action).
+   */
+  uint32_t row;
+  /**
+   * The verdict's rule code: 11 `route-deadline-runtime`, 4
+   * `deadline-miss-runtime`.
+   */
+  uint32_t rule_code;
+  /**
+   * Time from the take to the check, ms.
+   */
+  uint32_t measured_ms;
+  /**
+   * The deadline, ms.
+   */
+  uint32_t declared_ms;
+  /**
+   * The row's `mechanism` (`NROS_CPP_MECHANISM_*`).
+   */
+  uint8_t mechanism;
+  /**
+   * The executor's monotonic µs when the
+   * verdict fired; for `hazard-detected`, the detection tick, where the
+   * hazard's rung routes start. 0 when the executor has no clock.
+   */
+  uint64_t fired_at_us;
+} nros_cpp_reaction_event_t;
+
+/**
+ * The reaction hook: `hook(event, ctx)`, called on the spin
+ * thread inside `nros_cpp_spin_once` when a supervised route passes its
+ * deadline (`route-deadline-runtime`; `event->rule_code` is 11), and on a
+ * sched context's `fault` deadline action (`rule_code` 4, `reaction_id` 0,
+ * `row` = the sched-context slot). It must not block and must not call back
+ * into this executor.
+ */
+typedef void (*nros_cpp_reaction_hook_t)(const struct nros_cpp_reaction_event_t *event, void *ctx);
+
+/**
  * One contracted publisher row as the generated C++ entry bakes it: the C
  * spelling of `nros_node::executor::monitor::MonitorSpec` minus the cell,
  * which `nros_cpp_install_monitors` allocates inside the caller's storage.
@@ -1111,57 +1204,6 @@ typedef struct nros_cpp_launch_remap_t {
 } nros_cpp_launch_remap_t;
 
 /**
- * What the reaction hook receives: the C spelling of
- * `nros_node::executor::monitor::ReactionEvent`, field for field (the layout
- * is asserted equal below, which is what lets the hook be handed to the
- * executor unchanged).
- */
-typedef struct nros_cpp_reaction_event_t {
-  /**
-   * The row's `reaction_id` (1-based; 0 = none named).
-   */
-  uint32_t reaction_id;
-  /**
-   * Index of the row in the installed table (the sched-context slot for a
-   * `fault` deadline action).
-   */
-  uint32_t row;
-  /**
-   * The verdict's rule code: 11 `route-deadline-runtime`, 4
-   * `deadline-miss-runtime`.
-   */
-  uint32_t rule_code;
-  /**
-   * Time from the take to the check, ms.
-   */
-  uint32_t measured_ms;
-  /**
-   * The deadline, ms.
-   */
-  uint32_t declared_ms;
-  /**
-   * The row's `mechanism` (`NROS_CPP_MECHANISM_*`).
-   */
-  uint8_t mechanism;
-  /**
-   * The executor's monotonic µs when the
-   * verdict fired; for `hazard-detected`, the detection tick, where the
-   * hazard's rung routes start. 0 when the executor has no clock.
-   */
-  uint64_t fired_at_us;
-} nros_cpp_reaction_event_t;
-
-/**
- * The reaction hook: `hook(event, ctx)`, called on the spin
- * thread inside `nros_cpp_spin_once` when a supervised route passes its
- * deadline (`route-deadline-runtime`; `event->rule_code` is 11), and on a
- * sched context's `fault` deadline action (`rule_code` 4, `reaction_id` 0,
- * `row` = the sched-context slot). It must not block and must not call back
- * into this executor.
- */
-typedef void (*nros_cpp_reaction_hook_t)(const struct nros_cpp_reaction_event_t *event, void *ctx);
-
-/**
  * An executor's supervised routes, readable from OUTSIDE the
  * spin thread: what [`nros_cpp_executor_route_watch`] fills and
  * [`nros_cpp_route_watch_next_due_us`] reads. The fields are the runtime's;
@@ -1299,6 +1341,21 @@ typedef void (*nros_cpp_incompatible_type_cb_t)(void *storage,
                                                 void *user_context);
 
 /**
+ * Count payload for the subscription-side count kinds (requested deadline
+ * missed, message lost). Layout-identical to `nros_rmw::CountStatus`.
+ */
+typedef struct nros_cpp_count_status_t {
+  uint32_t total_count;
+  uint32_t total_count_change;
+} nros_cpp_count_status_t;
+
+/**
+ * A subscription's requested-deadline handler, kept by the executor:
+ * `cb(status, ctx)`.
+ */
+typedef void (*nros_cpp_deadline_cb_t)(const struct nros_cpp_count_status_t *status, void *ctx);
+
+/**
  * Subscription creation options.
  *
  * The three register functions differ in exactly one thing — the callback
@@ -1369,6 +1426,28 @@ typedef struct nros_cpp_subscription_options_t {
    * ignore it.
    */
   uint16_t data_id;
+  /**
+   * The subscriber's own handler for its requested deadline, which the
+   * executor keeps: rclcpp's
+   * `SubscriptionEventCallbacks::deadline_callback`.
+   * `deadline_callback(status, ctx)` runs as a job at the subscription's
+   * own level once per silent period, where `ctx` is the executor's copy
+   * of the `deadline_capture_len` bytes at `deadline_capture` (copied at
+   * registration; nothing of the caller's is kept, and the copy is never
+   * destroyed, so the capture must be trivially copyable). NULL: the
+   * image contract's reaction hook handles a deadline the contract states,
+   * and nothing else is kept. The deadline is the QoS's, which must agree
+   * with the contract's when both state one. Appended after `data_id`.
+   */
+  nros_cpp_deadline_cb_t deadline_callback;
+  /**
+   * The capture `deadline_callback` reads; NULL for none.
+   */
+  const uint8_t *deadline_capture;
+  /**
+   * Bytes at `deadline_capture`.
+   */
+  size_t deadline_capture_len;
 } nros_cpp_subscription_options_t;
 
 /**
@@ -1465,15 +1544,6 @@ typedef struct nros_cpp_liveliness_changed_status_t {
 typedef void (*nros_cpp_liveliness_changed_cb_t)(void *storage,
                                                  struct nros_cpp_liveliness_changed_status_t status,
                                                  void *user_context);
-
-/**
- * Count payload for the subscription-side count kinds (requested deadline
- * missed, message lost). Layout-identical to `nros_rmw::CountStatus`.
- */
-typedef struct nros_cpp_count_status_t {
-  uint32_t total_count;
-  uint32_t total_count_change;
-} nros_cpp_count_status_t;
 
 /**
  * Callback for the subscription-side count kinds.
@@ -2943,6 +3013,30 @@ nros_cpp_ret_t nros_cpp_executor_derive_min_stack_headroom(void *handle, size_t 
  * `handle` must be a live executor handle from this ABI, or NULL.
  */
 nros_cpp_ret_t nros_cpp_executor_set_min_stack_headroom(void *handle, size_t bytes);
+
+/**
+ * Install the image contract's requested deadlines, before any subscription
+ * is created: each subscription a row names keeps its deadline in the
+ * executor, handled by the subscriber's `deadline_callback` (C++) or
+ * `rclc_executor_add_subscription_deadline` handler (C), and otherwise by
+ * `hook`, called with the row's reaction id, rule `qos-deadline-runtime`
+ * and mechanism `NROS_CPP_MECHANISM_QOS`. `hook` may be NULL.
+ *
+ * Process-wide, so every executor of the image reads the same rows; a second
+ * install replaces the first.
+ *
+ * # Safety
+ * `rows` points at `n_rows` valid rows whose strings are NUL-terminated
+ * UTF-8 and outlive the image (statics in the generated entry); `storage`
+ * is at least `n_rows * NROS_CPP_QOS_DEADLINE_ROW_STORAGE` bytes, 8-aligned
+ * and static. `hook` and `ctx` outlive the image.
+ */
+nros_cpp_ret_t nros_cpp_install_qos_deadlines(const struct nros_cpp_qos_deadline_row_t *rows,
+                                              size_t n_rows,
+                                              void *storage,
+                                              size_t storage_len,
+                                              nros_cpp_reaction_hook_t hook,
+                                              void *ctx);
 
 /**
  * Install the baked contract-monitor tables on this executor, the C++ mirror

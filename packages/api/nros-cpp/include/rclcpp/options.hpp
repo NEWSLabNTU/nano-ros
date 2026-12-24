@@ -26,6 +26,7 @@
 // `NROS_RCLCPP_REFUSE_NODE_OPTIONS`, used by `rclcpp::NodeOptions` below.
 #include "rclcpp/logging.hpp"
 #include "rclcpp/callback_group.hpp" // `SubscriptionOptions::callback_group`
+#include "rclcpp/event_handler.hpp"  // `SubscriptionOptions::event_callbacks`
 
 namespace rclcpp {
 
@@ -116,6 +117,11 @@ struct SubscriptionOptions {
     /// no protection against a frame from the wrong source. Read only by the
     /// safety path.
     uint16_t data_id = 0;
+
+    /// rclcpp's `SubscriptionOptionsBase::event_callbacks`: the
+    /// subscription's event handlers. `deadline_callback` is kept by the
+    /// executor (see `rclcpp::SubscriptionEventCallbacks`).
+    ::rclcpp::SubscriptionEventCallbacks event_callbacks;
 };
 
 /// rclcpp-style named options for `Node::create_publisher<M>()`.

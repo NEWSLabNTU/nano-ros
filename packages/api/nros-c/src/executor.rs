@@ -2423,9 +2423,171 @@ unsafe fn register_subscription_entry(
         }
     }
 
+    // GitHub #7582 -- the image contract's requested deadline for this
+    // subscription, kept by the executor and handled by the contract's
+    // reaction hook; `rclc_executor_add_subscription_deadline` gives it a
+    // handler of the subscription's own.
+    let qos_deadline = (qos.deadline_ms != 0)
+        .then(|| core::time::Duration::from_millis(u64::from(qos.deadline_ms)));
+    #[cfg(feature = "rmw-cffi")]
+    if let Err(e) =
+        rust_exec.arm_subscription_deadline_c(node_id, topic_str, handle_id, qos_deadline, None)
+    {
+        return crate::support::report_node_refusal(
+            "rclc_executor_add_subscription",
+            format_args!("the requested deadline of subscription {}", topic_str),
+            e,
+        );
+    }
+    #[cfg(not(feature = "rmw-cffi"))]
+    let _ = qos_deadline;
+
     executor.handle_count += 1;
     executor.subscription_count += 1;
     RCL_RET_OK
+}
+
+// GitHub #7582.
+/// What a deadline handler registered from C carries into the executor's
+/// arena: the user's callback, its subscription and its context.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct SubscriptionDeadlineCapture {
+    callback: unsafe extern "C" fn(
+        sub: *mut rcl_subscription_t,
+        status: crate::event::rclc_count_status_t,
+        user_context: *mut core::ffi::c_void,
+    ),
+    subscription: *mut rcl_subscription_t,
+    context: *mut core::ffi::c_void,
+}
+
+/// The executor's call into a [`SubscriptionDeadlineCapture`]: `ctx` is the
+/// arena's copy of it.
+unsafe extern "C" fn subscription_deadline_trampoline(
+    status: *const nros_rmw::CountStatus,
+    ctx: *mut core::ffi::c_void,
+) {
+    // SAFETY: the registration copied a `SubscriptionDeadlineCapture` into the
+    // arena and passes that copy; `status` is valid for this call.
+    let (c, status) = unsafe { (&*(ctx as *const SubscriptionDeadlineCapture), &*status) };
+    let status = crate::event::rclc_count_status_t {
+        total_count: status.total_count,
+        total_count_change: status.total_count_change,
+    };
+    // SAFETY: the registrant's contract: `subscription` and `context` outlive
+    // the subscription's registration.
+    unsafe { (c.callback)(c.subscription, status, c.context) }
+}
+
+/// Keep a requested deadline for a subscription already added to
+/// `executor`, handled by `callback`: the executor keeps it on its own clock,
+/// whatever the backend, and runs `callback(subscription, status, context)`
+/// when the subscription has taken no message for the deadline, and again for
+/// each further period it stays silent, as a job at the subscription's own
+/// level (never inside the readiness poll). `status.total_count` counts every
+/// missed period, `status.total_count_change` those since the last call.
+///
+/// The deadline is `deadline_ms` when it is not 0, and otherwise the
+/// subscription's QoS deadline or the image contract's; when two of them
+/// state one, they must agree. A handler given here replaces the contract's
+/// reaction hook for this subscription.
+///
+/// Unlike `rclc_subscription_set_requested_deadline_missed_callback`, which
+/// hands the deadline to the RMW backend and runs its callback inside the
+/// readiness poll, this one is ranked like the subscription and its
+/// detection is bounded by the deadline plus the executor's tick.
+///
+/// Returns `RCL_RET_INVALID_ARGUMENT` for a NULL argument, a subscription
+/// not added to this executor, deadlines that disagree or no deadline at
+/// all; `RCL_RET_UNSUPPORTED` on an executor with no clock; an error when
+/// the executor has no slot left.
+///
+/// # Safety
+///
+/// `executor` and `subscription` must be valid and initialised, and
+/// `subscription` added to `executor`. `context` must outlive the
+/// subscription's registration.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rclc_executor_add_subscription_deadline(
+    executor: *mut rclc_executor_t,
+    subscription: *mut rcl_subscription_t,
+    deadline_ms: u32,
+    callback: crate::event::rclc_event_subscriber_count_cb_t,
+    context: *mut core::ffi::c_void,
+) -> rcl_ret_t {
+    validate_not_null!(executor, subscription);
+    let Some(callback) = callback else {
+        return RCL_RET_INVALID_ARGUMENT;
+    };
+    #[cfg(feature = "rmw-cffi")]
+    {
+        let executor_ptr = executor as *mut core::ffi::c_void;
+        let sub = unsafe { &*subscription };
+        if sub._executor != executor_ptr || sub.handle_id == usize::MAX {
+            return RCL_RET_INVALID_ARGUMENT;
+        }
+        let handle_id = nros_node::HandleId::from_raw(sub.handle_id);
+        let node_id = registration_node_id(sub.node);
+        let topic_str =
+            unsafe { core::str::from_utf8_unchecked(&sub.topic_name[..sub.topic_name_len]) };
+        let qos_ms = sub.get_qos_settings().deadline_ms;
+        // A deadline stated here must agree with the QoS's, as the QoS's must
+        // with the contract's.
+        if deadline_ms != 0 && qos_ms != 0 && deadline_ms != qos_ms {
+            return RCL_RET_INVALID_ARGUMENT;
+        }
+        let stated = if deadline_ms != 0 {
+            deadline_ms
+        } else {
+            qos_ms
+        };
+        let qos_deadline =
+            (stated != 0).then(|| core::time::Duration::from_millis(u64::from(stated)));
+        let capture = SubscriptionDeadlineCapture {
+            callback,
+            subscription,
+            context,
+        };
+        // SAFETY: a `repr(C)` value of plain pointers, read as its bytes for
+        // the duration of the copy below.
+        let bytes = unsafe {
+            core::slice::from_raw_parts(
+                &capture as *const SubscriptionDeadlineCapture as *const u8,
+                core::mem::size_of::<SubscriptionDeadlineCapture>(),
+            )
+        };
+        let mut rust_exec = unsafe { get_executor(executor) };
+        let resolved = match rust_exec.resolve_entity_name_on(node_id, topic_str) {
+            Ok(r) => r,
+            Err(()) => return RCL_RET_INVALID_ARGUMENT,
+        };
+        let topic_str = resolved.as_str();
+        match rust_exec.arm_subscription_deadline_c(
+            node_id,
+            topic_str,
+            handle_id,
+            qos_deadline,
+            Some(nros_node::executor::SubscriptionDeadlineHandlerC {
+                callback: subscription_deadline_trampoline,
+                capture: Some(bytes),
+                context: core::ptr::null_mut(),
+                capture_drop: None,
+            }),
+        ) {
+            Ok(_) => RCL_RET_OK,
+            Err(e) => crate::support::report_node_refusal(
+                "rclc_executor_add_subscription_deadline",
+                format_args!("subscription {}", topic_str),
+                e,
+            ),
+        }
+    }
+    #[cfg(not(feature = "rmw-cffi"))]
+    {
+        let _ = (deadline_ms, callback, context);
+        RCL_RET_UNSUPPORTED
+    }
 }
 
 /// Register a raw subscription whose callback also receives

@@ -10,7 +10,8 @@ use nros_tests::fixtures::{
     build_cpp_companion_listener, build_message_info_observer, build_native_c_example_rmw,
     build_native_cpp_example_rmw, build_native_declarative_safety_listener,
     build_native_e2e_fault_talker, build_native_listener_safety, build_native_talker_safety,
-    build_native_workspace_cpp_companion_entry, build_native_workspace_rust_deadline_entry,
+    build_native_workspace_c_deadline_entry, build_native_workspace_cpp_companion_entry,
+    build_native_workspace_cpp_deadline_entry, build_native_workspace_rust_deadline_entry,
     require_zenohd, zenohd_unique,
 };
 use rstest::rstest;
@@ -670,6 +671,92 @@ fn a_contract_deadline_reacts_when_its_topic_goes_silent(zenohd_unique: ZenohRou
     assert!(
         after.contains("change=1"),
         "the first silent period, counted once:\n{after}"
+    );
+}
+
+// GitHub #7582.
+/// The same contract on the C and C++ roads: an image whose contract states a
+/// requested deadline on `/chatter` and a reaction detected by it keeps the
+/// deadline in the executor, and the subscriber's own handler (C:
+/// `rclc_executor_add_subscription_deadline`; C++: rclcpp's
+/// `deadline_callback`, a member call) runs once the talker is stopped, with
+/// the first missed period counted, no later than the deadline after the last
+/// message plus a margin.
+#[rstest]
+#[case::c("c")]
+#[case::cpp("cpp")]
+fn a_c_or_cpp_subscription_deadline_reacts_when_its_topic_goes_silent(
+    zenohd_unique: ZenohRouter,
+    #[case] lang: &str,
+) {
+    use std::process::Command;
+    require_zenohd();
+    let listener_path = match lang {
+        "c" => build_native_workspace_c_deadline_entry().require("C deadline listener image"),
+        _ => build_native_workspace_cpp_deadline_entry().require("C++ deadline listener image"),
+    };
+    let mut listener_cmd = Command::new(listener_path);
+    listener_cmd
+        .env("NROS_LOCATOR", zenohd_unique.locator())
+        .env("RUST_LOG", "info");
+    deadline_reacts_when_the_talker_stops(&zenohd_unique, listener_cmd, lang);
+}
+
+/// Start `listener_cmd`, run the 1 Hz talker for three messages, stop it, and
+/// time the listener's reaction against the 1.5 s deadline plus a margin.
+fn deadline_reacts_when_the_talker_stops(
+    zenohd_unique: &ZenohRouter,
+    listener_cmd: std::process::Command,
+    label: &str,
+) {
+    use std::{process::Command, time::Instant};
+    let talker_path = nros_tests::fixtures::build_native_talker().require("native talker");
+    let locator = zenohd_unique.locator();
+    let mut listener = ManagedProcess::spawn_image(listener_cmd, format!("{label}-deadline"))
+        .expect("start the deadline listener");
+    listener
+        .wait_for_output_pattern(
+            nros_tests::output::DEADLINE_LISTENER_READY_MARKER,
+            Duration::from_secs(10),
+        )
+        .unwrap_or_else(|e| panic!("{label}: the deadline listener did not start: {e:?}"));
+    let mut talker_cmd = Command::new(talker_path);
+    talker_cmd
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let mut talker =
+        ManagedProcess::spawn_image(talker_cmd, "native-talker").expect("start the talker");
+    // Three messages a second apart: the deadline is met while they flow. A
+    // miss before the first one is the talker's start-up, not a fault.
+    for i in 0..3 {
+        let between = listener
+            .wait_for_output_pattern(
+                nros_tests::output::DEADLINE_LISTENER_RECEIVED_MARKER,
+                Duration::from_secs(10),
+            )
+            .unwrap_or_else(|e| panic!("{label}: the listener received nothing: {e:?}"));
+        assert!(
+            i == 0 || !between.contains(nros_tests::output::DEADLINE_MISSED_MARKER),
+            "{label}: a deadline missed while the talker ran:\n{between}"
+        );
+    }
+    talker.kill();
+    let stopped = Instant::now();
+    let after = listener
+        .wait_for_output_pattern(
+            nros_tests::output::DEADLINE_MISSED_MARKER,
+            Duration::from_secs(5),
+        )
+        .unwrap_or_else(|e| panic!("{label}: no reaction after the talker stopped: {e:?}"));
+    let waited = stopped.elapsed();
+    assert!(
+        waited <= Duration::from_millis(1500 + 500),
+        "{label}: the reaction ran {waited:?} after the talker stopped, past the 1.5 s \
+         deadline plus the margin:\n{after}"
+    );
+    assert!(
+        after.contains("change=1"),
+        "{label}: the first silent period, counted once:\n{after}"
     );
 }
 

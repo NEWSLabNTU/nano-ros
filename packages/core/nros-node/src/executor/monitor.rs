@@ -334,6 +334,11 @@ pub const MECHANISM_EXECUTOR: u8 = 0;
 /// [`MonitorSpec::mechanism`]: an independent timer outside the
 /// executor (the port's), which also catches a stuck callback.
 pub const MECHANISM_TIMER: u8 = 1;
+/// [`ReactionEvent::mechanism`] of a subscription's requested deadline that
+/// the executor keeps (`qos-deadline-runtime`): the contract's `mechanism:
+/// qos`.
+// GitHub #7582.
+pub const MECHANISM_QOS: u8 = 2;
 
 /// What the reaction hook receives when a supervised route
 /// passes its deadline. `repr(C)`: the C ABI hands the same struct through.
@@ -663,7 +668,7 @@ pub struct Violation {
 /// can carry a string. Append only: a capture or a RAM dump taken before a
 /// reorder would silently decode as the wrong rule, which is the class the
 /// callback-trace marker ids are frozen against (`callback_trace.rs`).
-pub const RULE_IDS: [&str; 17] = [
+pub const RULE_IDS: [&str; 18] = [
     "rate-hierarchy-runtime",
     // Code 2 was the take-age rule until rlm v0.3.48 retired the `max_age`
     // key (nano-ros #6880); its successor judges the same quantity (receive
@@ -692,6 +697,9 @@ pub const RULE_IDS: [&str; 17] = [
     // phase-560 W8 (play_launch phase 102 M5 E7) -- the fallback level a
     // hazard's ladder is on, at detection and on every fall.
     "hazard-level-runtime",
+    // GitHub #7582 -- a subscription's requested deadline the executor keeps
+    // expired with no handler of the subscriber's own to run.
+    "qos-deadline-runtime",
 ];
 
 /// The wire code of `rule` ([`RULE_IDS`] index + 1), or 0 for a rule the

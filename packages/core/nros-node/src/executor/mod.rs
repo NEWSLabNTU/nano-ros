@@ -238,6 +238,8 @@ pub use node::{CallbackGroup, Node, NodeHandle};
 pub use node_record::{NodeBuilder, NodeId, NodeRecord};
 #[cfg(any(has_rmw, test))]
 pub use spin::Executor;
+#[cfg(any(has_rmw, test))]
+pub use spin::SubscriptionDeadlineHandlerC;
 // phase-509 P9b item 2 -- a band worker over a shared executor.
 #[cfg(any(has_rmw, test))]
 pub use scheduler::{Band, BandWaitFn, BandWaiter, BandWorker, WorkerWakeFn};

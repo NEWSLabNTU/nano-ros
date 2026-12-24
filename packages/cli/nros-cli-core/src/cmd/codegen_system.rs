@@ -657,6 +657,24 @@ pub fn run(args: Args) -> Result<()> {
             .map(drop)
         }
         .map_err(|e| eyre::eyre!("codegen-system: model `{}`: {e}", model_path.display()))?;
+        // GitHub #7582 -- likewise a requested deadline the executor keeps:
+        // the entry this bake feeds installs the table, a vendor stub would
+        // not, and the analysis would charge a deadline that never runs.
+        if args.ahead_of_vendor.is_some()
+            && let Some(r) = nros_orchestration_ir::qos_deadline::runtime_rows(&model, |n| {
+                nros_orchestration_ir::overlay::placed_here(&model, n)
+            })
+            .first()
+        {
+            eyre::bail!(
+                "codegen-system: model `{}`: the --ahead-of-vendor entry stub keeps no \
+                 requested deadline, and the contract releases a reaction on the deadline of \
+                 {}'s subscription to {}; detect it another way (`max_outage`)",
+                model_path.display(),
+                r.node_fqn,
+                r.topic
+            );
+        }
         // phase-462 W3b -- the hazards this image observes, as rows of the two
         // tables above.
         model_hazards =
@@ -889,10 +907,9 @@ pub fn run(args: Args) -> Result<()> {
                     target.as_deref(),
                 ),
             )?;
-            // GitHub #7573 -- a system this road generates installs no table
-            // of the contract's deadline-released reactions, so its executor
-            // keeps no such deadline (see `codegen entry`; GitHub #7582).
-            facts.deadline_detection = None;
+            // GitHub #7582 -- the entry this system generates installs the
+            // contract's requested-deadline table, so `image_facts` states
+            // how its executor detects a missed deadline (see `codegen entry`).
             // GitHub #6713 -- this bake generates the entry, so what each
             // node's executor runs is what its component's code set, which
             // the workspace's fresh probe sidecars state.

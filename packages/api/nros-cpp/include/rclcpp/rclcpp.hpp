@@ -1371,7 +1371,8 @@ namespace detail {
 template <typename M, typename Cb>
 inline typename Subscription<M>::SharedPtr
 create_subscription_dispatch(::rclcpp::Node& node, const char* topic, const ::rclcpp::QoS& qos,
-                             Cb cb, ::rclcpp::tr::false_type /* takes MessageInfo */) {
+                             Cb cb, ::rclcpp::tr::false_type /* takes MessageInfo */,
+                             const ::rclcpp::SubscriptionOptions* options = nullptr) {
     // The arena owns everything, so this allocates nothing.
     //
     // This used to `make_shared` a `detail::SubscriptionCallback<M>` cell whose
@@ -1392,7 +1393,7 @@ create_subscription_dispatch(::rclcpp::Node& node, const char* topic, const ::rc
         ::rclcpp::tr::forward_rvalue(cb)));
     ::size_t handle_id = 0;
     const ::rclcpp::Result r = ::rclcpp::detail::register_subscription_capturing<M>(
-        node, topic, qos, captured, &handle_id);
+        node, topic, qos, captured, &handle_id, options);
     // The arena's copy owns the callable now and destroys it on
     // release; ours must not destroy it too.
     if (r.ok()) {
@@ -1410,7 +1411,8 @@ create_subscription_dispatch(::rclcpp::Node& node, const char* topic, const ::rc
 template <typename M, typename Cb>
 inline typename Subscription<M>::SharedPtr
 create_subscription_dispatch(::rclcpp::Node& node, const char* topic, const ::rclcpp::QoS& qos,
-                             Cb cb, ::rclcpp::tr::true_type /* takes MessageInfo */) {
+                             Cb cb, ::rclcpp::tr::true_type /* takes MessageInfo */,
+                             const ::rclcpp::SubscriptionOptions* options = nullptr) {
     constexpr int shape = ::rclcpp::detail::subscription_info_callback_shape<M, Cb>::value;
     static_assert(shape != ::rclcpp::detail::SUB_SHAPE_NONE || ::rclcpp::detail::refuse<Cb>::value,
                   NROS_RCLCPP_REFUSE_SUBSCRIPTION_CALLBACK_SHAPE);
@@ -1419,7 +1421,7 @@ create_subscription_dispatch(::rclcpp::Node& node, const char* topic, const ::rc
         ::rclcpp::tr::forward_rvalue(cb)));
     ::size_t handle_id = 0;
     const ::rclcpp::Result r = ::rclcpp::detail::register_subscription_capturing_message_info<M>(
-        node, topic, qos, captured, &handle_id);
+        node, topic, qos, captured, &handle_id, options);
     // The arena's copy owns the callable now and destroys it on
     // release; ours must not destroy it too.
     if (r.ok()) {
@@ -1532,7 +1534,10 @@ Node::create_subscription(const char* topic, const ::rclcpp::QoS& qos, Cb cb,
             "rclcpp::MessageInfo",
             topic);
     }
-    return this->create_subscription<M>(topic, qos, ::rclcpp::tr::forward_rvalue(cb));
+    // The options reach the registration for their event callbacks.
+    return ::rclcpp::detail::create_subscription_dispatch<M>(
+        *this, topic, qos, ::rclcpp::tr::forward_rvalue(cb),
+        ::rclcpp::tr::integral_constant<bool, cb_takes_info>(), &options);
 }
 
 template <typename M, typename Cb>

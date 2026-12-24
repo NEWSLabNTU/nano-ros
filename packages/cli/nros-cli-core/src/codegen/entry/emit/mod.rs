@@ -131,6 +131,7 @@ pub fn emit_typed_image_lowered(
         node_ranks,
         session_properties,
         &[],
+        &[],
     )
 }
 
@@ -149,6 +150,7 @@ pub fn emit_typed_image_companions_lowered(
     node_ranks: &[(String, u8)],
     session_properties: &[(String, String)],
     companions: &[(String, u16, u8)],
+    qos_deadlines: &[(String, String, String, u64, u16)],
 ) -> Result<(String, LoweredEntry), String> {
     emit_lowered(
         language,
@@ -164,6 +166,7 @@ pub fn emit_typed_image_companions_lowered(
             node_ranks,
             session_properties,
             companions,
+            qos_deadlines,
         },
     )
 }

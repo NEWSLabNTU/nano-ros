@@ -1,0 +1,31 @@
+{#-
+  GitHub #7582 -- the subscriptions whose requested deadline the executor
+  keeps, as ONE `static const` table in flash: `(node, topic, reaction,
+  deadline us, reaction id)` rows, the same rows the timing analysis charges
+  (`nros_orchestration_ir::qos_deadline`), for the nodes this image builds.
+
+  `qos_deadline_install.jinja` hands it to the runtime, with the reaction
+  hook, before the runner is called, so before any subscription exists. An
+  image with no such subscription emits nothing at all.
+-#}
+{%- if qos_deadlines -%}
+/* The subscriptions whose requested deadline the executor keeps (the image
+ * contract's `mechanism: qos` reactions), installed below before the runner
+ * creates any entity. A subscriber's own deadline handler runs on expiry;
+ * otherwise nros_app_reaction_hook, when the application defines it, is
+ * called with the row's reaction id (rule qos-deadline-runtime):
+{%- for q in qos_deadlines %}
+ *   row {{ loop.index0 }} {{ q[0] | c_str }} on {{ q[1] | c_str }}: deadline {{ q[3] }} us, reaction {{ q[4] }} ({{ q[2] | c_str }})
+{%- endfor %} */
+static const nros_cpp_qos_deadline_row_t __nros_qos_deadlines[{{ qos_deadlines | length }}] = {
+{%- for q in qos_deadlines %}
+    {"{{ q[0] | c_str }}", "{{ q[1] | c_str }}", "{{ q[2] | c_str }}", {{ q[3] }}u, {{ q[4] }}u},
+{%- endfor %}
+};
+static uint64_t __nros_qos_deadline_storage[({{ qos_deadlines | length }}u * NROS_CPP_QOS_DEADLINE_ROW_STORAGE + 7u) / 8u];
+#ifdef __cplusplus
+extern "C"
+#endif
+void nros_app_reaction_hook(const nros_cpp_reaction_event_t* event, void* ctx) __attribute__((weak));
+
+{% endif -%}

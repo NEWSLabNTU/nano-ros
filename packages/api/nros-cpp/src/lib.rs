@@ -6219,6 +6219,124 @@ fn carve_monitor_storage<C, S>(
     Some((base as *mut C, unsafe { base.add(specs_at) } as *mut S))
 }
 
+// GitHub #7582.
+/// Bytes of caller storage ONE requested-deadline row needs
+/// (`nros::qos_deadline::QosDeadlineRow`): 64 on a 64-bit host, 40 on a
+/// 32-bit target. Not exported by cbindgen (it cannot spell the `if`): the
+/// header states the same expression with `sizeof(void *)`, see
+/// `cbindgen.toml`.
+#[cfg(feature = "rmw-cffi")]
+pub const NROS_CPP_QOS_DEADLINE_ROW_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
+    64
+} else {
+    40
+};
+
+#[cfg(feature = "rmw-cffi")]
+const _: () = {
+    use core::mem::{align_of, size_of};
+    use nros_node::qos_deadline::QosDeadlineRow;
+    assert!(size_of::<QosDeadlineRow>() <= NROS_CPP_QOS_DEADLINE_ROW_STORAGE);
+    // The entry declares its buffer 8-aligned.
+    assert!(align_of::<QosDeadlineRow>() <= 8);
+};
+
+/// One subscription whose requested deadline the executor keeps, as the
+/// image contract states it: the C spelling of
+/// `nros::qos_deadline::QosDeadlineRow`.
+#[cfg(feature = "rmw-cffi")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct nros_cpp_qos_deadline_row_t {
+    /// The subscriber's node, fully qualified (`/ns/node`).
+    pub node_fqn: *const c_char,
+    /// The topic it subscribes to, fully resolved.
+    pub topic: *const c_char,
+    /// The reaction path's name on the node, for logs.
+    pub reaction: *const c_char,
+    /// The requested deadline, microseconds.
+    pub deadline_us: u64,
+    /// The reaction's id, what `nros_app_reaction_hook` receives when the
+    /// subscriber states no handler of its own (1-based; 0 = none).
+    pub reaction_id: u32,
+}
+
+/// Install the image contract's requested deadlines, before any subscription
+/// is created: each subscription a row names keeps its deadline in the
+/// executor, handled by the subscriber's `deadline_callback` (C++) or
+/// `rclc_executor_add_subscription_deadline` handler (C), and otherwise by
+/// `hook`, called with the row's reaction id, rule `qos-deadline-runtime`
+/// and mechanism `NROS_CPP_MECHANISM_QOS`. `hook` may be NULL.
+///
+/// Process-wide, so every executor of the image reads the same rows; a second
+/// install replaces the first.
+///
+/// # Safety
+/// `rows` points at `n_rows` valid rows whose strings are NUL-terminated
+/// UTF-8 and outlive the image (statics in the generated entry); `storage`
+/// is at least `n_rows * NROS_CPP_QOS_DEADLINE_ROW_STORAGE` bytes, 8-aligned
+/// and static. `hook` and `ctx` outlive the image.
+#[cfg(feature = "rmw-cffi")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_install_qos_deadlines(
+    rows: *const nros_cpp_qos_deadline_row_t,
+    n_rows: usize,
+    storage: *mut c_void,
+    storage_len: usize,
+    hook: nros_cpp_reaction_hook_t,
+    ctx: *mut c_void,
+) -> nros_cpp_ret_t {
+    use nros_node::qos_deadline::QosDeadlineRow;
+    if n_rows == 0 {
+        nros_node::qos_deadline::set_qos_deadline_rows(&[]);
+        return NROS_CPP_RET_OK;
+    }
+    let needed = core::mem::size_of::<QosDeadlineRow>().checked_mul(n_rows);
+    if rows.is_null()
+        || storage.is_null()
+        || !(storage as usize).is_multiple_of(core::mem::align_of::<QosDeadlineRow>())
+        || needed.is_none_or(|n| n > storage_len)
+    {
+        return NROS_CPP_RET_INVALID_ARGUMENT;
+    }
+    let out = storage as *mut QosDeadlineRow;
+    for i in 0..n_rows {
+        // SAFETY: `rows` holds `n_rows` rows (this fn's contract).
+        let r = unsafe { &*rows.add(i) };
+        // SAFETY: NUL-terminated statics (this fn's contract), so `'static`.
+        let (Some(node_fqn), Some(topic)) = (unsafe { cstr_to_str(r.node_fqn) }, unsafe {
+            cstr_to_str(r.topic)
+        }) else {
+            return NROS_CPP_RET_INVALID_ARGUMENT;
+        };
+        let reaction = unsafe { cstr_to_str(r.reaction) }.unwrap_or("");
+        // SAFETY: `storage` holds `n_rows` rows, checked above.
+        unsafe {
+            out.add(i).write(QosDeadlineRow {
+                node_fqn,
+                topic,
+                reaction,
+                deadline_us: r.deadline_us,
+                reaction_id: r.reaction_id,
+            })
+        };
+    }
+    // SAFETY: the rows just written live in static storage.
+    nros_node::qos_deadline::set_qos_deadline_rows(unsafe {
+        core::slice::from_raw_parts(out, n_rows)
+    });
+    // SAFETY: the two event structs have one layout (asserted at
+    // `nros_cpp_reaction_event_t`).
+    let hook = hook.map(|f| unsafe {
+        core::mem::transmute::<
+            unsafe extern "C" fn(*const nros_cpp_reaction_event_t, *mut c_void),
+            nros_node::executor::monitor::ReactionHookFn,
+        >(f)
+    });
+    nros_node::qos_deadline::set_qos_deadline_hook(hook.map(|f| (f, ctx)));
+    NROS_CPP_RET_OK
+}
+
 /// Install the baked contract-monitor tables on this executor, the C++ mirror
 /// of the Rust entry's `set_monitor_table` + `set_age_table`. Call from the
 /// entry's setup BEFORE any node is created: `nros_cpp_publisher_create`
@@ -8105,6 +8223,10 @@ pub const NROS_CPP_MECHANISM_EXECUTOR: u8 = 0;
 /// the route with its own timer, armed from
 /// [`nros_cpp_executor_route_next_due_us`] (catches a stuck callback too).
 pub const NROS_CPP_MECHANISM_TIMER: u8 = 1;
+/// [`nros_cpp_reaction_event_t::mechanism`] of a subscription's requested
+/// deadline the executor keeps (rule `qos-deadline-runtime`).
+// GitHub #7582.
+pub const NROS_CPP_MECHANISM_QOS: u8 = 2;
 
 /// What the reaction hook receives: the C spelling of
 /// `nros_node::executor::monitor::ReactionEvent`, field for field (the layout

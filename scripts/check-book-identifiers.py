@@ -56,6 +56,10 @@ BOOK = os.path.join(ROOT, "book", "src")
 
 # identifier -> why it is exempt
 EXEMPT = {
+    # GitHub #7582: the application DEFINES it; the tree only declares it weak
+    # in each generated C/C++ entry (the packs' `qos_deadline_table.jinja`,
+    # `monitor_statics.jinja`), so no definition exists to find.
+    "nros_app_reaction_hook": "qos-status-events.md names the hook an application defines",
     # GitHub #6327: a lint group's name, a `[lints]` key spelled like rustc's
     # `clippy::all`, not a Rust path; it is the string
     # `nros_diagnostic_codes::ANALYSABLE.name`.

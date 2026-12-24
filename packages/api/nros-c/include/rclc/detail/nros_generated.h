@@ -6642,6 +6642,43 @@ bool rclc_executor_trigger_index(const struct rclc_executor_trigger_handle_t *ha
                                  void *obj);
 
 /**
+ * Keep a requested deadline for a subscription already added to
+ * `executor`, handled by `callback`: the executor keeps it on its own clock,
+ * whatever the backend, and runs `callback(subscription, status, context)`
+ * when the subscription has taken no message for the deadline, and again for
+ * each further period it stays silent, as a job at the subscription's own
+ * level (never inside the readiness poll). `status.total_count` counts every
+ * missed period, `status.total_count_change` those since the last call.
+ *
+ * The deadline is `deadline_ms` when it is not 0, and otherwise the
+ * subscription's QoS deadline or the image contract's; when two of them
+ * state one, they must agree. A handler given here replaces the contract's
+ * reaction hook for this subscription.
+ *
+ * Unlike `rclc_subscription_set_requested_deadline_missed_callback`, which
+ * hands the deadline to the RMW backend and runs its callback inside the
+ * readiness poll, this one is ranked like the subscription and its
+ * detection is bounded by the deadline plus the executor's tick.
+ *
+ * Returns `RCL_RET_INVALID_ARGUMENT` for a NULL argument, a subscription
+ * not added to this executor, deadlines that disagree or no deadline at
+ * all; `RCL_RET_UNSUPPORTED` on an executor with no clock; an error when
+ * the executor has no slot left.
+ *
+ * # Safety
+ *
+ * `executor` and `subscription` must be valid and initialised, and
+ * `subscription` added to `executor`. `context` must outlive the
+ * subscription's registration.
+ */
+NROS_PUBLIC
+rcl_ret_t rclc_executor_add_subscription_deadline(struct rclc_executor_t *executor,
+                                                  struct rcl_subscription_t *subscription,
+                                                  uint32_t deadline_ms,
+                                                  rclc_event_subscriber_count_cb_t callback,
+                                                  void *context);
+
+/**
  * Register a raw subscription whose callback also receives
  * the sample's E2E integrity status (CRC + sequence gap / duplicate): the
  * C API's form of what a C component used to reach through the C++ FFI

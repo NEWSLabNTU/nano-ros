@@ -27861,6 +27861,261 @@ fn a_subscription_deadline_ends_the_park_and_runs_its_handler_as_a_job() {
     );
 }
 
+// GitHub #7582 -- the C/C++ roads' deadline: one table and one fallback hook
+// for every test below (both are process-wide), with a row per test node.
+static C_DEADLINE_ROWS: crate::qos_deadline::QosDeadlineTable =
+    crate::qos_deadline::QosDeadlineTable {
+        rows: &[
+            crate::qos_deadline::QosDeadlineRow {
+                node_fqn: "/c_fallback",
+                topic: "/heartbeat",
+                reaction: "on_lost",
+                deadline_us: 50_000,
+                reaction_id: 3,
+            },
+            crate::qos_deadline::QosDeadlineRow {
+                node_fqn: "/c_disagree",
+                topic: "/heartbeat",
+                reaction: "on_lost",
+                deadline_us: 50_000,
+                reaction_id: 4,
+            },
+            crate::qos_deadline::QosDeadlineRow {
+                node_fqn: "/c_replace",
+                topic: "/heartbeat",
+                reaction: "on_lost",
+                deadline_us: 50_000,
+                reaction_id: 5,
+            },
+        ],
+    };
+/// Hook calls, by reaction id (index), and the last event's fields.
+static C_HOOK_CALLS: [portable_atomic::AtomicU32; 8] =
+    [const { portable_atomic::AtomicU32::new(0) }; 8];
+static C_HOOK_LAST: portable_atomic::AtomicU64 = portable_atomic::AtomicU64::new(0);
+
+unsafe extern "C" fn c_deadline_hook(
+    event: *const super::monitor::ReactionEvent,
+    _ctx: *mut core::ffi::c_void,
+) {
+    let e = unsafe { &*event };
+    C_HOOK_CALLS[e.reaction_id as usize].fetch_add(1, portable_atomic::Ordering::SeqCst);
+    C_HOOK_LAST.store(
+        u64::from(e.rule_code) << 48
+            | u64::from(e.mechanism) << 40
+            | u64::from(e.declared_ms) << 16
+            | u64::from(e.row),
+        portable_atomic::Ordering::SeqCst,
+    );
+}
+
+fn install_c_deadlines() {
+    crate::qos_deadline::set_qos_deadline_table(&C_DEADLINE_ROWS);
+    crate::qos_deadline::set_qos_deadline_hook(Some((c_deadline_hook, core::ptr::null_mut())));
+}
+
+fn c_deadline_subscription(
+    exec: &mut Executor<'static>,
+    node: &str,
+) -> (super::node_record::NodeId, HandleId) {
+    let nid = exec.node_builder(node).build().unwrap();
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    let sub = exec
+        .node_mut(nid)
+        .create_generic_subscription_with_qos_and_rx_hint(
+            "/heartbeat",
+            type_name,
+            "",
+            qos_with_depth(1),
+            Some(64),
+            |_: &[u8]| {},
+        )
+        .unwrap();
+    (nid, sub)
+}
+
+/// The handler a C/C++ subscriber states (its capture is the arena's copy).
+static C_HANDLER_SEEN: portable_atomic::AtomicU64 = portable_atomic::AtomicU64::new(0);
+unsafe extern "C" fn c_deadline_handler(
+    status: *const nros_rmw::CountStatus,
+    ctx: *mut core::ffi::c_void,
+) {
+    let tag = unsafe { *(ctx as *const u32) };
+    let s = unsafe { &*status };
+    C_HANDLER_SEEN.store(
+        u64::from(tag) << 32 | u64::from(s.total_count) << 16 | u64::from(s.total_count_change),
+        portable_atomic::Ordering::SeqCst,
+    );
+}
+
+private_test_clock!(c_deadline_handler_clock);
+
+/// GitHub #7582 -- a C/C++ subscriber's own handler takes its QoS deadline
+/// (no contract row) and runs from the executor's copy of its capture, with
+/// rclcpp's counts: every missed period, and those since the last call.
+#[test]
+fn a_c_deadline_handler_runs_from_its_capture_at_the_qos_deadline() {
+    use portable_atomic::Ordering::SeqCst;
+    c_deadline_handler_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), c_deadline_handler_clock::now_us);
+    let (nid, sub) = c_deadline_subscription(&mut exec, "c_handler");
+    let tag: u32 = 0xbeef;
+    let handler = super::spin::SubscriptionDeadlineHandlerC {
+        callback: c_deadline_handler,
+        capture: Some(unsafe { core::slice::from_raw_parts(&tag as *const u32 as *const u8, 4) }),
+        context: core::ptr::null_mut(),
+        capture_drop: None,
+    };
+    let armed = exec
+        .arm_subscription_deadline_c(
+            Some(nid),
+            "/heartbeat",
+            sub,
+            Some(core::time::Duration::from_millis(100)),
+            Some(handler),
+        )
+        .expect("armed");
+    assert!(armed.is_some());
+    c_deadline_handler_clock::set_us(1_350_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        C_HANDLER_SEEN.load(SeqCst),
+        0xbeef_u64 << 32 | 3 << 16 | 3,
+        "one call for three silent periods, from the arena's copy of the capture"
+    );
+}
+
+private_test_clock!(c_deadline_fallback_clock);
+
+/// GitHub #7582 -- with no handler of its own, a subscription the contract
+/// names keeps the row's deadline and reaches the fallback reaction hook with
+/// the row's reaction id, `qos-deadline-runtime` and mechanism qos.
+#[test]
+fn a_contract_deadline_with_no_handler_reaches_the_reaction_hook() {
+    use portable_atomic::Ordering::SeqCst;
+    install_c_deadlines();
+    c_deadline_fallback_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), c_deadline_fallback_clock::now_us);
+    let (nid, sub) = c_deadline_subscription(&mut exec, "c_fallback");
+    assert!(
+        exec.arm_subscription_deadline_c(Some(nid), "/heartbeat", sub, None, None)
+            .expect("armed")
+            .is_some(),
+        "the contract's row keeps a deadline"
+    );
+    c_deadline_fallback_clock::set_us(1_049_999);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(C_HOOK_CALLS[3].load(SeqCst), 0, "fired before its deadline");
+    c_deadline_fallback_clock::set_us(1_050_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(C_HOOK_CALLS[3].load(SeqCst), 1);
+    let last = C_HOOK_LAST.load(SeqCst);
+    assert_eq!(
+        (last >> 48) as u32,
+        super::monitor::rule_code("qos-deadline-runtime")
+    );
+    assert_eq!((last >> 40) as u8, super::monitor::MECHANISM_QOS);
+    assert_eq!((last >> 16) as u16, 50, "the row's deadline, ms");
+    assert_eq!(last as u16, 0, "row index");
+}
+
+private_test_clock!(c_deadline_refused_clock);
+
+/// GitHub #7582 -- a QoS deadline the contract contradicts is refused, as is
+/// a handler with no deadline anywhere; a subscription nothing gives a
+/// deadline keeps none.
+///
+/// This is the RUNNING image: only the metadata probe (`registration-observer`,
+/// which no image enables) records a handler with no deadline in scope, because
+/// it runs without the contract table. The lane that runs this test builds
+/// without that feature, so the probe's leniency cannot reach an image unseen.
+#[test]
+#[cfg(not(feature = "registration-observer"))]
+fn deadlines_that_disagree_or_are_missing_are_refused() {
+    install_c_deadlines();
+    c_deadline_refused_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), c_deadline_refused_clock::now_us);
+    let (nid, sub) = c_deadline_subscription(&mut exec, "c_disagree");
+    assert!(matches!(
+        exec.arm_subscription_deadline_c(
+            Some(nid),
+            "/heartbeat",
+            sub,
+            Some(core::time::Duration::from_millis(100)),
+            None,
+        ),
+        Err(NodeError::Transport(TransportError::InvalidArgument))
+    ));
+    let (nid, sub) = c_deadline_subscription(&mut exec, "c_none");
+    let handler = super::spin::SubscriptionDeadlineHandlerC {
+        callback: c_deadline_handler,
+        capture: None,
+        context: core::ptr::null_mut(),
+        capture_drop: None,
+    };
+    assert!(matches!(
+        exec.arm_subscription_deadline_c(Some(nid), "/heartbeat", sub, None, Some(handler)),
+        Err(NodeError::Transport(TransportError::InvalidArgument))
+    ));
+    assert!(matches!(
+        exec.arm_subscription_deadline_c(Some(nid), "/heartbeat", sub, None, None),
+        Ok(None)
+    ));
+    assert_eq!(exec.deadline_entries, 0, "nothing was kept");
+}
+
+private_test_clock!(c_deadline_probe_clock);
+
+/// GitHub #7645 -- the metadata probe runs a component without its generated
+/// entry, so the contract's table is never installed: a handler that takes its
+/// deadline from the contract alone is recorded there, not refused.
+#[test]
+#[cfg(feature = "registration-observer")]
+fn the_metadata_probe_records_a_handler_with_no_deadline_in_scope() {
+    c_deadline_probe_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), c_deadline_probe_clock::now_us);
+    let (nid, sub) = c_deadline_subscription(&mut exec, "c_probe");
+    let handler = super::spin::SubscriptionDeadlineHandlerC {
+        callback: c_deadline_handler,
+        capture: None,
+        context: core::ptr::null_mut(),
+        capture_drop: None,
+    };
+    assert!(matches!(
+        exec.arm_subscription_deadline_c(Some(nid), "/heartbeat", sub, None, Some(handler)),
+        Ok(None)
+    ));
+}
+
+private_test_clock!(c_deadline_replace_clock);
+
+/// GitHub #7582 -- the C road arms the contract's fallback when the
+/// subscription is added and states its handler in a second call: the handler
+/// replaces the fallback, so one expiry runs one handler.
+#[test]
+fn a_handler_stated_later_replaces_the_contract_fallback() {
+    use portable_atomic::Ordering::SeqCst;
+    install_c_deadlines();
+    c_deadline_replace_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), c_deadline_replace_clock::now_us);
+    let (nid, sub) = c_deadline_subscription(&mut exec, "c_replace");
+    exec.arm_subscription_deadline_c(Some(nid), "/heartbeat", sub, None, None)
+        .expect("fallback");
+    let tag: u32 = 0x5;
+    let handler = super::spin::SubscriptionDeadlineHandlerC {
+        callback: c_deadline_handler,
+        capture: Some(unsafe { core::slice::from_raw_parts(&tag as *const u32 as *const u8, 4) }),
+        context: core::ptr::null_mut(),
+        capture_drop: None,
+    };
+    exec.arm_subscription_deadline_c(Some(nid), "/heartbeat", sub, None, Some(handler))
+        .expect("handler");
+    assert_eq!(exec.deadline_entries, 1, "one deadline");
+    c_deadline_replace_clock::set_us(1_050_000);
+    exec.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(C_HOOK_CALLS[5].load(SeqCst), 0, "the fallback is gone");
+}
+
 private_test_clock!(sub_deadline_burst_clock);
 
 /// GitHub #7573 -- in a burst (one message per call, GitHub #7561) each
