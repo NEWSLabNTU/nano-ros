@@ -1816,6 +1816,9 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         // `<ws>/build/`: that holds every other image's build too, and a
         // native image would be recorded as reading FreeRTOS.
         let mut record_dirs: Vec<std::path::PathBuf> = Vec::new();
+        // GitHub #7667 -- the settings file each cargo root is built with.
+        let mut cargo_settings: std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf> =
+            std::collections::BTreeMap::new();
         let mut cargo_prepare: Option<Handoff> = None;
         let mut entry_root: Option<crate::builder::materialize::EntryRoot> = None;
         // phase-517 W6 — where this road puts the artifact, from the values
@@ -2220,6 +2223,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     }
                 };
                 let config_path = image_dir.join(crate::builder::cargo_config::FILE_NAME);
+                cargo_settings.insert(manifest_dir.clone(), config_path.clone());
                 let sysroot = image_sysroot.as_ref().map(|s| s.path.as_path());
                 crate::builder::cargo_config::write(
                     &crate::builder::cargo_config::CargoConfigSpec {
@@ -3947,6 +3951,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             record: crate::orchestration::project_lock::BuildRecord {
                 project: root.clone(),
                 cargo_roots,
+                cargo_settings,
                 build_dirs: record_dirs,
             },
             capabilities: owned_caps(&bringup_dir, Some(&image_id)),
@@ -4496,6 +4501,7 @@ fn plan_leaf_image(
         record: crate::orchestration::project_lock::BuildRecord {
             project: root.to_path_buf(),
             cargo_roots: vec![img.leaf.clone()],
+            cargo_settings: [(img.leaf.clone(), img.config_path.clone())].into(),
             build_dirs: img
                 .config_path
                 .parent()
@@ -4767,6 +4773,7 @@ fn plan_single_package_cmake(
             project: root.to_path_buf(),
             cargo_roots: Vec::new(),
             build_dirs: vec![root.join("build").join(&image_id)],
+            ..Default::default()
         },
         output: Some(crate::cmd::build_next::BuildOutput::CMake {
             build_dir: output_dir,
@@ -5199,6 +5206,9 @@ fn cargo_drift(
             &label,
             &pins,
             in_checkout,
+            rec.cargo_settings
+                .get(root)
+                .map(std::path::PathBuf::as_path),
         )?);
     }
     Ok(out)
@@ -6537,6 +6547,7 @@ fn plan_packages(
                     Vec::new()
                 },
                 build_dirs: vec![build_dir.clone(), pkg.dir.join("target")],
+                ..Default::default()
             },
             output: None,
             descriptor: None,
@@ -6837,6 +6848,7 @@ fn plan_host_tools(args: &Args, images: &[ResolvedBuild]) -> Result<Vec<Resolved
                     Vec::new()
                 },
                 build_dirs: vec![b.build_dir],
+                ..Default::default()
             },
             output: None,
             descriptor: None,

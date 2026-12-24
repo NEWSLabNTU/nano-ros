@@ -2581,6 +2581,9 @@ Options:
       --precise <VERSION>
           The exact version to move to. Without it, cargo picks the newest semver-compatible one. A different MAJOR is a manifest edit first
 
+      --config <FILE>
+          With `--crate`: the generated cargo settings file (`nros-cargo.toml`) this leaf is built with, handed to every `cargo update` of its lock. A leaf whose graph reaches a crate only through the build's patch table cannot be resolved without it; `nros build` names the file in its drift message
+
       --source <NAME>
           A vendored source (`[source.<name>]`). With an installed SDK: the project's lock accepts this SDK's commit. In a checkout: with `--ref`, its submodule is checked out there and the index `ref` rewritten, forward only
 
