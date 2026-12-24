@@ -88,7 +88,10 @@ use std::io::Write as _;
 
 // `nros_platform::board` is `mod board;` (private); the Board trait
 // family is re-exported at the crate root.
-use nros_platform::{BoardEntry, BoardExit, BoardInit, BoardPrint, RuntimeCtx, SchedTaskSpec};
+use nros_platform::{
+    BoardEntry, BoardExit, BoardInit, BoardPrint, RuntimeCtx, SchedTaskSpec, StartError,
+    StartStopBoardEntry,
+};
 
 /// POSIX family driver ZST. Plug into an Entry pkg `main.rs` via:
 ///
@@ -757,6 +760,53 @@ impl LinuxBoard {
         F: Fn(&mut RuntimeCtx<'_>) -> Result<(), E> + Sync,
         E: core::fmt::Debug,
     {
+        // GitHub #7640 -- start, wait, stop, exit over the ONE lifecycle body
+        // the start/stop entry shares: here the wait is the boot level's spin
+        // on this thread, ended by a termination signal or a bounded run's
+        // deadline, never by `ext_stop`.
+        let ext_stop = std::sync::atomic::AtomicBool::new(false);
+        match Self::levels_lifecycle(
+            deploy,
+            sched_tasks,
+            Some(sched_task_backing),
+            false,
+            &ext_stop,
+            &setup,
+            &mut |_| {},
+        ) {
+            Ok(()) => {
+                <Self as BoardPrint>::println(format_args!("nros: application complete"));
+                Ok(())
+            }
+            Err(StartError::Setup(e)) => Err(e),
+            Err(StartError::Board(_)) => <Self as BoardExit>::exit_failure(),
+        }
+    }
+
+    /// The sched-task lifecycle body both entry shapes run (GitHub #7640):
+    /// bring-up, open the session, set up each level, spawn the level
+    /// threads, call `on_running` once every level is up, spin the boot level
+    /// on the calling thread until a termination signal, a bounded run's
+    /// deadline or `ext_stop`, then stop and join the levels and close the
+    /// session. It never exits the process: a failure is returned, the
+    /// session already closed.
+    ///
+    /// `host_owned` is the start/stop entry: the process is the host's, so
+    /// `init_hardware` and the termination-signal guard are left out.
+    #[allow(clippy::too_many_arguments)]
+    fn levels_lifecycle<F, E>(
+        deploy: &nros_platform::DeployOverlay,
+        sched_tasks: &[SchedTaskSpec<'_>],
+        sched_task_backing: Option<&'static mut [::nros::SchedTaskExecutorBackingSlot]>,
+        host_owned: bool,
+        ext_stop: &std::sync::atomic::AtomicBool,
+        setup: &F,
+        on_running: &mut dyn FnMut(::nros::levels::LevelCore),
+    ) -> Result<(), StartError<E>>
+    where
+        F: Fn(&mut RuntimeCtx<'_>) -> Result<(), E> + Sync,
+        E: core::fmt::Debug,
+    {
         // Issue 0048 — hosted boards take their locator from the environment, so
         // the overlay's CONNECT fields are ignored here (the firmware boards'
         // `run_sched_tasks` consumes them). Its IDENTITY fields are not connect
@@ -766,7 +816,9 @@ impl LinuxBoard {
         // `boot_hosted` draws.
         // phase-337 W8.a — the second boot funnel, so it registers too.
         register_linked_rmw();
-        <Self as BoardInit>::init_hardware();
+        if !host_owned {
+            <Self as BoardInit>::init_hardware();
+        }
         // Phase 264 W3 — default log sink at boot (see `run`).
         ::nros_platform_cffi::log::init_default();
         // Same rationale as `run` (phase-338 W3): bridge the `log` facade
@@ -775,24 +827,30 @@ impl LinuxBoard {
         install_stdout_log_bridge();
         // Issue 1732 — see `boot_hosted`: a termination signal ends every
         // sched task's spin, and the session is closed once they have all returned.
-        install_termination_guard();
+        // GitHub #7640 -- not in a host-owned process: the host owns its signals.
+        if !host_owned {
+            install_termination_guard();
+        }
 
         if sched_tasks.is_empty() {
             <Self as BoardPrint>::println(format_args!(
                 "nros: run_sched_tasks called with no sched tasks — nothing to run"
             ));
-            <Self as BoardExit>::exit_failure();
+            return Err(StartError::Board("no sched tasks"));
         }
         // issue 1571 — the one refusal, before the session opens: every spawned
         // sched task needs a slot of the entry's `.bss` backing. Hosted, so the heap
         // has no fixed reservation and this moves nothing a budget pays for —
         // but it is the same METHOD every board uses, so one entry expansion
         // serves them all.
-        if let Err(short) =
-            ::nros::check_sched_task_executor_backing(sched_tasks.len(), sched_task_backing)
+        if let Some(sched_task_backing) = sched_task_backing
+            && let Err(short) =
+                ::nros::check_sched_task_executor_backing(sched_tasks.len(), sched_task_backing)
         {
             <Self as BoardPrint>::println(format_args!("nros: {short}"));
-            <Self as BoardExit>::exit_failure();
+            return Err(StartError::Board(
+                "the sched tasks' executor backing is short",
+            ));
         }
 
         // RFC-0079 / issue 0765 — place the transport ABOVE every sched task, BEFORE
@@ -900,7 +958,7 @@ impl LinuxBoard {
                     "nros: Executor::open failed ({err:?}); multi-sched-task entry needs a live \
                      session — aborting."
                 ));
-                <Self as BoardExit>::exit_failure();
+                return Err(StartError::Board("the RMW session did not open"));
             }
         };
         let mut boot_crt = ::nros::node_runtime::ExecutorNodeRuntime::from_executor(boot_exec);
@@ -934,14 +992,14 @@ impl LinuxBoard {
         // set up (issue 0144), so no two setups overlap on the session. The
         // sched tasks' executor backing is still checked against the table (issue
         // 1571), but one executor serves every level: the slots go unused.
-        let _ = sched_task_backing;
+        // (The start/stop entry passes no backing: it is unused here either way.)
         if sched_tasks.len() > ::nros::MAX_LEVELS {
             <Self as BoardPrint>::println(format_args!(
                 "nros: {} sched tasks is past the {} levels a core holds",
                 sched_tasks.len(),
                 ::nros::MAX_LEVELS
             ));
-            <Self as BoardExit>::exit_failure();
+            return Err(StartError::Board("more sched tasks than a core has levels"));
         }
         let n = sched_tasks.len();
         // Each sched task's level: its urgency among the sched tasks, POSIX
@@ -949,7 +1007,7 @@ impl LinuxBoard {
         let level_of = |i: usize| {
             ::nros::sched_task_level_by(n, i, false, |j| sched_tasks[j].priority).unwrap_or(0)
         };
-        let boot_index = (0..n).max_by_key(|&i| (level_of(i), i)).unwrap_or(0);
+        let boot_index = boot_level_index(sched_tasks);
         let boot_sched_task = &sched_tasks[boot_index];
 
         // The boot level's own lowering, on the executor before it is shared.
@@ -984,7 +1042,7 @@ impl LinuxBoard {
                 <Self as BoardPrint>::println(format_args!(
                     "nros: native run_levels: the executor lock was not installed; refused"
                 ));
-                <Self as BoardExit>::exit_failure();
+                return Err(StartError::Board("the executor lock was not installed"));
             }
             mp
         } else {
@@ -1009,7 +1067,7 @@ impl LinuxBoard {
                 <Self as BoardPrint>::println(format_args!(
                     "nros: native run_levels: the level runtime refused: {e:?}"
                 ));
-                <Self as BoardExit>::exit_failure();
+                return Err(StartError::Board("the level runtime refused"));
             }
         };
 
@@ -1033,10 +1091,10 @@ impl LinuxBoard {
             ));
             // SAFETY: no other level was started.
             close_session::<Self>(Some(unsafe { core.into_runtime() }));
-            return Err(e);
+            return Err(StartError::Setup(e));
         }
 
-        let setup = &setup;
+        // `setup` is shared by reference with every level thread.
         let deadline = entry_spin_deadline();
         let stop = std::sync::atomic::AtomicBool::new(false);
         let stop = &stop;
@@ -1166,7 +1224,12 @@ impl LinuxBoard {
                 let budget = unsafe { core.entry_spin_budget() };
                 let mut gap =
                     ::nros_platform::SchedTaskSpinGap::new(boot_sched_task.spin_period_us);
-                while !run_should_end(deadline) {
+                // GitHub #7640 -- every level is up: the start/stop entry's `start`
+                // returns here, and its `stop` raises `ext_stop` and wakes the core.
+                on_running(core);
+                while !ext_stop.load(std::sync::atomic::Ordering::SeqCst)
+                    && !run_should_end(deadline)
+                {
                     let iter = gap.mark();
                     // A bounded run ends on time, not at the next deadline.
                     let bound = deadline.map_or(budget, |d| {
@@ -1191,10 +1254,121 @@ impl LinuxBoard {
         // SAFETY: every other level's thread was joined by the scope above.
         close_session::<Self>(Some(unsafe { core.into_runtime() }));
         if failed {
-            <Self as BoardExit>::exit_failure();
+            return Err(StartError::Board("a sched task failed to start"));
         }
-        <Self as BoardPrint>::println(format_args!("nros: application complete"));
+
         Ok(())
+    }
+}
+
+/// The sched task whose level runs on the boot thread and owns the session:
+/// the least urgent (POSIX bigger-is-urgent, equal priorities in table order),
+/// issue 0636. One answer for the lifecycle body and the start/stop entry,
+/// which names the boot thread after it before the body runs.
+fn boot_level_index(sched_tasks: &[SchedTaskSpec<'_>]) -> usize {
+    let n = sched_tasks.len();
+    let level_of = |i: usize| {
+        ::nros::sched_task_level_by(n, i, false, |j| sched_tasks[j].priority).unwrap_or(0)
+    };
+    (0..n).max_by_key(|&i| (level_of(i), i)).unwrap_or(0)
+}
+
+/// GitHub #7640 -- a running start/stop image: the boot level's thread, which
+/// owns the session and the other level threads, and what stopping it takes.
+pub struct LinuxRunning {
+    ext_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    core: ::nros::levels::LevelCore,
+    boot: std::thread::JoinHandle<()>,
+}
+
+/// GitHub #7640 -- the start/stop entry shape on the Linux host board. `start`
+/// runs [`LinuxBoard::run_sched_tasks`]' lifecycle body on a thread of its own
+/// (the boot level's, named `nros-<sched task>` like every level) and returns
+/// once every level is up; `stop` ends the boot level's spin, which stops and
+/// joins the other levels and closes the session on its way out.
+impl StartStopBoardEntry for LinuxBoard {
+    type Running = LinuxRunning;
+
+    fn start<F, E>(
+        deploy: &nros_platform::DeployOverlay,
+        sched_tasks: &'static [SchedTaskSpec<'static>],
+        setup: F,
+    ) -> Result<LinuxRunning, StartError<E>>
+    where
+        F: Fn(&mut RuntimeCtx<'_>) -> Result<(), E> + Send + Sync + 'static,
+        E: core::fmt::Debug + Send + 'static,
+    {
+        let deploy = *deploy;
+        let ext_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_flag = std::sync::Arc::clone(&ext_stop);
+        let (tx, rx) =
+            std::sync::mpsc::channel::<Result<::nros::levels::LevelCore, StartError<E>>>();
+        let boot_task = sched_tasks.get(boot_level_index(sched_tasks));
+        let mut builder = std::thread::Builder::new().name(format!(
+            "nros-{}",
+            ::nros::thread_name::label(boot_task.map_or("boot", |t| t.name))
+        ));
+        if let Some(t) = boot_task
+            && t.stack_bytes > 0
+        {
+            builder = builder.stack_size(t.stack_bytes);
+        }
+        let spawned = builder.spawn(move || {
+            let up = tx.clone();
+            let ended = Self::levels_lifecycle(
+                &deploy,
+                sched_tasks,
+                None,
+                true,
+                &stop_flag,
+                &setup,
+                &mut |core| {
+                    let _ = up.send(Ok(core));
+                },
+            );
+            // Before `on_running`, `start` is waiting for this; after it,
+            // nobody is, and the send fails harmlessly.
+            if let Err(e) = ended {
+                let _ = tx.send(Err(e));
+            }
+        });
+        let boot = match spawned {
+            Ok(h) => h,
+            Err(e) => {
+                <Self as BoardPrint>::println(format_args!(
+                    "nros: the boot level's thread did not spawn: {e}"
+                ));
+                return Err(StartError::Board("the boot level's thread did not spawn"));
+            }
+        };
+        match rx.recv() {
+            Ok(Ok(core)) => Ok(LinuxRunning {
+                ext_stop,
+                core,
+                boot,
+            }),
+            Ok(Err(e)) => {
+                let _ = boot.join();
+                Err(e)
+            }
+            Err(_) => {
+                let _ = boot.join();
+                Err(StartError::Board(
+                    "the boot level ended before every level was up",
+                ))
+            }
+        }
+    }
+
+    fn stop(running: LinuxRunning) {
+        running
+            .ext_stop
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        // The boot level parks on the long entry budget; end the park now.
+        running.core.wake_all();
+        if running.boot.join().is_err() {
+            <Self as BoardPrint>::println(format_args!("nros: the boot level panicked"));
+        }
     }
 }
 
