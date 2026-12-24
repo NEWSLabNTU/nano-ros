@@ -2396,6 +2396,17 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     crate::builder::build_args::PassRoad::Cargo,
                     &args.native_args,
                 );
+                // GitHub #7655 -- a target dir named only by the environment
+                // must reach cargo on the command line, or `--config` hides it.
+                a.extend(
+                    crate::builder::shared_target::env_target_dir_args(
+                        &args.native_args,
+                        &|k| std::env::var(k).ok(),
+                        &root,
+                    )
+                    .into_iter()
+                    .flatten(),
+                );
                 a.extend(args.native_args.iter().cloned());
                 // A caller-named target dir wins over the settings file's, as it
                 // does for cargo itself (CLI/env above config).
@@ -4438,6 +4449,16 @@ fn plan_leaf_image(
     crate::builder::build_args::warn_passthrough_once(
         crate::builder::build_args::PassRoad::Cargo,
         &args.native_args,
+    );
+    // GitHub #7655 -- as on the workspace road.
+    a.extend(
+        crate::builder::shared_target::env_target_dir_args(
+            &args.native_args,
+            &|k| std::env::var(k).ok(),
+            &cwd,
+        )
+        .into_iter()
+        .flatten(),
     );
     a.extend(args.native_args.iter().cloned());
     let output = crate::cmd::build_next::BuildOutput::Cargo {

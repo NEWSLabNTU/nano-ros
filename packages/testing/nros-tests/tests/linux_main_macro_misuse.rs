@@ -80,6 +80,29 @@ fn retired_board_arg_emits_compile_error_naming_the_descriptor_type() -> TestRes
     )
 }
 
+#[test]
+fn node_macro_in_a_module_is_refused_at_the_invocation() -> TestResult<()> {
+    // The overlay moves talker_pkg's `nros::node!` into `src/node.rs`. The
+    // refusal must come from the invocation, naming the rule and its file,
+    // not from the entry as a missing `register`.
+    let v = require_compile_verdict("node_macro_in_submodule")?.outcome;
+    assert_fails_with(
+        "node_macro_in_submodule",
+        "`nros::node!` outside the crate root",
+        &[
+            "must be invoked at the crate root",
+            "is inside a module",
+            "src/node.rs",
+        ],
+    )?;
+    assert!(
+        !v.stderr.contains("cannot find function `register`"),
+        "the refusal must precede the entry's missing-register error:\n{}",
+        v.stderr
+    );
+    Ok(())
+}
+
 /// The unknown_board overlay is the template's `system.toml` with ONE line
 /// changed. Issue 1656 turned a `sed` rewrite into a file, which made it an input
 /// the row's signature hashes — and made it able to drift from the template it
