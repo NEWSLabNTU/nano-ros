@@ -412,7 +412,7 @@ name = \"talker\"
 
         let sys = reload(&system_toml);
         assert_eq!(sys.system.name, "demo");
-        assert_eq!(sys.system.rmw, "zenoh");
+        assert_eq!(sys.system.rmw.as_deref(), Some("zenoh"));
         assert_eq!(sys.components.len(), 1);
         assert!(sys.host.contains_key("native"));
         assert!(sys.image.contains_key("qemu"));

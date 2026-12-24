@@ -366,7 +366,11 @@ pub fn default_session_file(
         if image.is_some_and(|want| want != id) {
             continue;
         }
-        let img_rmw = img.rmw.as_deref().unwrap_or(sys.system.rmw.as_str());
+        let img_rmw = img
+            .rmw
+            .as_deref()
+            .or(sys.system.stated_rmw())
+            .unwrap_or_default();
         if image.is_none() && img_rmw != rmw {
             continue;
         }

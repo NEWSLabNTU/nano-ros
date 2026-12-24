@@ -384,7 +384,7 @@ fn render_system_toml(pkg_name: &str, components: &[String]) -> Result<String> {
             // `[image.*]` counterpart of the `default_target` below.
             default_images: vec!["linux".to_string()],
             name: system_name,
-            rmw: "zenoh".to_string(),
+            rmw: Some("zenoh".to_string()),
             domain_id: 0,
             // phase-421 W4 — omitted from the scaffold on purpose: absent means
             // `cdr`, which is what the image builds anyway, and a scaffold that

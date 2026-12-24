@@ -142,6 +142,22 @@ fn image_rmw(image_id: Option<&str>, sys: &SystemToml) -> Option<String> {
         .and_then(|img| img.with_base(&base).rmw)
 }
 
+/// The backend the entry links: the image's own `rmw` (over
+/// `[image_defaults]`), else `[system] rmw`. With no image in hand, the one
+/// backend every image states also answers. Neither is a refusal that names
+/// the image -- never a guessed default.
+fn declared_rmw(image_id: Option<&str>, sys: &SystemToml) -> Result<String> {
+    if let Some(id) = image_id.filter(|id| sys.image.contains_key(*id)) {
+        return sys.rmw_for_image(id).map_err(|e| eyre::eyre!("{e}"));
+    }
+    sys.system_or_common_rmw().ok_or_else(|| {
+        eyre::eyre!(
+            "no backend for this entry: no `[image.<id>]` claims it and `[system] rmw` is \
+             not stated -- state `[system] rmw`, or `rmw` in the image that builds it"
+        )
+    })
+}
+
 /// The `[image.<id>]` whose generated entry is `entry_name` — the forward
 /// match [`image_rmw`] documents. Shared with the edition
 /// ([`SystemToml::image_ros_edition`]), so the RMW and the edition of one
@@ -589,7 +605,7 @@ impl AdapterSite<'_> {
         // board half and no `nros` axes.
         let nros_path = deps.nros.clone();
         // ---- the three declared axes --------------------------------------
-        let declared_rmw = image_rmw(image_id, sys).unwrap_or_else(|| sys.system.rmw.clone());
+        let declared_rmw = declared_rmw(image_id, sys)?;
         let edition = sys.image_ros_edition(image_id)?;
         // Issue 2423 — the capability axes THIS image declares, not only
         // `[system]`'s.
@@ -983,7 +999,7 @@ pub fn entry_selection_in(
 ) -> Result<EntrySelection> {
     let nros_path = nano_ros_root.join("packages/api/nros");
     let claimed = claimed_image_id(entry_name, sys);
-    let declared_rmw = image_rmw(claimed.as_deref(), sys).unwrap_or_else(|| sys.system.rmw.clone());
+    let declared_rmw = declared_rmw(claimed.as_deref(), sys)?;
     let edition = sys.image_ros_edition(claimed.as_deref())?;
     let backends = image_backends(claimed.as_deref(), sys);
     // Issue 2700 -- the capability axes the CLAIMED image builds with: its own
@@ -1735,7 +1751,7 @@ fn render_manifest(
          # `nros configure` overwrites it; edit `system.toml` instead.\n\n",
         sys.system.name,
         edition.as_str(),
-        sys.system.rmw,
+        sys.system_or_common_rmw().unwrap_or_default(),
         sys.effective_features(),
     ));
     s.push_str(&format!(

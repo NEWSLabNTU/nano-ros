@@ -973,12 +973,13 @@ fn render_resolved(workspace: &Path, system: &str) -> Result<String> {
     Ok(out)
 }
 
-/// `[system].rmw`, showing the `zenoh` default when the field is empty.
+/// `[system].rmw`, else the backend every image states, else the `zenoh`
+/// default the system-level ladder ([`SystemToml::resolved_rmw`]) falls to.
 fn resolved_rmw_display(sys: &SystemToml) -> String {
-    if sys.system.rmw.is_empty() {
-        "zenoh (default)".to_string()
-    } else {
-        sys.system.rmw.clone()
+    match (sys.system.stated_rmw(), sys.system_or_common_rmw()) {
+        (Some(r), _) => r.to_string(),
+        (None, Some(r)) => format!("{r} (every image)"),
+        (None, None) => "zenoh (default)".to_string(),
     }
 }
 

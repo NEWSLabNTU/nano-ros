@@ -118,9 +118,9 @@ fn rlm_view(text: &str) -> Result<Shared, String> {
 fn nros_view(text: &str) -> Result<Shared, String> {
     let s: SystemToml = toml::from_str(text).map_err(|e| e.to_string())?;
     Ok(Shared {
-        // nano-ros requires `rmw` and `domain_id`; rlm reads them as optional.
-        // An empty `rmw` is nano-ros's "not stated".
-        rmw: Some(s.system.rmw.clone()).filter(|r| !r.is_empty()),
+        // nano-ros requires `domain_id`; rlm reads it as optional. `rmw` is
+        // optional to both, and an empty one is nano-ros's "not stated".
+        rmw: s.system.stated_rmw().map(str::to_string),
         domain_id: Some(s.system.domain_id),
         locator: s.system.locator.clone(),
         components: s
