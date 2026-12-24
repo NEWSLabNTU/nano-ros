@@ -12,6 +12,8 @@ subscription).
 the staticlib through the image's cargo settings and links the host.
 `tests/linux_start_stop_entry.rs` runs the host against a router.
 
-A second image, `src/idle_bringup` (`[image.idle]`, entry `src/idle_entry`,
-host `host-idle`), declares no `[tasks.*]`: one idle listener, which runs as a
-single synthesized sched task with no cadence.
+A second image, `src/idle_bringup` (`[image.idle]`, host `host-idle`), declares
+no `[tasks.*]`: one idle listener, which runs as a single synthesized sched task
+with no cadence. It has no entry in the tree: `nros build idle` generates one,
+a staticlib because the image is start/stop, and `build.sh` links the archive
+that build reports. The two images cover both entry roads.

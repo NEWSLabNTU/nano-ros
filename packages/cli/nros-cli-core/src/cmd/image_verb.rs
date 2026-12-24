@@ -464,6 +464,12 @@ fn built_image(root: &Path, name: Option<&str>) -> Result<BuiltImage> {
             triple,
             profile_dir,
             ..
+        }
+        | BuildOutput::CargoStaticlib {
+            target_dir,
+            triple,
+            profile_dir,
+            ..
         } => {
             let mut d = target_dir.clone();
             if let Some(t) = triple {
