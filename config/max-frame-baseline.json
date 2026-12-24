@@ -23,6 +23,11 @@
       "bytes": 6192
     },
     {
+      "function": "_RINvNtC13nros_rmw_cffi12rust_adapter27publish_streamed_trampolineNtNtNtC14nros_rmw_zenoh4shim9transport8ZenohRmwE",
+      "image": "demo_bringup@mps2-an385-freertos (examples/workspaces/safety/build/freertos-zenoh-mps2-an385-freertos-demo_bringup-freertos_cpp_deadline/cmake/nros/stack-floor)",
+      "bytes": 4152
+    },
+    {
       "function": "_RINvNtC19nros_board_freertos5entry19app_task_entry_bareNtC30nros_board_mps2_an385_freertos9Mps2An385pNtNtNtC9nros_node8executor5types9NodeErrorE",
       "image": "isr_wake_freertos_mps2_bringup@freertos (packages/testing/nros-tests/bins/isr-wake-freertos-mps2/target/nros-stack-floor)",
       "bytes": 4224
@@ -91,6 +96,11 @@
       "function": "_RINvNtC21nros_board_mps2_an3854node8run_bareNCNvC23qemu_bsp_large_msg_test18___cortex_m_rt_main0NtNtNtC9nros_node8executor5types9NodeErrorE",
       "image": "qemu_bsp_large_msg_test_bringup@mps2-an385-baremetal (packages/testing/nros-bench/large-msg-baremetal/target/nros-stack-floor)",
       "bytes": 4664
+    },
+    {
+      "function": "_RINvNtC4nros12node_runtime11out_of_lineINtNtC4core6result6ResultuNtNtB_4node13NodeDeclErrorENCNvXB_NtB_12ExecutorSinkNtB_9FrameSink13create_entitys0_0E",
+      "image": "demo_bringup@mps2-an385-freertos (examples/workspaces/safety/build/freertos-zenoh-mps2-an385-freertos-demo_bringup-freertos_cpp_deadline/cmake/nros/stack-floor)",
+      "bytes": 5296
     },
     {
       "function": "_RINvNtC4nros12node_runtime11out_of_lineINtNtC4core6result6ResultuNtNtB_4node13NodeDeclErrorENCNvXB_NtB_12ExecutorSinkNtB_9FrameSink13create_entitys0_0E",
@@ -215,6 +225,11 @@
     {
       "function": "_RNvMNtNtC14nros_rmw_zenoh4shim7sessionNtB_12ZenohSession24names_and_types_filtered",
       "image": "action_bringup@mps2-an385-freertos (examples/workspaces/c/build/freertos-zenoh-mps2-an385-freertos-action_bringup/cmake/nros/stack-floor)",
+      "bytes": 4288
+    },
+    {
+      "function": "_RNvMNtNtC14nros_rmw_zenoh4shim7sessionNtB_12ZenohSession24names_and_types_filtered",
+      "image": "demo_bringup@mps2-an385-freertos (examples/workspaces/safety/build/freertos-zenoh-mps2-an385-freertos-demo_bringup-freertos_cpp_deadline/cmake/nros/stack-floor)",
       "bytes": 4288
     },
     {
