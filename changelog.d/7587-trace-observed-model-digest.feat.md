@@ -1,0 +1,1 @@
+`nros trace show --observed` now refuses a `--model` that is not the one the image's real-time levels were built from, such as a model edited or rebuilt after the build. It compares the model's sha256 with the one the tir level records and names both. Levels that record no hash keep the existing check by location.
