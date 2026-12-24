@@ -491,12 +491,16 @@ gate-order tier="fast":
 # rather than the code. `just trim-caches` is that report. GitHub #6849: then a real
 # `cargo build` holds a scratch target dir while the report runs, which must
 # spare that profile and name its lock (a hand-taken flock cannot show which
-# lock cargo takes, or in which mode).
+# lock cargo takes, or in which mode). GitHub #7584: `setup-cli`'s one repair
+# of an incremental cache rustc left inconsistent (rust-lang/rust#81280) --
+# the exact link-error shape, the named crates only, moved aside under a
+# git-ignored target dir, one generation kept -- runs its controls here.
 [private]
 [metadata("topic", "gate-meta")]
 [metadata("issue", "#6849")]
 cache-trim:
     @python3 scripts/build/trim-caches.py --self-test
+    @python3 scripts/build/incremental-poison.py --self-test
     @bash tests/trim-caches-live-cargo-tests.sh
 
 # Issue 3123: a store tool held at a version other than this checkout's pin
