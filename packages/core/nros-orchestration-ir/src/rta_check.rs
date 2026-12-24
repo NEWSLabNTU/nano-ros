@@ -1,5 +1,7 @@
 //! The proved check of a response-time bound: a port of rlm's
-//! `RlmProofs.Check.answer` and `answerAll` (`proofs/RlmProofs/Check/Response.lean`).
+//! `RlmProofs.Check.answer` and `answerAll` (`proofs/RlmProofs/Check/Response.lean`),
+//! and of `answerTail` and `answerAllTail` (`proofs/RlmProofs/Check/Tail.lean`),
+//! which charge a pass's own tail to the jobs before it.
 //!
 //! An analysis (this crate's [`crate::rta`]) searches for each callback's
 //! longest busy period and for when each of its jobs starts and ends. The
@@ -28,12 +30,13 @@
 //! [`CheckError::TooLarge`] instead of an answer. That needs inputs past
 //! about 2^60, and it is never a pass.
 //!
-//! The case format ([`Case`]) is rlm's `docs/rta-check-format.md`, version 1,
-//! the one `lake exe rta-check` reads, so the port can be compared with the
+//! The case format ([`Case`]) is rlm's `docs/rta-check-format.md`, versions 1
+//! and 2, the ones `lake exe rta-check` reads, so the port can be compared with the
 //! Lean checker case by case (`tests/data/rta_check/`).
 //!
 //! The port, and the Lean answers committed beside its cases, are of rlm
-//! revision [`RLM_REVISION`]. When rlm's `Check/Response.lean` moves, port the
+//! revision [`RLM_REVISION`]. When rlm's `Check/Response.lean` or
+//! `Check/Tail.lean` moves, port the
 //! change and remake the answers at the new revision (the README there says
 //! how).
 //!
@@ -41,17 +44,19 @@
 //! cannot compute is refused with that reason, and never reads as
 //! `not_shown`.
 
-// The port follows rlm at commit a8eb06b (rlm #115, which added
-// `lake exe rta-check`; `Check.answer` is unchanged since 2300e4f, which
-// added `CoreFacts.slot`).
+// The port follows rlm at v0.3.67 (cf5021a). `Check/Tail.lean` came in at
+// 2e920e5 (rlm #123); `Check.answer` is unchanged since 2300e4f, which added
+// `CoreFacts.slot`, and `lake exe rta-check` came in at a8eb06b (rlm #115).
 
 /// The rlm revision this port follows, and that the committed Lean answers
 /// (`tests/data/rta_check/lean-answers.jsonl`) were made at.
-pub const RLM_REVISION: &str = "a8eb06b";
+pub const RLM_REVISION: &str = "v0.3.67";
 
-/// The `rta-check` case format version [`Case::parse`] reads. Any other
-/// version is refused, never read as this one.
-pub const CASE_FORMAT: u64 = 1;
+// Format 2 came with rlm #123.
+/// The `rta-check` case format versions [`Case::parse`] reads. Version 2
+/// adds `facts.tail_cost`. Any other version is refused, never read as one
+/// of these.
+pub const CASE_FORMATS: [u64; 2] = [1, 2];
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -595,7 +600,126 @@ pub fn answer_all(
 }
 
 // ---------------------------------------------------------------------------
-// The case format of rlm's `docs/rta-check-format.md`, version 1.
+// A pass's own tail, charged to the jobs before it: rlm's `Check/Tail.lean`
+// (rlm #123).
+
+/// Each level's tail cost, the `tc` of `Check.answerTail`: the most a pass of
+/// that level costs after its last callback, kernel overheads included. A
+/// level it does not list costs 0, which says its passes have no tail.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TailCost {
+    costs: Vec<(u64, u64)>,
+}
+
+impl TailCost {
+    /// The costs, one `(level, cost)` per level. A level listed twice is
+    /// refused, as `rta-check` refuses it.
+    pub fn new(costs: Vec<(u64, u64)>) -> Result<Self, String> {
+        for (k, (l, _)) in costs.iter().enumerate() {
+            if costs[..k].iter().any(|(m, _)| m == l) {
+                return Err(format!("level {l} already has a tail cost"));
+            }
+        }
+        Ok(Self { costs })
+    }
+
+    /// Level `l`'s tail cost; 0 for a level not listed.
+    #[must_use]
+    pub fn of(&self, l: u64) -> u64 {
+        self.costs
+            .iter()
+            .find(|(m, _)| *m == l)
+            .map_or(0, |(_, c)| *c)
+    }
+}
+
+impl CoreFacts {
+    /// `CoreFacts.withTail`: the same core with each level's tail charged to
+    /// its tasks' costs (`tailed`), and so with no tail left over. A cost
+    /// past `u64` is [`CheckError::TooLarge`], where Lean's naturals go on.
+    pub fn with_tail(&self, tc: &TailCost) -> Result<Self, CheckError> {
+        let mut f = self.clone();
+        for t in &mut f.tasks {
+            t.task.cost = t
+                .task
+                .cost
+                .checked_add(tc.of(t.task.level))
+                .ok_or(CheckError::TooLarge)?;
+        }
+        f.tail = Some(false);
+        Ok(f)
+    }
+
+    /// `tailLevelsHold`: every task of a level with a tail cost has its
+    /// threshold at its level, so the level a tail holds is its own.
+    #[must_use]
+    pub fn tail_levels_hold(&self, tc: &TailCost) -> bool {
+        self.tasks
+            .iter()
+            .all(|t| tc.of(t.task.level) == 0 || t.task.threshold == t.task.level)
+    }
+}
+
+/// **The check with tails**, `Check.answerTail`: a stated tail
+/// (`tail = Some(true)`) with its cost is charged to the jobs before it; with
+/// no cost, or on a level a task holds above, it stays [`Why::Tail`]. In
+/// every other case it is [`answer`]. rlm's `answerTail_sound` is what a
+/// `bounded` means: every job, its tail included, is done within `r`, given
+/// the premises `Check/Tail.lean` states (a tail runs on its pass's worker
+/// right after the last callback, holds that job's level, costs at most its
+/// level's cost, and a pass that ran no callback has none).
+pub fn answer_tail(
+    f: &CoreFacts,
+    tc: Option<&TailCost>,
+    i: usize,
+    w: &Found,
+    o: Origin,
+    r: u64,
+) -> Result<Answer, CheckError> {
+    f.check_shape()?;
+    if i >= f.tasks.len() {
+        return Err(CheckError::NoTask(i, f.tasks.len()));
+    }
+    match (f.tail, tc) {
+        (Some(true), Some(t)) => {
+            if f.tail_levels_hold(t) {
+                answer(&f.with_tail(t)?, i, w, o, r)
+            } else {
+                Ok(Answer::Unanalysable(Why::Tail))
+            }
+        }
+        _ => answer(f, i, w, o, r),
+    }
+}
+
+/// [`answer_all`] with tails, `Check.answerAllTail`, as [`answer_tail`] is
+/// [`answer`] with them.
+pub fn answer_all_tail(
+    f: &CoreFacts,
+    tc: Option<&TailCost>,
+    w: &[Found],
+    o: Origin,
+    r: &[u64],
+    i: usize,
+) -> Result<Answer, CheckError> {
+    f.check_shape()?;
+    if i >= f.tasks.len() {
+        return Err(CheckError::NoTask(i, f.tasks.len()));
+    }
+    match (f.tail, tc) {
+        (Some(true), Some(t)) => {
+            if f.tail_levels_hold(t) {
+                answer_all(&f.with_tail(t)?, w, o, r, i)
+            } else {
+                Ok(Answer::Unanalysable(Why::Tail))
+            }
+        }
+        _ => answer_all(f, w, o, r, i),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The case format of rlm's `docs/rta-check-format.md`, versions 1 and 2.
 
 /// One task of a case: its `Task` and its stated facts.
 #[derive(Debug, Clone, Deserialize)]
@@ -627,6 +751,16 @@ struct CaseFacts {
     tail: Option<bool>,
     #[serde(default)]
     slot: Option<Vec<u64>>,
+    /// Format 2: each level's tail cost.
+    #[serde(default)]
+    tail_cost: Option<Vec<CaseTailCost>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaseTailCost {
+    level: u64,
+    cost: u64,
 }
 
 /// One claim of a case: a task, its bound and what the analysis found.
@@ -667,6 +801,8 @@ struct RawCase {
 pub struct Case {
     pub id: String,
     pub facts: CoreFacts,
+    /// Each level's tail cost, when the case states one (format 2).
+    pub tail_cost: Option<TailCost>,
     pub origin: Origin,
     pub check: Mode,
     pub claims: Vec<Claim>,
@@ -677,12 +813,26 @@ impl Case {
     /// its text is not meant to match the Lean executable's.
     pub fn parse(line: &str) -> Result<Self, String> {
         let raw: RawCase = serde_json::from_str(line).map_err(|e| e.to_string())?;
-        if raw.format != CASE_FORMAT {
+        if !CASE_FORMATS.contains(&raw.format) {
             return Err(format!(
-                "format {} is not {CASE_FORMAT}, the only rta-check format this port reads",
+                "format {} is not one of {CASE_FORMATS:?}, the rta-check formats this port reads",
                 raw.format
             ));
         }
+        // Format 1 has no tail cost: a case that names one is refused rather
+        // than read as format 2.
+        let tail_cost = match raw.facts.tail_cost {
+            None => None,
+            Some(_) if raw.format == 1 => {
+                return Err(
+                    "facts.tail_cost: format 1 has no tail cost; state format 2".to_string()
+                );
+            }
+            Some(v) => Some(
+                TailCost::new(v.into_iter().map(|e| (e.level, e.cost)).collect())
+                    .map_err(|e| format!("facts.tail_cost: {e}"))?,
+            ),
+        };
         let n = raw.facts.tasks.len();
         if let Some(s) = &raw.facts.slot
             && s.len() != n
@@ -731,6 +881,7 @@ impl Case {
                 tail: raw.facts.tail,
                 slot: raw.facts.slot,
             },
+            tail_cost,
             origin: raw.origin,
             check: raw.check,
             claims: raw.claims,
@@ -746,7 +897,14 @@ impl Case {
                 .map(|c| {
                     (
                         c.task,
-                        answer(&self.facts, c.task, &c.found, self.origin, c.r),
+                        answer_tail(
+                            &self.facts,
+                            self.tail_cost.as_ref(),
+                            c.task,
+                            &c.found,
+                            self.origin,
+                            c.r,
+                        ),
                     )
                 })
                 .collect(),
@@ -760,7 +918,19 @@ impl Case {
                 }
                 self.claims
                     .iter()
-                    .map(|c| (c.task, answer_all(&self.facts, &w, self.origin, &r, c.task)))
+                    .map(|c| {
+                        (
+                            c.task,
+                            answer_all_tail(
+                                &self.facts,
+                                self.tail_cost.as_ref(),
+                                &w,
+                                self.origin,
+                                &r,
+                                c.task,
+                            ),
+                        )
+                    })
                     .collect()
             }
         }

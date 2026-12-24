@@ -2,7 +2,7 @@
 """Generate the cases of nros-orchestration-ir's rta_check differential test.
 
 Writes rlm's `rta-check` case format (rlm `proofs/docs/rta-check-format.md`,
-version 1), one case per line, to stdout. Each claim's numbers are the
+versions 1 and 2), one case per line, to stdout. Each claim's numbers are the
 response-time analysis's own fixed points for that task, then perturbed or
 left as found, so the cases reach every answer: bounded, not shown, and each
 reason a premise can fail. The Lean checker is the oracle; nothing here
@@ -21,6 +21,10 @@ import sys
 
 SEED = 7633
 CASES = 600
+# Format 2 cases (rlm #123: a pass's tail charged to the jobs before it). They
+# follow the format 1 cases from a seed of their own, so those stay as they were.
+TAIL_SEED = 7674
+TAIL_CASES = 200
 CAP = 2000  # a busy period longer than this is not followed to its end
 
 
@@ -165,7 +169,7 @@ def calm(tasks, slot, level):
     return none_on(tasks, "waits", level) and not shared
 
 
-def gen_case(rng, k):
+def gen_case(rng, k, tail_case=False):
     n = rng.randint(1, 5)
     tasks = []
     for _ in range(n):
@@ -211,10 +215,34 @@ def gen_case(rng, k):
     elif roll < 0.23:
         m = rng.randrange(n)
         tasks[m]["threshold"] = tasks[m]["level"] + 1
+    tail_cost = None
+    solve_tasks = tasks
+    if tail_case:
+        # A stated tail with each level's cost. The numbers are solved over the
+        # charged costs (each task's cost plus its level's tail), except where
+        # the roll solves them over the plain costs, so the charge can break a
+        # bound. Some levels are unlisted (cost 0), some tasks hold a level
+        # above their own on a charged level (refused), some tails are not
+        # stated as present (the costs are then not read).
+        tail = rng.choices([True, None, False], weights=[8, 1, 1])[0]
+        levels = sorted({t["level"] for t in tasks} | {rng.randint(0, 2)})
+        tail_cost = [
+            {"level": lv, "cost": rng.choice([0, 1, 1, 2, 3])}
+            for lv in levels
+            if rng.random() < 0.8
+        ]
+        rng.shuffle(tail_cost)
+        tc = {e["level"]: e["cost"] for e in tail_cost}
+        if rng.random() < 0.6:
+            # Thresholds at their levels, as a charged level needs.
+            for t in tasks:
+                t["threshold"] = t["level"]
+        if rng.random() < 0.8:
+            solve_tasks = [dict(t, cost=t["cost"] + tc.get(t["level"], 0)) for t in tasks]
     origin = rng.choice(["nominal", "actual"])
     mode = "answerAll" if rng.random() < 0.4 else "answer"
     ok_core = all(t["period"] > 0 and t["threshold"] <= t["level"] for t in tasks)
-    core = Core(tasks) if ok_core else None
+    core = Core(solve_tasks) if ok_core else None
     claimed = list(range(n)) if mode == "answerAll" else rng.sample(range(n), rng.randint(1, n))
     claims = []
     for i in claimed:
@@ -260,16 +288,19 @@ def gen_case(rng, k):
             {"task": i, "R": R, "found": {"blocking": B, "length": L, "starts": starts, "ends": ends}}
         )
     rng.shuffle(claims)
+    facts = {
+        "tasks": tasks,
+        "locks": locks,
+        "tail": tail,
+        "slot": slot,
+    }
+    if tail_cost is not None:
+        facts["tail_cost"] = tail_cost
     return {
-        "format": 1,
+        "format": 2 if tail_case else 1,
         "id": f"gen-{k:04d}",
         "producer": {"name": "nano-ros gen-rta-check-cases.py", "version": "1"},
-        "facts": {
-            "tasks": tasks,
-            "locks": locks,
-            "tail": tail,
-            "slot": slot,
-        },
+        "facts": facts,
         "origin": origin,
         "check": mode,
         "claims": claims,
@@ -280,6 +311,9 @@ def main():
     rng = random.Random(SEED)
     for k in range(CASES):
         sys.stdout.write(json.dumps(gen_case(rng, k), separators=(",", ":")) + "\n")
+    rng = random.Random(TAIL_SEED)
+    for k in range(CASES, CASES + TAIL_CASES):
+        sys.stdout.write(json.dumps(gen_case(rng, k, True), separators=(",", ":")) + "\n")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
-// The examples of rlm's `Check/Response.lean` (namespace `ResponseExample`),
-// each proved there by `decide`, and a differential against `lake exe
-// rta-check` on generated cases.
+// The examples of rlm's `Check/Response.lean` (namespace `ResponseExample`)
+// and `Check/Tail.lean` (namespace `TailExample`), each proved there by
+// `decide`, and a differential against `lake exe rta-check` on generated
+// cases.
 
 use super::*;
 
@@ -196,7 +197,13 @@ fn a_case_decodes_as_rta_check_reads_it() {
         r#""claims":[{"task":0,"R":2,"found":{"blocking":0,"length":2,"starts":[0],"ends":[2]}},{"task":0,"R":2,"found":{"blocking":0,"length":2,"starts":[0],"ends":[2]}}]"#,
     );
     assert!(check_lines(&twice)[0]["error"].is_string());
-    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":2"#))[0]["error"].is_string());
+    // Format 2 reads a format 1 case as it was; a format nobody wrote is
+    // refused.
+    assert_eq!(
+        check_lines(&line.replace(r#""format":1"#, r#""format":2"#)),
+        [json!({"id": "x", "task": 0, "answer": "bounded"})]
+    );
+    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":3"#))[0]["error"].is_string());
 }
 
 /// The differential: every case of `tests/data/rta_check/cases.jsonl`,
@@ -230,10 +237,141 @@ fn the_port_answers_every_generated_case_as_the_lean_checker_does() {
         r#"{"unanalysable":"burst"}"#,
         r#"{"unanalysable":"queue"}"#,
         r#"{"unanalysable":"invalid"}"#,
+        r#"{"unanalysable":"tail"}"#,
     ] {
         assert!(
             kinds.get(k).copied().unwrap_or(0) > 0,
             "no case answers {k}: {kinds:?}"
         );
     }
+    // And the charged tail (format 2) must reach bounded, not shown and a
+    // refused tail on its own, or the agreement says nothing about it.
+    let charged: std::collections::BTreeSet<String> = cases
+        .lines()
+        .filter_map(|l| Case::parse(l).ok())
+        .filter(|c| c.tail_cost.is_some() && c.facts.tail == Some(true))
+        .map(|c| c.id)
+        .collect();
+    let mut tail_kinds = std::collections::BTreeMap::<String, usize>::new();
+    for l in lean
+        .iter()
+        .filter(|l| charged.contains(l["id"].as_str().unwrap_or("")))
+    {
+        *tail_kinds.entry(l["answer"].to_string()).or_default() += 1;
+    }
+    for k in ["\"bounded\"", "\"not_shown\"", r#"{"unanalysable":"tail"}"#] {
+        assert!(
+            tail_kinds.get(k).copied().unwrap_or(0) > 0,
+            "no charged-tail case answers {k}: {tail_kinds:?}"
+        );
+    }
+}
+
+// The examples of rlm's `Check/Tail.lean` (namespace `TailExample`), each
+// proved there by `decide`.
+#[test]
+fn the_examples_of_answer_tail() {
+    let f = CoreFacts {
+        tail: Some(true),
+        ..facts()
+    };
+    let at = |tc: Option<&TailCost>, r| answer_tail(&f, tc, 1, &found(), Nominal, r).unwrap();
+    // A tail with no cost stays refused.
+    assert_eq!(at(None, 10), Unanalysable(Why::Tail));
+    // A tail of cost 0 on every level is the core without one.
+    let zero = TailCost::new(vec![(0, 0), (1, 0)]).unwrap();
+    assert_eq!(at(Some(&zero), 10), Bounded);
+    // Unlisted levels cost 0 too.
+    assert_eq!(at(Some(&TailCost::default()), 10), Bounded);
+    // A tail costs the bound: task 1's numbers, which pass without one, do
+    // not pass with a tail of 1 charged to every job.
+    let one = TailCost::new(vec![(0, 1), (1, 1)]).unwrap();
+    assert_eq!(at(Some(&one), 10), NotShown);
+}
+
+#[test]
+fn a_tail_cost_is_read_only_where_a_tail_is_stated() {
+    let one = TailCost::new(vec![(0, 1), (1, 1)]).unwrap();
+    // No tail stated as present: the costs are not read, the answer is
+    // `answer`'s.
+    for tail in [Some(false), None] {
+        let f = CoreFacts { tail, ..facts() };
+        assert_eq!(
+            answer_tail(&f, Some(&one), 1, &found(), Nominal, 10).unwrap(),
+            answer(&f, 1, &found(), Nominal, 10).unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_charged_level_whose_task_holds_a_level_above_is_refused() {
+    // Task 2 holds level 0 while it runs, so a tail after it would hold
+    // level 0 too: not the premise the charge rests on.
+    let f = with(
+        CoreFacts {
+            tail: Some(true),
+            ..facts()
+        },
+        |m, t| {
+            if m == 2 {
+                t.task.threshold = 0;
+            }
+        },
+    );
+    let on_1 = TailCost::new(vec![(1, 1)]).unwrap();
+    assert_eq!(
+        answer_tail(&f, Some(&on_1), 1, &found(), Nominal, 10).unwrap(),
+        Unanalysable(Why::Tail)
+    );
+    // With level 1 uncharged the level holds no tail, and the hold is not
+    // asked.
+    let on_0 = TailCost::new(vec![(0, 0)]).unwrap();
+    assert_ne!(
+        answer_tail(&f, Some(&on_0), 1, &found(), Nominal, 10).unwrap(),
+        Unanalysable(Why::Tail)
+    );
+}
+
+#[test]
+fn a_charge_past_u64_is_too_large_never_a_pass() {
+    let f = CoreFacts {
+        tail: Some(true),
+        ..facts()
+    };
+    let huge = TailCost::new(vec![(1, u64::MAX)]).unwrap();
+    assert_eq!(
+        answer_tail(&f, Some(&huge), 1, &found(), Nominal, 10),
+        Err(CheckError::TooLarge)
+    );
+}
+
+#[test]
+fn a_tail_cost_decodes_only_in_format_2_and_once_per_level() {
+    let case = |format: u64, tail_cost: &str| {
+        format!(
+            r#"{{"format":{format},"id":"t","facts":{{"tasks":[{{"level":0,"rank":0,"threshold":0,"cost":1,"period":4,"jitter":0,"budgeted":false,"suspends":false,"waits":false,"bursts":false}}],"locks":false,"tail":true,"slot":[0]{tail_cost}}},"origin":"nominal","check":"answer","claims":[{{"task":0,"R":2,"found":{{"blocking":0,"length":2,"starts":[0],"ends":[2]}}}}]}}"#
+        )
+    };
+    let c = Case::parse(&case(2, r#","tail_cost":[{"level":0,"cost":1}]"#)).unwrap();
+    assert_eq!(c.tail_cost.as_ref().map(|t| t.of(0)), Some(1));
+    assert_eq!(c.check()[0].1, Ok(Bounded));
+    // A null tail cost is none, in either format.
+    assert!(
+        Case::parse(&case(1, r#","tail_cost":null"#))
+            .unwrap()
+            .tail_cost
+            .is_none()
+    );
+    // Format 1 has none to state.
+    let e = Case::parse(&case(1, r#","tail_cost":[{"level":0,"cost":1}]"#)).unwrap_err();
+    assert!(e.contains("format 1 has no tail cost"), "{e}");
+    // A level costed twice.
+    let e = Case::parse(&case(
+        2,
+        r#","tail_cost":[{"level":0,"cost":1},{"level":0,"cost":2}]"#,
+    ))
+    .unwrap_err();
+    assert!(e.contains("level 0 already has a tail cost"), "{e}");
+    // A format this port does not know.
+    assert!(Case::parse(&case(3, "")).is_err());
 }

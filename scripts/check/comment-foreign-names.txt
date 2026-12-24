@@ -568,7 +568,11 @@ MapperMiss::requires_detection
 PathDecl
 PathDecl::effective_trigger
 ResponseExample
+TailExample
 UPDATE_RANKED_PLAN_SNAPSHOT
+answerAllTail
+answerTail
+answerTail_sound
 answer_sound
 boundaries_without_wcet
 consequence::silence_is_noticed_by_the_node
@@ -581,6 +585,7 @@ node_exec_ms
 pub_contract
 reaction_hop_ms
 rt_priority_band
+tailLevelsHold
 
 # The ELF specification (System V gABI)
 SHN_COMMON
