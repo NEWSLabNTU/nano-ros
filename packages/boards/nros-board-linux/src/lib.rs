@@ -1098,8 +1098,14 @@ impl LinuxBoard {
         let deadline = entry_spin_deadline();
         let stop = std::sync::atomic::AtomicBool::new(false);
         let stop = &stop;
+        let level_panics = std::sync::atomic::AtomicUsize::new(0);
+        let level_panics = &level_panics;
         let mut failed = false;
         std::thread::scope(|scope| {
+            // GitHub #7640 -- whatever ends this scope (the boot level's spin
+            // returning, or a panic on this thread), every level is told to
+            // stop and woken first, so the scope's join cannot wait forever.
+            let _stop_levels = StopLevelsOnExit { stop, core };
             for (i, sched_task) in sched_tasks.iter().enumerate() {
                 if i == boot_index {
                     continue;
@@ -1120,59 +1126,83 @@ impl LinuxBoard {
                 if sched_task.stack_bytes > 0 {
                     builder = builder.stack_size(sched_task.stack_bytes);
                 }
+                let st_panic = std::sync::Arc::clone(&state);
                 let spawn = builder.spawn_scoped(scope, move || {
-                    use std::sync::atomic::Ordering::SeqCst;
-                    // issue 0765 -- the level's own priority before any work.
-                    apply_sched_task_priority(sched_task);
-                    apply_sched_task_affinity::<Self>(sched_task);
-                    // SAFETY: once, on this level's own thread.
-                    let worker = match unsafe { core.open_level(level) } {
-                        Ok(w) => w,
-                        Err(e) => {
+                    // GitHub #7640 -- a level that panics says so when it
+                    // happens, and the boot never waits on its setup forever;
+                    // the run reports it at the end. A panic must not cross a
+                    // host's FFI boundary, and a scoped thread's panic would
+                    // otherwise surface only as the scope's, at join.
+                    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                        use std::sync::atomic::Ordering::SeqCst;
+                        // issue 0765 -- the level's own priority before any work.
+                        apply_sched_task_priority(sched_task);
+                        apply_sched_task_affinity::<Self>(sched_task);
+                        // SAFETY: once, on this level's own thread.
+                        let worker = match unsafe { core.open_level(level) } {
+                            Ok(w) => w,
+                            Err(e) => {
+                                <Self as BoardPrint>::println(format_args!(
+                                    "nros: sched task `{}` did not open as level {level}: {e:?}",
+                                    sched_task.name
+                                ));
+                                st.store(2, SeqCst);
+                                return;
+                            }
+                        };
+                        // SAFETY: the runtime reference lives inside the closure.
+                        // Issue 2018 -- the kernel's reservation on this level's
+                        // thread; the level's context defers to it when it took.
+                        let kernel = apply_sched_task_deadline(sched_task);
+                        let rc = unsafe {
+                            core.with_runtime(|crt| {
+                                let _ = crt.executor_mut().set_active_groups(sched_task.groups);
+                                apply_level_sched::<Self>(crt, sched_task, kernel);
+                                let mut ctx = RuntimeCtx::with_runtime(crt);
+                                setup(&mut ctx)
+                            })
+                        };
+                        if let Err(e) = rc {
                             <Self as BoardPrint>::println(format_args!(
-                                "nros: sched task `{}` did not open as level {level}: {e:?}",
+                                "nros: sched task `{}` setup failed: {e:?}",
                                 sched_task.name
                             ));
                             st.store(2, SeqCst);
                             return;
                         }
-                    };
-                    // SAFETY: the runtime reference lives inside the closure.
-                    // Issue 2018 -- the kernel's reservation on this level's
-                    // thread; the level's context defers to it when it took.
-                    let kernel = apply_sched_task_deadline(sched_task);
-                    let rc = unsafe {
-                        core.with_runtime(|crt| {
-                            let _ = crt.executor_mut().set_active_groups(sched_task.groups);
-                            apply_level_sched::<Self>(crt, sched_task, kernel);
-                            let mut ctx = RuntimeCtx::with_runtime(crt);
-                            setup(&mut ctx)
-                        })
-                    };
-                    if let Err(e) = rc {
+                        st.store(1, SeqCst);
+                        // phase-521 W6 (RFC-0113 D2) -- the level parks until its
+                        // band's next deadline or an arrival; the budget bounds
+                        // only what nothing else does. Its period was passed here
+                        // before, which woke an idle level once a period. The boot
+                        // level wakes every level when it stops them.
+                        // SAFETY: on this level's own thread, no runtime borrow live.
+                        let budget = unsafe { core.entry_spin_budget() };
+                        // issue 0636 option 3 -- every iteration reaches a
+                        // scheduling point.
+                        let mut gap =
+                            ::nros_platform::SchedTaskSpinGap::new(gap_period_us(sched_task));
+                        while !stop.load(SeqCst) && !run_should_end(deadline) {
+                            let iter = gap.mark();
+                            // SAFETY: `worker` is this thread's, from `open_level`.
+                            unsafe { core.spin_level_once(worker, budget) };
+                            gap.after_spin(iter);
+                        }
+                    }));
+                    if let Err(payload) = ran {
                         <Self as BoardPrint>::println(format_args!(
-                            "nros: sched task `{}` setup failed: {e:?}",
-                            sched_task.name
+                            "nros: sched task `{}` panicked: {}",
+                            sched_task.name,
+                            panic_message(payload.as_ref())
                         ));
-                        st.store(2, SeqCst);
-                        return;
-                    }
-                    st.store(1, SeqCst);
-                    // phase-521 W6 (RFC-0113 D2) -- the level parks until its
-                    // band's next deadline or an arrival; the budget bounds
-                    // only what nothing else does. Its period was passed here
-                    // before, which woke an idle level once a period. The boot
-                    // level wakes every level when it stops them.
-                    // SAFETY: on this level's own thread, no runtime borrow live.
-                    let budget = unsafe { core.entry_spin_budget() };
-                    // issue 0636 option 3 -- every iteration reaches a
-                    // scheduling point.
-                    let mut gap = ::nros_platform::SchedTaskSpinGap::new(sched_task.spin_period_us);
-                    while !stop.load(SeqCst) && !run_should_end(deadline) {
-                        let iter = gap.mark();
-                        // SAFETY: `worker` is this thread's, from `open_level`.
-                        unsafe { core.spin_level_once(worker, budget) };
-                        gap.after_spin(iter);
+                        level_panics.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        // Still setting up: the boot is waiting on this level.
+                        let _ = st_panic.compare_exchange(
+                            0,
+                            2,
+                            std::sync::atomic::Ordering::SeqCst,
+                            std::sync::atomic::Ordering::SeqCst,
+                        );
                     }
                 });
                 if let Err(e) = spawn {
@@ -1223,7 +1253,7 @@ impl LinuxBoard {
                 // SAFETY: the boot level's thread, no runtime borrow live.
                 let budget = unsafe { core.entry_spin_budget() };
                 let mut gap =
-                    ::nros_platform::SchedTaskSpinGap::new(boot_sched_task.spin_period_us);
+                    ::nros_platform::SchedTaskSpinGap::new(gap_period_us(boot_sched_task));
                 // GitHub #7640 -- every level is up: the start/stop entry's `start`
                 // returns here, and its `stop` raises `ext_stop` and wakes the core.
                 on_running(core);
@@ -1256,9 +1286,55 @@ impl LinuxBoard {
         if failed {
             return Err(StartError::Board("a sched task failed to start"));
         }
+        let panics = level_panics.load(std::sync::atomic::Ordering::SeqCst);
+        if panics > 0 {
+            <Self as BoardPrint>::println(format_args!(
+                "nros: {panics} sched task level(s) panicked during the run"
+            ));
+            return Err(StartError::Board("a sched task panicked"));
+        }
 
         Ok(())
     }
+}
+
+// GitHub #7640 / #7648.
+/// The period a level's [`nros_platform::SchedTaskSpinGap`] judges "it
+/// blocked" against. A task that declares no cadence (`spin_period_us == 0`,
+/// what the start/stop entry synthesizes for an image with no `[tasks.*]`)
+/// parks until its own data or deadline, with no release grid
+/// (`set_boot_cadence_us(0)` leaves the boot level unpaced). The gap still
+/// guards it against a free-running loop, over the gap's own 10 ms floor:
+/// a `0` handed to the gap would count any iteration as blocked and disarm it.
+fn gap_period_us(sched_task: &SchedTaskSpec<'_>) -> u64 {
+    const NO_CADENCE_GAP_PERIOD_US: u64 = 10_000;
+    match sched_task.spin_period_us {
+        0 => NO_CADENCE_GAP_PERIOD_US,
+        p => p,
+    }
+}
+
+/// Raises a level run's stop flag and wakes every level when dropped: the end
+/// of the boot level's spin, or an unwind through it (GitHub #7640).
+struct StopLevelsOnExit<'a> {
+    stop: &'a std::sync::atomic::AtomicBool,
+    core: ::nros::levels::LevelCore,
+}
+
+impl Drop for StopLevelsOnExit<'_> {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.core.wake_all();
+    }
+}
+
+/// A panic payload's message, for the line that reports it.
+fn panic_message(payload: &(dyn core::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("(a non-string panic payload)")
 }
 
 /// The sched task whose level runs on the boot thread and owns the session:
@@ -1316,17 +1392,22 @@ impl StartStopBoardEntry for LinuxBoard {
         }
         let spawned = builder.spawn(move || {
             let up = tx.clone();
-            let ended = Self::levels_lifecycle(
-                &deploy,
-                sched_tasks,
-                None,
-                true,
-                &stop_flag,
-                &setup,
-                &mut |core| {
-                    let _ = up.send(Ok(core));
-                },
-            );
+            let ended = Self::catch_panic(|| {
+                Self::levels_lifecycle(
+                    &deploy,
+                    sched_tasks,
+                    None,
+                    true,
+                    &stop_flag,
+                    &setup,
+                    &mut |core| {
+                        let _ = up.send(Ok(core));
+                    },
+                )
+            })
+            // A panic on the boot level was reported by `catch_panic`; before
+            // `on_running` the dropped sender is what tells `start`.
+            .unwrap_or(Ok(()));
             // Before `on_running`, `start` is waiting for this; after it,
             // nobody is, and the send fails harmlessly.
             if let Err(e) = ended {
@@ -1369,6 +1450,19 @@ impl StartStopBoardEntry for LinuxBoard {
         running.core.wake_all();
         if running.boot.join().is_err() {
             <Self as BoardPrint>::println(format_args!("nros: the boot level panicked"));
+        }
+    }
+
+    fn catch_panic<R>(f: impl FnOnce() -> R) -> Option<R> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+            Ok(r) => Some(r),
+            Err(payload) => {
+                <Self as BoardPrint>::println(format_args!(
+                    "nros: panicked: {}",
+                    panic_message(payload.as_ref())
+                ));
+                None
+            }
         }
     }
 }

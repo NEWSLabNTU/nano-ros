@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- The Entry pkg is a ROS package so `nros configure` scans it and writes its
+     generated adapter crate (the image's RMW and edition features). -->
+<package format="3">
+  <name>idle_entry</name>
+  <version>0.1.0</version>
+  <description>GitHub #7640 fixture — the start/stop entry: an idle task-less staticlib exporting nros_app_start / nros_app_stop.</description>
+  <maintainer email="dev@example.org">nano-ros tests</maintainer>
+  <license>MIT OR Apache-2.0</license>
+  <exec_depend>listener_pkg</exec_depend>
+  <exec_depend>idle_bringup</exec_depend>
+  <export>
+    <build_type>nros_cargo</build_type>
+  </export>
+</package>

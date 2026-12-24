@@ -86,6 +86,8 @@ pub struct SchedTaskSpec<'a> {
     /// Task stack size in bytes. `0` = let the board pick its default.
     pub stack_bytes: usize,
     /// Spin period for this sched task's `spin_once` loop, in microseconds.
+    /// `0` declares no cadence: the task wakes only for its own data and
+    /// deadlines (the start/stop entry's synthesized task on a host board).
     pub spin_period_us: u64,
     // -- RFC-0052 / phase-296 W2 — the previously-dropped sched task fields ride
     // -- the spec end-to-end. Boards consume what their kernel offers; the

@@ -2826,7 +2826,10 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     groups: &[],
                     priority: 0,
                     stack_bytes: 0,
-                    spin_period_us: 1000,
+                    // No cadence: the image declared none, so the task wakes
+                    // only for its data and deadlines, as the `main` shape's
+                    // single executor does (not the 1 ms default, #7648).
+                    spin_period_us: 0,
                     core: None,
                     preempt_threshold: None,
                     time_slice_us: None,
@@ -2893,19 +2896,29 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 if !__NROS_APP.claim() {
                     return -2;
                 }
-                match __nros_entry_start() {
-                    ::core::result::Result::Ok(running) => match __NROS_APP.put(running) {
-                        ::core::result::Result::Ok(()) => 0,
-                        ::core::result::Result::Err(running) => {
-                            <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::stop(running);
+                // A panic never crosses the host's C ABI: the board catches
+                // and reports it, and the start counts as failed.
+                let rc = <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::catch_panic(|| {
+                    match __nros_entry_start() {
+                        ::core::result::Result::Ok(running) => match __NROS_APP.put(running) {
+                            ::core::result::Result::Ok(()) => 0,
+                            ::core::result::Result::Err(running) => {
+                                <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::stop(running);
+                                -1
+                            }
+                        },
+                        ::core::result::Result::Err(e) => {
+                            <#board_path as ::nros::__macro_support::nros_platform::BoardPrint>::println(
+                                format_args!("nros: nros_app_start failed: {e:?}"),
+                            );
                             -1
                         }
-                    },
-                    ::core::result::Result::Err(e) => {
+                    }
+                });
+                match rc {
+                    ::core::option::Option::Some(0) => 0,
+                    _ => {
                         __NROS_APP.fail();
-                        <#board_path as ::nros::__macro_support::nros_platform::BoardPrint>::println(
-                            format_args!("nros: nros_app_start failed: {e:?}"),
-                        );
                         -1
                     }
                 }
@@ -2917,7 +2930,11 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             #[unsafe(no_mangle)]
             pub extern "C" fn nros_app_stop() {
                 if let ::core::option::Option::Some(running) = __NROS_APP.take() {
-                    <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::stop(running);
+                    // A panic while stopping is reported, never unwound into
+                    // the host.
+                    let _ = <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::catch_panic(
+                        || <#board_path as ::nros::__macro_support::nros_platform::StartStopBoardEntry>::stop(running),
+                    );
                 }
             }
         }

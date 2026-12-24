@@ -11,6 +11,9 @@
 //! void nros_app_stop(void);   /* signals them, joins, closes the session */
 //! ```
 //!
+//! The host includes `nros/app_start_stop.h` (shipped in `nros-board-linux`'s
+//! `include/`), which states the calling contract.
+//!
 //! The host never spins. nano-ros still owns the loop: every sched
 //! task runs on a thread nano-ros spawns, at its own priority, parked on its
 //! own wait object, exactly as under [`super::BoardEntry::run`]. This is an
@@ -73,6 +76,14 @@ pub trait StartStopBoardEntry: BoardEntry {
     /// Signal every sched task to stop, wake them, join their threads and
     /// close the session. Returns once nothing of the image runs.
     fn stop(running: Self::Running);
+
+    /// Run one export's body so that a panic in it never crosses the host's
+    /// C ABI: `None` when it panicked (the board reports it). The default
+    /// just runs `f`, for a board whose image cannot unwind; a hosted board
+    /// overrides it to catch the unwind.
+    fn catch_panic<R>(f: impl FnOnce() -> R) -> Option<R> {
+        Some(f())
+    }
 }
 
 /// Where a start/stop entry keeps its board's [`StartStopBoardEntry::Running`]

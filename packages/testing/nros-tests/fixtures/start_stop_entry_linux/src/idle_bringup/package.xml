@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>idle_bringup</name>
+  <version>0.1.0</version>
+  <description>GitHub #7640 fixture: a start/stop entry-shape image that declares no sched tasks.</description>
+  <maintainer email="dev@example.com">dev</maintainer>
+  <license>Apache-2.0</license>
+  <export>
+    <build_type>nros_cargo</build_type>
+  </export>
+</package>

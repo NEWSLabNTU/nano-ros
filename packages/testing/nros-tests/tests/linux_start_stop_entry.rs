@@ -31,6 +31,13 @@
 //!   alive (the sched tasks and the session's transport threads), a second stop
 //!   is a no-op and a second start in the same process is refused (`-2`).
 //!
+//! A second image in the fixture (`host-idle`, `[image.idle]`) declares no
+//! `[tasks.*]`: one listener nobody publishes to. It runs as a single
+//! synthesized sched task with NO cadence, so idle it must not wake at all,
+//! as the same image under the `main` shape does not. Measured 2026-12-24: 0
+//! wakes on its sched-task thread in 5 s; with the 1 ms cadence it was first
+//! given (issue #7648's default), 5,001.
+//!
 //! Run with: `cargo nextest run -p nros-tests --test linux_start_stop_entry`
 
 use nros_tests::{
@@ -49,7 +56,12 @@ const WINDOW_S: u64 = 5;
 /// under a 1 ms poll.
 const WAKES_PER_S_BOUND: i64 = 20;
 
+/// The idle task-less image's bound on its sched-task thread's wakes over the
+/// whole window: a few for a stray deadline, against 5,000 at a 1 ms cadence.
+const IDLE_WAKES_BOUND: i64 = 5;
+
 struct ThreadRow {
+    tid: i64,
     name: String,
     policy: i64,
     prio: i64,
@@ -72,6 +84,7 @@ fn thread_rows(out: &str) -> Vec<ThreadRow> {
     out.lines()
         .filter(|l| l.starts_with(START_STOP_HOST_THREAD))
         .map(|l| ThreadRow {
+            tid: num(l, "tid"),
             name: field(l, "name").trim_matches('`').to_string(),
             policy: num(l, "policy"),
             prio: num(l, "prio"),
@@ -80,24 +93,28 @@ fn thread_rows(out: &str) -> Vec<ThreadRow> {
         .collect()
 }
 
-#[test]
-fn a_host_process_starts_and_stops_a_start_stop_image() {
-    let host = require_compile_check_bin("start_stop_entry_linux", "host")
+/// Run fixture host `rel` against a fresh router; its whole output.
+fn run_host(rel: &str) -> String {
+    let host = require_compile_check_bin("start_stop_entry_linux", rel)
         .require("the start/stop entry fixture's host");
     let router = or_unmet(ZenohRouter::start_unique());
     let domain = nros_tests::unique_ros_domain_id();
-
     let out = nros_tests::process::deadline_command(WINDOW_S + 30, &host)
         .arg(WINDOW_S.to_string())
         .env("NROS_LOCATOR", router.locator())
         .env("ROS_DOMAIN_ID", domain.to_string())
         .output()
         .unwrap_or_else(|e| panic!("spawn {}: {e}", host.display()));
-    let out = format!(
+    format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
-    );
+    )
+}
+
+#[test]
+fn a_host_process_starts_and_stops_a_start_stop_image() {
+    let out = run_host("host");
 
     let start = out
         .lines()
@@ -196,6 +213,51 @@ fn a_host_process_starts_and_stops_a_start_stop_image() {
         .lines()
         .filter_map(|l| l.strip_prefix(START_STOP_HOST_ALIVE_AFTER_STOP))
         .filter(|n| *n != "`host`")
+        .collect();
+    assert!(
+        alive.is_empty(),
+        "threads still alive after nros_app_stop returned: {alive:?}\n{out}"
+    );
+}
+
+#[test]
+fn an_idle_task_less_start_stop_image_does_not_wake() {
+    let out = run_host("host-idle");
+    let start = out
+        .lines()
+        .find_map(|l| l.strip_prefix(START_STOP_HOST_START))
+        .unwrap_or_else(|| panic!("the host printed no start line:\n{out}"));
+    assert_eq!(start.trim(), "0", "nros_app_start failed:\n{out}");
+    for l in out
+        .lines()
+        .filter(|l| l.starts_with(START_STOP_HOST_THREAD))
+    {
+        eprintln!("{l}");
+    }
+    // The synthesized task's thread is the first nano-ros thread: it is
+    // spawned before the session opens, and the transport's threads after.
+    let rows = thread_rows(&out);
+    let task = rows
+        .iter()
+        .filter(|r| r.name == "nros-default")
+        .min_by_key(|r| r.tid)
+        .unwrap_or_else(|| {
+            panic!("no `nros-default` sched-task thread while the image ran:\n{out}")
+        });
+    assert!(
+        task.wakes <= IDLE_WAKES_BOUND,
+        "the idle task-less image's sched task woke {} times in {WINDOW_S} s (bound \
+         {IDLE_WAKES_BOUND}): it carries a cadence it never declared:\n{out}",
+        task.wakes
+    );
+    assert!(
+        out.contains(START_STOP_HOST_STOPPED),
+        "nros_app_stop did not return:\n{out}"
+    );
+    let alive: Vec<&str> = out
+        .lines()
+        .filter_map(|l| l.strip_prefix(START_STOP_HOST_ALIVE_AFTER_STOP))
+        .filter(|n| n.starts_with("`nros"))
         .collect();
     assert!(
         alive.is_empty(),
