@@ -27,6 +27,8 @@
 //!   allowed, `nros-talk` runs SCHED_FIFO 20 and `nros-listen` SCHED_FIFO 10, as
 //!   `system.toml` declares; without it the board says so and every thread is
 //!   on the default policy (checked, and printed, either way);
+//! - the session's transport executor thread is named `zpico_exec` (it took
+//!   the boot level's name before), so each sched task's row is its own;
 //! - stop joins cleanly: once `nros_app_stop` returns no nano-ros thread is
 //!   alive (the sched tasks and the session's transport threads), a second stop
 //!   is a no-op and a second start in the same process is refused (`-2`).
@@ -61,7 +63,6 @@ const WAKES_PER_S_BOUND: i64 = 20;
 const IDLE_WAKES_BOUND: i64 = 5;
 
 struct ThreadRow {
-    tid: i64,
     name: String,
     policy: i64,
     prio: i64,
@@ -84,7 +85,6 @@ fn thread_rows(out: &str) -> Vec<ThreadRow> {
     out.lines()
         .filter(|l| l.starts_with(START_STOP_HOST_THREAD))
         .map(|l| ThreadRow {
-            tid: num(l, "tid"),
             name: field(l, "name").trim_matches('`').to_string(),
             policy: num(l, "policy"),
             prio: num(l, "prio"),
@@ -137,14 +137,17 @@ fn a_host_process_starts_and_stops_a_start_stop_image() {
     {
         eprintln!("{l}");
     }
+    // The sched tasks' threads, and the transport's executor thread, which
+    // carries its own name rather than its creator's (the boot level's).
     let nros: Vec<&ThreadRow> = rows
         .iter()
-        .filter(|r| r.name.starts_with("nros-"))
+        .filter(|r| r.name.starts_with("nros-") || r.name == "zpico_exec")
         .collect();
-    for name in ["nros-talk", "nros-listen"] {
-        assert!(
-            nros.iter().any(|r| r.name == name),
-            "no `{name}` thread while the image ran:\n{out}"
+    for name in ["nros-talk", "nros-listen", "zpico_exec"] {
+        assert_eq!(
+            nros.iter().filter(|r| r.name == name).count(),
+            1,
+            "expected exactly one `{name}` thread while the image ran:\n{out}"
         );
     }
     let host_row = rows
@@ -234,16 +237,15 @@ fn an_idle_task_less_start_stop_image_does_not_wake() {
     {
         eprintln!("{l}");
     }
-    // The synthesized task's thread is the first nano-ros thread: it is
-    // spawned before the session opens, and the transport's threads after.
     let rows = thread_rows(&out);
-    let task = rows
-        .iter()
-        .filter(|r| r.name == "nros-default")
-        .min_by_key(|r| r.tid)
-        .unwrap_or_else(|| {
-            panic!("no `nros-default` sched-task thread while the image ran:\n{out}")
-        });
+    let tasks: Vec<&ThreadRow> = rows.iter().filter(|r| r.name == "nros-default").collect();
+    assert_eq!(
+        tasks.len(),
+        1,
+        "expected exactly one `nros-default` sched-task thread (the transport's executor \
+         thread is `zpico_exec`):\n{out}"
+    );
+    let task = tasks[0];
     assert!(
         task.wakes <= IDLE_WAKES_BOUND,
         "the idle task-less image's sched task woke {} times in {WINDOW_S} s (bound \

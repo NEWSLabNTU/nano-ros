@@ -2405,6 +2405,10 @@ void zpico_set_task_config(uint32_t read_priority, uint32_t read_stack_bytes) {
     if (read_priority != 0u) {
         g_default_read_nros_attr.priority = NROS_PLATFORM_PRIORITY_RAW(read_priority);
     }
+    /* GitHub #7647 -- named, as on Zephyr: unnamed, the executor thread took
+     * its creator's name, so in a start/stop image it read as a second
+     * `nros-<boot task>` at the transport band's SCHED_FIFO 90. */
+    g_default_read_nros_attr.name = "zpico_exec";
     if (read_stack_bytes != 0u) {
         g_default_read_nros_attr.stack_bytes = read_stack_bytes;
     }
@@ -2734,6 +2738,15 @@ int32_t zpico_open(zpico_session_t* session) {
      * field outright (its stack is embedded in `_z_task_t`). */
     if (!g_default_read_task_configured) {
         zpico_set_task_config(ZPICO_READ_TASK_PRIORITY, 0u);
+    }
+#elif defined(ZENOH_LINUX) && !defined(ZPICO_FREERTOS_KERNEL) && !defined(ZENOH_NUTTX)
+    /* GitHub #7647 -- with no board placement (an image whose sched tasks
+     * state no priority, or the single-executor entry), still name the
+     * executor thread: priority 0 and stack 0 leave both inherited, so this
+     * states the name and nothing else. Unnamed, it took its creator's name
+     * and read as one of the image's own threads. */
+    if (!g_default_read_task_configured) {
+        zpico_set_task_config(0u, 0u);
     }
 #endif
 #if ZPICO_TX_BATCH_THREAD == 1
