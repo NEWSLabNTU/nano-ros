@@ -2113,16 +2113,14 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             "Build it with `nros build`, which carries the store's size to this crate.".to_string()
         }
     };
+    let carve_road_hint = panic_message_args(&carve_road_hint);
     let param_services_call: proc_macro2::TokenStream = if param_services_enabled {
-        let param_services_msg = LitStr::new(
-            &format!(
-                "this system declares the `param_services` capability but this `nros` build \
-                 does not carry the `param-services` feature — the parameter services would \
-                 be silently dropped. {}",
-                feature_remedy("param-services")
-            ),
-            Span::call_site(),
-        );
+        let param_services_msg = panic_message_args(&format!(
+            "this system declares the `param_services` capability but this `nros` build \
+             does not carry the `param-services` feature — the parameter services would \
+             be silently dropped. {}",
+            feature_remedy("param-services")
+        ));
         quote! {
             // phase-314 — the system DECLARED `[param_services]`, so the entry
             // must carry the cargo feature. Without it `apply_param_services`
@@ -3768,6 +3766,17 @@ fn entry_adapter_crate(manifest_dir: &Path) -> Option<Ident> {
         .map(|n| Ident::new(&n, Span::call_site()))
 }
 
+/// The message arguments of an emitted `assert!` / `panic!`, as `"{}", "<text>"`.
+/// Both macros read a lone message literal as a FORMAT string, so text that
+/// carries a brace (a TOML table in a remedy, say) stops the entry compiling
+/// with `invalid format string`. Passing the text as the argument of `{}`
+/// keeps it verbatim, and const evaluation accepts a `&str` there.
+// GitHub #7670.
+fn panic_message_args(text: &str) -> proc_macro2::TokenStream {
+    let lit = LitStr::new(text, Span::call_site());
+    quote! { "{}", #lit }
+}
+
 /// How an entry gets an `nros` feature its system declares, for the feature
 /// asserts' messages. A generated entry states every feature itself, so the
 /// entry that fails one is an entry someone owns, and those get the features
@@ -4086,16 +4095,13 @@ fn axis_assert_tokens(
     declared: &str,
 ) -> proc_macro2::TokenStream {
     let flag = Ident::new(axis.compiled_flag, Span::call_site());
-    let msg = LitStr::new(
-        &format!(
-            // issue 1766.
-            "{declared} but this `nros` build does not carry the `{}` feature, so the axis \
-             would be silently dropped. {}",
-            axis.nros_feature,
-            feature_remedy(axis.nros_feature)
-        ),
-        Span::call_site(),
-    );
+    let msg = panic_message_args(&format!(
+        // issue 1766.
+        "{declared} but this `nros` build does not carry the `{}` feature, so the axis \
+         would be silently dropped. {}",
+        axis.nros_feature,
+        feature_remedy(axis.nros_feature)
+    ));
     quote! {
         const _: () = ::core::assert!(::nros::__macro_support::#flag, #msg);
     }
@@ -4169,16 +4175,13 @@ fn model_axis_assert_tokens(caps: &ModelCapabilities) -> proc_macro2::TokenStrea
 /// node needs the `lifecycle-services` feature, or the services would be
 /// silently dropped.
 fn lifecycle_feature_assert() -> proc_macro2::TokenStream {
-    let msg = LitStr::new(
-        &format!(
-            "this system manages a lifecycle node (a launch `<lifecycle_node>`, or \
-             `lifecycle` in a self-bringup's `[system] features`) but this `nros` build \
-             does not carry the `lifecycle-services` feature, so the lifecycle services \
-             would be silently dropped. {}",
-            feature_remedy("lifecycle-services")
-        ),
-        Span::call_site(),
-    );
+    let msg = panic_message_args(&format!(
+        "this system manages a lifecycle node (a launch `<lifecycle_node>`, or \
+         `lifecycle` in a self-bringup's `[system] features`) but this `nros` build \
+         does not carry the `lifecycle-services` feature, so the lifecycle services \
+         would be silently dropped. {}",
+        feature_remedy("lifecycle-services")
+    ));
     quote! {
         const _: () = ::core::assert!(
             ::nros::__macro_support::LIFECYCLE_SERVICES_ENABLED,
@@ -4338,6 +4341,7 @@ fn executor_capacity_assert(
          rebuild from clean — resizing the executor arena mixes stale objects.",
         sz::derive_max_callbacks(model_callbacks)
     );
+    let msg = panic_message_args(&msg);
     quote! {
         const _: () = {
             if #model_callbacks > ::nros::__macro_support::EXECUTOR_MAX_CBS {
@@ -7487,6 +7491,129 @@ mod bridge_rmw_tests {
             !stale.contains("add `ap_sitl_entry_nros_derived"),
             "{stale}"
         );
+        super::ENTRY_ENV_OVERRIDE.with(|m| m.borrow_mut().clear());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every top-level `assert!` / `panic!` in `tokens` whose format string
+    /// rustc would refuse, described. rustc reads the first message argument
+    /// as a format string: a lone brace is an error, and each `{}` needs an
+    /// argument after it.
+    fn refused_format_strings(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+        use proc_macro2::{TokenStream, TokenTree};
+        fn placeholders(fmt: &str) -> Result<usize, String> {
+            let (mut n, mut chars) = (0, fmt.chars().peekable());
+            while let Some(c) = chars.next() {
+                match c {
+                    '{' if chars.peek() == Some(&'{') => {
+                        chars.next();
+                    }
+                    '}' if chars.peek() == Some(&'}') => {
+                        chars.next();
+                    }
+                    '{' => {
+                        if !chars.by_ref().any(|c| c == '}') {
+                            return Err(format!("unclosed `{{` in {fmt:?}"));
+                        }
+                        n += 1;
+                    }
+                    '}' => return Err(format!("lone `}}` in {fmt:?}")),
+                    _ => {}
+                }
+            }
+            Ok(n)
+        }
+        fn walk(tokens: TokenStream, out: &mut Vec<String>) {
+            let trees: Vec<TokenTree> = tokens.into_iter().collect();
+            for (i, tree) in trees.iter().enumerate() {
+                let TokenTree::Group(group) = tree else {
+                    continue;
+                };
+                walk(group.stream(), out);
+                if i < 2 {
+                    continue;
+                }
+                let name = match (&trees[i - 2], &trees[i - 1]) {
+                    (TokenTree::Ident(id), TokenTree::Punct(p)) if p.as_char() == '!' => {
+                        id.to_string()
+                    }
+                    _ => continue,
+                };
+                let skip = match name.as_str() {
+                    "assert" => 1,
+                    "panic" => 0,
+                    _ => continue,
+                };
+                let mut args: Vec<Vec<TokenTree>> = vec![Vec::new()];
+                for t in group.stream() {
+                    match &t {
+                        TokenTree::Punct(p) if p.as_char() == ',' => args.push(Vec::new()),
+                        _ => args.last_mut().unwrap().push(t),
+                    }
+                }
+                args.retain(|a| !a.is_empty());
+                let Some(message) = args.get(skip) else {
+                    continue;
+                };
+                let lit: Result<syn::LitStr, _> = syn::parse2(message.iter().cloned().collect());
+                let Ok(lit) = lit else {
+                    out.push(format!("`{name}!` message is not a string literal"));
+                    continue;
+                };
+                let given = args.len() - skip - 1;
+                match placeholders(&lit.value()) {
+                    Err(e) => out.push(format!("`{name}!`: {e}")),
+                    Ok(n) if n != given => out.push(format!(
+                        "`{name}!`: {n} placeholder(s), {given} argument(s), in {:?}",
+                        lit.value()
+                    )),
+                    Ok(_) => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(tokens.clone(), &mut out);
+        out
+    }
+
+    /// GitHub #7670 -- a feature assert's message is a remedy, and the remedy
+    /// for an entry with no adapter spells a TOML inline table, braces and
+    /// all. Emitted as a lone `assert!` message it was a format string, and
+    /// every scaffolded entry stopped compiling. Each assert built from
+    /// `feature_remedy` must pass its text verbatim, on both arms.
+    #[test]
+    fn a_feature_asserts_remedy_is_never_read_as_a_format_string() {
+        let dir = std::env::temp_dir().join(format!("nros-macros-fmt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        super::ENTRY_ENV_OVERRIDE.with(|m| {
+            let mut m = m.borrow_mut();
+            m.insert("CARGO_PKG_NAME".into(), "talker-entry".into());
+            m.insert("CARGO_MANIFEST_DIR".into(), dir.display().to_string());
+        });
+        for deps in [
+            "nros = \"*\"\n",
+            "talker_entry_nros_derived = { path = \"x\" }\n",
+        ] {
+            std::fs::write(
+                dir.join("Cargo.toml"),
+                format!("[package]\nname = \"talker-entry\"\n\n[dependencies]\n{deps}"),
+            )
+            .unwrap();
+            if deps.starts_with("nros ") {
+                // The no-adapter remedy does carry braces, so this arm tests them.
+                assert!(super::feature_remedy("lifecycle-services").contains("= { path ="));
+            }
+            let mut emitted = vec![super::lifecycle_feature_assert()];
+            emitted.extend(
+                nros_orchestration_ir::leaf_capabilities::LEAF_CAPABILITY_AXES
+                    .iter()
+                    .map(|axis| super::axis_assert_tokens(axis, "this system declares it")),
+            );
+            for tokens in &emitted {
+                let refused = refused_format_strings(tokens);
+                assert!(refused.is_empty(), "{refused:?}\nin: {tokens}");
+            }
+        }
         super::ENTRY_ENV_OVERRIDE.with(|m| m.borrow_mut().clear());
         std::fs::remove_dir_all(&dir).unwrap();
     }
