@@ -27031,9 +27031,51 @@ fn install_companion_test_table() {
                 .with_plain(crate::companion::PlainSubscription::Deny),
             CompanionTopic::new("/companion_plain/allow", 0x0303)
                 .with_plain(crate::companion::PlainSubscription::Allow),
+            // GitHub #7719 -- a row a subscriber requires.
+            CompanionTopic::new("/companion_plain/required", 0x0304)
+                .with_plain(crate::companion::PlainSubscription::DenyWithoutSink),
         ],
     };
     set_companion_table(&TABLE);
+}
+
+/// GitHub #7719 -- a companion subscription's backend is told the bound to
+/// judge each frame against (the one the subscription states) and whether the
+/// subscription is a plain one, whose repeated or late messages it withholds.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_companion_subscription_tells_its_backend_the_bound_and_whether_it_is_plain() {
+    install_companion_test_table();
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    let nid = exec.node_builder("receive_bound").build().unwrap();
+    exec.node_mut(nid)
+        .subscription("/companion_test/trajectory")
+        .typed::<TestMsg>()
+        .safety()
+        .max_latency(50)
+        .build(|_: &TestMsg, _: &nros_rmw::IntegrityStatus| {})
+        .expect("safety subscription");
+    {
+        let mut node = exec.create_node("receive_plain").expect("node");
+        node.create_subscription::<TestMsg, _>("/companion_plain/allow", |_: &TestMsg| {})
+            .expect("plain subscription, allowed on this row");
+    }
+    let seen = exec.session().sub_companions.borrow().clone();
+    let row = |name: &str| {
+        seen.iter()
+            .find(|(n, ..)| n == name)
+            .map(|(_, id, bound, plain)| (*id, *bound, *plain))
+    };
+    assert_eq!(
+        row("/si/e2e/companion_test/trajectory"),
+        Some((Some(0x0101), Some(50), false)),
+        "the stated bound, and not plain: {seen:?}"
+    );
+    assert_eq!(
+        row("/si/e2e/companion_plain/allow"),
+        Some((Some(0x0303), None, true)),
+        "no bound stated and none in a contract; plain: {seen:?}"
+    );
 }
 
 /// GitHub #6038 -- the E2E Data ID an endpoint states reaches the session as
@@ -27297,6 +27339,57 @@ fn a_plain_subscription_on_a_companion_topic_follows_its_rows_level() {
         exec.session()
             .created_hash("/si/e2e/companion_plain/deny")
             .is_some()
+    );
+}
+
+/// GitHub #7719 (user ruling 2026-12-25) -- on a topic a subscriber requires,
+/// a plain subscription is refused while no fault sink is installed and
+/// created once one is: every sample withheld from it is then reported. This
+/// is the only test that installs the process-wide hook in this binary, and it
+/// removes it again.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_plain_subscription_on_a_required_topic_needs_the_fault_sink() {
+    fn sink(_: &nros_rmw::companion::CompanionFault<'_>) {}
+    install_companion_test_table();
+    let mut exec = executor_with_arena(MockSession::new(), crate::config::ARENA_SIZE);
+    let nid = exec.node_builder("required_plain").build().unwrap();
+    let type_name = <TestMsg as nros_core::RosMessage>::TYPE_NAME;
+    let plain = |exec: &mut Executor<'_>| {
+        exec.node_mut(nid)
+            .create_generic_subscription_with_qos_and_rx_hint(
+                "/companion_plain/required",
+                type_name,
+                "",
+                qos_with_depth(1),
+                Some(100),
+                |_: &[u8]| {},
+            )
+            .map(|_| ())
+    };
+
+    nros_rmw::companion::set_fault_hook(None);
+    assert_eq!(
+        plain(&mut exec),
+        Err(NodeError::PlainCompanionSubscription),
+        "no sink: refused"
+    );
+    assert!(
+        exec.session()
+            .created_hash("/si/e2e/companion_plain/required")
+            .is_none(),
+        "a refused plain subscription opened nothing"
+    );
+
+    nros_rmw::companion::set_fault_hook(Some(sink));
+    let created = plain(&mut exec);
+    nros_rmw::companion::set_fault_hook(None);
+    created.expect("with the sink installed: created");
+    assert!(
+        exec.session()
+            .created_hash("/si/e2e/companion_plain/required")
+            .is_some(),
+        "created on its companion topic"
     );
 }
 

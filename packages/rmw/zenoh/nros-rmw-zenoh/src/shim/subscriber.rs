@@ -1150,53 +1150,40 @@ pub(super) fn refuse_oversized_head(
     refused.set(Some(len));
 }
 
-/// GitHub #7325 -- one companion subscription's verifier, the original topic
-/// (for its fault reports) and how many frames it refused.
+/// GitHub #7325, #7719 -- one companion subscription's receive side: the
+/// shared receiver (verify, judge, report, withhold), plus this backend's log
+/// of what it reports.
 #[cfg(feature = "safety-e2e")]
 pub(super) struct CompanionState {
-    verifier: nros_rmw::companion::CompanionVerifier,
-    topic: heapless::String<128>,
-    refused: u32,
+    receiver: nros_rmw::companion::CompanionReceiver,
 }
 
 #[cfg(feature = "safety-e2e")]
 impl CompanionState {
-    fn new(data_id: u16, companion_topic: &str) -> Self {
-        let original = companion_topic
-            .strip_prefix(nros_rmw::companion::TOPIC_PREFIX)
-            .unwrap_or(companion_topic);
-        let mut topic = heapless::String::new();
-        for c in original.chars() {
-            if topic.push(c).is_err() {
-                break;
-            }
-        }
+    fn new(topic: &nros_rmw::TopicInfo<'_>, data_id: u16) -> Self {
         Self {
-            verifier: nros_rmw::companion::CompanionVerifier::new(data_id),
-            topic,
-            refused: 0,
+            receiver: nros_rmw::companion::CompanionReceiver::new(
+                data_id,
+                topic.name,
+                topic.companion_max_latency_ms,
+                topic.companion_plain,
+            ),
         }
     }
 
-    /// Count, log and report one refused frame. Logged on the first and then
-    /// every 64th, so a stream of bad frames cannot flood the log; the hook
-    /// sees every one.
-    fn refuse(&mut self, fault: nros_rmw::companion::FrameFault) {
-        self.refused = self.refused.saturating_add(1);
-        if self.refused == 1 || self.refused.is_multiple_of(64) {
+    /// Log the report the receiver just made, when it is due (the first, then
+    /// every 64th); the hook has already seen it.
+    fn log_report(&self, what: &dyn core::fmt::Debug) {
+        if self.receiver.log_due() {
             nros_log::log_error!(
                 nros_log::get_logger("nros_rmw_zenoh"),
-                "E2E companion frame on '{}' refused ({:?}); {} refused so far",
-                self.topic.as_str(),
-                fault,
-                self.refused
+                "E2E companion frame on '{}' not valid ({:?}); {} reported so far, {} refused",
+                self.receiver.topic(),
+                what,
+                self.receiver.reported(),
+                self.receiver.refused()
             );
         }
-        nros_rmw::companion::report_fault(&nros_rmw::companion::CompanionFault {
-            topic: self.topic.as_str(),
-            fault,
-            refused: self.refused,
-        });
     }
 }
 
@@ -1517,7 +1504,7 @@ impl ZenohSubscriber {
             #[cfg(feature = "safety-e2e")]
             companion: topic
                 .companion_data_id
-                .map(|id| CompanionState::new(id, topic.name)),
+                .map(|id| CompanionState::new(topic, id)),
             next_expected_seq: core::cell::Cell::new(0),
             msg_lost_total: core::cell::Cell::new(0),
             msg_lost_cb: core::cell::Cell::new(None),
@@ -1816,13 +1803,13 @@ impl ZenohSubscriber {
 }
 
 impl ZenohSubscriber {
-    /// GitHub #7325 -- take the next companion frame that carries a message:
-    /// its payload (the original message's CDR) moved to the front of `buf`,
-    /// its length, its integrity status and its message info. A frame with no
-    /// message is refused (counted, logged, reported to the fault hook) and
-    /// the next one is taken, so faults are reported in arrival order, each
-    /// before the messages that arrived after it. `Ok(None)` when the ring is
-    /// empty.
+    /// GitHub #7325 -- take the next companion frame that carries a message
+    /// to hand on: its payload (the original message's CDR) moved to the
+    /// front of `buf`, its length, its integrity status and its message info.
+    /// A frame with no message, or one withheld from a plain subscription, is
+    /// reported (GitHub #7719) and the next one is taken, so reports come in
+    /// arrival order, each before the messages that arrived after it.
+    /// `Ok(None)` when the ring is empty.
     #[cfg(feature = "safety-e2e")]
     fn take_companion(
         &mut self,
@@ -1841,51 +1828,64 @@ impl ZenohSubscriber {
     }
 
     /// GitHub #7383 -- take the next companion frame, whether or not it
-    /// carries a message. A frame with a message is returned as
+    /// carries a message. A frame with a message to hand on is returned as
     /// [`ValidatedTake::Message`](nros_rmw::ValidatedTake::Message), its
     /// payload moved to the front of `buf`; a refused one as
-    /// [`ValidatedTake::Refused`](nros_rmw::ValidatedTake::Refused), after it
-    /// is counted, logged and reported to the fault hook. `Ok(None)` when the
-    /// ring is empty.
+    /// [`ValidatedTake::Refused`](nros_rmw::ValidatedTake::Refused). Every
+    /// frame that is not valid has been reported by then (GitHub #7719). A
+    /// message withheld from a plain subscription is skipped, as a plain
+    /// subscription is never handed this event. `Ok(None)` when the ring is
+    /// empty.
     #[cfg(feature = "safety-e2e")]
     fn take_companion_event(
         &mut self,
         buf: &mut [u8],
     ) -> Result<Option<(nros_rmw::ValidatedTake, Option<MessageInfo>)>, TransportError> {
-        let Some((len, info)) = self.take_with_info(buf)? else {
-            return Ok(None);
-        };
-        let Some(state) = self.companion.as_mut() else {
-            return Err(TransportError::DeserializationError);
-        };
-        let frame = match nros_rmw::companion::frame_in(&buf[..len]) {
-            Ok(r) => r,
-            Err(fault) => {
-                state.refuse(fault);
-                return Ok(Some((nros_rmw::ValidatedTake::Refused(fault), info)));
+        use nros_rmw::companion::Received;
+        loop {
+            let Some((len, info)) = self.take_with_info(buf)? else {
+                return Ok(None);
+            };
+            let Some(state) = self.companion.as_mut() else {
+                return Err(TransportError::DeserializationError);
+            };
+            let frame = match nros_rmw::companion::frame_in(&buf[..len]) {
+                Ok(r) => r,
+                Err(fault) => {
+                    state.receiver.refuse(fault);
+                    state.log_report(&fault);
+                    return Ok(Some((nros_rmw::ValidatedTake::Refused(fault), info)));
+                }
+            };
+            let source = info
+                .as_ref()
+                .map(|i| nros_rmw::pad_publisher_gid(&i.publisher_gid));
+            let (off, n, status) =
+                match state
+                    .receiver
+                    .receive(&buf[frame.clone()], source, super::wall_clock_ns())
+                {
+                    Received::Message(payload, status) => {
+                        let off = payload.as_ptr() as usize - buf.as_ptr() as usize;
+                        (off, payload.len(), status)
+                    }
+                    Received::Withheld(status) => {
+                        state.log_report(&status);
+                        continue;
+                    }
+                    Received::Refused(fault) => {
+                        state.log_report(&fault);
+                        return Ok(Some((nros_rmw::ValidatedTake::Refused(fault), info)));
+                    }
+                };
+            if !status.is_valid() || status.publisher_changed {
+                state.log_report(&status);
             }
-        };
-        let source = info
-            .as_ref()
-            .map(|i| nros_rmw::pad_publisher_gid(&i.publisher_gid));
-        let verdict =
-            state
-                .verifier
-                .verify(&buf[frame.clone()], source, super::wall_clock_ns(), None);
-        match verdict {
-            Ok((payload, status)) => {
-                let off = payload.as_ptr() as usize - buf.as_ptr() as usize;
-                let n = payload.len();
-                buf.copy_within(off..off + n, 0);
-                Ok(Some((
-                    nros_rmw::ValidatedTake::Message { len: n, status },
-                    info,
-                )))
-            }
-            Err(fault) => {
-                state.refuse(fault);
-                Ok(Some((nros_rmw::ValidatedTake::Refused(fault), info)))
-            }
+            buf.copy_within(off..off + n, 0);
+            return Ok(Some((
+                nros_rmw::ValidatedTake::Message { len: n, status },
+                info,
+            )));
         }
     }
 

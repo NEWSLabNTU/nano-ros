@@ -340,7 +340,7 @@ targets = ["imperative_param_census", "imperative_timer_census", "probe_launch_s
 runner = "required-features-tests"
 crate = "nros-rmw"
 features = ["safety-e2e"]
-targets = ["companion_vectors", "time_base"]
+targets = ["companion_vectors", "time_base", "companion_verdicts"]
 
 # Issue 0779 — the FILE-CFG half: crate-level `#![cfg(feature = "lending")]`,
 # which cargo BUILDS with the feature off, so nextest ran zero tests and called

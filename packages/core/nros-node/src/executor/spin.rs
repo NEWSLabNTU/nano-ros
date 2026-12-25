@@ -147,6 +147,12 @@ pub(crate) struct SubscriptionRequest<'a> {
     // GitHub #7556 follow-up. Read only where companion frames are received.
     #[cfg_attr(not(feature = "safety-e2e"), allow(dead_code))]
     pub(crate) validated: bool,
+    /// The latency bound the call site states, in ms; `None` when it states
+    /// none, and the contract's `max_latency` for the topic applies. A
+    /// companion subscription's backend judges every frame against it.
+    // GitHub #7719. Read only where companion frames are received.
+    #[cfg_attr(not(feature = "safety-e2e"), allow(dead_code))]
+    pub(crate) max_latency_ms: Option<u32>,
 }
 
 /// The result of `Executor::open_subscription`: a claimed slot, a live backend
@@ -11392,6 +11398,25 @@ impl<'s> Executor<'s> {
                             );
                         }
                         PlainSubscription::Allow => {}
+                        // GitHub #7719 (user ruling 2026-12-25) -- a topic a
+                        // subscriber requires: a plain subscription is withheld
+                        // every sample judged bad, and that is only safe when
+                        // something hears about it.
+                        PlainSubscription::DenyWithoutSink => {
+                            if !nros_rmw::companion::fault_hook_installed() {
+                                nros_log::log_error!(
+                                    nros_log::get_logger("nros"),
+                                    "NROS-0067: refused a plain subscription on {} (node {}): \
+                                     a subscriber requires E2E protection on this topic, and \
+                                     no fault sink is installed to hear about the samples \
+                                     withheld from it; install one before subscribing, or \
+                                     subscribe with `_with_safety` (`_validated` in C)",
+                                    resolved.as_str(),
+                                    node_name.as_str()
+                                );
+                                return Err(NodeError::PlainCompanionSubscription);
+                            }
+                        }
                     }
                 }
                 core::fmt::write(
@@ -11422,6 +11447,15 @@ impl<'s> Executor<'s> {
                 };
                 topic.rx_buffer_hint = nros_rmw::companion::receive_bytes(bound);
                 topic = topic.with_companion_data_id(data_id);
+                // GitHub #7719 -- the backend judges each frame against the
+                // subscription's bound and reports every verdict that is not
+                // valid once; a plain subscription is not handed a repeated
+                // or late message.
+                topic = topic.with_companion_receive(
+                    req.max_latency_ms
+                        .or_else(|| self.contract_max_latency(req.topic_name)),
+                    !req.validated,
+                );
                 slot_bytes = nros_rmw::companion::receive_bytes(req.slot_bytes);
             }
         }
@@ -11610,6 +11644,7 @@ impl<'s> Executor<'s> {
         let open = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: false,
+            max_latency_ms: None,
             runtime_created,
             node_id: Some(node_id),
             topic_name,
@@ -11785,6 +11820,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: false,
+            max_latency_ms: None,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -11898,6 +11934,7 @@ impl<'s> Executor<'s> {
             self.open_subscription(&SubscriptionRequest {
                 data_id: 0,
                 validated: false,
+                max_latency_ms: None,
                 runtime_created: false,
                 node_id: Some(node_id),
                 topic_name,
@@ -12014,6 +12051,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: false,
+            max_latency_ms: None,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -12145,6 +12183,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: true,
+            max_latency_ms,
             runtime_created: false,
             node_id: Some(node_id),
             topic_name,
@@ -12343,6 +12382,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: false,
+            max_latency_ms: None,
             runtime_created: false,
             node_id,
             topic_name,
@@ -12429,6 +12469,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id,
             validated: true,
+            max_latency_ms,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13278,6 +13319,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: false,
+            max_latency_ms: None,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13468,6 +13510,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: false,
+            max_latency_ms: None,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13668,6 +13711,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: false,
+            max_latency_ms: None,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13765,6 +13809,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id: 0,
             validated: false,
+            max_latency_ms: None,
             runtime_created: false,
             node_id,
             topic_name,
@@ -13876,6 +13921,7 @@ impl<'s> Executor<'s> {
         } = self.open_subscription(&SubscriptionRequest {
             data_id,
             validated: true,
+            max_latency_ms,
             runtime_created: false,
             node_id,
             topic_name,

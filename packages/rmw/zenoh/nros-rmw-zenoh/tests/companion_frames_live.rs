@@ -1,13 +1,15 @@
 //! E2E companion frames over a live zenoh session: a subscription created
 //! with a companion Data ID receives the original message out of each valid
-//! frame, and refuses the others, each reported in arrival order.
+//! frame, and reports every other frame once, in arrival order: a refused one,
+//! and one whose message is repeated or late (withheld from a plain
+//! subscription).
 //!
 //! The publishing session stands in for a stock ROS 2 node with the companion
 //! library: it publishes `std_msgs/msg/UInt8MultiArray` frames on the companion
 //! topic. Needs `rmw_zenohd` (an absent router is an unmet precondition, not a
 //! pass). Runs in `just check required-features-tests`
 //! (`.config/feature-lanes.toml`).
-// GitHub #7325.
+// GitHub #7325, #7719.
 #![cfg(all(feature = "platform-posix", feature = "safety-e2e"))]
 
 mod support;
@@ -15,7 +17,9 @@ mod support;
 use nros_rmw::{
     Publisher, QoSProfile, Session as _, SessionMode, Subscription as _, TopicInfo, Transport,
     TransportConfig,
-    companion::{CompanionFault, FrameFault, Header, TOPIC_PREFIX, receive_bytes, set_fault_hook},
+    companion::{
+        CompanionFault, FrameFault, Header, TOPIC_PREFIX, Verdict, receive_bytes, set_fault_hook,
+    },
 };
 use nros_rmw_zenoh::ZenohTransport;
 use nros_tests::fixtures::{ZenohRouter, or_unmet};
@@ -42,10 +46,14 @@ fn stock_hash() -> &'static str {
     }
 }
 
-static FAULTS: Mutex<Vec<(String, FrameFault)>> = Mutex::new(Vec::new());
+/// (topic, Data ID, verdict) per report.
+static FAULTS: Mutex<Vec<(String, u16, Verdict)>> = Mutex::new(Vec::new());
 
 fn record(f: &CompanionFault<'_>) {
-    FAULTS.lock().unwrap().push((f.topic.to_string(), f.fault));
+    FAULTS
+        .lock()
+        .unwrap()
+        .push((f.topic.to_string(), f.data_id, f.verdict));
 }
 
 fn router() -> ZenohRouter {
@@ -65,13 +73,22 @@ fn uint8_multi_array(data: &[u8]) -> Vec<u8> {
     cdr
 }
 
-/// A companion frame for `payload`, as the library builds it.
-fn frame(data_id: u16, counter: u8, payload: &[u8]) -> Vec<u8> {
-    let now = SystemTime::now()
+/// The wall clock, ns since the Unix epoch.
+fn now_ns() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
-        .as_nanos() as u64;
-    let h = Header::for_payload(data_id, counter, now, payload).unwrap();
+        .as_nanos() as u64
+}
+
+/// A companion frame for `payload`, as the library builds it.
+fn frame(data_id: u16, counter: u8, payload: &[u8]) -> Vec<u8> {
+    frame_at(data_id, counter, now_ns(), payload)
+}
+
+/// A companion frame for `payload` stamped `stamp_ns`.
+fn frame_at(data_id: u16, counter: u8, stamp_ns: u64, payload: &[u8]) -> Vec<u8> {
+    let h = Header::for_payload(data_id, counter, stamp_ns, payload).unwrap();
     let mut f = h.encode().to_vec();
     f.extend_from_slice(payload);
     f
@@ -167,18 +184,151 @@ fn a_companion_subscription_delivers_valid_frames_and_reports_the_rest_in_order(
     assert_eq!(
         faults,
         vec![
-            (topic.to_string(), FrameFault::CrcMismatch),
             (
                 topic.to_string(),
-                FrameFault::WrongDataId {
+                DATA_ID,
+                Verdict::Refused(FrameFault::CrcMismatch)
+            ),
+            (
+                topic.to_string(),
+                DATA_ID,
+                Verdict::Refused(FrameFault::WrongDataId {
                     carried: DATA_ID + 1,
                     expected: DATA_ID
-                }
+                })
             ),
         ],
-        "both refusals reported, in arrival order, against the original topic"
+        "both refusals reported, in arrival order, against the original topic and Data ID"
     );
     set_fault_hook(None);
+}
+
+/// A plain subscription (one never told a verdict) with a latency bound is
+/// handed only the messages that are neither repeated nor late; each withheld
+/// frame, and a frame after a loss, is reported once with its verdict, in
+/// arrival order.
+// GitHub #7719.
+#[test]
+fn a_plain_companion_subscription_has_repeated_and_late_messages_withheld() {
+    let router = router();
+    let locator = router.locator();
+    let config = |node: &'static str| TransportConfig {
+        locator: Some(locator.as_str()),
+        mode: SessionMode::Client,
+        properties: &[("multicast_scouting", "false")],
+        node_name: node,
+        namespace: "",
+        domain_id: 0,
+    };
+    let _turn = support::session_turn();
+
+    let topic = "/companion_plain/trajectory";
+    let companion = format!("{TOPIC_PREFIX}{topic}");
+    let mut rx = ZenohTransport::open(&config("plain_rx")).expect("open the receiving session");
+    let mut tx = ZenohTransport::open(&config("plain_tx")).expect("open the sending session");
+    let sub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported")
+        .with_rx_buffer_hint(receive_bytes(64))
+        .with_companion_data_id(DATA_ID)
+        .with_companion_receive(Some(1_000), true);
+    let mut sub = rx
+        .create_subscription(&sub_topic, QoSProfile::default())
+        .expect("the companion subscription");
+    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, stock_hash());
+    let publisher = tx
+        .create_publisher(&pub_topic, QoSProfile::default())
+        .expect("the companion publisher");
+
+    let mut buf = [0u8; 256];
+    let mut counter = 0u8;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "no companion frame arrived in 10 s"
+        );
+        publisher
+            .publish_raw(&uint8_multi_array(&frame(DATA_ID, counter, &payload(0xAA))))
+            .unwrap();
+        counter = counter.wrapping_add(1);
+        let _ = rx.drive_io(50);
+        let _ = tx.drive_io(10);
+        if let Ok(Some(_)) = sub.take_serialized(&mut buf) {
+            break;
+        }
+    }
+    while matches!(sub.take_serialized(&mut buf), Ok(Some(_))) {}
+    FAULTS.lock().unwrap().clear();
+    set_fault_hook(Some(record));
+
+    // message, the same frame again (a replay: same counter, same stamp), late
+    // (10 s old under a 1 s bound), message after two lost, message. A repeat
+    // stamped LATER would read as a re-sync, not a duplicate.
+    let c = counter;
+    let stale = now_ns() - 10_000_000_000;
+    let first = frame(DATA_ID, c, &payload(1));
+    let sent = [
+        (first.clone(), true),
+        (first, false),
+        (
+            frame_at(DATA_ID, c.wrapping_add(1), stale, &payload(3)),
+            false,
+        ),
+        (frame(DATA_ID, c.wrapping_add(4), &payload(4)), true),
+        (frame(DATA_ID, c.wrapping_add(5), &payload(5)), true),
+    ];
+    // One frame at a time, so the ring never decides the order.
+    let mut got = Vec::new();
+    for (f, delivered) in &sent {
+        let before = FAULTS.lock().unwrap().len();
+        publisher.publish_raw(&uint8_multi_array(f)).unwrap();
+        let _ = tx.drive_io(10);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "frame {} never came up",
+                got.len()
+            );
+            let _ = rx.drive_io(50);
+            match sub.take_serialized(&mut buf) {
+                Ok(Some(n)) => {
+                    assert_eq!(n, payload(0).len(), "the message, without the frame");
+                    got.push(buf[4]);
+                    break;
+                }
+                Ok(None) if !delivered && FAULTS.lock().unwrap().len() > before => break,
+                Ok(None) => {}
+                Err(e) => panic!("take_serialized: {e:?}"),
+            }
+        }
+    }
+    set_fault_hook(None);
+    assert_eq!(
+        got,
+        vec![1, 4, 5],
+        "only the fresh, new messages are handed on"
+    );
+    let verdicts: Vec<_> = FAULTS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(t, id, v)| {
+            assert_eq!((t.as_str(), *id), (topic, DATA_ID));
+            match v {
+                Verdict::Judged(j) => (j.lost, j.repeated, j.late, j.withheld),
+                other => panic!("no frame was refused: {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(
+        verdicts,
+        vec![
+            (0, true, false, true),
+            (0, false, true, true),
+            (2, false, false, false),
+        ],
+        "repeated and late withheld, the loss reported with its message delivered"
+    );
 }
 
 /// The same receiver opened through the C vtable (`nros-rmw-cffi`), which is

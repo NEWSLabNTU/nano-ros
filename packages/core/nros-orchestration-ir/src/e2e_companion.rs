@@ -40,7 +40,7 @@ pub struct CompanionRow {
     /// A subscriber of this image on the topic states `e2e: required`.
     pub required: bool,
     /// What a plain subscription on the topic gets at registration: always
-    /// [`PlainLevel::Deny`] for a [`Self::required`] row, otherwise the
+    /// [`PlainLevel::DenyWithoutSink`] for a [`Self::required`] row, otherwise the
     /// image's level for `e2e-plain-subscription` once the road applies it
     /// ([`apply_plain_level`]); [`PlainLevel::Warn`] until then.
     pub plain: PlainLevel,
@@ -60,17 +60,22 @@ pub enum PlainLevel {
     Deny,
     /// Created, with nothing logged.
     Allow,
+    /// Created only if the image has installed its fault sink by then, so
+    /// every withheld or refused sample is reported; refused otherwise. What
+    /// a row a subscriber requires gets, whatever the image's lint level.
+    DenyWithoutSink,
 }
 
 impl PlainLevel {
     /// The C table's value (`RCLC_E2E_COMPANION_PLAIN_*`): `0` warn, `1`
-    /// deny, `2` allow.
+    /// deny, `2` allow, `3` deny without a sink.
     #[must_use]
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Warn => 0,
             Self::Deny => 1,
             Self::Allow => 2,
+            Self::DenyWithoutSink => 3,
         }
     }
 
@@ -81,15 +86,20 @@ impl PlainLevel {
             Self::Warn => "Warn",
             Self::Deny => "Deny",
             Self::Allow => "Allow",
+            Self::DenyWithoutSink => "DenyWithoutSink",
         }
     }
 }
 
 /// Set every row a subscriber does not require to `level`, the image's level
 /// for `e2e-plain-subscription` (after its `[lints]` table and the safety
-/// profile). A required row stays denied: the subscriber's own statement is
-/// not a lint the image can lower.
+/// profile). A required row keeps [`PlainLevel::DenyWithoutSink`]: the
+/// subscriber's own statement is not a lint the image can lower.
 pub fn apply_plain_level(rows: &mut [CompanionRow], level: PlainLevel) {
+    // GitHub #7719 (user ruling 2026-12-25) -- a plain subscription is never
+    // handed a repeated or late message, and every frame that is not valid
+    // reaches the image's fault sink. So on a required row it stands exactly
+    // when that sink is installed: the runtime checks it at registration.
     for r in rows.iter_mut().filter(|r| !r.required) {
         r.plain = level;
     }
@@ -151,7 +161,7 @@ pub fn companion_rows(
                     data_id: e2e.data_id,
                     required,
                     plain: if required {
-                        PlainLevel::Deny
+                        PlainLevel::DenyWithoutSink
                     } else {
                         PlainLevel::Warn
                     },
@@ -441,12 +451,13 @@ mod tests {
         assert!(e.0.contains("e2e: required"), "{}", e.0);
     }
 
-    /// GitHub #7556 follow-up -- a row a kept subscriber requires is denied
-    /// to plain subscriptions whatever the image's lint level; any other row
+    /// GitHub #7556 follow-up, #7719 ruling -- a row a kept subscriber
+    /// requires admits a plain subscription only with the fault sink
+    /// installed, whatever the image's lint level; any other row
     /// takes the level the road applies, and renders it only when it is not
     /// the default.
     #[test]
-    fn a_required_row_denies_plain_subscriptions_and_others_take_the_image_level() {
+    fn a_required_row_needs_the_sink_and_others_take_the_image_level() {
         let mut m = model(Some(E2eCarrier::Companion), true);
         let mut rows = companion_rows_all(&m).unwrap();
         assert_eq!(rows[0].plain, PlainLevel::Warn);
@@ -468,18 +479,19 @@ mod tests {
             .e2e_required = true;
         let mut rows = companion_rows_all(&m).unwrap();
         assert!(rows[0].required);
-        assert_eq!(rows[0].plain, PlainLevel::Deny);
+        assert_eq!(rows[0].plain, PlainLevel::DenyWithoutSink);
         apply_plain_level(&mut rows, PlainLevel::Allow);
         assert_eq!(
             rows[0].plain,
-            PlainLevel::Deny,
+            PlainLevel::DenyWithoutSink,
             "a lint level cannot lower it"
         );
         assert!(
             render_companion_rs(&rows, RenderPaths::NROS)
-                .contains(".with_plain(::nros::companion::PlainSubscription::Deny)")
+                .contains(".with_plain(::nros::companion::PlainSubscription::DenyWithoutSink)")
         );
         assert_eq!(PlainLevel::Deny.as_u8(), 1);
+        assert_eq!(PlainLevel::DenyWithoutSink.as_u8(), 3);
     }
 
     #[test]

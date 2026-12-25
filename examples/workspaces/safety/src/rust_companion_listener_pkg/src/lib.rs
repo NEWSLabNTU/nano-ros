@@ -6,6 +6,14 @@
 //! frame the subscription refused (`ctx.refusal()`, a dispatch with no
 //! message). The image installs the companion table from its contract before
 //! this node registers; nothing here names a Data ID.
+//!
+//! It logs through `nros_log`, which reaches every board's console (the `log`
+//! facade has no sink on an RTOS image).
+//!
+//! It also installs the image-wide E2E fault hook, which logs every companion
+//! frame that is not valid as one `[E2E-SINK]` line: refused frames, and
+//! frames whose message is repeated, late, after a loss or from another
+//! publisher.
 #![no_std]
 
 use nros::{
@@ -24,10 +32,41 @@ impl Component for CompanionListener {
     const ENTITY_BOUNDS: nros::EntityBounds = nros::EntityBounds::exact(0, 0, 0, 0, 0);
 
     fn register(ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+        nros::companion::set_fault_hook(Some(sink));
         let mut node = ctx.create_node(NodeOptions::new("companion_listener"))?;
         node.create_subscription_for_callback_name_with_safety::<Int32>("on_chatter", "/chatter")?;
-        log::info!("Safety subscriber created for topic: /chatter");
+        nros::log_info!(
+            nros::get_logger("companion_listener"),
+            "Safety subscriber created for topic: /chatter"
+        );
         Ok(())
+    }
+}
+
+/// The image-wide E2E fault hook: one line per frame that is not valid.
+fn sink(f: &nros::companion::CompanionFault<'_>) {
+    match f.verdict {
+        nros::companion::Verdict::Refused(reason) => nros::log_info!(
+            nros::get_logger("companion_listener"),
+            "[E2E-SINK] topic={} data_id={} refused reason={:?} reported={}",
+            f.topic,
+            f.data_id,
+            reason,
+            f.reported
+        ),
+        nros::companion::Verdict::Judged(j) => nros::log_info!(
+            nros::get_logger("companion_listener"),
+            "[E2E-SINK] topic={} data_id={} judged lost={} repeated={} late={} \
+             publisher_changed={} withheld={} reported={}",
+            f.topic,
+            f.data_id,
+            j.lost,
+            j.repeated,
+            j.late,
+            j.publisher_changed,
+            j.withheld,
+            f.reported
+        ),
     }
 }
 
@@ -44,7 +83,8 @@ impl ExecutableNode for CompanionListener {
             return;
         }
         if let Some(r) = ctx.refusal() {
-            log::info!(
+            nros::log_info!(
+                nros::get_logger("companion_listener"),
                 "[SAFETY] REFUSED topic={} reason={:?} refused={}",
                 r.topic(),
                 r.reason(),
@@ -57,7 +97,8 @@ impl ExecutableNode for CompanionListener {
         };
         *state = state.wrapping_add(1);
         match ctx.integrity() {
-            Some(s) => log::info!(
+            Some(s) => nros::log_info!(
+                nros::get_logger("companion_listener"),
                 "[{}] Received: data={} [SAFETY] INTEGRITY seq_gap={} dup={} crc={}",
                 *state,
                 msg.data,
@@ -69,7 +110,8 @@ impl ExecutableNode for CompanionListener {
                     None => "n-a",
                 },
             ),
-            None => log::info!(
+            None => nros::log_info!(
+                nros::get_logger("companion_listener"),
                 "[{}] Received: data={} [SAFETY] NO-INTEGRITY",
                 *state,
                 msg.data

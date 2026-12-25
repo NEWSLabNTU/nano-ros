@@ -104,5 +104,10 @@ required-features = ["safety-e2e"]
 name = "time_base"
 required-features = ["safety-e2e"]
 
+# GitHub #7719 -- every companion frame that is not valid reaches the hook once.
+[[test]]
+name = "companion_verdicts"
+required-features = ["safety-e2e"]
+
 [lints]
 workspace = true

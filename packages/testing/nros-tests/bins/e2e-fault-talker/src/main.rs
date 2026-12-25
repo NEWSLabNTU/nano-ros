@@ -12,7 +12,9 @@
 //! (`std_msgs/UInt8MultiArray` on `/si/e2e/chatter`, Data ID [`DATA_ID`]), and
 //! the frames for data 10, 12, 14 and 16 are broken so a companion receiver
 //! refuses them: a short header, a cut payload, a corrupted CRC and another
-//! interface's Data ID. The odd data in between go out intact.
+//! interface's Data ID. The odd data in between go out intact. Data 18 goes
+//! out as frame 17 sent again, byte for byte (a replay: same counter, same
+//! stamp), which a receiver judges repeated (GitHub #7719).
 //!
 //! Paired with `tests/safety_e2e.rs`.
 
@@ -97,14 +99,22 @@ fn main() {
                 .expect("Failed to create the companion publisher");
             let mut count: i32 = 0;
             let mut counter: u8 = 0;
+            let mut last: Vec<u8> = Vec::new();
             executor
                 .register_timer(nros::TimerDuration::from_millis(200), move || {
-                    let frame = companion_frame(count, counter);
+                    // GitHub #7719 -- data 18 replays frame 17 exactly.
+                    let replay = count == FAULT_AT + 8;
+                    let frame = if replay {
+                        last.clone()
+                    } else {
+                        companion_frame(count, counter)
+                    };
                     // A refused frame does not move the receiver's counter, so
-                    // only an intact one moves the sender's.
-                    if count < FAULT_AT || count % 2 == 1 || count > FAULT_AT + 6 {
+                    // only an intact one moves the sender's; nor does a replay.
+                    if (count < FAULT_AT || count % 2 == 1 || count > FAULT_AT + 6) && !replay {
                         counter = counter.wrapping_add(1);
                     }
+                    last.clone_from(&frame);
                     match publisher.publish_serialized(&uint8_multi_array(&frame)) {
                         Ok(()) => info!("Published: {}", count),
                         Err(e) => error!("Publish error: {:?}", e),

@@ -271,6 +271,7 @@ static NATIVE_WORKSPACE_C_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT1_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_PLACED_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_CPP_COMPANION_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static FREERTOS_WORKSPACE_COMPANION_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_DEADLINE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_CPP_DEADLINE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT2_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -4990,6 +4991,23 @@ pub fn build_native_workspace_cpp_companion_entry() -> TestResult<&'static Path>
                 "workspace-safety-cpp-companion",
                 "safety",
                 "linux_companion_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7719.
+/// The `freertos_companion` image of the `safety` workspace: the
+/// `linux_companion` launch built for QEMU MPS2-AN385, its companion table from
+/// the contract and its freertos realization (cached). Consumed by
+/// tests/freertos_companion_e2e.rs.
+pub fn build_freertos_workspace_companion_entry() -> TestResult<&'static Path> {
+    FREERTOS_WORKSPACE_COMPANION_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-safety-companion-freertos",
+                "safety",
+                "freertos_companion_entry",
             )
         })
         .map(|p| p.as_path())

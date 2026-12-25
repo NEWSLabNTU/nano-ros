@@ -243,6 +243,8 @@ fn topic_on<'a>(node: &'a str, name: &'a str) -> TopicInfo<'a> {
         source_name: None,
         companion_of: None,
         companion_data_id: None,
+        companion_max_latency_ms: None,
+        companion_plain: false,
         data_id: 0,
     }
 }

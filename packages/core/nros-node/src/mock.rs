@@ -872,6 +872,11 @@ pub struct MockSession {
     pub(crate) rx_hints: RefCell<std::vec::Vec<(std::string::String, usize)>>,
     /// GitHub #7382 -- each publisher's companion Data ID, as created.
     pub(crate) pub_companions: RefCell<std::vec::Vec<(std::string::String, Option<u16>)>>,
+    /// GitHub #7719 -- each subscription's companion receive, as created:
+    /// (name, Data ID, latency bound, plain).
+    #[allow(clippy::type_complexity)]
+    pub(crate) sub_companions:
+        RefCell<std::vec::Vec<(std::string::String, Option<u16>, Option<u32>, bool)>>,
     /// `(name, data_id)` of every publisher and subscription this session
     /// created, in order: the E2E Data ID each was asked to state. Heap-held
     /// for the reason `created_on` is.
@@ -978,6 +983,7 @@ impl MockSession {
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
             pub_companions: RefCell::new(std::vec::Vec::new()),
+            sub_companions: RefCell::new(std::vec::Vec::new()),
             data_ids: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
@@ -1033,6 +1039,7 @@ impl MockSession {
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
             pub_companions: RefCell::new(std::vec::Vec::new()),
+            sub_companions: RefCell::new(std::vec::Vec::new()),
             data_ids: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
@@ -1115,6 +1122,7 @@ impl MockSession {
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
             pub_companions: RefCell::new(std::vec::Vec::new()),
+            sub_companions: RefCell::new(std::vec::Vec::new()),
             data_ids: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
@@ -1143,6 +1151,7 @@ impl MockSession {
             runtime_created: RefCell::new(std::vec::Vec::new()),
             rx_hints: RefCell::new(std::vec::Vec::new()),
             pub_companions: RefCell::new(std::vec::Vec::new()),
+            sub_companions: RefCell::new(std::vec::Vec::new()),
             data_ids: RefCell::new(std::vec::Vec::new()),
             last_drive_timeout_ms: None,
             supported_qos: None,
@@ -1272,6 +1281,12 @@ impl Session for MockSession {
         self.rx_hints
             .borrow_mut()
             .push((topic.name.into(), topic.rx_buffer_hint));
+        self.sub_companions.borrow_mut().push((
+            topic.name.into(),
+            topic.companion_data_id,
+            topic.companion_max_latency_ms,
+            topic.companion_plain,
+        ));
         self.data_ids
             .borrow_mut()
             .push((topic.name.into(), topic.data_id));

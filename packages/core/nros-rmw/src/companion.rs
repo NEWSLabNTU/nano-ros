@@ -418,20 +418,81 @@ pub fn frame_in(cdr: &[u8]) -> Result<core::ops::Range<usize>, FrameFault> {
     Ok(start..start + n)
 }
 
-/// One frame a companion subscription could not deliver.
+/// The verdict on one companion frame that was not valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The frame has no message to deliver; nothing was delivered.
+    Refused(FrameFault),
+    /// The frame carried a message, but its [`IntegrityStatus`] is not valid.
+    Judged(Judged),
+}
+
+/// What was wrong with a frame that carried a message.
+///
+/// More than one can hold for one frame (a late frame after a loss); the
+/// frame is still reported once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Judged {
+    /// Frames lost just before this one (the status's `gap`); 0 for none.
+    pub lost: u64,
+    /// Repeated or reordered: not past the last frame taken.
+    pub repeated: bool,
+    /// Older than the subscription's latency bound, or of unknown age under
+    /// one.
+    pub late: bool,
+    /// The frame's age in ms, `None` when it cannot be judged.
+    pub age_ms: Option<u32>,
+    /// The first frame of another publisher.
+    pub publisher_changed: bool,
+    /// The message was NOT delivered: the subscription is a plain one (it is
+    /// never told a verdict) and the frame is repeated or late, so handing it
+    /// on would pass a stale or replayed message off as a good one. A
+    /// subscription that receives verdicts is handed every message.
+    pub withheld: bool,
+}
+
+impl Judged {
+    /// The verdict `status` carries, `None` when it is valid. `plain` says
+    /// whether the subscription is a plain one, which decides `withheld`.
+    #[must_use]
+    pub fn of(status: &IntegrityStatus, plain: bool) -> Option<Self> {
+        if status.is_valid() && !status.publisher_changed {
+            return None;
+        }
+        let repeated = status.duplicate;
+        let late = status.late;
+        Some(Self {
+            lost: u64::try_from(status.gap).unwrap_or(0),
+            repeated,
+            late,
+            age_ms: status.age_ms,
+            publisher_changed: status.publisher_changed,
+            withheld: plain && (repeated || late),
+        })
+    }
+}
+
+/// One companion frame that was not valid: refused, or delivered (or
+/// withheld) with a verdict that is not valid.
 #[derive(Clone, Copy, Debug)]
 pub struct CompanionFault<'a> {
     /// The original topic (not the companion topic).
     pub topic: &'a str,
-    /// Why the frame has no message.
-    pub fault: FrameFault,
-    /// Frames this subscription has refused so far, this one included.
+    /// The Data ID the subscription expects.
+    pub data_id: u16,
+    /// What was wrong with the frame.
+    pub verdict: Verdict,
+    /// Frames this subscription has refused so far, this one included when
+    /// it is refused.
     pub refused: u32,
+    /// Frames this subscription has reported so far, refused or judged, this
+    /// one included.
+    pub reported: u32,
 }
 
-/// A function told about every frame a companion subscription refuses, on the
+/// A function told about every companion frame that is not valid, on the
 /// thread that took it, in the order frames arrive (so between the messages
-/// delivered before and after it).
+/// delivered before and after it). A valid frame is never reported.
 pub type FaultHook = fn(&CompanionFault<'_>);
 
 static FAULT_HOOK: core::sync::atomic::AtomicPtr<()> =
@@ -443,15 +504,162 @@ pub fn set_fault_hook(hook: Option<FaultHook>) {
     FAULT_HOOK.store(p, core::sync::atomic::Ordering::Release);
 }
 
-/// Pass `fault` to the installed hook, if any. Backends call this for every
-/// refused frame; they also count and log it, so a refusal is never silent
-/// whether or not the application installed a hook.
+/// Is a fault hook installed? A plain subscription on a topic a subscriber
+/// requires stands only while it is.
+#[must_use]
+pub fn fault_hook_installed() -> bool {
+    !FAULT_HOOK
+        .load(core::sync::atomic::Ordering::Acquire)
+        .is_null()
+}
+
+/// Pass `fault` to the installed hook, if any. A backend reaches it through
+/// [`CompanionReceiver`], which counts every report, and logs it, so a
+/// verdict is never silent whether or not the application installed a hook.
 pub fn report_fault(fault: &CompanionFault<'_>) {
     let p = FAULT_HOOK.load(core::sync::atomic::Ordering::Acquire);
     if !p.is_null() {
         // SAFETY: only `set_fault_hook` stores here, and only a `FaultHook`.
         let hook: FaultHook = unsafe { core::mem::transmute::<*mut (), FaultHook>(p) };
         hook(fault);
+    }
+}
+
+/// What [`CompanionReceiver::receive`] makes of one frame.
+#[derive(Debug)]
+pub enum Received<'a> {
+    /// A message to hand on: its payload and its status (judged against the
+    /// subscription's bound). A verdict that is not valid was reported.
+    Message(&'a [u8], IntegrityStatus),
+    /// A message that is not handed on: a plain subscription's repeated or
+    /// late frame. It was reported with `withheld` set.
+    Withheld(IntegrityStatus),
+    /// A frame with no message. It was reported.
+    Refused(FrameFault),
+}
+
+/// Bytes of the original topic a receiver keeps for its reports; a longer
+/// topic is cut.
+pub const REPORT_TOPIC_BYTES: usize = 128;
+
+/// One companion subscription's receive side, the same on every backend: it
+/// verifies each frame against the subscription's latency bound, reports every
+/// frame that is not valid exactly once (counted, then passed to the
+/// [fault hook](set_fault_hook); the backend logs when
+/// [`log_due`](Self::log_due)), and decides whether a plain subscription is
+/// handed the message.
+///
+/// A backend calls [`receive`](Self::receive) once per frame it takes, in
+/// arrival order, and delivers only what it returns as a message.
+pub struct CompanionReceiver {
+    verifier: CompanionVerifier,
+    topic: heapless::String<REPORT_TOPIC_BYTES>,
+    max_latency_ms: Option<u32>,
+    plain: bool,
+    refused: u32,
+    reported: u32,
+}
+
+impl CompanionReceiver {
+    /// A receiver for `companion_topic` (the `/si/e2e` name, or the original
+    /// one) whose frames carry `data_id`, judged against `max_latency_ms`.
+    /// `plain` is true for a subscription that is never told a verdict.
+    #[must_use]
+    pub fn new(
+        data_id: u16,
+        companion_topic: &str,
+        max_latency_ms: Option<u32>,
+        plain: bool,
+    ) -> Self {
+        let original = companion_topic
+            .strip_prefix(TOPIC_PREFIX)
+            .unwrap_or(companion_topic);
+        let mut topic = heapless::String::new();
+        for c in original.chars() {
+            if topic.push(c).is_err() {
+                break;
+            }
+        }
+        Self {
+            verifier: CompanionVerifier::new(data_id),
+            topic,
+            max_latency_ms,
+            plain,
+            refused: 0,
+            reported: 0,
+        }
+    }
+
+    /// The original topic, as reports name it.
+    pub fn topic(&self) -> &str {
+        self.topic.as_str()
+    }
+
+    /// Frames refused so far.
+    pub const fn refused(&self) -> u32 {
+        self.refused
+    }
+
+    /// Frames reported so far, refused or judged.
+    pub const fn reported(&self) -> u32 {
+        self.reported
+    }
+
+    /// Refuse a message that is not a companion frame at all (its wrapper
+    /// could not be read): counted, logged and reported like any refusal.
+    pub fn refuse(&mut self, fault: FrameFault) {
+        self.refused = self.refused.saturating_add(1);
+        self.report(Verdict::Refused(fault));
+    }
+
+    /// Verify, judge and report one frame. `source` is the publisher's GID,
+    /// `now_ns` the receiver's wall clock (0 when it has none).
+    pub fn receive<'a>(
+        &mut self,
+        frame: &'a [u8],
+        source: Option<[u8; PUBLISHER_GID_SIZE]>,
+        now_ns: i64,
+    ) -> Received<'a> {
+        match self
+            .verifier
+            .verify(frame, source, now_ns, self.max_latency_ms)
+        {
+            Err(fault) => {
+                self.refuse(fault);
+                Received::Refused(fault)
+            }
+            Ok((payload, status)) => match Judged::of(&status, self.plain) {
+                None => Received::Message(payload, status),
+                Some(judged) => {
+                    self.report(Verdict::Judged(judged));
+                    if judged.withheld {
+                        Received::Withheld(status)
+                    } else {
+                        Received::Message(payload, status)
+                    }
+                }
+            },
+        }
+    }
+
+    /// Whether the report just made is one the backend should log: the
+    /// first, then every 64th, so a stream of bad frames cannot flood the log
+    /// (the hook sees every one). The backend logs, because this crate has no
+    /// logger.
+    pub const fn log_due(&self) -> bool {
+        self.reported == 1 || self.reported.is_multiple_of(64)
+    }
+
+    /// Count one report and pass it to the hook.
+    fn report(&mut self, verdict: Verdict) {
+        self.reported = self.reported.saturating_add(1);
+        report_fault(&CompanionFault {
+            topic: self.topic.as_str(),
+            data_id: self.verifier.data_id(),
+            verdict,
+            refused: self.refused,
+            reported: self.reported,
+        });
     }
 }
 

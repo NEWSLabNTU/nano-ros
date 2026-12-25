@@ -29,6 +29,17 @@ const nros_e2e::companion::Topic COMPANION_TOPICS[] = {
 int g_count = 0;
 
 void on_fault(const nros_e2e::companion::Fault* fault, void* /*context*/) {
+    // GitHub #7719 -- a frame that carried a message with a verdict that is
+    // not valid: the same line every listener prints for it.
+    if (fault->kind == RCLC_E2E_COMPANION_JUDGED) {
+        printf("[E2E-SINK] topic=%s data_id=%u judged lost=%" PRIu32
+               " repeated=%s late=%s publisher_changed=%s withheld=%s reported=%" PRIu32 "\n",
+               fault->topic, static_cast<unsigned>(fault->data_id), fault->lost,
+               fault->repeated ? "true" : "false", fault->late ? "true" : "false",
+               fault->publisher_changed ? "true" : "false", fault->withheld ? "true" : "false",
+               fault->reported);
+        return;
+    }
     char reason[96];
     switch (fault->kind) {
     case RCLC_E2E_COMPANION_SHORT_HEADER:
