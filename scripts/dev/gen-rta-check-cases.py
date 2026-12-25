@@ -2,7 +2,7 @@
 """Generate the cases of nros-orchestration-ir's rta_check differential test.
 
 Writes rlm's `rta-check` case format (rlm `proofs/docs/rta-check-format.md`,
-versions 1 and 2), one case per line, to stdout. Each claim's numbers are the
+versions 1 to 3), one case per line, to stdout. Each claim's numbers are the
 response-time analysis's own fixed points for that task, then perturbed or
 left as found, so the cases reach every answer: bounded, not shown, and each
 reason a premise can fail. The Lean checker is the oracle; nothing here
@@ -25,6 +25,10 @@ CASES = 600
 # follow the format 1 cases from a seed of their own, so those stay as they were.
 TAIL_SEED = 7674
 TAIL_CASES = 200
+# Format 3 cases (rlm #124: lock facts, judged under a ceiling protocol or
+# priority inheritance). A seed of their own again, after the format 2 cases.
+LOCK_SEED = 7724
+LOCK_CASES = 200
 CAP = 2000  # a busy period longer than this is not followed to its end
 
 
@@ -33,9 +37,32 @@ def eta(t, j, d):
 
 
 class Core:
-    def __init__(self, tasks):
+    def __init__(self, tasks, lock_facts=()):
         self.t = tasks
         self.n = len(tasks)
+        self.locks = list(lock_facts)
+        self.inherit = any(lk["protocol"] == "inherit" for lk in self.locks)
+
+    def critical(self, m, level):
+        return max(
+            [
+                tk.get("section") or 0
+                for lk in self.locks
+                if lk["ceiling"] <= level
+                for tk in lk["takers"]
+                if tk["task"] == m
+            ],
+            default=0,
+        )
+
+    def behind_task(self, i, m):
+        ti, tm = self.t[i], self.t[m]
+        return ti["level"] < tm["level"] or (ti["level"] == tm["level"] and ti["rank"] < tm["rank"])
+
+    def share(self, i, m):
+        if self.t[m]["threshold"] <= self.t[i]["level"]:
+            return self.t[m]["cost"]
+        return self.critical(m, self.t[i]["level"])
 
     def demand(self, m, d):
         t = self.t[m]
@@ -83,6 +110,11 @@ class Core:
                 or (ti["level"] == tm["level"] and ti["rank"] < tm["rank"])
             ):
                 b = max(b, tm["cost"])
+        for m in range(self.n):
+            if ti["level"] < self.t[m]["threshold"] and self.behind_task(i, m):
+                b = max(b, self.critical(m, ti["level"]))
+        if self.inherit:
+            b = max(b, sum(self.share(i, m) for m in range(self.n) if self.behind_task(i, m)))
         return b
 
     def solve(self, i, counted, short=0):
@@ -169,7 +201,30 @@ def calm(tasks, slot, level):
     return none_on(tasks, "waits", level) and not shared
 
 
-def gen_case(rng, k, tail_case=False):
+def gen_locks(rng, tasks):
+    """One or two locks over the tasks, with their protocol, ceiling and
+    sections, and `nested`. Most are judged; some break one premise of
+    `locksJudged` each (a plain lock, a section not stated, a ceiling below a
+    taker, nested or unstated nesting)."""
+    n = len(tasks)
+    out = []
+    for _ in range(rng.choice([1, 1, 2])):
+        takers = rng.sample(range(n), rng.randint(1, n))
+        protocol = rng.choices(["ceiling", "inherit", "plain"], weights=[5, 4, 1])[0]
+        ceiling = min(tasks[m]["level"] for m in takers)
+        if rng.random() < 0.08:
+            ceiling += 1
+        entries = []
+        for m in sorted(takers):
+            sec = rng.choice([0, 1, 1, 2, 3, 5])
+            entries.append({"task": m, "section": None if rng.random() < 0.04 else sec})
+        rng.shuffle(entries)
+        out.append({"protocol": protocol, "ceiling": ceiling, "takers": entries})
+    nested = rng.choices([False, None, True], weights=[16, 1, 1])[0]
+    return out, nested
+
+
+def gen_case(rng, k, tail_case=False, lock_case=False):
     n = rng.randint(1, 5)
     tasks = []
     for _ in range(n):
@@ -239,10 +294,21 @@ def gen_case(rng, k, tail_case=False):
                 t["threshold"] = t["level"]
         if rng.random() < 0.8:
             solve_tasks = [dict(t, cost=t["cost"] + tc.get(t["level"], 0)) for t in tasks]
+    lock_facts, nested = None, None
+    if lock_case:
+        # Shared locks, stated. Mostly `locks: true` with every premise of
+        # `locksJudged` met; sometimes `locks` is false or unstated with the
+        # facts beside it (a section is still charged where `locks` is false).
+        lock_facts, nested = gen_locks(rng, tasks)
+        locks = rng.choices([True, False, None], weights=[16, 3, 1])[0]
+        if rng.random() < 0.3:
+            # Thresholds at their levels, so sections are what blocks.
+            for t in tasks:
+                t["threshold"] = t["level"]
     origin = rng.choice(["nominal", "actual"])
     mode = "answerAll" if rng.random() < 0.4 else "answer"
     ok_core = all(t["period"] > 0 and t["threshold"] <= t["level"] for t in tasks)
-    core = Core(solve_tasks) if ok_core else None
+    core = Core(solve_tasks, lock_facts or ()) if ok_core else None
     claimed = list(range(n)) if mode == "answerAll" else rng.sample(range(n), rng.randint(1, n))
     claims = []
     for i in claimed:
@@ -296,8 +362,12 @@ def gen_case(rng, k, tail_case=False):
     }
     if tail_cost is not None:
         facts["tail_cost"] = tail_cost
+    if lock_facts is not None:
+        facts["lock_facts"] = lock_facts
+        if nested is not None:
+            facts["nested"] = nested
     return {
-        "format": 2 if tail_case else 1,
+        "format": 3 if lock_case else 2 if tail_case else 1,
         "id": f"gen-{k:04d}",
         "producer": {"name": "nano-ros gen-rta-check-cases.py", "version": "1"},
         "facts": facts,
@@ -314,6 +384,12 @@ def main():
     rng = random.Random(TAIL_SEED)
     for k in range(CASES, CASES + TAIL_CASES):
         sys.stdout.write(json.dumps(gen_case(rng, k, True), separators=(",", ":")) + "\n")
+    rng = random.Random(LOCK_SEED)
+    base = CASES + TAIL_CASES
+    for k in range(base, base + LOCK_CASES):
+        sys.stdout.write(
+            json.dumps(gen_case(rng, k, lock_case=True), separators=(",", ":")) + "\n"
+        )
 
 
 if __name__ == "__main__":

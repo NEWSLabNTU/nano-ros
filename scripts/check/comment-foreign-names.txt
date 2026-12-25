@@ -266,6 +266,7 @@ INT64_MIN
 LD_PRELOAD
 O_EXCL
 PTHREAD_PRIO_NONE
+PTHREAD_PRIO_PROTECT
 SCHED_FLAG_RECLAIM
 SHLVL
 SIOCGIFFLAGS
@@ -564,6 +565,7 @@ related_sample_identity
 
 # play_launch and ros-launch-manifest
 ChainFeasibleWithoutWcet
+Fin
 MapperMiss::requires_detection
 PathDecl
 PathDecl::effective_trigger
@@ -577,9 +579,11 @@ answer_sound
 boundaries_without_wcet
 consequence::silence_is_noticed_by_the_node
 core_id
+criticalOf
 effective_qos
 every_contract_fixture_ranks_to_its_committed_plan
 host_name
+inheritOf
 max_age_ms
 node_exec_ms
 pub_contract

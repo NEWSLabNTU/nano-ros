@@ -276,6 +276,10 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
             locks: Some(t.locks),
             tail: Some(t.tail),
             slot,
+            // No lock facts are stated yet, so a core with RMW locks stays
+            // `unanalysable lock`, as before rlm #124.
+            lock_facts: Vec::new(),
+            nested: None,
         },
         found: Found {
             blocking: found.blocking,

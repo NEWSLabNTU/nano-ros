@@ -31,7 +31,7 @@
 //! about 2^60, and it is never a pass.
 //!
 //! The case format ([`Case`]) is rlm's `docs/rta-check-format.md`, versions 1
-//! and 2, the ones `lake exe rta-check` reads, so the port can be compared with the
+//! to 3, the ones `lake exe rta-check` reads, so the port can be compared with the
 //! Lean checker case by case (`tests/data/rta_check/`).
 //!
 //! The port, and the Lean answers committed beside its cases, are of rlm
@@ -44,19 +44,20 @@
 //! cannot compute is refused with that reason, and never reads as
 //! `not_shown`.
 
-// The port follows rlm at v0.3.67 (cf5021a). `Check/Tail.lean` came in at
-// 2e920e5 (rlm #123); `Check.answer` is unchanged since 2300e4f, which added
-// `CoreFacts.slot`, and `lake exe rta-check` came in at a8eb06b (rlm #115).
+// The port follows rlm at v0.3.68 (bc2bfdc). Lock facts came in with rlm
+// #124 (ceiling protocol, then priority inheritance); `Check/Tail.lean` came
+// in at 2e920e5 (rlm #123); `CoreFacts.slot` at 2300e4f, and
+// `lake exe rta-check` at a8eb06b (rlm #115).
 
 /// The rlm revision this port follows, and that the committed Lean answers
 /// (`tests/data/rta_check/lean-answers.jsonl`) were made at.
-pub const RLM_REVISION: &str = "v0.3.67";
+pub const RLM_REVISION: &str = "v0.3.68";
 
-// Format 2 came with rlm #123.
+// Format 2 came with rlm #123, format 3 with rlm #124.
 /// The `rta-check` case format versions [`Case::parse`] reads. Version 2
-/// adds `facts.tail_cost`. Any other version is refused, never read as one
-/// of these.
-pub const CASE_FORMATS: [u64; 2] = [1, 2];
+/// adds `facts.tail_cost`; version 3 adds `facts.lock_facts` and
+/// `facts.nested`. Any other version is refused, never read as one of these.
+pub const CASE_FORMATS: [u64; 3] = [1, 2, 3];
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -89,6 +90,36 @@ pub struct TaskFacts {
     pub bursts: Option<bool>,
 }
 
+/// How a lock treats the jobs that wait for it, `Check.Protocol`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    /// Immediate priority ceiling, or SRP: a job that takes the lock runs at
+    /// its ceiling until it lets it go (on Linux, `PTHREAD_PRIO_PROTECT` with
+    /// the ceiling set to the most urgent taker's priority).
+    Ceiling,
+    /// Priority inheritance: a holder runs at the level of the most urgent
+    /// job it keeps waiting (`PTHREAD_PRIO_INHERIT`). Its ceiling, as stated,
+    /// is the most urgent level of any taker.
+    Inherit,
+    /// A plain lock: a holder keeps its own level, so a job of a middle level
+    /// can keep a more urgent one waiting without bound. Never judged.
+    Plain,
+}
+
+/// One lock of a core, `Check.LockFacts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockFacts {
+    pub protocol: Protocol,
+    /// Its ceiling: a level at least as urgent as every task that takes it.
+    pub ceiling: u64,
+    /// Each task that takes it (an index into [`CoreFacts::tasks`]), with the
+    /// longest it holds it, kernel overheads included; `None` is not stated.
+    /// The largest hold time seen in runs is evidence about the lock, not a
+    /// bound on it, and is not a section.
+    pub takers: Vec<(usize, Option<u64>)>,
+}
+
 /// What an analysis states of one core, `Check.CoreFacts`.
 ///
 /// `tasks` must hold **everything that runs on the core**, not only its
@@ -98,7 +129,8 @@ pub struct TaskFacts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreFacts {
     pub tasks: Vec<TaskFacts>,
-    /// Whether tasks share a lock the levels do not account for.
+    /// Whether tasks share a lock. `Some(true)` is judged only with
+    /// `lock_facts`.
     pub locks: Option<bool>,
     /// Whether a pass does work of its own after its callbacks.
     pub tail: Option<bool>,
@@ -106,6 +138,12 @@ pub struct CoreFacts {
     /// arrival streams of one callback. Unstated, any two tasks of a level may
     /// share one, and the level is refused. When stated, one entry per task.
     pub slot: Option<Vec<u64>>,
+    /// The core's locks, each with its protocol, its ceiling and each taker's
+    /// longest section. Empty: none stated.
+    pub lock_facts: Vec<LockFacts>,
+    /// Whether a job ever takes a lock while it holds another. Nested
+    /// sections chain blocking, and no rule covers them.
+    pub nested: Option<bool>,
 }
 
 /// What the analysis found for one callback, `Check.Found`.
@@ -199,6 +237,9 @@ pub enum CheckError {
     /// `slot` does not have one entry per task.
     #[error("the queue list has {0} entries for {1} tasks")]
     SlotLength(usize, usize),
+    /// A lock names a taker that is no task of the core.
+    #[error("a lock's taker {0} is not a task of the core ({1} tasks)")]
+    NoTaker(usize, usize),
     /// `answer_all` was not given one `Found` and one bound per task.
     #[error("{0} findings and {1} bounds for {2} tasks")]
     Claims(usize, usize, usize),
@@ -224,6 +265,10 @@ fn eta(t: u128, j: u128, d: u128) -> Calc<u128> {
 /// threshold no less urgent than its level.
 struct Core<'a> {
     task: &'a [TaskFacts],
+    /// `Core.critical`'s source: `criticalOf` reads the stated locks.
+    locks: &'a [LockFacts],
+    /// `Core.inherit`, `inheritOf`.
+    inherit: bool,
 }
 
 impl Core<'_> {
@@ -258,6 +303,38 @@ impl Core<'_> {
     /// `Rta.preempts`.
     fn preempts(&self, i: usize, m: usize) -> bool {
         m != i && self.t(m).level < self.t(i).threshold
+    }
+
+    /// `Check.criticalOf` (`Core.critical`): the longest section of task `m`
+    /// on a lock whose ceiling is level `l` or more urgent; 0 for none.
+    fn critical(&self, m: usize, l: u64) -> u64 {
+        self.locks
+            .iter()
+            .filter(|k| k.ceiling <= l)
+            .flat_map(|k| {
+                k.takers
+                    .iter()
+                    .filter(|p| p.0 == m)
+                    .map(|p| p.1.unwrap_or(0))
+            })
+            .fold(0, u64::max)
+    }
+
+    /// `Rta.behindTask`: `m` comes after `i` by level and rank.
+    fn behind_task(&self, i: usize, m: usize) -> bool {
+        let (ti, tm) = (self.t(i), self.t(m));
+        ti.level < tm.level || ti.level == tm.level && ti.rank < tm.rank
+    }
+
+    /// `Rta.share`: what a job of `m`, behind `i`'s, can run of `i`'s busy
+    /// interval having started before it.
+    fn share(&self, i: usize, m: usize) -> u128 {
+        let (ti, tm) = (self.t(i), self.t(m));
+        u128::from(if tm.threshold <= ti.level {
+            tm.cost
+        } else {
+            self.critical(m, ti.level)
+        })
     }
 
     /// `Rta.sameComp`.
@@ -341,6 +418,22 @@ impl Core<'_> {
                 return Ok(false);
             }
         }
+        // Every task behind that blocks only from inside a critical section
+        // is covered too, by its longest section on a lock whose ceiling is
+        // this level or more urgent (rlm #124).
+        for m in 0..self.n() {
+            let lock_blocks = t.level < self.t(m).threshold && self.behind_task(i, m);
+            if lock_blocks && self.critical(m, t.level) > w.blocking {
+                return Ok(false);
+            }
+        }
+        // Under priority inheritance several jobs behind can block, one per
+        // task: the blocking covers their sum.
+        if self.inherit
+            && self.sum_over(|m| self.behind_task(i, m), |m| Ok(self.share(i, m)))? > blocking
+        {
+            return Ok(false);
+        }
         let total_x = x.iter().try_fold(0u128, |a, &b| add(a, b))?;
         let busy = add(
             add(blocking, total_x)?,
@@ -403,12 +496,46 @@ fn covers(o: Origin, t: &Task, r: u128, q: u128, f: u128) -> Calc<bool> {
 
 impl CoreFacts {
     fn check_shape(&self) -> Calc<()> {
-        match &self.slot {
-            Some(s) if s.len() != self.tasks.len() => {
-                Err(CheckError::SlotLength(s.len(), self.tasks.len()))
-            }
-            _ => Ok(()),
+        let n = self.tasks.len();
+        if let Some(s) = &self.slot
+            && s.len() != n
+        {
+            return Err(CheckError::SlotLength(s.len(), n));
         }
+        // Lean's takers are `Fin n`: one past the core cannot be stated.
+        for k in &self.lock_facts {
+            if let Some(&(m, _)) = k.takers.iter().find(|p| p.0 >= n) {
+                return Err(CheckError::NoTaker(m, n));
+            }
+        }
+        Ok(())
+    }
+
+    /// `Check.locksJudged`: the locks are stated, none nested, each under a
+    /// ceiling protocol or priority inheritance with a ceiling at least as
+    /// urgent as every taker, and every taker's section stated.
+    fn locks_judged(&self) -> bool {
+        self.locks == Some(true)
+            && !self.lock_facts.is_empty()
+            && self.nested == Some(false)
+            && self.lock_facts.iter().all(|k| {
+                matches!(k.protocol, Protocol::Ceiling | Protocol::Inherit)
+                    && k.takers
+                        .iter()
+                        .all(|&(m, s)| s.is_some() && k.ceiling <= self.level(m))
+            })
+    }
+
+    /// `Check.locksOk`: no lock, or locks the check judges.
+    fn locks_ok(&self) -> bool {
+        self.locks == Some(false) || self.locks_judged()
+    }
+
+    /// `Check.inheritOf`: some lock is priority-inheriting.
+    fn inherit_of(&self) -> bool {
+        self.lock_facts
+            .iter()
+            .any(|k| k.protocol == Protocol::Inherit)
     }
 
     fn level(&self, m: usize) -> u64 {
@@ -476,7 +603,7 @@ impl CoreFacts {
             Some(Why::Budget)
         } else if !self.tasks.iter().all(|t| t.suspends == Some(false)) {
             Some(Why::Suspension)
-        } else if self.locks != Some(false) {
+        } else if !self.locks_ok() {
             Some(Why::Lock)
         } else if self.tail != Some(false) {
             Some(Why::Tail)
@@ -500,7 +627,11 @@ impl CoreFacts {
         self.tasks
             .iter()
             .all(|t| t.task.period > 0 && t.task.threshold <= t.task.level)
-            .then_some(Core { task: &self.tasks })
+            .then_some(Core {
+                task: &self.tasks,
+                locks: &self.lock_facts,
+                inherit: self.inherit_of(),
+            })
     }
 
     /// `Check.behindCount`.
@@ -719,7 +850,7 @@ pub fn answer_all_tail(
 }
 
 // ---------------------------------------------------------------------------
-// The case format of rlm's `docs/rta-check-format.md`, versions 1 and 2.
+// The case format of rlm's `docs/rta-check-format.md`, versions 1 to 3.
 
 /// One task of a case: its `Task` and its stated facts.
 #[derive(Debug, Clone, Deserialize)]
@@ -754,6 +885,28 @@ struct CaseFacts {
     /// Format 2: each level's tail cost.
     #[serde(default)]
     tail_cost: Option<Vec<CaseTailCost>>,
+    /// Format 3: the core's locks.
+    #[serde(default)]
+    lock_facts: Option<Vec<CaseLock>>,
+    /// Format 3: whether a section ever nests inside another.
+    #[serde(default)]
+    nested: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaseLock {
+    protocol: Protocol,
+    ceiling: u64,
+    takers: Vec<CaseTaker>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaseTaker {
+    task: usize,
+    #[serde(default)]
+    section: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -823,7 +976,7 @@ impl Case {
         // than read as format 2.
         let tail_cost = match raw.facts.tail_cost {
             None => None,
-            Some(_) if raw.format == 1 => {
+            Some(_) if raw.format < 2 => {
                 return Err(
                     "facts.tail_cost: format 1 has no tail cost; state format 2".to_string()
                 );
@@ -834,6 +987,39 @@ impl Case {
             ),
         };
         let n = raw.facts.tasks.len();
+        // Formats 1 and 2 have no lock facts: a case that names them is
+        // refused rather than read as format 3.
+        if raw.format < 3 {
+            if raw.facts.lock_facts.is_some() {
+                return Err(
+                    "facts.lock_facts: formats 1 and 2 have no lock facts; state format 3"
+                        .to_string(),
+                );
+            }
+            if raw.facts.nested.is_some() {
+                return Err(
+                    "facts.nested: formats 1 and 2 have no lock facts; state format 3".to_string(),
+                );
+            }
+        }
+        let mut lock_facts = Vec::new();
+        for (k, l) in raw.facts.lock_facts.into_iter().flatten().enumerate() {
+            let mut takers = Vec::with_capacity(l.takers.len());
+            for (y, p) in l.takers.into_iter().enumerate() {
+                if p.task >= n {
+                    return Err(format!(
+                        "facts.lock_facts[{k}].takers[{y}].task: {} is not < {n}",
+                        p.task
+                    ));
+                }
+                takers.push((p.task, p.section));
+            }
+            lock_facts.push(LockFacts {
+                protocol: l.protocol,
+                ceiling: l.ceiling,
+                takers,
+            });
+        }
         if let Some(s) = &raw.facts.slot
             && s.len() != n
         {
@@ -880,6 +1066,8 @@ impl Case {
                 locks: raw.facts.locks,
                 tail: raw.facts.tail,
                 slot: raw.facts.slot,
+                lock_facts,
+                nested: raw.facts.nested,
             },
             tail_cost,
             origin: raw.origin,
