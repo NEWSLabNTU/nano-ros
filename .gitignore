@@ -225,6 +225,12 @@ packages/testing/**/metadata/*.json
 # Issue 2827 -- a probe's staged output, `<component>.json.probing.<pid>`, which
 # the stamp renames into place; one is left only by a probe killed before it.
 **/metadata/*.probing.*
+# GitHub #7683 -- the probe's per-variant sidecars,
+# `<component>.variants/<id>.json`, one per distinct launch value set, beside
+# the `<component>.json` the rules above ignore. Same writer and same
+# lifetime, one directory deeper, so those one-level rules miss them. A
+# directory rule is safe tree-wide: no tracked file sits in a `.variants/` dir.
+**/metadata/*.variants/
 
 # Orphaned generated-header temps. The atomic writers in nros-build-helpers
 # stage `.<header>.tmp.<pid>` NEXT TO the destination and then rename it into
