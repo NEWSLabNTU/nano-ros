@@ -1557,11 +1557,15 @@ fn tick_one_cell(cell: &dyn CellView, exec_ptr: *mut Executor<'static>) {
 /// executor, with the same context a tick gets, so a publish from it goes out
 /// on the still-open session.
 ///
-/// The metadata probe registers components and drops its executor without
-/// ever running them, so a probe build skips this too: `on_shutdown` is not a
-/// declaration, and user code run there would describe nothing.
+/// A census run (`$NROS_CENSUS_OUT`, which selects the recording backend)
+/// registers components and exits without ever running them, so it skips this
+/// too: `on_shutdown` is not a declaration, and user code run there would
+/// describe nothing. GitHub #7659: that is decided per RUN, never by the
+/// `metadata-mode` feature, because every generated host image is built with
+/// it (the image is its own census producer, issue 1419) and keying on the
+/// feature skipped `on_shutdown` in every one of them.
 fn shutdown_one_cell(cell: &dyn CellView, exec_ptr: *mut Executor<'static>) {
-    if cfg!(feature = "metadata-mode") {
+    if crate::census_hooks::recording_run() {
         return;
     }
     drive_one_cell(cell, exec_ptr, CellBody::Shutdown);

@@ -585,6 +585,11 @@ pub const HOSTED_SPIN_COMPLETE_MARKER: &str = "hosted spin complete";
 /// greps a constant, never a literal, because banners get slimmed).
 pub const ENTRY_COMPLETE_MARKER: &str = "nros: application complete";
 
+// GitHub #7659.
+/// What the entry-poc fixture's component logs from `on_shutdown`: printed by
+/// a generated host image at a clean stop.
+pub const ENTRY_POC_SHUTDOWN_MARKER: &str = "entry_poc on_shutdown ran";
+
 /// What an EMBEDDED Rust board entry prints once `setup` returned `Ok`, just
 /// before it enters a spin loop it never leaves.
 ///
