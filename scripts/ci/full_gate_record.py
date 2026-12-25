@@ -273,21 +273,29 @@ def _git(*args: str, stdin: str | None = None) -> str:
     ).stdout.strip()
 
 
-def merged_chain(merge: str) -> tuple[str, list[str]]:
-    """The main commit a gate's `merge` was built on, and the heads merged on
-    the way. A host builds a batch as a chain: main, then a merge of each pull
-    request in turn, sometimes with a resolution commit between (142, on
-    #7494). So `merge`'s first parents are walked down to the first commit on
-    origin/main; every second parent passed is a head the gate ran."""
+def merged_chain(merge: str) -> tuple[str, list[str], list[str]]:
+    """The main commit a gate's `merge` was built on, the heads merged on the
+    way, and the commits passed on the first-parent path. A host builds a
+    batch as a chain: main, then a merge of each pull request in turn,
+    sometimes with a resolution commit between (142, on #7494). So `merge`'s
+    first parents are walked down to the first commit on origin/main; every
+    second parent passed is a head the gate ran.
+
+    The first member of a batch may not be merged at all: when it is already
+    based on main, the host fast-forwards to it, and its head is then ON the
+    first-parent path rather than a second parent of anything (175, on #7701).
+    The path is returned so the caller can accept such a head."""
     heads: list[str] = []
+    path: list[str] = []
     at = merge
     while not _git_ok("merge-base", "--is-ancestor", at, "origin/main"):
+        path.append(at)
         parents = _git("rev-list", "--parents", "-n", "1", at).split()[1:]
         if not parents:
             raise ValueError(f"{merge[:10]} reaches no commit of origin/main")
         heads.extend(parents[1:])
         at = parents[0]
-    return at, heads
+    return at, heads, path
 
 
 def _git_ok(*args: str) -> bool:
@@ -309,8 +317,8 @@ def gated_facts(merge: str, head: str) -> dict[str, str]:
     if merge == head:
         base = _git("merge-base", head, "origin/main")
     else:
-        base, heads = merged_chain(merge)
-        if head not in heads:
+        base, heads, path = merged_chain(merge)
+        if head not in heads and head not in path:
             raise ValueError(
                 f"{head[:10]} is not merged in {merge[:10]}: the chain onto main "
                 f"{base[:10]} merges {', '.join(h[:10] for h in heads) or 'nothing'}"
@@ -401,6 +409,82 @@ def needs_record(paths: list[str], included: set[str]) -> tuple[bool, str]:
 
 
 # ---------------------------------------------------------------------------
+
+
+def _self_test_chain(chk) -> None:
+    """`gated_facts` over a real batch chain in a scratch repository: a first
+    member the host fast-forwarded to (on the first-parent path), a second
+    member merged on top, and a head the chain never reached."""
+    import os
+    import subprocess
+    import tempfile
+
+    sys.path.insert(
+        0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib")
+    )
+    from git_hook_env import nros_clear_inherited_git_env
+
+    nros_clear_inherited_git_env()
+    here = os.getcwd()
+    with tempfile.TemporaryDirectory(prefix="full-gate-record-") as d:
+
+        def g(*a: str) -> str:
+            return subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                    *a,
+                ],
+                cwd=d,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+
+        def commit(name: str) -> str:
+            with open(os.path.join(d, name), "w") as f:
+                f.write(name + "\n")
+            g("add", name)
+            g("commit", "-q", "-m", name)
+            return g("rev-parse", "HEAD")
+
+        g("init", "-q", "-b", "main")
+        main = commit("base")
+        g("update-ref", "refs/remotes/origin/main", main)
+        first = commit("first-member")
+        g("checkout", "-q", "-b", "second", main)
+        second = commit("second-member")
+        g("checkout", "-q", "-b", "stray", main)
+        stray = commit("stray")
+        g("checkout", "-q", "main")
+        g("merge", "-q", "--no-ff", "--no-edit", "second")
+        merge = g("rev-parse", "HEAD")
+        os.chdir(d)
+        try:
+            base, heads, path = merged_chain(merge)
+            chk("a batch chain ends at main", base == main)
+            chk("a merged member is a second parent", heads == [second])
+            chk("a fast-forwarded member is on the path", first in path)
+            for name, h in (("fast-forwarded", first), ("merged", second)):
+                try:
+                    chk(
+                        f"the {name} member's record names the chain's base",
+                        gated_facts(merge, h)["base"] == main,
+                    )
+                except ValueError as e:
+                    chk(f"the {name} member is accepted ({e})", False)
+            try:
+                gated_facts(merge, stray)
+                chk("a head the chain never reached is refused", False)
+            except ValueError:
+                pass
+        finally:
+            os.chdir(here)
 
 
 def self_test(quiet: bool = False) -> int:
@@ -574,6 +658,8 @@ def self_test(quiet: bool = False) -> int:
         "a green from another session is not",
         refuse_self_gated("green", me, mine) is None,
     )
+    _self_test_chain(chk)
+
     try:
         format_block({**fields, "verdict": "GREEN"})
         chk("an emitted block that would not count is refused", False)
