@@ -14,11 +14,13 @@ packages, and each absence emptied a whole lane of its verdict for weeks.
 
 The FIX is not the two packages -- it is that there is now ONE list,
 `ci/docker/apt-packages.txt`, which every image COPYs and installs. For anything
-named there, drift is not detected, it is unrepresentable.
+named there, drift is not detected, it is unrepresentable. Since #7718 that
+file is GENERATED from `ci/docker/apt-packages.in` (`prereq <key>` / `apt
+<package>` lines) by `scripts/ci/gen-ci-apt-packages.py`.
 
 WHAT THIS GATE ADDS ON TOP OF THAT
 
-Four things one file cannot enforce by itself:
+Things one file cannot enforce by itself:
 
   1. CONSUMPTION. An image that quietly stops COPYing/installing the shared
      list is back where it started, and nothing else would notice until a lane
@@ -52,6 +54,20 @@ Four things one file cannot enforce by itself:
      level up, and bumping the tag without moving them deadlocks every lane on
      `manifest unknown`.
 
+  6. THE SHARED LIST IS EXACTLY WHAT ITS INPUT RENDERS TO. GitHub #7718. Ten of
+     the hand-written list's 21 entries restated a `[prereq.<key>].apt` name
+     from the index, while the self-hosted runner image is generated from the
+     index -- so an index rename or a new prereq reached one image and silently
+     missed the other (`xmllint` and `graphviz`, missing from the hosted image
+     while the tests needing them printed NOT VERIFIED and passed). Now an
+     indexed package is named by its KEY in `apt-packages.in`, and
+     `ci_apt_list.render()` -- the one renderer, shared with the generator --
+     refuses an unknown key, a key with no `apt` list, a package named twice,
+     and an `apt <package>` line that restates an index apt name (naming the
+     key to write instead). This rule fails when `apt-packages.txt` differs
+     from that render by one byte, so neither a hand edit of the output nor an
+     index change without a regeneration gets through.
+
 WHY REGEX AND NOT A TOML PARSER
 
 Because of 4. This gate must run on a host that has no TOML parser -- that is
@@ -70,14 +86,18 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
-from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
+import ci_apt_list  # noqa: E402
 from ci_image_ref import canonical  # noqa: E402
+from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-SHARED = os.path.join("ci", "docker", "apt-packages.txt")
+# The generated list and its hand-written input (rule 6) -- named once, in the
+# module that renders one from the other.
+SHARED = ci_apt_list.OUTPUT
+SHARED_INPUT = ci_apt_list.INPUT
 IMAGE_DIR = os.path.join("ci", "docker")
-INDEX = "nros-sdk-index.toml"
+INDEX = ci_apt_list.INDEX
 WORKFLOWS = os.path.join(".github", "workflows")
 IMAGES_YML = os.path.join(WORKFLOWS, "publish.yml")
 
@@ -230,20 +250,9 @@ def image_dockerfiles(root):
 # the index (regex -- see the module docstring on why)
 
 
-def _section(index_text, header):
-    """The body of one `[header]` table, up to the next top-level table."""
-    pat = re.compile(
-        r"^\[" + re.escape(header) + r"\]\s*$(.*?)(?=^\[|\Z)", re.M | re.S
-    )
-    m = pat.search(index_text)
-    return m.group(1) if m else None
-
-
-def _string_list(body, key):
-    m = re.search(r"^%s\s*=\s*\[([^\]]*)\]" % re.escape(key), body or "", re.M)
-    if not m:
-        return []
-    return re.findall(r'"([^"]+)"', m.group(1))
+# The reader itself is `ci_apt_list.section` / `ci_apt_list.string_list`
+# (`scripts/lib/ci_apt_list.py`), shared with the generator that renders the
+# list (rule 6): one reader, not two.
 
 
 def index_apt_packages_for_tool(index_text, tool):
@@ -253,18 +262,18 @@ def index_apt_packages_for_tool(index_text, tool):
     answer would make this gate pass by knowing nothing, which is the shape the
     `prereq-packages.py` header refuses for the same reason.
     """
-    body = _section(index_text, "tool." + tool)
+    body = ci_apt_list.section(index_text, "tool." + tool)
     if body is None:
         raise KeyError("no [tool.%s] in %s" % (tool, INDEX))
     out = []
-    for key in _string_list(body, "system"):
-        prereq = _section(index_text, "prereq." + key)
+    for key in ci_apt_list.string_list(body, "system"):
+        prereq = ci_apt_list.section(index_text, "prereq." + key)
         if prereq is None:
             raise KeyError(
                 "[tool.%s] names system prereq %r, but there is no [prereq.%s]"
                 % (tool, key, key)
             )
-        pkgs = _string_list(prereq, "apt")
+        pkgs = ci_apt_list.string_list(prereq, "apt")
         if not pkgs:
             raise KeyError("[prereq.%s] declares no `apt` packages" % key)
         out.extend(pkgs)
@@ -362,6 +371,33 @@ def check(root):
     failures = []
 
     shared_text = read(root, SHARED)
+
+    # Rule 6 -- the list is its input's render, byte for byte.
+    try:
+        input_text = read(root, SHARED_INPUT)
+    except FileNotFoundError:
+        input_text = None
+        failures.append(
+            f"{SHARED_INPUT} is missing. {SHARED} is GENERATED from it (#7718);"
+            " without the input there is\n"
+            "  nothing to say the list is the index's names rather than a"
+            " hand-written copy."
+        )
+    if input_text is not None:
+        rendered, errors = ci_apt_list.render(input_text, read(root, INDEX))
+        failures.extend(errors)
+        if rendered is not None and rendered != shared_text:
+            gen = ci_apt_list.GENERATOR
+            failures.append(
+                f"{SHARED} is STALE: it is not what {gen} renders from"
+                f" {SHARED_INPUT} and {INDEX}.\n"
+                f"  Edit the input, never the output, then run `python3 {gen}`"
+                " and commit both.\n"
+                "  A hand edit of the output, or an index rename that never"
+                " reached it, is the\n"
+                "  drift #7718 is about."
+            )
+
     shared = shared_packages(shared_text)
     shared_set = set(shared)
     if not shared:
@@ -469,9 +505,20 @@ system = ["unzip"]
 role = "workspace"
 apt = ["unzip"]
 
+[prereq.cmake]
+apt = ["cmake"]
+
 [prereq.other]
 apt = ["other"]
+
+[prereq.no-apt]
+role = "workspace"
 """
+
+# The fixture's hand-written input. `_write_list` renders the list from it with
+# the gate's own renderer, so every case below that is not ABOUT staleness hands
+# rule 6 a fresh list and fails (or passes) on its own rule alone.
+_FAKE_INPUT = "# shared\nprereq unzip\napt python3-tomli\nprereq cmake\n"
 
 _FAKE_IMAGES_YML = """
 jobs:
@@ -517,15 +564,25 @@ _OWN_BLOCK = (
 )
 
 
+def _write_list(tmp, input_text, index_text=None):
+    """Write the input and the list it renders to -- a FRESH pair."""
+    _write(tmp, SHARED_INPUT, input_text)
+    if index_text is not None:
+        _write(tmp, INDEX, index_text)
+    rendered, errors = ci_apt_list.render(input_text, read(tmp, INDEX))
+    assert not errors, errors
+    _write(tmp, SHARED, rendered)
+
+
 def _fake_tree(tmp):
-    _write(tmp, SHARED, "# shared\nunzip\npython3-tomli\ncmake\n")
+    _write(tmp, INDEX, _FAKE_INDEX)
+    _write_list(tmp, _FAKE_INPUT)
     _write(tmp, os.path.join(IMAGE_DIR, "img-a", "Dockerfile"), _fake_dockerfile())
     _write(
         tmp,
         os.path.join(IMAGE_DIR, "img-b", "Dockerfile"),
         _fake_dockerfile(_OWN_BLOCK),
     )
-    _write(tmp, INDEX, _FAKE_INDEX)
     _write(tmp, IMAGES_YML, _FAKE_IMAGES_YML)
     _write(tmp, os.path.join(WORKFLOWS, "consumer.yml"), _FAKE_CONSUMER_YML)
     _write(tmp, "uses_toml.py", "import tomllib\nimport tomli as tomllib\n")
@@ -566,7 +623,7 @@ def self_test(quiet=False):
     failures = 0
     cases = 0
 
-    def case(why, mutate, want_fail, track=True):
+    def case(why, mutate, want_fail, track=True, want=None):
         nonlocal failures, cases
         cases += 1
         tmp = tempfile.mkdtemp(prefix="nros-ci-apt-")
@@ -582,6 +639,11 @@ def self_test(quiet=False):
             if want_fail and not got:
                 print("  FAIL: %s -- expected a failure, got none" % why)
                 failures += 1
+            elif want_fail and want and not any(want in f for f in got):
+                # Failing for ANOTHER rule's reason is a pass for the wrong
+                # reason: the case would stay green with its own rule deleted.
+                print(f"  FAIL: {why} -- expected {want!r}, got:\n    {got[0]}")
+                failures += 1
             elif not want_fail and got:
                 print("  FAIL: %s -- expected OK, got:\n    %s" % (why, got[0]))
                 failures += 1
@@ -595,20 +657,22 @@ def self_test(quiet=False):
     # MUTATION 1 -- issue 1359. Drop the package the index demands.
     case(
         "shared list loses `unzip`",
-        lambda t: _write(t, SHARED, "python3-tomli\ncmake\n"),
+        lambda t: _write_list(t, "apt python3-tomli\nprereq cmake\n"),
         True,
+        want="which `[tool.clang-format] system",
     )
 
     # MUTATION 2 -- issue 1364. Drop the TOML parser while scripts still need it.
     case(
         "shared list loses the TOML parser",
-        lambda t: _write(t, SHARED, "unzip\ncmake\n"),
+        lambda t: _write_list(t, "prereq unzip\nprereq cmake\n"),
         True,
+        want="is missing python3-tomli",
     )
     # ...and it is a DERIVED requirement, not a constant: with no script using
     # the chain, the package is not owed.
     def _no_toml_sites(t):
-        _write(t, SHARED, "unzip\ncmake\n")
+        _write_list(t, "prereq unzip\nprereq cmake\n")
         env = nros_clear_inherited_git_env(dict(os.environ))
         subprocess.run(
             # `-f` because the fixture is staged and never committed; this is a
@@ -697,6 +761,92 @@ def self_test(quiet=False):
     # Without this case the skip above would also excuse a real second list.
     case("the same Dockerfile, tracked, is still an image", _generated, True)
 
+    # RULE 6 -- the list is its input's render (#7718).
+    #
+    # MUTATION 9 -- somebody edits the OUTPUT by hand.
+    case(
+        "the generated list is edited by hand",
+        lambda t: _write(t, SHARED, read(t, SHARED) + "aria2\n"),
+        True,
+        want="is STALE",
+    )
+
+    # MUTATION 10 -- the input moves and nobody regenerates.
+    case(
+        "the input gains a line the list never got",
+        lambda t: _write(t, SHARED_INPUT, _FAKE_INPUT + "apt gperf\n"),
+        True,
+        want="is STALE",
+    )
+
+    # MUTATION 11 -- the INDEX renames a package. This is the acceptance of
+    # #7718: a rename must reach the hosted images, so an unregenerated
+    # list is red...
+    _renamed = _FAKE_INDEX.replace('apt = ["cmake"]', 'apt = ["cmake-ng"]')
+    case(
+        "an index rename that never reached the list",
+        lambda t: _write(t, INDEX, _renamed),
+        True,
+        want="is STALE",
+    )
+    # ...and the regenerated one is green, with the new name in it.
+    case(
+        "an index rename, regenerated",
+        lambda t: _write_list(t, _FAKE_INPUT, _renamed),
+        False,
+    )
+
+    # MUTATION 12 -- an `apt` line restates an index apt name by hand: the ten
+    # entries #7718 measured. The message names the key to use instead.
+    case(
+        "`apt unzip` restates [prereq.unzip] by hand",
+        lambda t: _write(
+            t, SHARED_INPUT, _FAKE_INPUT.replace("prereq unzip", "apt unzip")
+        ),
+        True,
+        want="Write `prereq unzip` instead",
+    )
+
+    # MUTATION 13 -- a key the index does not have.
+    case(
+        "`prereq nope` names no index row",
+        lambda t: _write(t, SHARED_INPUT, _FAKE_INPUT + "prereq nope\n"),
+        True,
+        want="names no [prereq.nope]",
+    )
+
+    # MUTATION 14 -- a key with no `apt` list would install nothing, silently.
+    case(
+        "`prereq no-apt` names a row with no apt list",
+        lambda t: _write(t, SHARED_INPUT, _FAKE_INPUT + "prereq no-apt\n"),
+        True,
+        want="declares no `apt` packages",
+    )
+
+    # MUTATION 15 -- one package reached twice.
+    case(
+        "a package is named twice",
+        lambda t: _write(t, SHARED_INPUT, _FAKE_INPUT + "prereq cmake\n"),
+        True,
+        want="is named twice",
+    )
+
+    # MUTATION 16 -- a bare package name, the OLD format: refused, not guessed.
+    case(
+        "a line in neither form",
+        lambda t: _write(t, SHARED_INPUT, _FAKE_INPUT + "gperf\n"),
+        True,
+        want="neither `prereq <key>` nor `apt <package>`",
+    )
+
+    # MUTATION 17 -- the input is deleted, leaving a list nothing generates.
+    case(
+        "the input is missing",
+        lambda t: os.remove(os.path.join(t, SHARED_INPUT)),
+        True,
+        want="apt-packages.in is missing",
+    )
+
     if failures:
         print("check-ci-image-apt-packages self-test: %d case(s) FAILED" % failures)
         return 1
@@ -723,10 +873,12 @@ def main(argv):
             print("  " + f.replace("\n", "\n  "))
             print()
         print(
-            "The shared apt closure is %s. Read its header before editing:\n"
+            "The shared apt closure is %s, generated from %s. Read the"
+            " input's header before\n"
+            "  editing it:"
             "  a package the REPO needs on any host belongs there; a package one"
             " image alone\n"
-            "  needs belongs in that image's Dockerfile." % SHARED
+            "  needs belongs in that image's Dockerfile." % (SHARED, SHARED_INPUT)
         )
         return 1
     shared = shared_packages(read(ROOT, SHARED))
