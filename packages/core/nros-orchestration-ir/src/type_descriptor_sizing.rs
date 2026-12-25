@@ -272,6 +272,7 @@ mod tests {
                     msg_type: ty.into(),
                     publishers: pubs.into_iter().map(Into::into).collect(),
                     subscribers: subs.into_iter().map(Into::into).collect(),
+                    ..Default::default()
                 },
             );
         }
@@ -282,6 +283,7 @@ mod tests {
                     srv_type: ty.into(),
                     server: srv.into_iter().map(Into::into).collect(),
                     client: cli.into_iter().map(Into::into).collect(),
+                    ..Default::default()
                 },
             );
         }
@@ -292,6 +294,7 @@ mod tests {
                     srv_type: ty.into(),
                     server: srv.into_iter().map(Into::into).collect(),
                     client: cli.into_iter().map(Into::into).collect(),
+                    ..Default::default()
                 },
             );
         }

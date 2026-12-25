@@ -481,6 +481,7 @@ mod tests {
                     srv_type: "x/srv/T".to_string(),
                     server: vec![server.to_string()],
                     client: vec![client.to_string()],
+                    ..Default::default()
                 },
             );
             if call.is_some() {
@@ -634,6 +635,7 @@ mod tests {
                 srv_type: "x/action/Go".to_string(),
                 server: vec!["/s/operator/go".to_string()],
                 client: vec!["/s/handler/go".to_string(), "/s/stray/go".to_string()],
+                ..Default::default()
             },
         );
         m.contracts.action_cli_endpoints.insert(

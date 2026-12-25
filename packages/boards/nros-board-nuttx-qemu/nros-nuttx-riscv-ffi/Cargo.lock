@@ -842,8 +842,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-derive"
-version = "0.40.0"
-source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.67#cf5021aede7d895bfc90dcd2837ffcf77908da46"
+version = "0.41.0"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.68#bc2bfdc97ab7bf3a1ab22079dd1ebbf9787356bd"
 dependencies = [
  "ros-launch-manifest-model",
  "ros-launch-manifest-sched",
@@ -852,8 +852,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-model"
-version = "0.40.0"
-source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.67#cf5021aede7d895bfc90dcd2837ffcf77908da46"
+version = "0.41.0"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.68#bc2bfdc97ab7bf3a1ab22079dd1ebbf9787356bd"
 dependencies = [
  "indexmap",
  "ros-launch-manifest-sched",
@@ -866,8 +866,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-rlx"
-version = "0.40.0"
-source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.67#cf5021aede7d895bfc90dcd2837ffcf77908da46"
+version = "0.41.0"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.68#bc2bfdc97ab7bf3a1ab22079dd1ebbf9787356bd"
 dependencies = [
  "sha2",
  "unicode-normalization",
@@ -875,8 +875,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-sched"
-version = "0.40.0"
-source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.67#cf5021aede7d895bfc90dcd2837ffcf77908da46"
+version = "0.41.0"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.68#bc2bfdc97ab7bf3a1ab22079dd1ebbf9787356bd"
 dependencies = [
  "ros-launch-manifest-types",
  "serde",
@@ -886,8 +886,8 @@ dependencies = [
 
 [[package]]
 name = "ros-launch-manifest-types"
-version = "0.40.0"
-source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.67#cf5021aede7d895bfc90dcd2837ffcf77908da46"
+version = "0.41.0"
+source = "git+https://github.com/nano-ros-project/ros-launch-manifest.git?tag=v0.3.68#bc2bfdc97ab7bf3a1ab22079dd1ebbf9787356bd"
 dependencies = [
  "ros-launch-manifest-rlx",
  "serde",

@@ -273,6 +273,7 @@ mod tests {
                 } else {
                     vec![]
                 },
+                ..Default::default()
             },
         );
         m.contracts.topics.insert(

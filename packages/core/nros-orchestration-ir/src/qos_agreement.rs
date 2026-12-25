@@ -572,6 +572,7 @@ mod tests {
                 msg_type: "std_msgs/msg/Int32".to_string(),
                 publishers: vec!["/talker/chatter".to_string()],
                 subscribers: vec!["/listener/chatter".to_string()],
+                ..Default::default()
             },
         );
         m.contracts.pub_endpoints.insert(

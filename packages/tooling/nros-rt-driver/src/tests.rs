@@ -1275,6 +1275,7 @@ mod declined_derivation {
                     msg_type: "std_msgs/Int32".into(),
                     publishers: vec![p.into()],
                     subscribers: vec![],
+                    ..Default::default()
                 },
             );
         }

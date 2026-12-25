@@ -111,6 +111,7 @@ mod tests {
                 msg_type: "std_msgs/msg/Empty".into(),
                 publishers: vec!["/beat/out".into()],
                 subscribers: vec!["/watch/heartbeat".into()],
+                ..Default::default()
             },
         );
         let c = m

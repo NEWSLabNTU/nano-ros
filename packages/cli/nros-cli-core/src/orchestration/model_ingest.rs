@@ -1074,6 +1074,7 @@ mod executor_capacity_tests {
                 msg_type: "std_msgs/msg/String".into(),
                 publishers: vec!["/talker/chatter".into()],
                 subscribers: (0..n).map(|i| format!("/listener{i}/chatter")).collect(),
+                ..Default::default()
             },
         );
         m.structure.services.insert(
@@ -1082,6 +1083,7 @@ mod executor_capacity_tests {
                 srv_type: "example_interfaces/srv/AddTwoInts".into(),
                 server: vec!["/adder/add".into()],
                 client: vec![],
+                ..Default::default()
             },
         );
         m
@@ -1610,6 +1612,7 @@ mod monitor_tests {
                 msg_type: "std_msgs/msg/String".to_string(),
                 publishers: vec!["/perception/detector/objects".to_string()],
                 subscribers: vec![],
+                ..Default::default()
             },
         );
         m.contracts.pub_endpoints.insert(
@@ -1674,6 +1677,7 @@ mod monitor_tests {
                 msg_type: "sensor_msgs/msg/LaserScan".to_string(),
                 publishers: vec![],
                 subscribers: vec!["/perception/detector/scan".to_string()],
+                ..Default::default()
             },
         );
         m.contracts.sub_endpoints.insert(
@@ -1736,6 +1740,7 @@ mod monitor_tests {
                 msg_type: "std_msgs/msg/String".to_string(),
                 publishers: vec![],
                 subscribers: vec!["/perception/detector/scan".to_string()],
+                ..Default::default()
             },
         );
         let path = |input: &[&str], lat: f64| PathContract {
@@ -1794,6 +1799,7 @@ mod monitor_tests {
                 msg_type: "std_msgs/msg/String".to_string(),
                 publishers: vec![],
                 subscribers: vec!["/perception/detector/scan".to_string()],
+                ..Default::default()
             },
         );
         let supervised = |input: &str| PathContract {
@@ -2188,6 +2194,7 @@ mod cyclonedds_type_capacity_tests {
                     msg_type: format!("pkg/msg/M{i}"),
                     publishers: vec![format!("/n/t{i}")],
                     subscribers: vec![],
+                    ..Default::default()
                 },
             );
         }
@@ -2198,6 +2205,7 @@ mod cyclonedds_type_capacity_tests {
                     srv_type: format!("pkg/action/A{i}"),
                     server: vec![format!("/n/a{i}")],
                     client: vec![],
+                    ..Default::default()
                 },
             );
         }

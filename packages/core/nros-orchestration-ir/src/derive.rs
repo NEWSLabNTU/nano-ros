@@ -1317,6 +1317,7 @@ mod tests {
                 msg_type: "std_msgs/Int32".into(),
                 publishers: vec!["/control_node/cmd".into()],
                 subscribers: vec![],
+                ..Default::default()
             },
         );
         topics.insert(
@@ -1325,6 +1326,7 @@ mod tests {
                 msg_type: "std_msgs/Int32".into(),
                 publishers: vec!["/telem_node/status".into()],
                 subscribers: vec![],
+                ..Default::default()
             },
         );
         let mut node_paths = std::collections::BTreeMap::new();
@@ -1788,6 +1790,7 @@ mod tests {
                 msg_type: "std_msgs/Int32".into(),
                 publishers: vec!["/slow_node/out".into()],
                 subscribers: vec![],
+                ..Default::default()
             },
         );
         m.contracts.node_paths.insert(
@@ -1868,6 +1871,7 @@ mod tests {
                     msg_type: "std_msgs/Int32".into(),
                     publishers: vec![out.clone()],
                     subscribers: vec![],
+                    ..Default::default()
                 },
             );
             m.contracts.node_paths.insert(
@@ -2133,6 +2137,7 @@ mod tests {
                     msg_type: "std_msgs/Int32".into(),
                     publishers: vec![out.clone()],
                     subscribers: vec![],
+                    ..Default::default()
                 },
             );
             m.contracts.node_paths.insert(
