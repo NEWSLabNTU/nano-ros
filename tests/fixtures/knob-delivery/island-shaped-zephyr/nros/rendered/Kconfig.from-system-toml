@@ -237,6 +237,10 @@ config NROS_PARAMS_STORE
 config NROS_PUBSUB_QOS_DEPTH
     int
 
+# RMW_GRAPH_INTROSPECTION not stated: the module default (`knobs rmw.graph_introspection`, `-DNROS_OVERRIDE_RMW_GRAPH_INTROSPECTION`)
+config NROS_RMW_GRAPH_INTROSPECTION
+    bool
+
 # RMW_SUBSCRIBER_SLOTS not stated: the module default (`knobs rmw.subscriber_slots`, `-DNROS_OVERRIDE_RMW_SUBSCRIBER_SLOTS`)
 config NROS_RMW_SUBSCRIBER_SLOTS
     int
