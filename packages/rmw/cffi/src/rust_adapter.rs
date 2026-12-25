@@ -969,6 +969,9 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         // GitHub #7382 -- the present bit plus the Data ID, from the same struct.
         companion_data_id: unsafe { options.as_ref() }
             .and_then(|o| crate::e2e_companion_from_c(o.e2e_companion)),
+        // Subscription-only; a publisher states neither.
+        companion_max_latency_ms: None,
+        companion_plain: false,
         // GitHub #6038 -- the C RMW ABI carries no Data ID: no backend
         // written in C has a safety tail to seed with one.
         data_id: 0,
@@ -1189,6 +1192,9 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
             crate::written_name::lookup(original, &mut companion_written_buf)
         }),
     };
+    let (companion_max_latency_ms, companion_plain) = opts.map_or((None, false), |o| {
+        crate::e2e_receive_from_c(o.e2e_companion, o.e2e_max_latency_ms)
+    });
     let topic = TopicInfo {
         name,
         type_name: unsafe { cstr_to_str(type_name) },
@@ -1213,6 +1219,9 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         companion_of,
         // GitHub #7325 -- the present bit plus the Data ID, from the same struct.
         companion_data_id: opts.and_then(|o| crate::e2e_companion_from_c(o.e2e_companion)),
+        // GitHub #7719 -- the bound and the plain bit, from the same struct.
+        companion_max_latency_ms,
+        companion_plain,
         // GitHub #6038 -- the C RMW ABI carries no Data ID: no backend
         // written in C has a safety tail to seed with one.
         data_id: 0,

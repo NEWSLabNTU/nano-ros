@@ -103,6 +103,14 @@ pub struct TopicInfo<'a> {
     ///   the same QoS. A backend that cannot send frames refuses the
     ///   publisher (`Unsupported`).
     pub companion_data_id: Option<u16>,
+    /// A companion subscription's latency bound in ms (the one it states,
+    /// else its contract's `max_latency`), which its backend judges every
+    /// frame against; `None` for no bound. Ignored by every other endpoint.
+    pub companion_max_latency_ms: Option<u32>,
+    /// True for a companion subscription that is never told a verdict (a
+    /// plain one): its backend withholds a repeated or late message from it
+    /// rather than pass it off as good. Ignored by every other endpoint.
+    pub companion_plain: bool,
     /// The E2E Data ID of this endpoint's safety tail (`safety-e2e`): the
     /// value the backend folds into each frame's CRC as an implicit seed, so
     /// a frame from an endpoint stating another Data ID fails its CRC at the
@@ -135,6 +143,8 @@ impl<'a> TopicInfo<'a> {
             source_name: None,
             companion_of: None,
             companion_data_id: None,
+            companion_max_latency_ms: None,
+            companion_plain: false,
             data_id: 0,
         }
     }
@@ -215,6 +225,18 @@ impl<'a> TopicInfo<'a> {
     /// companion frames of Data ID `data_id`: see [`Self::companion_data_id`].
     pub const fn with_companion_data_id(mut self, data_id: u16) -> Self {
         self.companion_data_id = Some(data_id);
+        self
+    }
+
+    /// How a companion subscription's frames are judged and handed on: see
+    /// [`Self::companion_max_latency_ms`] and [`Self::companion_plain`].
+    pub const fn with_companion_receive(
+        mut self,
+        max_latency_ms: Option<u32>,
+        plain: bool,
+    ) -> Self {
+        self.companion_max_latency_ms = max_latency_ms;
+        self.companion_plain = plain;
         self
     }
 }

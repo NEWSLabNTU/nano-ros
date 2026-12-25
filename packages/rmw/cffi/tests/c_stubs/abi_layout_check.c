@@ -48,8 +48,8 @@ _Static_assert(sizeof(rmw_qos_profile_t) == 24,
 /* phase-301 options structs — NULLable trailing create_* params. */
 _Static_assert(sizeof(rmw_publisher_options_t) == 8,
                "rmw_publisher_options_t size drifted (8)");
-_Static_assert(sizeof(rmw_subscription_options_t) == 12,
-               "rmw_subscription_options_t size drifted (12)");
+_Static_assert(sizeof(rmw_subscription_options_t) == 16,
+               "rmw_subscription_options_t size drifted (16)");
 
 /* issue 0331 — `nros_transport_ops_t` had NO layout assert on either side,
  * while `nros_rmw_cffi_set_custom_transport` bridged the C type to the Rust

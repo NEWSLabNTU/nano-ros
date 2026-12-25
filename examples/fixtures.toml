@@ -7330,6 +7330,23 @@ image = "freertos_cpp_deadline"
 codegen_out = "build-workspace-codegen/demo_bringup"
 cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "mps2-an385-freertos" }
 
+# GitHub #7719 -- the companion image on a FreeRTOS board (QEMU MPS2-AN385):
+# its contract carries /chatter as E2E companion frames, and its fault hook
+# reports a refused and a judged frame from the host companion talker.
+# Consumed by tests/freertos_companion_e2e.rs.
+[[workspace_fixture]]
+id = "workspace-safety-companion-freertos"
+platform = "freertos"
+# As workspace-safety-cpp-companion: a generated C++ entry with the Rust node
+# bundled into its runtime, built on the cmake road.
+lang = "cpp"
+rmw = "zenoh"
+dir = "examples/workspaces/safety"
+bringup = "src/demo_bringup"
+image = "freertos_companion"
+codegen_out = "build-workspace-codegen/demo_bringup"
+cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "mps2-an385-freertos" }
+
 # phase-331 W4 (RFC-0066) — the RMW AXIS over the language workspaces. Before
 # this, 85 of 87 workspace rows were zenoh: the RMW seam was exercised almost
 # entirely by single-node micro-examples, never by a workspace. Each cell gets

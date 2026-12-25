@@ -1929,7 +1929,12 @@ react to a refusal, for example by entering a safe state, cannot do so.
 On a plain image this is a warning, logged once when the subscription is
 created. On a safety image (one with a `supervise:` path) the safety profile
 denies it. When the subscribing node states `e2e: required` on the topic in
-its contract, it is an error on every image, and `[lints]` cannot lower it.
+its contract, the plain form is allowed only if the image has installed its
+fault sink by the time the subscription is created
+(`nros::companion::set_fault_hook`, or `rclc_e2e_companion_set_fault_callback`
+in C): every sample withheld from the subscription, and every frame refused,
+then reaches the sink. Without the sink it is an error on every image, and
+`[lints]` cannot lower it.
 
 The build bakes the level into the image's companion table, and the
 subscription applies it when it is created. A denied plain subscription
@@ -1952,6 +1957,14 @@ if ctx.refusal().is_some() {
 ```
 
 In C, register a `_validated` callback. In C++, use the safety subscription.
+
+On a topic a subscriber requires, installing the fault sink before the
+subscription is created is the other answer:
+
+```rust
+// register, before creating the subscription
+nros::companion::set_fault_hook(Some(sink));
+```
 
 If the component does not need to know about refusals, accept the plain form
 for this image in `system.toml`:

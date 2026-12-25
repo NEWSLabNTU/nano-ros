@@ -54,6 +54,19 @@ pub(crate) fn e2e_companion_from_c(field: u32) -> Option<u16> {
     (field & NROS_RMW_E2E_COMPANION_PRESENT as u32 != 0).then_some((field & 0xFFFF) as u16)
 }
 
+// GitHub #7719 -- a companion subscription's plain bit and bound, as the
+// backend side reads them back: `(max_latency_ms, plain)`.
+#[cfg(any(feature = "alloc", test))]
+pub(crate) fn e2e_receive_from_c(field: u32, max_latency_ms: u32) -> (Option<u32>, bool) {
+    if e2e_companion_from_c(field).is_none() {
+        return (None, false);
+    }
+    (
+        (max_latency_ms != 0).then_some(max_latency_ms),
+        field & NROS_RMW_E2E_COMPANION_PLAIN as u32 != 0,
+    )
+}
+
 #[cfg(test)]
 mod e2e_companion_field_tests {
     use super::*;
@@ -72,6 +85,24 @@ mod e2e_companion_field_tests {
             e2e_companion_to_c(Some(0)),
             0,
             "Data ID 0 is still a companion"
+        );
+    }
+
+    // GitHub #7719.
+    #[test]
+    fn the_plain_bit_and_bound_round_trip_and_leave_the_data_id_alone() {
+        let plain = e2e_companion_to_c(Some(0x0101)) | NROS_RMW_E2E_COMPANION_PLAIN as u32;
+        assert_eq!(e2e_companion_from_c(plain), Some(0x0101));
+        assert_eq!(e2e_receive_from_c(plain, 250), (Some(250), true));
+        assert_eq!(
+            e2e_receive_from_c(e2e_companion_to_c(Some(7)), 0),
+            (None, false),
+            "0 ms is no bound"
+        );
+        assert_eq!(
+            e2e_receive_from_c(NROS_RMW_E2E_COMPANION_PLAIN as u32, 250),
+            (None, false),
+            "nothing without the present bit"
         );
     }
 }
@@ -3486,8 +3517,16 @@ impl Session for CffiSession {
             // phase-519 W3 — the declared arrival rate (RFC-0074).
             arrival_rate_mhz: topic.arrival_rate_mhz,
             // GitHub #7325 -- a companion subscription must reach the backend as
-            // one; carried as the present bit plus the Data ID.
-            e2e_companion: e2e_companion_to_c(topic.companion_data_id),
+            // one; carried as the present bit plus the Data ID, and (GitHub
+            // #7719) the plain bit.
+            e2e_companion: e2e_companion_to_c(topic.companion_data_id)
+                | if topic.companion_data_id.is_some() && topic.companion_plain {
+                    NROS_RMW_E2E_COMPANION_PLAIN as u32
+                } else {
+                    0
+                },
+            // GitHub #7719 -- the bound its backend judges each frame against.
+            e2e_max_latency_ms: topic.companion_max_latency_ms.unwrap_or(0),
         };
 
         let mut sub_state = CffiSubscription {

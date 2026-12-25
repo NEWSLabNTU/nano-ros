@@ -192,6 +192,19 @@ struct rclc_goal_uuid_t;
 #define RCLC_E2E_COMPANION_PLAIN_ALLOW 2
 
 /**
+ * A plain subscription on the topic is created only if the fault callback
+ * (`rclc_e2e_companion_set_fault_callback`) is installed by then, so every
+ * sample withheld from it is reported; refused otherwise. What a topic a
+ * subscriber requires gets.
+ */
+#define RCLC_E2E_COMPANION_PLAIN_DENY_WITHOUT_SINK 3
+
+/**
+ * `age_ms` of a judged frame whose age cannot be judged.
+ */
+#define RCLC_E2E_COMPANION_AGE_UNKNOWN UINT32_MAX
+
+/**
  * Live registrations, process-wide, across both the C and C++ APIs. Nine
  * event kinds carry a slot: up to four per publisher, five
  * per subscription. See the module doc for why 16.
@@ -729,6 +742,12 @@ typedef enum rclc_e2e_companion_fault_kind_t {
    * An intact frame carrying another Data ID.
    */
   RCLC_E2E_COMPANION_WRONG_DATA_ID = 4,
+  /**
+   * A frame that carried a message whose verdict is not valid: see
+   * `lost`, `repeated`, `late`, `age_ms`, `publisher_changed` and
+   * `withheld`.
+   */
+  RCLC_E2E_COMPANION_JUDGED = 5,
 } rclc_e2e_companion_fault_kind_t;
 
 /**
@@ -2307,14 +2326,16 @@ typedef struct rclc_e2e_companion_topic_t {
    * What a plain subscription on this topic gets (one registered without
    * the `_validated` form, so never told about a refused frame):
    * `RCLC_E2E_COMPANION_PLAIN_WARN` (0, a row that leaves it out),
-   * `RCLC_E2E_COMPANION_PLAIN_DENY` or `RCLC_E2E_COMPANION_PLAIN_ALLOW`.
+   * `RCLC_E2E_COMPANION_PLAIN_DENY`, `RCLC_E2E_COMPANION_PLAIN_ALLOW` or
+   * `RCLC_E2E_COMPANION_PLAIN_DENY_WITHOUT_SINK`.
    * A generated entry sets it from the image's lint level (NROS-0067).
    */
   uint8_t plain;
 } rclc_e2e_companion_topic_t;
 
 /**
- * A companion frame that could not be delivered.
+ * A companion frame that was not valid: refused (no message delivered), or
+ * judged (`RCLC_E2E_COMPANION_JUDGED`: a message whose verdict is not valid).
  */
 typedef struct rclc_e2e_companion_fault_t {
   /**
@@ -2323,7 +2344,7 @@ typedef struct rclc_e2e_companion_fault_t {
    */
   const char *topic;
   /**
-   * Why the frame was refused.
+   * Why the frame was refused, or `RCLC_E2E_COMPANION_JUDGED`.
    */
   enum rclc_e2e_companion_fault_kind_t kind;
   /**
@@ -2343,13 +2364,51 @@ typedef struct rclc_e2e_companion_fault_t {
    */
   uint16_t expected;
   /**
-   * Frames this subscription has refused so far, this one included.
+   * Frames this subscription has refused so far, this one included when
+   * it is refused.
    */
   uint32_t refused;
+  /**
+   * The Data ID the subscription expects (every kind).
+   */
+  uint16_t data_id;
+  /**
+   * `RCLC_E2E_COMPANION_JUDGED`: the frame was repeated or reordered.
+   */
+  bool repeated;
+  /**
+   * `RCLC_E2E_COMPANION_JUDGED`: older than the subscription's latency
+   * bound, or of unknown age under one.
+   */
+  bool late;
+  /**
+   * `RCLC_E2E_COMPANION_JUDGED`: the first frame of another publisher.
+   */
+  bool publisher_changed;
+  /**
+   * `RCLC_E2E_COMPANION_JUDGED`: the message was NOT delivered, because
+   * the subscription is a plain one and the frame is repeated or late.
+   */
+  bool withheld;
+  /**
+   * `RCLC_E2E_COMPANION_JUDGED`: frames lost just before this one
+   * (saturated); else 0.
+   */
+  uint32_t lost;
+  /**
+   * `RCLC_E2E_COMPANION_JUDGED`: the frame's age in ms, or
+   * `RCLC_E2E_COMPANION_AGE_UNKNOWN`; else 0.
+   */
+  uint32_t age_ms;
+  /**
+   * Frames this subscription has reported so far, refused or judged, this
+   * one included.
+   */
+  uint32_t reported;
 } rclc_e2e_companion_fault_t;
 
 /**
- * The function told about every companion frame a subscription refuses.
+ * The function told about every companion frame that is not valid.
  * `fault` is valid only during the call; `context` is what was registered.
  */
 typedef void (*rclc_e2e_companion_fault_callback_t)(const struct rclc_e2e_companion_fault_t *fault,
@@ -5910,7 +5969,7 @@ rcl_ret_t rclc_polling_action_server_set_get_result_wake_callback(struct rclc_po
  *
  * Returns `RCL_RET_INVALID_ARGUMENT` for a NULL array with rows, or a row
  * whose topic is NULL or not absolute (`/...`) or whose `plain` is not one of
- * the three `RCLC_E2E_COMPANION_PLAIN_*` values, and `RCL_RET_UNSUPPORTED`
+ * the four `RCLC_E2E_COMPANION_PLAIN_*` values, and `RCL_RET_UNSUPPORTED`
  * without the `safety-e2e` capability.
  *
  * ```c
@@ -5929,11 +5988,13 @@ rcl_ret_t rclc_e2e_companion_set_table(const struct rclc_e2e_companion_topic_t *
                                        size_t count);
 
 /**
- * Set the function told about every companion frame a subscription refuses
- * (with `context` passed back), or clear it with NULL. It runs inside the
- * subscription's take, on the executor's thread, so refusals are reported
- * in arrival order between the messages delivered around them. Refusals are
- * also logged (the first, then every 64th) whether or not a callback is set.
+ * Set the function told about every companion frame that is not valid
+ * (with `context` passed back), or clear it with NULL: each refused frame,
+ * and each frame whose message has a verdict that is not valid
+ * (`RCLC_E2E_COMPANION_JUDGED`), once. It runs inside the subscription's
+ * take, on the executor's thread, so frames are reported in arrival order
+ * between the messages delivered around them. Every report is also logged
+ * (the first, then every 64th) whether or not a callback is set.
  *
  * Returns `RCL_RET_UNSUPPORTED` without the `safety-e2e` capability.
  *

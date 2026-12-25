@@ -920,13 +920,27 @@ typedef struct rmw_subscription_options_t {
      *  - NOT advisory: a backend that does not verify companion frames MUST
      *    refuse the subscription (`NROS_RMW_RET_UNSUPPORTED`). Opening it as an
      *    ordinary subscription would hand the caller frames it cannot decode,
-     *    so it would receive nothing and say nothing. */
+     *    so it would receive nothing and say nothing.
+     *  - `NROS_RMW_E2E_COMPANION_PLAIN` set: the subscription is never told a
+     *    verdict (a plain one), so the backend withholds a repeated or late
+     *    message from it rather than hand it on as a good one. Every frame
+     *    that is not valid is reported to the image-wide fault hook either
+     *    way. */
     uint32_t e2e_companion;
+    /** The latency bound, in ms, a companion subscription's backend judges
+     *  each frame against (the one the subscription states, else its
+     *  contract's `max_latency`); `0` = no bound. Read only when
+     *  `e2e_companion` is present. */
+    uint32_t e2e_max_latency_ms;
 } rmw_subscription_options_t;
 
 /** The present bit of `rmw_subscription_options_t.e2e_companion` and
  *  `rmw_publisher_options_t.e2e_companion`. */
 #define NROS_RMW_E2E_COMPANION_PRESENT 0x10000u
+
+/** The plain bit of `rmw_subscription_options_t.e2e_companion`: the
+ *  subscription is never told a verdict. */
+#define NROS_RMW_E2E_COMPANION_PLAIN 0x20000u
 
 /* ---- Standard QoS profile constants ---- */
 /*

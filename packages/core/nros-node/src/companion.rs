@@ -22,6 +22,13 @@
 
 use core::sync::atomic::{AtomicPtr, Ordering};
 
+// GitHub #7719 -- the image-wide sink every companion frame that is not valid
+// is reported to, so an application reaches it beside the table.
+#[cfg(feature = "safety-e2e")]
+pub use nros_rmw::companion::{
+    CompanionFault, FaultHook, FrameFault, Judged, Verdict, set_fault_hook,
+};
+
 /// One topic received as companion frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompanionTopic {
@@ -58,7 +65,7 @@ impl CompanionTopic {
 /// The build decides it per topic, from the image's lint level for
 /// `e2e-plain-subscription` (NROS-0067): a safety image denies it, others warn,
 /// the image's `[lints]` table may change either, and a subscriber that states
-/// `e2e: required` denies it on every image. A subscription with the safety
+/// `e2e: required` admits it only once the image's fault sink is installed. A subscription with the safety
 /// form is never affected.
 // GitHub #7556 follow-up (manager ruling 2026-12-23).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,6 +79,13 @@ pub enum PlainSubscription {
     Deny = 1,
     /// Created, with nothing logged.
     Allow = 2,
+    /// Created only if the image's fault sink is installed when the
+    /// subscription is registered
+    /// ([`set_fault_hook`], or
+    /// `rclc_e2e_companion_set_fault_callback` in C), so every sample withheld
+    /// from it, and every frame refused, is reported there; refused
+    /// otherwise. What a topic a subscriber requires (`e2e: required`) gets.
+    DenyWithoutSink = 3,
 }
 
 impl PlainSubscription {
@@ -82,6 +96,7 @@ impl PlainSubscription {
         match v {
             0 => Self::Warn,
             2 => Self::Allow,
+            3 => Self::DenyWithoutSink,
             _ => Self::Deny,
         }
     }

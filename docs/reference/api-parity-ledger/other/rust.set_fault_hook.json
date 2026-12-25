@@ -1,0 +1,5 @@
+{
+  "key": "rust:set_fault_hook",
+  "verdict": "extension",
+  "why": "GitHub #7719: the image-wide E2E fault hook (`nros::companion`), told about every companion frame that is not valid; rclcpp and rclrs have no E2E checks and so no counterpart. Installs the hook for every companion subscription in the process."
+}

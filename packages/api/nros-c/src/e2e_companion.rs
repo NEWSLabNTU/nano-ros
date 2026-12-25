@@ -1,15 +1,17 @@
 //! E2E companion frames for C and C++ nodes: which topics are received as
-//! companion frames, and the function told about every frame that cannot be
-//! delivered.
+//! companion frames, and the function told about every frame that is not
+//! valid.
 //!
 //! A stock ROS 2 publisher protected by the companion library sends each
 //! message of a protected topic again as a frame on `/si/e2e` plus the topic
 //! name. A callback subscription on a topic listed here receives those frames
 //! instead, checks each one and delivers the original message to the
 //! unchanged callback; a validated callback also gets the verdict. A frame
-//! that cannot be delivered (cut, corrupted, or carrying another Data ID) is
-//! never dropped silently: it is passed to the fault callback, on the thread
-//! that took it, in arrival order.
+//! that is not valid is never dropped silently: one that cannot be delivered
+//! (cut, corrupted, or carrying another Data ID) and one whose message is
+//! repeated, late, after a loss or from another publisher are each passed to
+//! the fault callback once, on the thread that took it, in arrival order. A
+//! plain callback is not handed a repeated or late message.
 //!
 //! Requires the `safety-e2e` capability (`NROS_SAFETY_E2E=ON`). A polling
 //! subscription on a listed topic is refused: its buffer has no room for the
@@ -35,7 +37,8 @@ pub struct rclc_e2e_companion_topic_t {
     /// What a plain subscription on this topic gets (one registered without
     /// the `_validated` form, so never told about a refused frame):
     /// `RCLC_E2E_COMPANION_PLAIN_WARN` (0, a row that leaves it out),
-    /// `RCLC_E2E_COMPANION_PLAIN_DENY` or `RCLC_E2E_COMPANION_PLAIN_ALLOW`.
+    /// `RCLC_E2E_COMPANION_PLAIN_DENY`, `RCLC_E2E_COMPANION_PLAIN_ALLOW` or
+    /// `RCLC_E2E_COMPANION_PLAIN_DENY_WITHOUT_SINK`.
     /// A generated entry sets it from the image's lint level (NROS-0067).
     pub plain: u8,
 }
@@ -47,6 +50,11 @@ pub const RCLC_E2E_COMPANION_PLAIN_WARN: u8 = 0;
 pub const RCLC_E2E_COMPANION_PLAIN_DENY: u8 = 1;
 /// A plain subscription on the topic is created, with nothing logged.
 pub const RCLC_E2E_COMPANION_PLAIN_ALLOW: u8 = 2;
+/// A plain subscription on the topic is created only if the fault callback
+/// (`rclc_e2e_companion_set_fault_callback`) is installed by then, so every
+/// sample withheld from it is reported; refused otherwise. What a topic a
+/// subscriber requires gets.
+pub const RCLC_E2E_COMPANION_PLAIN_DENY_WITHOUT_SINK: u8 = 3;
 
 /// Why a companion frame could not be delivered.
 #[repr(C)]
@@ -60,16 +68,21 @@ pub enum rclc_e2e_companion_fault_kind_t {
     RCLC_E2E_COMPANION_CRC_MISMATCH = 3,
     /// An intact frame carrying another Data ID.
     RCLC_E2E_COMPANION_WRONG_DATA_ID = 4,
+    /// A frame that carried a message whose verdict is not valid: see
+    /// `lost`, `repeated`, `late`, `age_ms`, `publisher_changed` and
+    /// `withheld`.
+    RCLC_E2E_COMPANION_JUDGED = 5,
 }
 
-/// A companion frame that could not be delivered.
+/// A companion frame that was not valid: refused (no message delivered), or
+/// judged (`RCLC_E2E_COMPANION_JUDGED`: a message whose verdict is not valid).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct rclc_e2e_companion_fault_t {
     /// The original topic (not the companion topic), NUL terminated. Valid
     /// only during the callback.
     pub topic: *const c_char,
-    /// Why the frame was refused.
+    /// Why the frame was refused, or `RCLC_E2E_COMPANION_JUDGED`.
     pub kind: rclc_e2e_companion_fault_kind_t,
     /// `RCLC_E2E_COMPANION_LENGTH_MISMATCH`: the payload bytes the header declares; else 0.
     pub declared: u32,
@@ -79,11 +92,36 @@ pub struct rclc_e2e_companion_fault_t {
     pub carried: u16,
     /// `RCLC_E2E_COMPANION_WRONG_DATA_ID`: the Data ID the subscription expects; else 0.
     pub expected: u16,
-    /// Frames this subscription has refused so far, this one included.
+    /// Frames this subscription has refused so far, this one included when
+    /// it is refused.
     pub refused: u32,
+    /// The Data ID the subscription expects (every kind).
+    pub data_id: u16,
+    /// `RCLC_E2E_COMPANION_JUDGED`: the frame was repeated or reordered.
+    pub repeated: bool,
+    /// `RCLC_E2E_COMPANION_JUDGED`: older than the subscription's latency
+    /// bound, or of unknown age under one.
+    pub late: bool,
+    /// `RCLC_E2E_COMPANION_JUDGED`: the first frame of another publisher.
+    pub publisher_changed: bool,
+    /// `RCLC_E2E_COMPANION_JUDGED`: the message was NOT delivered, because
+    /// the subscription is a plain one and the frame is repeated or late.
+    pub withheld: bool,
+    /// `RCLC_E2E_COMPANION_JUDGED`: frames lost just before this one
+    /// (saturated); else 0.
+    pub lost: u32,
+    /// `RCLC_E2E_COMPANION_JUDGED`: the frame's age in ms, or
+    /// `RCLC_E2E_COMPANION_AGE_UNKNOWN`; else 0.
+    pub age_ms: u32,
+    /// Frames this subscription has reported so far, refused or judged, this
+    /// one included.
+    pub reported: u32,
 }
 
-/// The function told about every companion frame a subscription refuses.
+/// `age_ms` of a judged frame whose age cannot be judged.
+pub const RCLC_E2E_COMPANION_AGE_UNKNOWN: u32 = u32::MAX;
+
+/// The function told about every companion frame that is not valid.
 /// `fault` is valid only during the call; `context` is what was registered.
 pub type rclc_e2e_companion_fault_callback_t =
     Option<unsafe extern "C" fn(fault: *const rclc_e2e_companion_fault_t, context: *mut c_void)>;
@@ -127,7 +165,7 @@ fn lookup(topic: &str) -> Option<nros_node::companion::CompanionRow> {
 ///
 /// Returns `RCL_RET_INVALID_ARGUMENT` for a NULL array with rows, or a row
 /// whose topic is NULL or not absolute (`/...`) or whose `plain` is not one of
-/// the three `RCLC_E2E_COMPANION_PLAIN_*` values, and `RCL_RET_UNSUPPORTED`
+/// the four `RCLC_E2E_COMPANION_PLAIN_*` values, and `RCL_RET_UNSUPPORTED`
 /// without the `safety-e2e` capability.
 ///
 /// ```c
@@ -168,7 +206,7 @@ pub unsafe extern "C" fn rclc_e2e_companion_set_table(
         if name.first() != Some(&b'/') || core::str::from_utf8(name).is_err() {
             return RCL_RET_INVALID_ARGUMENT;
         }
-        if row.plain > RCLC_E2E_COMPANION_PLAIN_ALLOW {
+        if row.plain > RCLC_E2E_COMPANION_PLAIN_DENY_WITHOUT_SINK {
             return RCL_RET_INVALID_ARGUMENT;
         }
     }
@@ -187,7 +225,7 @@ const TOPIC_COPY: usize = 257;
 
 #[cfg(feature = "safety-e2e")]
 fn bridge(f: &nros_rmw::companion::CompanionFault<'_>) {
-    use nros_rmw::companion::FrameFault;
+    use nros_rmw::companion::{FrameFault, Verdict};
     use rclc_e2e_companion_fault_kind_t::*;
     let cb = CALLBACK.load(Ordering::Acquire);
     if cb.is_null() {
@@ -201,41 +239,62 @@ fn bridge(f: &nros_rmw::companion::CompanionFault<'_>) {
     let n = f.topic.len().min(TOPIC_COPY - 1);
     name[..n].copy_from_slice(&f.topic.as_bytes()[..n]);
     let sat = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
-    let (kind, declared, received, carried, expected) = match f.fault {
-        FrameFault::ShortHeader { received } => {
-            (RCLC_E2E_COMPANION_SHORT_HEADER, 0, sat(received), 0, 0)
-        }
-        FrameFault::LengthMismatch { declared, received } => (
-            RCLC_E2E_COMPANION_LENGTH_MISMATCH,
-            declared,
-            sat(received),
-            0,
-            0,
-        ),
-        FrameFault::CrcMismatch => (RCLC_E2E_COMPANION_CRC_MISMATCH, 0, 0, 0, 0),
-        FrameFault::WrongDataId { carried, expected } => {
-            (RCLC_E2E_COMPANION_WRONG_DATA_ID, 0, 0, carried, expected)
-        }
-    };
-    let fault = rclc_e2e_companion_fault_t {
+    let mut fault = rclc_e2e_companion_fault_t {
         topic: name.as_ptr() as *const c_char,
-        kind,
-        declared,
-        received,
-        carried,
-        expected,
+        kind: RCLC_E2E_COMPANION_JUDGED,
+        declared: 0,
+        received: 0,
+        carried: 0,
+        expected: 0,
         refused: f.refused,
+        data_id: f.data_id,
+        repeated: false,
+        late: false,
+        publisher_changed: false,
+        withheld: false,
+        lost: 0,
+        age_ms: 0,
+        reported: f.reported,
     };
+    match f.verdict {
+        Verdict::Refused(FrameFault::ShortHeader { received }) => {
+            fault.kind = RCLC_E2E_COMPANION_SHORT_HEADER;
+            fault.received = sat(received);
+        }
+        Verdict::Refused(FrameFault::LengthMismatch { declared, received }) => {
+            fault.kind = RCLC_E2E_COMPANION_LENGTH_MISMATCH;
+            fault.declared = declared;
+            fault.received = sat(received);
+        }
+        Verdict::Refused(FrameFault::CrcMismatch) => {
+            fault.kind = RCLC_E2E_COMPANION_CRC_MISMATCH;
+        }
+        Verdict::Refused(FrameFault::WrongDataId { carried, expected }) => {
+            fault.kind = RCLC_E2E_COMPANION_WRONG_DATA_ID;
+            fault.carried = carried;
+            fault.expected = expected;
+        }
+        Verdict::Judged(j) => {
+            fault.repeated = j.repeated;
+            fault.late = j.late;
+            fault.publisher_changed = j.publisher_changed;
+            fault.withheld = j.withheld;
+            fault.lost = u32::try_from(j.lost).unwrap_or(u32::MAX);
+            fault.age_ms = j.age_ms.unwrap_or(RCLC_E2E_COMPANION_AGE_UNKNOWN);
+        }
+    }
     // SAFETY: `fault` and its topic live until the call returns; `context` is
     // what the caller registered.
     unsafe { cb(&fault, CONTEXT.load(Ordering::Acquire)) };
 }
 
-/// Set the function told about every companion frame a subscription refuses
-/// (with `context` passed back), or clear it with NULL. It runs inside the
-/// subscription's take, on the executor's thread, so refusals are reported
-/// in arrival order between the messages delivered around them. Refusals are
-/// also logged (the first, then every 64th) whether or not a callback is set.
+/// Set the function told about every companion frame that is not valid
+/// (with `context` passed back), or clear it with NULL: each refused frame,
+/// and each frame whose message has a verdict that is not valid
+/// (`RCLC_E2E_COMPANION_JUDGED`), once. It runs inside the subscription's
+/// take, on the executor's thread, so frames are reported in arrival order
+/// between the messages delivered around them. Every report is also logged
+/// (the first, then every 64th) whether or not a callback is set.
 ///
 /// Returns `RCL_RET_UNSUPPORTED` without the `safety-e2e` capability.
 ///
@@ -298,7 +357,7 @@ pub extern "C" fn rclc_e2e_set_time_base_valid(valid: bool) -> rcl_ret_t {
 mod tests {
     extern crate std;
     use super::*;
-    use nros_rmw::companion::{CompanionFault, FrameFault, report_fault};
+    use nros_rmw::companion::{CompanionFault, FrameFault, Judged, Verdict, report_fault};
     use std::{
         string::{String, ToString},
         vec,
@@ -336,7 +395,7 @@ mod tests {
             std::boxed::Box::leak(std::boxed::Box::new([rclc_e2e_companion_topic_t {
                 topic: c"/c_companion/trajectory".as_ptr(),
                 data_id: 1,
-                plain: 3,
+                plain: RCLC_E2E_COMPANION_PLAIN_DENY_WITHOUT_SINK + 1,
             }]));
         unsafe {
             assert_eq!(
@@ -378,8 +437,21 @@ mod tests {
         );
     }
 
-    /// (topic, kind, carried, expected, refused, context) per call.
-    type Seen = (String, u32, u16, u16, u32, usize);
+    /// (topic, kind, carried, expected, refused, context, data_id,
+    /// (repeated, late, withheld), lost, age_ms, reported) per call.
+    type Seen = (
+        String,
+        u32,
+        u16,
+        u16,
+        u32,
+        usize,
+        u16,
+        (bool, bool, bool),
+        u32,
+        u32,
+        u32,
+    );
     static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
 
     unsafe extern "C" fn record(fault: *const rclc_e2e_companion_fault_t, context: *mut c_void) {
@@ -395,11 +467,16 @@ mod tests {
             f.expected,
             f.refused,
             context as usize,
+            f.data_id,
+            (f.repeated, f.late, f.withheld),
+            f.lost,
+            f.age_ms,
+            f.reported,
         ));
     }
 
     #[test]
-    fn a_refused_frame_reaches_the_c_callback_with_its_reason_and_context() {
+    fn every_report_reaches_the_c_callback_with_its_verdict_and_context() {
         let ctx = 0x5eed_usize as *mut c_void;
         assert_eq!(
             unsafe { rclc_e2e_companion_set_fault_callback(Some(record), ctx) },
@@ -407,11 +484,28 @@ mod tests {
         );
         report_fault(&CompanionFault {
             topic: "/c_companion/gear_cmd",
-            fault: FrameFault::WrongDataId {
+            data_id: 0x0107,
+            verdict: Verdict::Refused(FrameFault::WrongDataId {
                 carried: 0xFEFE,
                 expected: 0x0107,
-            },
+            }),
             refused: 3,
+            reported: 3,
+        });
+        // GitHub #7719 -- a judged frame: late of unknown age, withheld.
+        report_fault(&CompanionFault {
+            topic: "/c_companion/gear_cmd",
+            data_id: 0x0107,
+            verdict: Verdict::Judged(Judged {
+                lost: 2,
+                repeated: false,
+                late: true,
+                age_ms: None,
+                publisher_changed: false,
+                withheld: true,
+            }),
+            refused: 3,
+            reported: 4,
         });
         assert_eq!(
             unsafe { rclc_e2e_companion_set_fault_callback(None, core::ptr::null_mut()) },
@@ -419,20 +513,43 @@ mod tests {
         );
         report_fault(&CompanionFault {
             topic: "/c_companion/gear_cmd",
-            fault: FrameFault::CrcMismatch,
+            data_id: 0x0107,
+            verdict: Verdict::Refused(FrameFault::CrcMismatch),
             refused: 4,
+            reported: 5,
         });
         assert_eq!(
             *SEEN.lock().unwrap(),
-            vec![(
-                "/c_companion/gear_cmd".to_string(),
-                rclc_e2e_companion_fault_kind_t::RCLC_E2E_COMPANION_WRONG_DATA_ID as u32,
-                0xFEFE,
-                0x0107,
-                3,
-                0x5eed
-            )],
-            "one call, with the reason, the Data IDs, the count and the context; none once cleared"
+            vec![
+                (
+                    "/c_companion/gear_cmd".to_string(),
+                    rclc_e2e_companion_fault_kind_t::RCLC_E2E_COMPANION_WRONG_DATA_ID as u32,
+                    0xFEFE,
+                    0x0107,
+                    3,
+                    0x5eed,
+                    0x0107,
+                    (false, false, false),
+                    0,
+                    0,
+                    3,
+                ),
+                (
+                    "/c_companion/gear_cmd".to_string(),
+                    rclc_e2e_companion_fault_kind_t::RCLC_E2E_COMPANION_JUDGED as u32,
+                    0,
+                    0,
+                    3,
+                    0x5eed,
+                    0x0107,
+                    (false, true, true),
+                    2,
+                    RCLC_E2E_COMPANION_AGE_UNKNOWN,
+                    4,
+                ),
+            ],
+            "one call per report, with the reason, the Data IDs, the verdict, the counts and \
+             the context; none once cleared"
         );
     }
 }

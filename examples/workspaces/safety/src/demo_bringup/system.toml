@@ -209,6 +209,17 @@ launch = "cpp_entry_param_deadline.launch.xml"
 board = "mps2-an385-freertos"
 launch = "cpp_deadline.launch.xml"
 
+# GitHub #7719 -- the linux_companion image's launch, built for a FreeRTOS
+# board: the companion table comes from companion.contract.yaml and the
+# freertos realization (companion.system.freertos.yaml), and the Rust node
+# installs the image-wide fault hook. Live test:
+# tests/freertos_companion_e2e.rs, against the host `e2e-fault-talker
+# companion`. 8190 = `alloc::port_of(FreertosMps2, Mixed, Safety)`.
+[image.freertos_companion]
+board = "mps2-an385-freertos"
+launch = "companion.launch.xml"
+locator = "tcp/10.0.2.2:8190"
+
 # phase-470 W5.b2 (issue 1288) — its entry and the west application around it
 # are GENERATED, under `build/<coord>/zephyr_rust_safety_entry/`. Deleting the
 # hand-written `src/zephyr_rust_safety_entry` IS the migration (RFC-0065 D13);
@@ -236,3 +247,10 @@ locator = "tcp/127.0.0.1:7467"
 
 [image.zephyr_rust_safety.knobs.memory]
 heap_bytes = 262144
+
+# SITE config for this board (RFC-0072 §5), for freertos_companion: the
+# netstack, and a connect budget, because QEMU's user network (slirp) can drop
+# a handshake frame under host load (GitHub #6895).
+[board_config."mps2-an385-freertos"]
+netstack = "lwip"
+connect_timeout_ms = 10000

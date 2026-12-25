@@ -1473,6 +1473,14 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         "freertos_fault_report",
         NonCell::Probe("a FreeRTOS mps2-an385 fault is named by function and line"),
     ),
+    // GitHub #7719.
+    (
+        "freertos_companion_e2e",
+        NonCell::Probe(
+            "the E2E fault hook on a FreeRTOS mps2-an385 image: a refused and a judged \
+             companion frame each reach it",
+        ),
+    ),
     (
         "freertos_posix_tick",
         NonCell::Probe("the FreeRTOS POSIX port's tick keeps host time while the tick is masked"),

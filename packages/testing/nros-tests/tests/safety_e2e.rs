@@ -488,7 +488,7 @@ fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: Zeno
     listener_cmd
         .env("NROS_COMPANION_DATA_ID", "257")
         .env("RUST_LOG", "info");
-    refused_companion_frames_arrive_in_order(&zenohd_unique, listener_cmd, "declarative");
+    refused_companion_frames_arrive_in_order(&zenohd_unique, listener_cmd, "declarative", false);
 }
 
 // GitHub #7556 follow-up (NROS-0067).
@@ -497,7 +497,8 @@ fn a_declarative_node_sees_refused_companion_frames_in_order(zenohd_unique: Zeno
 /// the topic and the safety form, and its callback is handed the intact
 /// frames' messages only. The four broken frames are refused by the backend,
 /// logged (the first, then every 64th) and never reach the callback, which is
-/// not told they existed.
+/// not told they existed; nor does the replayed frame 17 (data 18), which is
+/// withheld as repeated.
 #[rstest]
 fn a_plain_subscription_on_a_companion_topic_gets_verified_payloads_only(
     zenohd_unique: ZenohRouter,
@@ -531,9 +532,11 @@ fn a_plain_subscription_on_a_companion_topic_gets_verified_payloads_only(
         .env("RUST_LOG", "info");
     let _talker = ManagedProcess::spawn_image(talker_cmd, "e2e-companion-talker")
         .expect("start the companion talker");
+    // Data 18 is a replay of 17, which a plain subscription is not handed
+    // (GitHub #7719); 19 is the next message it is.
     let output = listener
-        .wait_for_output_pattern("data=17 ", Duration::from_secs(30))
-        .unwrap_or_else(|e| panic!("the plain listener did not receive data 17: {e:?}"));
+        .wait_for_output_pattern("data=19 ", Duration::from_secs(30))
+        .unwrap_or_else(|e| panic!("the plain listener did not receive data 19: {e:?}"));
     let output = format!("{startup}{output}");
 
     assert!(
@@ -542,8 +545,8 @@ fn a_plain_subscription_on_a_companion_topic_gets_verified_payloads_only(
         "one warning names the topic and the safety form:\n{output}"
     );
     assert!(
-        output.contains("E2E companion frame on '/chatter' refused"),
-        "the backend logs the refused frames:\n{output}"
+        output.contains("E2E companion frame on '/chatter' not valid"),
+        "the backend logs the frames that are not valid:\n{output}"
     );
     assert!(
         !output.contains("[SAFETY] REFUSED"),
@@ -565,9 +568,9 @@ fn a_plain_subscription_on_a_companion_topic_gets_verified_payloads_only(
         .position(|d| *d == 9)
         .unwrap_or_else(|| panic!("no message for data 9:\n{output}"));
     assert_eq!(
-        received[from..].iter().take(5).copied().collect::<Vec<_>>(),
-        [9, 11, 13, 15, 17],
-        "the intact frames' messages only, in order:\n{output}"
+        received[from..].iter().take(6).copied().collect::<Vec<_>>(),
+        [9, 11, 13, 15, 17, 19],
+        "the intact frames' messages only, in order, and not the replay of 17:\n{output}"
     );
 }
 
@@ -921,6 +924,7 @@ fn deadline_reacts_when_the_talker_stops(
 /// messages and see each of the four broken frames as a refusal, with its
 /// reason and count, in its place among the messages for data 9 to 17. No
 /// `NROS_COMPANION_DATA_ID` is set; only the generated table can make it pass.
+/// Its fault hook then reports the replay of frame 17 as judged repeated.
 #[rstest]
 fn a_generated_cpp_entry_installs_its_contract_companion_table(zenohd_unique: ZenohRouter) {
     use std::process::Command;
@@ -928,7 +932,12 @@ fn a_generated_cpp_entry_installs_its_contract_companion_table(zenohd_unique: Ze
     let entry = build_native_workspace_cpp_companion_entry().require("cpp companion entry");
     let mut listener_cmd = Command::new(entry);
     listener_cmd.env("RUST_LOG", "info");
-    refused_companion_frames_arrive_in_order(&zenohd_unique, listener_cmd, "generated-cpp-entry");
+    refused_companion_frames_arrive_in_order(
+        &zenohd_unique,
+        listener_cmd,
+        "generated-cpp-entry",
+        true,
+    );
 }
 
 // GitHub #7385.
@@ -937,7 +946,8 @@ fn a_generated_cpp_entry_installs_its_contract_companion_table(zenohd_unique: Ze
 /// companion table and registers a fault callback, and its validated callback
 /// subscription must hand over the intact frames' messages and report the
 /// four broken frames to the fault callback, each with its reason and count,
-/// in their places among the messages for data 9 to 17.
+/// in their places among the messages for data 9 to 17; the fault callback
+/// then reports the replay of frame 17 as judged repeated, with the Data ID.
 #[rstest]
 #[case::c("c")]
 #[case::cpp("cpp")]
@@ -952,7 +962,12 @@ fn c_and_cpp_listeners_see_refused_companion_frames_in_order(
         "cpp" => build_cpp_companion_listener().require("cpp companion listener"),
         other => unreachable!("no {other} companion listener"),
     };
-    refused_companion_frames_arrive_in_order(&zenohd_unique, Command::new(listener_path), lang);
+    refused_companion_frames_arrive_in_order(
+        &zenohd_unique,
+        Command::new(listener_path),
+        lang,
+        true,
+    );
 }
 
 /// Start `listener_cmd` and `e2e-fault-talker companion` on `router`, and
@@ -963,6 +978,7 @@ fn refused_companion_frames_arrive_in_order(
     router: &ZenohRouter,
     mut listener_cmd: std::process::Command,
     what: &str,
+    sink: bool,
 ) {
     use std::process::Command;
     let talker_path = build_native_e2e_fault_talker().require("e2e fault talker");
@@ -1023,6 +1039,34 @@ fn refused_companion_frames_arrive_in_order(
     assert_eq!(
         got, want,
         "[{what}] the callbacks for data 9 to 17, in order:\n{output}"
+    );
+    if sink {
+        assert_sink_reports_the_replay(&mut listener, what);
+    }
+}
+
+/// GitHub #7719 -- the listener's image-wide fault hook prints one
+/// `[E2E-SINK]` line for data 18, frame 17 replayed: judged repeated, handed
+/// to the safety subscription (not withheld), with the Data ID, and fifth of
+/// the frames reported, so the four refusals before it were reported too.
+fn assert_sink_reports_the_replay(listener: &mut ManagedProcess, what: &str) {
+    let want = "[E2E-SINK] topic=/chatter data_id=257 judged lost=0 repeated=true late=false \
+                publisher_changed=false withheld=false reported=5";
+    let output = listener
+        .wait_for_output_pattern(
+            "[E2E-SINK] topic=/chatter data_id=257 judged",
+            Duration::from_secs(30),
+        )
+        .unwrap_or_else(|e| panic!("[{what}] the fault hook did not report the replay: {e:?}"));
+    let judged: Vec<&str> = output
+        .lines()
+        .filter_map(|l| l.find("[E2E-SINK]").map(|i| l[i..].trim()))
+        .filter(|l| l.contains(" judged "))
+        .collect();
+    assert_eq!(
+        judged,
+        [want],
+        "[{what}] the replay is the one judged report:\n{output}"
     );
 }
 
