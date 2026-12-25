@@ -861,8 +861,11 @@ fn the_fully_stated_image_bounds_its_chain() {
     // streams' among them) and twice those of its own level (3: its own and
     // the two timers'), rlm's `RlmProofs.Rta.order_of_passes_min`: 7 × 41 where it was 41
     // once, + 6 × 41 = 246. 3 147 + 246 = 3 393, s = 1 881.
+    // Since GitHub #7796 `on_sample` also waits for the monitor check at the
+    // head of the pass its own release wakes, 3: 3 396. Its start is
+    // unchanged, since the check is now part of its own cost.
     let response = response.expect("the response is known");
-    assert_eq!(response, 1_780 + 41 + 341 + 979 + 6 + 6 * 41, "{r:#}");
+    assert_eq!(response, 1_780 + 41 + 341 + 979 + 6 + 6 * 41 + 3, "{r:#}");
     assert_eq!(
         r["verdict"]["bound"]["us"].as_u64(),
         Some(21_000 + 51_000 + response),
@@ -964,10 +967,10 @@ fn a_request_counts_ahead_of_the_job_when_it_is_released_by_its_start() {
         });
         bounded_response(&model)
     };
-    assert_eq!(at("2000us"), Some(3_393), "one request per service");
+    assert_eq!(at("2000us"), Some(3_396), "one request per service");
     // A second request to each of 11: 11 × (80 + 9 of overhead + 31 of its
     // wake's pass work), and one more tick of 3 µs.
-    assert_eq!(at("1700us"), Some(3_393 + 11 * (80 + 9 + 31) + 3));
+    assert_eq!(at("1700us"), Some(3_396 + 11 * (80 + 9 + 31) + 3));
 }
 
 // GitHub #7161 -- the wake-source effect, by hand. The executor's caller
@@ -1014,16 +1017,17 @@ fn the_callers_budget_adds_one_pass_of_its_level_ahead_of_the_job() {
             trigger: None,
         }],
     };
-    // Since GitHub #7475 (see `the_fully_stated_image_bounds_its_chain`) the
-    // control is 3 393. The caller budget's release is not of `on_sample`'s
-    // level, so it adds no pass to the count by its level, which is the
-    // smaller one here: + 40, 3 433.
+    // Since GitHub #7475 and #7796 (see
+    // `the_fully_stated_image_bounds_its_chain`) the control is 3 396. The
+    // caller budget's release is not of `on_sample`'s level, so it adds no
+    // pass to the count by its level, which is the smaller one here: + 40,
+    // 3 436.
     assert_eq!(
         route(Some(caller_budget)),
-        (Some(75_393 + 40), Some(3_393 + 40))
+        (Some(75_396 + 40), Some(3_396 + 40))
     );
     // The control: the same image with no wake source stated.
-    assert_eq!(route(None), (Some(75_393), Some(3_393)));
+    assert_eq!(route(None), (Some(75_396), Some(3_396)));
 }
 
 // GitHub #6820: a pass runs a built-in service's callback once per

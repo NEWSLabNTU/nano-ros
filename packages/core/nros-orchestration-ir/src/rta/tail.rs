@@ -372,6 +372,11 @@ pub(super) struct PieceLoad {
     /// straight after the job, so it delays `me`'s later jobs as part of
     /// their own demand and never the job that released it.
     pub own: u64,
+    // GitHub #7796.
+    /// The work each of `me`'s own jobs waits for in the pass its release
+    /// wakes, before it starts: the head of that pass (the contract-monitor
+    /// check), µs. Part of the job's own cost.
+    pub head: u64,
 }
 
 impl PieceLoad {
@@ -539,11 +544,14 @@ fn unspaced_requests(p: &TailPiece, unstated: &[&str]) -> Gap {
 /// the boot level the monitor check and its reaction-hook calls), once per
 /// release of the level: a release of one of its callbacks or a request to a
 /// built-in service it serves, each at its own rate. The work a callback's
-/// release costs runs at the end of its pass, in the same hold straight
-/// after the callback, so it is part of that callback's job: charged at the
-/// callback's own release. What `me`'s own job releases cannot delay that
-/// job, so it is `me`'s own per-job demand ([`PieceLoad::own`]), never a
-/// load on it. A request keeps its own release. Each rides a job already charged its overheads. A
+/// release costs is part of that callback's job: charged at the callback's
+/// own release. Its end (chores, idle polls) runs in the same hold straight
+/// after the callback, so `me`'s own end cannot delay the job that released
+/// it: `me`'s own per-job demand on its later jobs ([`PieceLoad::own`]),
+/// never a load on it. Its head (the monitor check and its hook calls) runs
+/// before the pass's callbacks, so every job of `me` waits for the head of
+/// the pass its release wakes: part of the job's own cost
+/// ([`PieceLoad::head`], GitHub #7796). A request keeps its own release. Each rides a job already charged its overheads. A
 /// wake that releases none of the level's members is a named source the
 /// executor states, charged as a job of its own by [`super::wake`]. A core
 /// with no tail piece runs no executor pass and gets none.
@@ -575,7 +583,7 @@ pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, R
             .filter(|lp| piece_level(core, lp) == l)
             .map(|lp| &lp.piece)
             .collect();
-        let pass = hold_work(
+        let hold = hold_work(
             core,
             l,
             &pieces,
@@ -584,11 +592,21 @@ pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, R
             &mut evidence,
             &mut charged,
         )?;
+        let (head, pass) = (hold.head, hold.total());
         for t in core.tasks.iter().filter(|t| t.level == l) {
             match (t.service, t.arrival) {
                 (super::Service::Direct, Some(a)) if a.period_us > 0 => {
-                    if t.name == me.name {
+                    if t.name == me.name && super::is_monitor_check(me) {
+                        // The check is the head of its own pass, and the hook
+                        // calls it makes run after it: none of it delays the
+                        // check's own job, only its later ones.
                         out.own = out.own.saturating_add(pass);
+                    } else if t.name == me.name {
+                        // GitHub #7796 -- the head of the pass its own
+                        // release wakes runs before the job, every job; the
+                        // end runs after it, so delays only its later jobs.
+                        out.head = out.head.saturating_add(head);
+                        out.own = out.own.saturating_add(hold.end);
                     } else {
                         out.push_ride(
                             Load {
@@ -679,7 +697,7 @@ pub(super) fn one_tail(core: &Core, l: usize) -> u64 {
         &mut Vec::new(),
         &mut Vec::new(),
     )
-    .unwrap_or(0);
+    .map_or(0, Hold::total);
     ticks.saturating_add(hold)
 }
 
@@ -696,7 +714,7 @@ fn hold_work<'a>(
     gaps: &mut Vec<Gap>,
     evidence: &mut Vec<Evidence>,
     charged: &mut Vec<&'a Option<super::Term>>,
-) -> Result<u64, Refusal> {
+) -> Result<Hold, Refusal> {
     let ov = &core.overheads;
     let is_boot = core.boot_level.is_none_or(|b| b == l);
     let chores = match &ov.pass_chores {
@@ -760,7 +778,34 @@ fn hold_work<'a>(
     } else {
         0
     };
-    Ok(chores + polls + check + reactions)
+    // GitHub #7796 -- the check and the hook calls it makes run at the head
+    // of the pass, after the wait returns and before the scan for ready work
+    // (the spin's `owned_prelude` calls `run_contract_monitors` there); the
+    // chores and idle polls run after the pass's callbacks.
+    Ok(Hold {
+        head: check + reactions,
+        end: chores + polls,
+    })
+}
+
+// GitHub #7796.
+/// The work one hold of a level's lock does besides its pieces, split by
+/// where in the pass it runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Hold {
+    /// Before the pass's callbacks: the contract-monitor check and the
+    /// reaction-hook calls it can make (boot level only). The job whose
+    /// release woke the pass waits for it.
+    pub head: u64,
+    /// After the pass's callbacks: the chores and the idle polls.
+    pub end: u64,
+}
+
+impl Hold {
+    /// The whole hold.
+    pub fn total(self) -> u64 {
+        self.head.saturating_add(self.end)
+    }
 }
 
 /// The measuring runs of the `charged` terms, each once.
@@ -957,7 +1002,8 @@ pub(super) fn pass_tail_blocking(core: &Core, me: &Task) -> Result<Option<TailCh
             &mut evidence,
             &mut charged,
         )
-        .map_err(TailStop::Refused)?;
+        .map_err(TailStop::Refused)?
+        .total();
         let pieces_us = match whole {
             Some(true) => {
                 // The callback of this level in progress when the tail began.
