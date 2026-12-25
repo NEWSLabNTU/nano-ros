@@ -594,6 +594,10 @@ KNOB_CLASS = {
     "NROS_RMW_MATCHED_ONLY_WIRE": (
         "infra",
         "a 0/1 flag, not a size: matched-only wire publish, opt-in per image"),
+    # GitHub #7709 -- an image's choice, on unless stated off; no derivation.
+    "NROS_RMW_GRAPH_INTROSPECTION": (
+        "infra",
+        "a 0/1 flag, not a size: the image's own graph queries, opt-out per image"),
     "NROS_EXTRA_BOARD_PATH": ("infra", "extra board search roots"),
     "NROS_HOME": ("infra", "path"),
     "NROS_MODEL_DIR": ("infra", "path"),

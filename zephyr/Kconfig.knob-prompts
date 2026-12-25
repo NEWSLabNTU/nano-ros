@@ -173,6 +173,9 @@ config NROS_PARAMS_STORE
 config NROS_PUBSUB_QOS_DEPTH
     int "QoS history depth the arena budgets per subscription"
 
+config NROS_RMW_GRAPH_INTROSPECTION
+    bool "Let the image's own code query the ROS graph"
+
 config NROS_RMW_SUBSCRIBER_SLOTS
     int "Static subscription-handle slots (no_std targets) (-1 = derive)"
 
