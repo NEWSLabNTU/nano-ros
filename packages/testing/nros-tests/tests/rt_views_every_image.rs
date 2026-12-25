@@ -39,6 +39,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use nros_rt_driver::{Emit, LevelsTo};
@@ -46,6 +51,42 @@ use nros_tests::{fixtures, project_root};
 
 /// Where a CMake or Zephyr build records its entries' levels.
 const RECORD: &str = "nros/rt-record.txt";
+
+/// How long one image's seven `nros rt` calls may take. Unloaded they take
+/// well under a second; this is room for a fully loaded runner, and an image
+/// over it is named in the failure with its time.
+const PER_IMAGE: Duration = Duration::from_secs(30);
+
+/// The most images rendered at once. Each render is seven short CLI spawns,
+/// so a few in parallel use the host without crowding the tests beside it.
+const MAX_WORKERS: usize = 8;
+
+/// How many images render at once, for `images` to render.
+fn workers(images: usize, parallelism: usize) -> usize {
+    parallelism.clamp(1, MAX_WORKERS).min(images).max(1)
+}
+
+/// What the whole render may take: one [`PER_IMAGE`] per round of `workers`
+/// images. The budget grows with the lane's image count, so the biggest lane
+/// is held to the same per-image rate as the smallest. The nextest override
+/// for this binary is only a backstop above it.
+fn budget(images: usize, workers: usize) -> Duration {
+    // At least one round: spawning the workers and finding nothing to do
+    // takes time too, and a lane with no images must not fail on it.
+    let rounds = images.div_ceil(workers.max(1)).max(1);
+    PER_IMAGE * u32::try_from(rounds).unwrap_or(u32::MAX)
+}
+
+/// What is wrong with an image's render time, if anything.
+fn slow(image: &str, took: Duration) -> Option<String> {
+    (took > PER_IMAGE).then(|| {
+        format!(
+            "{image}: its four views took {:.1} s, over the {} s an image may take",
+            took.as_secs_f64(),
+            PER_IMAGE.as_secs()
+        )
+    })
+}
 
 /// One recorded entry: the directory its levels go to, and its image name.
 type Entry = (PathBuf, String);
@@ -370,12 +411,55 @@ fn every_built_image_renders_the_four_rt_views() {
             without_levels.join("\n  ")
         );
     }
+    // The images render in parallel, each timed on its own, so the run's time
+    // follows the work and a slow image is named rather than timing out the
+    // whole test.
+    let images: Vec<(&Entry, &BTreeSet<&'static str>)> = found.iter().collect();
+    let parallelism = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let workers = workers(images.len(), parallelism);
+    let budget = budget(images.len(), workers);
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<(usize, Vec<String>, Duration)>> = Mutex::new(Vec::new());
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(((rt_dir, image), levels)) = images.get(i) else {
+                        break;
+                    };
+                    let t = Instant::now();
+                    let problems = render_all(&cli, rt_dir, image, levels);
+                    let took = t.elapsed();
+                    results.lock().unwrap().push((i, problems, took));
+                }
+            });
+        }
+    });
+    let took = started.elapsed();
+    let mut results = results.into_inner().unwrap();
+    results.sort_by_key(|(i, ..)| *i);
+    // Every image found was rendered: a worker that stopped early would leave
+    // an image unchecked and the test green.
+    assert_eq!(
+        results.len(),
+        images.len(),
+        "{} image(s) wrote levels but only {} were rendered",
+        images.len(),
+        results.len()
+    );
     let mut rendered = 0;
-    for ((rt_dir, image), levels) in &found {
-        let problems = render_all(&cli, rt_dir, image, levels);
+    for (i, mut problems, image_took) in results {
+        let ((rt_dir, image), _) = images[i];
+        problems.extend(slow(image, image_took));
         if problems.is_empty() {
             rendered += 1;
-            eprintln!("  ok  {image} ({})", rt_dir.display());
+            eprintln!(
+                "  ok  {image} ({:.1} s, {})",
+                image_took.as_secs_f64(),
+                rt_dir.display()
+            );
         } else {
             fail.push(format!(
                 "{image} ({}):\n      {}",
@@ -385,11 +469,24 @@ fn every_built_image_renders_the_four_rt_views() {
         }
     }
     eprintln!(
-        "rt-views: {rendered} image(s) rendered, {} failed, {} without levels, {} out of lane",
+        "rt-views: {rendered} image(s) rendered, {} failed, {} without levels, {} out of lane; \
+         {:.1} s with {workers} at once, budget {} s",
         fail.len(),
         without_levels.len(),
-        skipped.len()
+        skipped.len(),
+        took.as_secs_f64(),
+        budget.as_secs()
     );
+    if took > budget {
+        fail.push(format!(
+            "rendering {} image(s), {workers} at once, took {:.1} s, over the {} s budget \
+             ({} s an image per round)",
+            images.len(),
+            took.as_secs_f64(),
+            budget.as_secs(),
+            PER_IMAGE.as_secs()
+        ));
+    }
     if !fail.is_empty() {
         let mut msg = fail.join("\n  ");
         if !unmet.is_empty() {
@@ -409,6 +506,26 @@ fn every_built_image_renders_the_four_rt_views() {
          {} recorded build(s) were read",
         builds.len()
     );
+}
+
+#[test]
+fn the_render_budget_grows_with_the_images_and_names_a_slow_one() {
+    // Workers never exceed the images or the cap, and never fall to zero.
+    assert_eq!(workers(3, 48), 3);
+    assert_eq!(workers(40, 48), MAX_WORKERS);
+    assert_eq!(workers(40, 2), 2);
+    assert_eq!(workers(0, 0), 1);
+    // One round per `workers` images, and never less than one.
+    assert_eq!(budget(0, 1), PER_IMAGE);
+    assert_eq!(budget(1, 1), PER_IMAGE);
+    assert_eq!(budget(8, 8), PER_IMAGE);
+    assert_eq!(budget(9, 8), PER_IMAGE * 2);
+    assert_eq!(budget(40, 8), PER_IMAGE * 5);
+    assert!(budget(80, 8) > budget(40, 8), "more images, more budget");
+    // A slow image is named with its time; one within the bound is not.
+    assert!(slow("img", PER_IMAGE).is_none());
+    let msg = slow("img", PER_IMAGE + Duration::from_secs(1)).expect("over the bound");
+    assert!(msg.starts_with("img:"), "{msg}");
 }
 
 #[test]
