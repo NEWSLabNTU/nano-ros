@@ -33,6 +33,11 @@ LOCK_CASES = 200
 # tail or of the callback). A seed of their own, after the format 3 cases.
 OWN_SEED = 7729
 OWN_CASES = 200
+# Format 5 cases (ros-contract v0.3.70: each task's releases proved or not).
+# Format 4 cases from a seed of their own, after the format 4 ones, each task
+# stating its releases `proved`, `unproved` or nothing.
+REL_SEED = 7803
+REL_CASES = 200
 CAP = 2000  # a busy period longer than this is not followed to its end
 
 
@@ -457,6 +462,18 @@ def main():
         sys.stdout.write(
             json.dumps(gen_case(rng, k, own_case=True), separators=(",", ":")) + "\n"
         )
+    rng = random.Random(REL_SEED)
+    base += OWN_CASES
+    for k in range(base, base + REL_CASES):
+        case = gen_case(rng, k, own_case=True)
+        case["format"] = 5
+        for t in case["facts"]["tasks"]:
+            roll = rng.random()
+            if roll < 0.25:
+                t["releases"] = "unproved"
+            elif roll < 0.5:
+                t["releases"] = "proved"
+        sys.stdout.write(json.dumps(case, separators=(",", ":")) + "\n")
 
 
 if __name__ == "__main__":
