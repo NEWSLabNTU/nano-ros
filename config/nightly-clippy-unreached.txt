@@ -22,7 +22,6 @@ packages/rmw/metadata/tests/param_watch_rust_harness.rs  # test target required-
 packages/rmw/metadata/tests/probe_launch_seeds.rs  # test target required-features = ["census-param-store-test"]
 packages/rmw/zenoh/nros-rmw-zenoh/src/e2e_fault.rs  # feature `e2e-fault-injection`
 packages/rmw/zenoh/nros-rmw-zenoh/tests/support/mod.rs  # used only by test targets gated #![cfg(feature = "platform-posix")]
-packages/rmw/zenoh/zpico-alloc/examples/heap_replay/engine.rs  # cfg(feature = "stats") in the heap_replay example
 packages/rmw/zenoh/zpico-sys/src/platform_smoltcp.rs  # orphan, nothing compiles it: delete under GitHub #7598
 packages/testing/nros-tests/bins/param-five-node/common/param_node.rs  # include!d by the param-five-node packages, which are their own cargo roots
 packages/testing/nros-tests/fixtures/borrowed-e2e/cpp/ffi_wrapper.rs  # copied into a scratch crate by the fixture's build.sh

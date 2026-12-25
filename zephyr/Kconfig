@@ -1054,9 +1054,10 @@ config NROS_MEMORY_HEAP_BYTES
     default 131072 if RUST
     default 65536
     help
-      Bytes of the application heap. On FreeRTOS it is heap_4's arena
-      (configTOTAL_HEAP_SIZE; the board build converts it to the KiB its
-      FreeRTOSConfig.h takes, and derives it when unset). On Zephyr it is the
+      Bytes of the application heap. On FreeRTOS it is the kernel heap's
+      arena, `ucHeap` (configTOTAL_HEAP_SIZE; the board build converts it to
+      the KiB its FreeRTOSConfig.h takes, and derives it when unset), which
+      nano-ros's TLSF heap (heap_tlsf.c) manages in place of heap_4. On Zephyr it is the
       nros heap arena, with the defaults below. ThreadX's byte pool is its
       own knob, threadx.byte_pool_bytes. On bare metal (mps2-an385, stm32f4)
       it is the platform crate's static free-list heap, read at compile time

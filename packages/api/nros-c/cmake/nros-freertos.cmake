@@ -20,7 +20,8 @@
 #       (phase-349 W3): defines `freertos_config` and hands upstream
 #       FREERTOS_PORT (its enum, e.g. GCC_ARM_CM3; the path spelling
 #       GCC/ARM_CM3 is a deprecated alias) and FREERTOS_HEAP (default
-#       heap_4). Upstream's target
+#       `tlsf`: nano-ros's O(1) heap, `heap_tlsf.c`; or `heap_<n>`, one of
+#       upstream's). Upstream's target
 #       is `freertos_kernel`. Optimised with -O2 -w (vendored code).
 #
 #   nros_freertos_family_config_dir(<out_var>)
@@ -416,7 +417,7 @@ function(nros_freertos_build_kernel)
         message(FATAL_ERROR "nros_freertos_build_kernel: PORT is required.")
     endif()
     if(NOT _NFBK_HEAP)
-        set(_NFBK_HEAP heap_4)
+        set(_NFBK_HEAP tlsf)
     endif()
     # #6050 -- the contract this function hands upstream is V11's: a
     # `freertos_config` INTERFACE target and the `A_CUSTOM_PORT` hook. A
@@ -487,7 +488,20 @@ function(nros_freertos_build_kernel)
     # for this one call (the entry may be a deprecated path, or a vendor
     # port's path that resolves to A_CUSTOM_PORT).
     set(FREERTOS_PORT "${_enum}")
-    string(REGEX REPLACE "^heap_" "" FREERTOS_HEAP "${_NFBK_HEAP}")
+    # GitHub #7706 -- `tlsf` is nano-ros's heap (the rlsf arena behind the
+    # kernel's heap API, `nros-platform-freertos/src/heap_tlsf.c`), handed to
+    # upstream as the custom heap file its FREERTOS_HEAP accepts. The platform
+    # reads NROS_FREERTOS_HEAP_TLSF to use the arena's realloc and refusal
+    # verdict, so the define goes where every TU sees it, as the cargo road
+    # defines it (nros-board-freertos/build.rs).
+    if(_NFBK_HEAP STREQUAL "tlsf")
+        get_filename_component(FREERTOS_HEAP
+            "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../../platform/nros-platform-freertos/src/heap_tlsf.c"
+            ABSOLUTE)
+        nros_freertos_config_define(NROS_FREERTOS_HEAP_TLSF=1)
+    else()
+        string(REGEX REPLACE "^heap_" "" FREERTOS_HEAP "${_NFBK_HEAP}")
+    endif()
     add_subdirectory("${FREERTOS_DIR}" "${CMAKE_BINARY_DIR}/nros-freertos-kernel"
                      EXCLUDE_FROM_ALL)
 

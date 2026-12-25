@@ -1454,6 +1454,10 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         NonCell::Probe("the FreeRTOS libc clock shims answer from the clock symbols"),
     ),
     (
+        "freertos_heap_tlsf",
+        NonCell::Probe("the FreeRTOS heap is the TLSF arena and the funnel answers its refusals"),
+    ),
+    (
         "freertos_malloc_lock",
         NonCell::Probe("no task runs inside another task's malloc on FreeRTOS"),
     ),

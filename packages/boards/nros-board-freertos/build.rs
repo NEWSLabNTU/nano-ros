@@ -6,7 +6,7 @@
 //!
 //! | Archive                  | Contents                                          |
 //! |--------------------------|---------------------------------------------------|
-//! | `libnros_freertos_kernel.a` | kernel core + port + heap_4 (`freertos_build::KERNEL_ARCHIVE`) |
+//! | `libnros_freertos_kernel.a` | kernel core + port + the TLSF heap, `heap_tlsf.c` (`freertos_build::KERNEL_ARCHIVE`) |
 //! | `liblwip.a`              | core + IPv4 + API + netif + ethernet + sys_arch   |
 //! | `libnros_platform_freertos.a` | C port providing the `nros_platform_*` ABI   |
 //! | `libfreertos_glue.a`     | `c/freertos_hooks.c` + `c/network_glue.c` + `c/freertos_task_glue.c` + `c/freertos_run_sched_tasks.c` + `../nros-board-common/c/nros_rtos_run_components.c` |
@@ -322,7 +322,12 @@ fn main() {
         println!("cargo:rerun-if-changed={}", asm.display());
         freertos.file(asm);
     }
-    freertos.file(freertos_dir.join("portable/MemMang/heap_4.c"));
+    // GitHub #7706 -- the kernel's heap is nano-ros's TLSF arena, not heap_4:
+    // the same `ucHeap`, but O(1) allocate and free, so the time the scheduler
+    // stays suspended no longer grows with fragmentation. `platform.c` reads
+    // `NROS_FREERTOS_HEAP_TLSF` (below) to use the arena's realloc and refusal
+    // verdict; the cmake road sets the same define (`nros_freertos_build_kernel`).
+    freertos.file(nros_build_paths::nros_platform_freertos_src().join("heap_tlsf.c"));
     // Issue 3034 -- the kernel states its static object sizes; every other
     // FreeRTOS archive this links (lwIP, platform, glue below, zenoh-pico in
     // zpico-sys) references the symbol for ITS sizes, so a TU that read a
@@ -423,6 +428,8 @@ fn main() {
     add_lwip_includes(&mut platform, &lwip_dir);
     platform.include(&nros_platform_cffi_include);
     apply_heap_kb(&mut platform);
+    // GitHub #7706 -- the kernel above is built with `heap_tlsf.c`.
+    platform.define("NROS_FREERTOS_HEAP_TLSF", "1");
     platform.file(nros_platform_freertos_dir.join("platform.c"));
     platform.file(nros_platform_freertos_dir.join("net.c"));
     platform.file(nros_platform_freertos_dir.join("timer.c"));

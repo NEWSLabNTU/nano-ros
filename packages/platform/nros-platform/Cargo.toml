@@ -91,7 +91,11 @@ platform-stm32f4 = [
 # `build.rs`; NuttX / Zephyr binaries pull the port through the
 # parent build system (make / west).
 platform-nuttx = ["dep:nros-platform-cffi"]
-platform-freertos = ["dep:nros-platform-cffi"]
+# GitHub #7706 -- and the rlsf arena behind the FreeRTOS heap API
+# (`freertos_heap.rs`, used by `nros-platform-freertos/src/heap_tlsf.c`).
+# `stats` for the same reason as on Zephyr below: the heap's free and
+# minimum-ever-free figures are derived from the arena's used and peak bytes.
+platform-freertos = ["dep:nros-platform-cffi", "dep:zpico-alloc", "zpico-alloc/stats"]
 platform-threadx = ["dep:nros-platform-cffi"]
 # phase-412 -- `zpico-alloc/stats` is NOT optional here. It is what makes
 # `nros_platform_heap_used_bytes()`/`_peak` able to answer about the arena
