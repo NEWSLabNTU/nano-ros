@@ -5,12 +5,11 @@
 //!
 //! ## Proofs
 //!
-//! 1. **`crc32_determinism`** — same input always produces same CRC
-//! 2. **`crc32_single_bit_detection`** — flipping any single bit in 1-byte data changes CRC
-//! 3. **`validator_sequence_monotonicity`** — normal message increments expected_seq
-//! 4. **`gap_detection_completeness`** — gap equals msg_seq - expected_seq when msg_seq > expected_seq
+//! 1. **`crc32_single_bit_detection`** — flipping any single bit in 1-byte data changes CRC
+//! 2. **`validator_sequence_monotonicity`** — normal message increments expected_seq
+//! 3. **`gap_detection_completeness`** — gap equals msg_seq - expected_seq when msg_seq > expected_seq
 //! - **`failing_crc_leaves_validator_unchanged`** — a frame whose CRC fails does not move the tracker
-//! 5. **`is_valid_correctness`** — is_valid iff gap==0, not duplicate, CRC checked and good
+//! 4. **`is_valid_correctness`** — is_valid iff gap==0, not duplicate, CRC checked and good
 //!
 //! ## Trust levels
 //!
@@ -185,21 +184,6 @@ pub open spec fn integrity_is_valid(s: IntegrityStatusGhost) -> bool {
 // ======================================================================
 // CRC-32 Proofs
 // ======================================================================
-
-/// **Proof 1: `crc32_determinism`**
-///
-/// CRC-32 is a pure function: the same input always produces the same output.
-/// This is trivially true for spec functions (no side effects), but stating it
-/// explicitly documents the requirement from AUTOSAR E2E Profile specifications.
-///
-/// Safety relevance: CRC-based error detection requires determinism —
-/// sender and receiver must compute the same CRC for the same payload.
-proof fn crc32_determinism(data: Seq<u8>)
-    ensures
-        crc32_spec(data) == crc32_spec(data),
-{
-    // Trivially true — spec functions are pure
-}
 
 /// **Proof 2: `crc32_single_bit_detection`**
 ///

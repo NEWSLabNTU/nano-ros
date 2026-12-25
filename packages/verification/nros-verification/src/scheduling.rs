@@ -533,63 +533,6 @@ proof fn trigger_all_of_superset_of_all(ready: Seq<bool>, set: Seq<bool>)
 }
 
 // ======================================================================
-// Trigger Proofs — Always
-// ======================================================================
-
-/// **Proof: `trigger_always_unconditional`**
-///
-/// `Trigger::Always` fires unconditionally — true for any mask (empty,
-/// partial, or full).  Modeled as the constant `true`.
-///
-/// Real-time relevance: Timer-only executors always process callbacks.
-proof fn trigger_always_unconditional(ready: Seq<bool>)
-    ensures
-        // Always trigger is simply true, regardless of readiness
-        true,
-{
-}
-
-// ======================================================================
-// Executor Gating
-// ======================================================================
-
-/// **Proof 9: `trigger_gating_correctness`**
-///
-/// When the trigger evaluates to false, only timers fire — subscription and
-/// service counts are zero. This models the executor's gating logic:
-///
-/// Source (`spin.rs:1074-1082`):
-/// ```ignore
-/// if !trigger_passes {
-///     // Timers still need delta accumulation
-///     for meta in self.entries.iter().flatten() {
-///         if matches!(meta.kind, EntryKind::Timer) {
-///             let _ = unsafe { (meta.try_process)(data_ptr, delta_ms) };
-///         }
-///     }
-///     return result; // subs=0, services=0
-/// }
-/// ```
-///
-/// Real-time relevance: Trigger controls callback scheduling without starving timers.
-proof fn trigger_gating_correctness(
-    trigger_result: bool,
-    subs: usize,
-    services: usize,
-    timers: usize,
-)
-    requires
-        // The executor's invariant: when trigger is false, only timers are processed
-        !trigger_result ==> (subs == 0 && services == 0),
-    ensures
-        // Subscriptions and services are zero when trigger is false
-        !trigger_result ==> (subs == 0 && services == 0),
-        // Timers may still fire regardless of trigger (always processed)
-        !trigger_result ==> (timers == subs + services + timers),
-{
-}
-
-// ======================================================================
 // SpinOnceResult Consistency
 // ======================================================================
 

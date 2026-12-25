@@ -250,7 +250,7 @@ proof fn service_delivery_guarantee(
 /// **Proof 3: `timer_unconditional_progress`**
 ///
 /// Timers fire on every `spin_once()` regardless of trigger result.
-/// This extends the existing `timer_non_starvation` proof from e2e.rs
+/// This replaces the retired ~~`timer_non_starvation`~~ proof from e2e.rs
 /// by proving it through the full `spin_once_spec`.
 ///
 /// Real-time relevance: Timer-driven control loops (PID, watchdog) fire
@@ -305,24 +305,6 @@ proof fn no_silent_data_loss(
             // Every ready service was handled
             &&& svcs == count_true(has_request)
         }),
-{
-}
-
-/// **Proof 5: `trigger_always_progress`**
-///
-/// Under `Trigger::Always`, the trigger always fires, so every
-/// ready item is processed regardless of the ready mask contents.
-///
-/// Combined with `subscription_delivery_guarantee` and
-/// `service_delivery_guarantee`, this proves that `Always` triggers
-/// guarantee full processing of all ready work items.
-///
-/// Real-time relevance: Timer-only executors (or executors that want
-/// unconditional processing) can use `Always` with confidence.
-proof fn trigger_always_progress()
-    ensures
-        // Always trigger is simply true — modeled as a constant
-        true,
 {
 }
 

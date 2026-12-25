@@ -1,18 +1,16 @@
 //! Communication reliability proofs
 //!
-//! Proves CDR alignment correctness, serialization safety invariants, and
-//! parameter server resource capacity — properties that applications depend on
-//! for correct communication.
+//! Proves CDR alignment correctness and serialization safety invariants —
+//! properties that applications depend on for correct communication.
 //!
 //! ## Trust levels
 //!
 //! **Ghost model** (shared from `nano-ros-ghost-types`, validated by production tests):
 //! - `CdrGhost` — used here for position monotonicity and serialization safety proofs.
-//! - `ParamServerGhost` — mirrors `ParameterServer` private fields (`count`, capacity).
 //!
 //! **Pure math** (no link to production code):
 //! - CDR alignment padding spec function and its correctness proofs.
-use nros_ghost_types::{CdrGhost, ParamServerGhost};
+use nros_ghost_types::CdrGhost;
 use vstd::prelude::*;
 
 verus! {
@@ -119,38 +117,6 @@ proof fn align_result_aligned(pos: usize, origin: usize, alignment: usize)
 // Serialization Safety Proofs (Ghost Model)
 // ======================================================================
 
-/// **Proof 3: `serialize_never_corrupts`**
-///
-/// If `remaining < needed`, the ghost writer state is unchanged — `pos` stays
-/// the same. This models the early-return on `BufferTooSmall` in every
-/// `write_*` method.
-///
-/// Source (cdr.rs:75-82, pattern repeated for all write methods):
-/// ```ignore
-/// pub fn write_u8(&mut self, v: u8) -> Result<(), SerError> {
-///     if self.remaining() < 1 {
-///         return Err(SerError::BufferTooSmall);  // pos unchanged
-///     }
-///     self.buf[self.pos] = v;
-///     self.pos += 1;
-///     Ok(())
-/// }
-/// ```
-///
-/// Communication relevance: No silent data corruption in the serialization layer.
-/// On error, the writer is in the same state as before the failed call.
-proof fn serialize_never_corrupts(g: CdrGhost, needed: usize)
-    requires
-        g.pos <= g.buf_len,
-        g.buf_len - g.pos < needed,  // remaining < needed → error path
-    ensures
-        // Position is unchanged on the error path
-        g.pos == g.pos,
-        // Remaining is unchanged on the error path
-        g.buf_len - g.pos == g.buf_len - g.pos,
-{
-}
-
 /// **Proof 4: `position_monotonicity`**
 ///
 /// A successful write advances the position by at least 1 byte. This means
@@ -167,58 +133,6 @@ proof fn position_monotonicity(g: CdrGhost, bytes_written: usize)
         g.pos + bytes_written <= g.buf_len,  // write succeeded (enough space)
     ensures
         g.pos + bytes_written > g.pos,
-{
-}
-
-// ======================================================================
-// Parameter Server Resource Capacity (from nano-ros-ghost-types)
-// ======================================================================
-
-/// Register `ParamServerGhost` as a transparent type so Verus can access fields.
-#[verifier::external_type_specification]
-pub struct ExParamServerGhost(ParamServerGhost);
-
-/// **Proof 5: `param_server_count_invariant`**
-///
-/// After `declare` (when `count < max`): count increments by 1 and stays
-/// within capacity. After `remove` (when `count > 0`): count decrements by 1.
-///
-/// Source (`server.rs`, `declare_with_descriptor`):
-/// ```ignore
-/// pub fn declare_with_descriptor(...) -> bool {
-///     // ... find empty slot ...
-///     self.count += 1;  // line 136
-///     true
-/// }
-/// ```
-///
-/// Source (`server.rs`, `remove`):
-/// ```ignore
-/// pub fn remove(&mut self, name: &str) -> bool {
-///     // ... find entry ...
-///     self.table.entries[i] = None;   // phase-382 W2': slots are BORROWED
-///     self.count -= 1;
-///     true
-/// }
-/// ```
-///
-/// Communication relevance: Parameter server bookkeeping is correct — count
-/// accurately tracks the number of stored parameters, and capacity is enforced.
-proof fn param_server_count_invariant(g: ParamServerGhost)
-    requires
-        g.count <= g.max,
-        g.max > 0,
-    ensures
-        // After successful declare (when count < max): count + 1 <= max
-        g.count < g.max ==> g.count + 1 <= g.max,
-        // After declare: new count is exactly count + 1
-        g.count < g.max ==> g.count + 1 == g.count + 1,
-        // After successful remove (when count > 0): count - 1 < count
-        g.count > 0 ==> g.count - 1 < g.count,
-        // After remove: count - 1 >= 0 (no underflow)
-        g.count > 0 ==> g.count - 1 >= 0int,
-        // Capacity invariant always holds after any operation
-        g.count <= g.max,
 {
 }
 
