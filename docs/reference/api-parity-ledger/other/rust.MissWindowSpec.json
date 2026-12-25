@@ -1,0 +1,5 @@
+{
+  "key": "rust:MissWindowSpec",
+  "verdict": "extension",
+  "why": "#7749 -- one weakly-hard callback's on-target miss window: its trigger, its deadline, its contract's `miss: { max: m, in: K, max_consecutive: c }`. See `rust:Executor::set_miss_window_table`."
+}

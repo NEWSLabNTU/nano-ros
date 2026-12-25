@@ -1,0 +1,5 @@
+{
+  "key": "rust:MissWindowCell::new",
+  "verdict": "extension",
+  "why": "#7749 -- the const constructor a baked `static` cell uses, as `rust:PubMonitorCell::new`."
+}

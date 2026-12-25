@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<launch>
+  <node pkg="weakly_hard_pkg" exec="wh" name="wh"/>
+</launch>

@@ -1,0 +1,5 @@
+{
+  "key": "rust:MissTrigger",
+  "verdict": "extension",
+  "why": "#7749 -- how a miss-window row finds its callback: a subscription's topic or a timer's period. See `rust:Executor::set_miss_window_table`."
+}

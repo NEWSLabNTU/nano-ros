@@ -582,6 +582,7 @@ every_contract_fixture_ranks_to_its_committed_plan
 host_name
 inheritOf
 max_age_ms
+max_consecutive
 node_exec_ms
 pub_contract
 reaction_hop_ms

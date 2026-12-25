@@ -1,0 +1,5 @@
+{
+  "key": "rust:MissWindowCell",
+  "verdict": "extension",
+  "why": "#7749 -- a miss-window row's state (binding, the window of job outcomes, the run of misses, the report-once flags), a `static` the table names. See `rust:Executor::set_miss_window_table`."
+}

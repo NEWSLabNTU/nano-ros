@@ -1,0 +1,5 @@
+{
+  "key": "rust:Executor::set_miss_window_table",
+  "verdict": "extension",
+  "why": "#7749 -- install the miss windows of the image's weakly-hard callbacks: each row binds to the first subscription (by topic) or timer (by period) it matches, and every job of a bound callback is judged against the row's deadline and counted over its window (`miss-window-runtime`, `miss-consecutive-runtime`; report only). Refuses a row it cannot judge. No rclrs counterpart -- ROS 2 executors monitor no weakly-hard contract."
+}

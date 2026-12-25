@@ -1,0 +1,5 @@
+{
+  "key": "rust:MAX_MISS_WINDOW",
+  "verdict": "extension",
+  "why": "#7749 -- the longest miss window (64 jobs) a `MissWindowSpec` may state: the window is one 64-bit word of job outcomes. See `rust:Executor::set_miss_window_table`."
+}

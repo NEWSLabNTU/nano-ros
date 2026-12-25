@@ -247,6 +247,7 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (E("monitor.rs"), "drain", "f"): ("outside-hold", 1, "an application's drain of the violation ring"),
     (E("monitor.rs"), "newest_first", "f"): ("chore", 1, "nano-ros's own visitor"),
     (E("monitor.rs"), "route_judge", "report"): ("chore", 2, "`spin.rs`'s own report closure"),
+    (E("monitor.rs"), "miss_window_judge", "report"): ("chore", 2, "`spin.rs`'s own report closure"),
     (E("monitor.rs"), "route_next_due", "now_us"): ("chore", 1, "the board's clock hook"),
     (E("monitor.rs"), "route_overdue", "react"): ("reaction-hook", 1, "`spin.rs`'s closure, which calls the reaction hook (`call_route_reaction`)"),
     (E("monitor.rs"), "stamp_publishes", "report"): ("chore", 1, "`spin.rs`'s own report closure"),

@@ -1,0 +1,5 @@
+{
+  "key": "rust:install_contract_miss_windows",
+  "verdict": "extension",
+  "why": "#7749 -- install one executor's miss windows (the weakly-hard callbacks of the nodes it builds) before the first node: `nros::main!` installs the baked table through it. Report only. No rclrs counterpart -- ROS 2 has no contract monitors. See `rust:Executor::set_miss_window_table`."
+}

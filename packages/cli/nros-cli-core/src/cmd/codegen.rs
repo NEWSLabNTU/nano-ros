@@ -730,6 +730,25 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 )
             })
             .collect();
+            // GitHub #7749 -- the Rust entry (`nros::main!`) installs a miss
+            // window per weakly-hard callback; this road's packs and their C
+            // ABI carry none yet, so the build says so for each callback it
+            // leaves unmonitored rather than imply the contract is watched.
+            let miss = nros_orchestration_ir::miss_window::miss_window_rows(&model, |n| {
+                nros_orchestration_ir::overlay::placed_here(&model, n)
+            });
+            for callback in miss
+                .rows
+                .iter()
+                .map(|r| &r.callback)
+                .chain(miss.unwatched.iter().map(|(c, _)| c))
+            {
+                eprintln!(
+                    "nros dev codegen entry: callback '{callback}' tolerates deadline misses, but \
+                     a {lang} entry does not monitor its miss window yet (a Rust `nros::main!` \
+                     entry does)"
+                );
+            }
             companion_refusal =
                 nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "PX4 module entry")
                     .err()

@@ -61,6 +61,13 @@
 //!   A violation is either "the callback ran too long", which is the deadline
 //!   action, or "the input stopped coming", which is this; the four rules
 //!   above can only see the first kind.
+//!
+//! A weakly-hard callback is watched over its jobs, not one job at a time:
+//! - `miss-window-runtime` / `miss-consecutive-runtime` -- the callback's
+//!   misses among its last `K` jobs exceeded its contract's `m`, or a run of
+//!   misses exceeded its `c` ([`MissWindowSpec`], `miss_window_judge`). A job
+//!   is judged on the same response the deadline rule judges, against the
+//!   callback's own deadline. Record only: the rules have no action.
 
 use core::sync::atomic::Ordering;
 // portable-atomic: RMW ops (fetch_add/fetch_max/swap) exist even on
@@ -632,7 +639,8 @@ pub struct Violation {
     /// `"silence-runtime"` | `"route-latency-runtime"` |
     /// `"route-deadline-runtime"` |
     /// `"hazard-route-runtime"` |
-    /// `"hazard-level-runtime"`.
+    /// `"hazard-level-runtime"` | `"qos-deadline-runtime"` |
+    /// `"miss-window-runtime"` | `"miss-consecutive-runtime"`.
     pub rule: &'static str,
     /// Violating endpoint ref (from the spec's `fqn`; the SC name for
     /// deadline misses).
@@ -668,7 +676,7 @@ pub struct Violation {
 /// can carry a string. Append only: a capture or a RAM dump taken before a
 /// reorder would silently decode as the wrong rule, which is the class the
 /// callback-trace marker ids are frozen against (`callback_trace.rs`).
-pub const RULE_IDS: [&str; 18] = [
+pub const RULE_IDS: [&str; 20] = [
     "rate-hierarchy-runtime",
     // Code 2 was the take-age rule until rlm v0.3.48 retired the `max_age`
     // key (nano-ros #6880); its successor judges the same quantity (receive
@@ -700,6 +708,10 @@ pub const RULE_IDS: [&str; 18] = [
     // GitHub #7582 -- a subscription's requested deadline the executor keeps
     // expired with no handler of the subscriber's own to run.
     "qos-deadline-runtime",
+    // GitHub #7749 -- a weakly-hard callback's misses past its contract's
+    // `miss: { max: m, in: K }`, and past its `max_consecutive: c`.
+    "miss-window-runtime",
+    "miss-consecutive-runtime",
 ];
 
 /// The wire code of `rule` ([`RULE_IDS`] index + 1), or 0 for a rule the
@@ -1226,6 +1238,7 @@ pub(crate) fn log_due(logged: &[AtomicU32], rule: &str) -> Option<u32> {
 pub(crate) fn quantity_names(rule: &str) -> (&'static str, &'static str) {
     match rule {
         "timer-overrun-runtime" => ("dropped", "tolerated"),
+        "miss-window-runtime" | "miss-consecutive-runtime" => ("missed", "tolerated"),
         _ => ("measured", "declared"),
     }
 }
@@ -1852,6 +1865,334 @@ pub(crate) fn route_reset(table: &[MonitorSpec]) {
         spec.cell
             .route
             .store(w & ROUTE_SLOT_MASK, Ordering::Relaxed);
+    }
+}
+
+// GitHub #7749 -- the on-target half of a weakly-hard verdict: the analysis
+// admits a callback whose misses stay within its contract's
+// `miss: { max: m, in: K, max_consecutive: c }`; this counts them while the
+// image runs. Containment is report only (the issue's recorded decision); no
+// reaction is started.
+
+/// The longest window, in jobs, a [`MissWindowSpec`] may state: the window is
+/// one 64-bit word of job outcomes.
+pub const MAX_MISS_WINDOW: u32 = 64;
+
+/// How a [`MissWindowSpec`] finds its callback among the executor's
+/// registrations. The first registration that matches binds the row; a second
+/// match makes the binding ambiguous and the row is never judged, because
+/// judging the wrong callback would report misses that are not the
+/// contract's, or hide ones that are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissTrigger {
+    /// A subscription created on this topic, EXACTLY as the node passes it to
+    /// `create_subscription`.
+    Topic(&'static str),
+    /// A timer with this period, in µs.
+    TimerPeriodUs(u64),
+}
+
+/// One weakly-hard callback's miss window: at most `m` misses in any `K`
+/// consecutive jobs, and at most `c` misses in a row.
+///
+/// Each job the callback runs is judged MET or MISSED by comparing its
+/// response (the one the deadline rule and the callback counters record) with
+/// [`Self::deadline_us`], the callback's own deadline. That response is a
+/// lower bound on the real one (see
+/// [`CallbackCounters`](super::CallbackCounters)), and a job with no response
+/// measured (no clock) counts as met, so a reported window is a real excess
+/// and a quiet one proves nothing: the monitor can miss an excess, never
+/// invent one.
+#[derive(Debug, Clone, Copy)]
+pub struct MissWindowSpec {
+    /// The callback's ref, as the model names it; the reports' endpoint.
+    pub callback: &'static str,
+    /// The registration this row judges.
+    pub trigger: MissTrigger,
+    /// The deadline a job is judged against, µs, measured from its release.
+    pub deadline_us: u32,
+    /// `(m, K)`: at most `m` misses in any `K` consecutive jobs
+    /// (`miss-window-runtime`). `K` is at most [`MAX_MISS_WINDOW`].
+    pub in_window: Option<(u32, u32)>,
+    /// `c`: at most this many consecutive misses (`miss-consecutive-runtime`).
+    pub consecutive: Option<u32>,
+    /// The row's window state.
+    pub cell: &'static MissWindowCell,
+}
+
+/// A [`MissWindowSpec`] the executor cannot judge, refused by
+/// [`super::Executor::set_miss_window_table`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissWindowRefused {
+    /// The row's [`MissWindowSpec::callback`].
+    pub callback: &'static str,
+    /// What is wrong with it.
+    pub reason: &'static str,
+}
+
+impl core::fmt::Display for MissWindowRefused {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "miss window of `{}` refused: {}",
+            self.callback, self.reason
+        )
+    }
+}
+
+/// Whether the executor can judge `spec`: a deadline to judge against, at
+/// least one rule, and a window of 1 to [`MAX_MISS_WINDOW`] jobs.
+pub fn check_miss_window(spec: &MissWindowSpec) -> Result<(), MissWindowRefused> {
+    let refuse = |reason| {
+        Err(MissWindowRefused {
+            callback: spec.callback,
+            reason,
+        })
+    };
+    if spec.deadline_us == 0 {
+        return refuse("it states no deadline, so no job can be judged missed");
+    }
+    match spec.in_window {
+        None if spec.consecutive.is_none() => {
+            refuse("it states neither a window nor a consecutive bound")
+        }
+        Some((_, k)) if k == 0 || k > MAX_MISS_WINDOW => refuse("its window must be 1 to 64 jobs"),
+        _ => Ok(()),
+    }
+}
+
+/// The state of one [`MissWindowSpec`]. Written only by the spin thread that
+/// judges the row's callback; atomics because the table is a shared `static`.
+#[derive(Debug, Default)]
+pub struct MissWindowCell {
+    /// 0 = unbound, [`MISS_AMBIGUOUS`] = matched twice, else the slot + 1.
+    binding: AtomicU32,
+    /// The last jobs' outcomes, newest in bit 0, 1 = missed: low and high
+    /// words of the 64-job window.
+    window: [AtomicU32; 2],
+    /// The current run of consecutive misses (saturating).
+    run: AtomicU32,
+    /// [`MISS_WINDOW_REPORTED`] | [`MISS_RUN_REPORTED`].
+    reported: AtomicU32,
+}
+
+/// [`MissWindowCell::binding`]: a second registration matched the row.
+const MISS_AMBIGUOUS: u32 = u32::MAX;
+/// The window rule fired and the window has not come back within `m` since.
+const MISS_WINDOW_REPORTED: u32 = 1;
+/// The consecutive rule fired for the current run.
+const MISS_RUN_REPORTED: u32 = 2;
+
+/// Where a [`MissWindowSpec`] stands with the executor's registrations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissBinding {
+    /// No registration has matched it yet.
+    Unbound,
+    /// Judging the callback in this slot.
+    Slot(usize),
+    /// Two registrations matched it; it is never judged.
+    Ambiguous,
+}
+
+impl MissWindowCell {
+    pub const fn new() -> Self {
+        Self {
+            binding: AtomicU32::new(0),
+            window: [AtomicU32::new(0), AtomicU32::new(0)],
+            run: AtomicU32::new(0),
+            reported: AtomicU32::new(0),
+        }
+    }
+
+    /// Where the row stands with the executor's registrations.
+    pub fn binding(&self) -> MissBinding {
+        match self.binding.load(Ordering::Relaxed) {
+            0 => MissBinding::Unbound,
+            MISS_AMBIGUOUS => MissBinding::Ambiguous,
+            s => MissBinding::Slot(s as usize - 1),
+        }
+    }
+
+    /// Forget every job outcome and report.
+    fn clear(&self) {
+        for w in &self.window {
+            w.store(0, Ordering::Relaxed);
+        }
+        self.run.store(0, Ordering::Relaxed);
+        self.reported.store(0, Ordering::Relaxed);
+    }
+
+    /// Shift one job outcome into the window; returns the misses among the
+    /// last `k` jobs and the current run of consecutive misses.
+    fn push(&self, missed: bool, k: u32) -> (u32, u32) {
+        let lo = self.window[0].load(Ordering::Relaxed);
+        let hi = self.window[1].load(Ordering::Relaxed);
+        let word = ((((hi as u64) << 32) | lo as u64) << 1) | missed as u64;
+        let word = if k >= 64 {
+            word
+        } else {
+            word & ((1u64 << k) - 1)
+        };
+        self.window[0].store(word as u32, Ordering::Relaxed);
+        self.window[1].store((word >> 32) as u32, Ordering::Relaxed);
+        let run = if missed {
+            self.run.load(Ordering::Relaxed).saturating_add(1)
+        } else {
+            0
+        };
+        self.run.store(run, Ordering::Relaxed);
+        (word.count_ones(), run)
+    }
+}
+
+/// A new registration, as [`miss_window_bind`] matches it against
+/// [`MissTrigger`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum MissRegistration<'a> {
+    /// A subscription on this topic.
+    Topic(&'a str),
+    /// A timer with this period, µs.
+    Timer(u64),
+}
+
+impl MissTrigger {
+    fn matches(&self, r: MissRegistration<'_>) -> bool {
+        match (*self, r) {
+            (Self::Topic(t), MissRegistration::Topic(topic)) => t == topic,
+            (Self::TimerPeriodUs(p), MissRegistration::Timer(period)) => p == period,
+            _ => false,
+        }
+    }
+}
+
+/// Bind the slot a new registration took to every row it matches. Called once
+/// per registration; the table is installed before any node exists.
+pub(crate) fn miss_window_bind(table: &[MissWindowSpec], r: MissRegistration<'_>, slot: usize) {
+    for spec in table {
+        if !spec.trigger.matches(r) {
+            continue;
+        }
+        let next = match spec.cell.binding.load(Ordering::Relaxed) {
+            0 => slot as u32 + 1,
+            _ => MISS_AMBIGUOUS,
+        };
+        spec.cell.binding.store(next, Ordering::Relaxed);
+        spec.cell.clear();
+    }
+}
+
+/// A released slot stops being any row's callback. An ambiguous row stays
+/// ambiguous: which registration it meant is still unknown.
+pub(crate) fn miss_window_unbind(table: &[MissWindowSpec], slot: usize) {
+    for spec in table {
+        if spec.cell.binding.load(Ordering::Relaxed) == slot as u32 + 1 {
+            spec.cell.binding.store(0, Ordering::Relaxed);
+            spec.cell.clear();
+        }
+    }
+}
+
+/// Forget every row's job outcomes (arming: a miss from start-up is not one of
+/// the run's).
+pub(crate) fn miss_window_reset(table: &[MissWindowSpec]) {
+    for spec in table {
+        spec.cell.clear();
+    }
+}
+
+/// The rows no registration watches, with why: `(callback, reason)`. A row
+/// whose callback never registered, or matched twice, judges nothing, and a
+/// monitor that watches nothing must say so rather than read as quiet.
+///
+/// The route rule leaves an unbound row silent (`route_bind` binds, and an
+/// unbound row is skipped by every check); this one is said once at arming
+/// ([`log_unwatched_miss_windows`]), not reported as a violation, since no
+/// job was judged.
+pub(crate) fn miss_window_unwatched(
+    table: &[MissWindowSpec],
+) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+    table.iter().filter_map(|spec| {
+        let why = match (spec.cell.binding(), spec.trigger) {
+            (MissBinding::Slot(_), _) => return None,
+            (MissBinding::Ambiguous, _) => "two registrations match",
+            (MissBinding::Unbound, MissTrigger::TimerPeriodUs(_)) => {
+                "no matching timer period registered"
+            }
+            (MissBinding::Unbound, MissTrigger::Topic(_)) => {
+                "no matching subscription topic registered"
+            }
+        };
+        Some((spec.callback, why))
+    })
+}
+
+/// Log each row [`miss_window_unwatched`] names, once, when the monitors arm.
+pub(crate) fn log_unwatched_miss_windows(table: &[MissWindowSpec]) {
+    for (callback, why) in miss_window_unwatched(table) {
+        nros_log::log_warn!(
+            nros_log::get_logger("nros"),
+            "contract monitor: miss window for {} is not watched: {}",
+            callback,
+            why
+        );
+    }
+}
+
+/// One job of the callback in `slot` ended with `response_us` (`None` when no
+/// response was measured, which counts as met). Every row bound to the slot
+/// shifts the outcome into its window and reports:
+///
+/// - `miss-window-runtime` when the misses among its last `K` jobs first
+///   exceed `m` (measured: those misses, declared: `m`), once until the window
+///   is back within `m`;
+/// - `miss-consecutive-runtime` when a run of misses first exceeds `c`
+///   (measured: the run, declared: `c`), once per run.
+///
+/// Both are judged on the job that crosses the bound, so the report is never
+/// later than that job.
+pub(crate) fn miss_window_judge(
+    table: &[MissWindowSpec],
+    slot: usize,
+    response_us: Option<u32>,
+    mut report: impl FnMut(Violation),
+) {
+    for spec in table {
+        if spec.cell.binding.load(Ordering::Relaxed) != slot as u32 + 1 {
+            continue;
+        }
+        let missed = response_us.is_some_and(|r| r > spec.deadline_us);
+        let k = spec.in_window.map_or(1, |(_, k)| k);
+        let (in_window, run) = spec.cell.push(missed, k);
+        let mut reported = spec.cell.reported.load(Ordering::Relaxed);
+        if let Some((m, _)) = spec.in_window {
+            if in_window <= m {
+                reported &= !MISS_WINDOW_REPORTED;
+            } else if reported & MISS_WINDOW_REPORTED == 0 {
+                reported |= MISS_WINDOW_REPORTED;
+                report(Violation {
+                    rule: "miss-window-runtime",
+                    fqn: spec.callback,
+                    measured: in_window,
+                    declared: m,
+                    level: "",
+                });
+            }
+        }
+        if let Some(c) = spec.consecutive {
+            if run <= c {
+                reported &= !MISS_RUN_REPORTED;
+            } else if reported & MISS_RUN_REPORTED == 0 {
+                reported |= MISS_RUN_REPORTED;
+                report(Violation {
+                    rule: "miss-consecutive-runtime",
+                    fqn: spec.callback,
+                    measured: run,
+                    declared: c,
+                    level: "",
+                });
+            }
+        }
+        spec.cell.reported.store(reported, Ordering::Relaxed);
     }
 }
 
@@ -5209,6 +5550,240 @@ mod log_floor {
         assert_eq!(
             quantity_names("max-latency-runtime"),
             ("measured", "declared")
+        );
+    }
+}
+
+#[cfg(test)]
+mod miss_window_tests {
+    use super::*;
+    extern crate std;
+    use std::vec::Vec;
+
+    const DEADLINE_US: u32 = 1_000;
+    const MET: Option<u32> = Some(DEADLINE_US);
+    const MISS: Option<u32> = Some(DEADLINE_US + 1);
+
+    fn row(
+        cell: &'static MissWindowCell,
+        in_window: Option<(u32, u32)>,
+        consecutive: Option<u32>,
+    ) -> [MissWindowSpec; 1] {
+        [MissWindowSpec {
+            callback: "/ctl/step",
+            trigger: MissTrigger::TimerPeriodUs(10_000),
+            deadline_us: DEADLINE_US,
+            in_window,
+            consecutive,
+            cell,
+        }]
+    }
+
+    /// Run `jobs` through a row bound to slot 0; the index of each job that
+    /// reported, with its rule.
+    fn run(table: &[MissWindowSpec], jobs: &[Option<u32>]) -> Vec<(usize, &'static str, u32)> {
+        miss_window_bind(table, MissRegistration::Timer(10_000), 0);
+        let mut out = Vec::new();
+        for (n, r) in jobs.iter().enumerate() {
+            miss_window_judge(table, 0, *r, |v| out.push((n, v.rule, v.measured)));
+        }
+        out
+    }
+
+    #[test]
+    fn a_window_with_one_miss_past_m_reports_on_that_job() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = row(&CELL, Some((2, 5)), None);
+        // 2 / 5: the third miss inside five jobs is job 4.
+        let got = run(&table, &[MISS, MET, MISS, MET, MISS]);
+        assert_eq!(got, [(4, "miss-window-runtime", 3)]);
+    }
+
+    #[test]
+    fn a_window_with_m_misses_is_not_reported() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = row(&CELL, Some((2, 5)), None);
+        let got = run(&table, &[MISS, MET, MET, MISS, MET, MET, MET, MISS, MET]);
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn old_misses_age_out_of_the_window() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = row(&CELL, Some((1, 3)), None);
+        // Misses three jobs apart never share a window of three; the next two
+        // misses, two jobs apart, do.
+        let got = run(&table, &[MISS, MET, MET, MISS, MET, MET, MISS, MET, MISS]);
+        assert_eq!(got, [(8, "miss-window-runtime", 2)]);
+    }
+
+    #[test]
+    fn an_exceeded_window_reports_once_until_it_is_back_within_m() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = row(&CELL, Some((1, 3)), None);
+        let got = run(&table, &[MISS, MISS, MISS, MET, MET, MET, MISS, MISS]);
+        assert_eq!(
+            got,
+            [(1, "miss-window-runtime", 2), (7, "miss-window-runtime", 2)]
+        );
+    }
+
+    #[test]
+    fn a_full_64_job_window_counts_all_of_it() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = row(&CELL, Some((1, 64)), None);
+        let mut jobs = std::vec![MET; 64];
+        jobs[0] = MISS;
+        jobs[63] = MISS;
+        assert_eq!(run(&table, &jobs), [(63, "miss-window-runtime", 2)]);
+    }
+
+    #[test]
+    fn a_run_past_c_consecutive_misses_reports_once_per_run() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = row(&CELL, None, Some(2));
+        let got = run(
+            &table,
+            &[
+                MISS, MISS, MET, MISS, MISS, MISS, MISS, MET, MISS, MISS, MISS,
+            ],
+        );
+        assert_eq!(
+            got,
+            [
+                (5, "miss-consecutive-runtime", 3),
+                (10, "miss-consecutive-runtime", 3)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_job_with_no_response_counts_as_met() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = row(&CELL, Some((1, 4)), Some(1));
+        // An unmeasured job breaks the run and fills a window place.
+        let got = run(&table, &[MISS, None, None, None, MISS]);
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn only_the_bound_slot_is_judged() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = row(&CELL, None, Some(0));
+        miss_window_bind(&table, MissRegistration::Timer(20_000), 1);
+        miss_window_bind(&table, MissRegistration::Topic("/ctl"), 2);
+        miss_window_bind(&table, MissRegistration::Timer(10_000), 3);
+        assert_eq!(CELL.binding(), MissBinding::Slot(3));
+        let mut n = 0;
+        miss_window_judge(&table, 1, MISS, |_| n += 1);
+        assert_eq!(n, 0);
+        miss_window_judge(&table, 3, MISS, |_| n += 1);
+        assert_eq!(n, 1);
+        miss_window_unbind(&table, 3);
+        assert_eq!(CELL.binding(), MissBinding::Unbound);
+    }
+
+    #[test]
+    fn a_trigger_two_registrations_match_is_never_judged() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let table = [MissWindowSpec {
+            trigger: MissTrigger::Topic("/scan"),
+            ..row(&CELL, None, Some(0))[0]
+        }];
+        let topic = std::string::String::from("/scan");
+        miss_window_bind(&table, MissRegistration::Topic(&topic), 2);
+        miss_window_bind(&table, MissRegistration::Topic(&topic), 4);
+        assert_eq!(CELL.binding(), MissBinding::Ambiguous);
+        let mut n = 0;
+        for slot in [2, 4] {
+            miss_window_judge(&table, slot, MISS, |_| n += 1);
+        }
+        assert_eq!(n, 0);
+        miss_window_unbind(&table, 2);
+        assert_eq!(CELL.binding(), MissBinding::Ambiguous);
+    }
+
+    #[test]
+    fn a_row_no_registration_watches_is_named_with_why() {
+        static TIMER: MissWindowCell = MissWindowCell::new();
+        static TOPIC: MissWindowCell = MissWindowCell::new();
+        static TWICE: MissWindowCell = MissWindowCell::new();
+        static BOUND: MissWindowCell = MissWindowCell::new();
+        let base = row(&TIMER, None, Some(0))[0];
+        let table = [
+            base,
+            MissWindowSpec {
+                callback: "/wh/scan",
+                trigger: MissTrigger::Topic("/scan"),
+                cell: &TOPIC,
+                ..base
+            },
+            MissWindowSpec {
+                callback: "/wh/twice",
+                trigger: MissTrigger::Topic("/twice"),
+                cell: &TWICE,
+                ..base
+            },
+            MissWindowSpec {
+                callback: "/wh/bound",
+                trigger: MissTrigger::TimerPeriodUs(20_000),
+                cell: &BOUND,
+                ..base
+            },
+        ];
+        miss_window_bind(&table, MissRegistration::Topic("/twice"), 1);
+        miss_window_bind(&table, MissRegistration::Topic("/twice"), 2);
+        miss_window_bind(&table, MissRegistration::Timer(20_000), 3);
+        let got: Vec<_> = miss_window_unwatched(&table).collect();
+        assert_eq!(
+            got,
+            [
+                ("/ctl/step", "no matching timer period registered"),
+                ("/wh/scan", "no matching subscription topic registered"),
+                ("/wh/twice", "two registrations match"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_row_that_cannot_be_judged_is_refused() {
+        static CELL: MissWindowCell = MissWindowCell::new();
+        let ok = row(&CELL, Some((1, 64)), None)[0];
+        assert_eq!(check_miss_window(&ok), Ok(()));
+        let no_deadline = MissWindowSpec {
+            deadline_us: 0,
+            ..ok
+        };
+        let no_rule = MissWindowSpec {
+            in_window: None,
+            ..ok
+        };
+        let too_long = MissWindowSpec {
+            in_window: Some((1, MAX_MISS_WINDOW + 1)),
+            ..ok
+        };
+        let empty = MissWindowSpec {
+            in_window: Some((0, 0)),
+            ..ok
+        };
+        for bad in [no_deadline, no_rule, too_long, empty] {
+            let e = check_miss_window(&bad).unwrap_err();
+            assert_eq!(e.callback, "/ctl/step");
+        }
+    }
+
+    #[test]
+    fn the_miss_rules_are_appended_and_read_as_misses() {
+        assert_eq!(rule_code("qos-deadline-runtime"), 18);
+        assert_eq!(rule_code("miss-window-runtime"), 19);
+        assert_eq!(rule_code("miss-consecutive-runtime"), 20);
+        assert_eq!(
+            quantity_names("miss-window-runtime"),
+            ("missed", "tolerated")
+        );
+        assert_eq!(
+            quantity_names("miss-consecutive-runtime"),
+            ("missed", "tolerated")
         );
     }
 }

@@ -84,6 +84,10 @@ RULES = (
     # expired with no handler of the subscriber's own (the hook's rule only;
     # the record never carries it).
     "qos-deadline-runtime",
+    # GitHub #7749 -- a weakly-hard callback's misses in its last K jobs past
+    # its contract's m, and its run of consecutive misses past its c.
+    "miss-window-runtime",
+    "miss-consecutive-runtime",
 )
 
 
