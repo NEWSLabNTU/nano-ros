@@ -244,6 +244,7 @@ def scrub(text: str) -> str:
     text = re.sub(r"\s*\(" + UP_CITE + r"\)", "", text)
     text = re.sub(r"\(" + UP_CITE + r"[,;] ", "(", text)
     text = re.sub(r"[,;] " + UP_CITE + r"\)", ")", text)
+    text = re.sub(r"[,;] " + UP_CITE + r": ", ": ", text)
     text = re.sub(r"\b(Removed|Added|Renamed|Deprecated) in " + UP_CITE + r"\b", r"\1", text)
     left = sorted({m.group(0) for m in ANY_ID.finditer(text)})
     if left:
@@ -312,6 +313,7 @@ def self_test() -> None:
     assert scrub("Refused since v0.3.48 (nano-ros #6880): a") == "Refused since v0.3.48: a"
     assert scrub("(v0.3.48, nano-ros #6880): a") == "(v0.3.48): a"
     assert scrub("Since v0.3.66 (rlm #108) the target") == "Since v0.3.66 the target"
+    assert scrub("(since v0.3.69, rlm #135: a b)") == "(since v0.3.69: a b)"
     assert scrub("(since v0.3.66, rlm #108): a") == "(since v0.3.66): a"
     assert refused(lambda: scrub("see rlm #108 for why")), "a remaining rlm id passed"
     assert refused(lambda: scrub("see nano-ros #6880 for why")), "a remaining nano-ros id passed"
