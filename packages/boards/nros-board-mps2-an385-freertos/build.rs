@@ -38,30 +38,39 @@ fn trace_enabled() -> bool {
         .is_some_and(|v| v == 1)
 }
 
+/// GitHub #7695 -- the crate's `no-transport` form: no network, so neither the
+/// LAN9118 netif driver nor the board glue's netif half is compiled.
+fn no_transport() -> bool {
+    std::env::var_os("CARGO_FEATURE_NO_TRANSPORT").is_some()
+}
+
 fn main() {
+    let link_free = no_transport();
     run_overlay(&Overlay {
         // Compiled before the board glue, against the runner's resolved paths.
         extra_archives: Some(&|env: &OverlayEnv| {
             println!("cargo:rerun-if-env-changed=NROS_FREERTOS_TRACE");
 
             // --- LAN9118 lwIP netif driver ---
-            let lan9118_dir = nros_build_paths::nros_lan9118_lwip_dir();
-            let mut lan9118 = cc::Build::new();
-            configure_cflags(&mut lan9118);
-            add_freertos_includes(
-                &mut lan9118,
-                &env.freertos_dir,
-                &env.port_dir,
-                &env.freertos_config_dir,
-            );
-            add_lwip_includes(&mut lan9118, &env.lwip_dir);
-            lan9118.include(lan9118_dir.join("include"));
-            lan9118.file(lan9118_dir.join("src/lan9118_lwip.c"));
-            // issue 0478 — cc-rs would hand arm-none-eabi-gcc the clang-only
-            // `-mno-omit-leaf-frame-pointer`, which gcc REJECTS.
-            nros_cc_flags::gcc_safe_frame_pointer(&mut lan9118);
-            nros_cc_flags::header_deps::track_header_deps(&mut lan9118);
-            nros_cc_flags::compile_commands::compile(&mut lan9118, "lan9118_lwip");
+            if !no_transport() {
+                let lan9118_dir = nros_build_paths::nros_lan9118_lwip_dir();
+                let mut lan9118 = cc::Build::new();
+                configure_cflags(&mut lan9118);
+                add_freertos_includes(
+                    &mut lan9118,
+                    &env.freertos_dir,
+                    &env.port_dir,
+                    &env.freertos_config_dir,
+                );
+                add_lwip_includes(&mut lan9118, &env.lwip_dir);
+                lan9118.include(lan9118_dir.join("include"));
+                lan9118.file(lan9118_dir.join("src/lan9118_lwip.c"));
+                // issue 0478 — cc-rs would hand arm-none-eabi-gcc the clang-only
+                // `-mno-omit-leaf-frame-pointer`, which gcc REJECTS.
+                nros_cc_flags::gcc_safe_frame_pointer(&mut lan9118);
+                nros_cc_flags::header_deps::track_header_deps(&mut lan9118);
+                nros_cc_flags::compile_commands::compile(&mut lan9118, "lan9118_lwip");
+            }
 
             // --- Tonbandgeraet trace library (opt-in via NROS_FREERTOS_TRACE=1) ---
             if trace_enabled() {
@@ -92,12 +101,20 @@ fn main() {
             // FreeRTOS / lwIP / config headers it reaches. This replaces a
             // directory watch on the driver tree (issue 0491's content watch),
             // which saw none of the headers it includes from elsewhere.
-            nros_cc_flags::header_deps::emit_header_deps(&env.out_dir);
+            // The transport-less form with no trace compiles nothing here, so
+            // there is no depfile to read.
+            if !no_transport() || trace_enabled() {
+                nros_cc_flags::header_deps::emit_header_deps(&env.out_dir);
+            }
         }),
         // The board glue reaches the netif header for its strong overrides, and
         // `trace/trace_dump.c` compiles either way — stubs when tband is off.
         configure_glue: Some(&|env: &OverlayEnv, build: &mut cc::Build| {
-            build.include(nros_build_paths::nros_lan9118_lwip_dir().join("include"));
+            if no_transport() {
+                build.define("NROS_BOARD_NO_NETWORK", "1");
+            } else {
+                build.include(nros_build_paths::nros_lan9118_lwip_dir().join("include"));
+            }
             if trace_enabled() {
                 build.include(nros_build_paths::tband_dir().join("inc"));
                 build.include(env.manifest_dir.join("trace"));
@@ -108,7 +125,7 @@ fn main() {
         // explicit link-lib line. The four from `nros-board-freertos` propagate
         // via cargo's dep chain; re-emitting them bundles the same `.a` into
         // both rlibs.
-        extra_link_libs: &["lan9118_lwip"],
+        extra_link_libs: if link_free { &[] } else { &["lan9118_lwip"] },
         ..Overlay::new(
             "nros-board-mps2-an385-freertos",
             "mps2_an385.ld",

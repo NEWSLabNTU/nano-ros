@@ -2,10 +2,22 @@
 //!
 //! Uses `nros-smoltcp` for socket management and `lan9118-smoltcp` for
 //! Ethernet when the `ethernet` feature is enabled, or `zpico-serial` +
-//! `cmsdk-uart` for UART serial when the `serial` feature is enabled.
+//! `cmsdk-uart` for UART serial when the `serial` feature is enabled, or
+//! nothing at all under `no-transport` (an image whose backend has no wire).
 
-#[cfg(not(any(feature = "ethernet", feature = "serial")))]
-compile_error!("Enable at least one transport: `ethernet` or `serial`");
+#[cfg(not(any(feature = "ethernet", feature = "serial", feature = "no-transport")))]
+compile_error!(
+    "Enable one transport: `ethernet` or `serial`, or `no-transport` for an image whose RMW has \
+     no wire"
+);
+
+#[cfg(all(
+    feature = "no-transport",
+    any(feature = "ethernet", feature = "serial")
+))]
+compile_error!(
+    "`no-transport` builds no link, so it is exclusive with `ethernet` and `serial`: pick one"
+);
 
 // Phase 214.E.2 — at-most-one-transport guard. Per CLAUDE.md "Board
 // Transport Features": `Config` fields are `#[cfg(feature)]`-gated and
@@ -14,10 +26,12 @@ compile_error!("Enable at least one transport: `ethernet` or `serial`");
 #[cfg(all(feature = "ethernet", feature = "serial"))]
 compile_error!("Pick exactly one transport: `ethernet` and `serial` are mutually exclusive");
 
+#[cfg(any(feature = "ethernet", feature = "serial"))]
 use core::mem::MaybeUninit;
 
 use cortex_m_semihosting::hprintln;
 
+#[cfg(any(feature = "ethernet", feature = "serial"))]
 use nros_platform_mps2_an385::random;
 
 // `nros_platform_mps2_an385::clock` is referenced via its fully
@@ -149,7 +163,7 @@ unsafe fn plat_serial_write(h: u8, buf: *const u8, len: usize) -> usize {
 /// Returns seconds since 1970-01-01. On QEMU, this reflects the host's
 /// real clock, providing entropy that varies between QEMU runs (unlike
 /// the DWT cycle counter which is deterministic in emulation).
-#[cfg(target_arch = "arm")]
+#[cfg(all(target_arch = "arm", any(feature = "ethernet", feature = "serial")))]
 fn semihosting_time() -> u32 {
     let result: u32;
     unsafe {
@@ -178,7 +192,10 @@ fn semihosting_time() -> u32 {
 /// It PANICS rather than returning a plausible number. Nothing on the host has
 /// any business reading an ARM semihosting clock, and this value seeds entropy —
 /// a silent `0` would make GUIDs collide rather than fail.
-#[cfg(not(target_arch = "arm"))]
+#[cfg(all(
+    not(target_arch = "arm"),
+    any(feature = "ethernet", feature = "serial")
+))]
 fn semihosting_time() -> u32 {
     unreachable!(
         "semihosting_time() is ARM-only; this crate compiles off-ARM solely so \
@@ -511,6 +528,14 @@ pub fn init_hardware(config: &Config) {
 
     #[cfg(feature = "serial")]
     init_serial(config);
+
+    // GitHub #7695 -- nothing to bring up: every endpoint is in this image,
+    // so the link's half of `config` has no reader.
+    #[cfg(feature = "no-transport")]
+    {
+        let _ = config;
+        hprintln!("No transport: every endpoint is in this image.");
+    }
 
     hprintln!("");
 }

@@ -7,7 +7,9 @@
  *   - `Reset_Handler` (data copy + bss zero + jump to `main`)
  *   - `Default_Handler` (infinite loop for unhandled IRQs)
  *   - the LAN9118 netif registration + poll (the strong overrides for
- *     `network_glue.c`'s weak `nros_board_*` hooks) and its RX interrupt
+ *     `network_glue.c`'s weak `nros_board_*` hooks) and its RX interrupt,
+ *     left out when `NROS_BOARD_NO_NETWORK` is defined (the board crate's
+ *     `no-transport` form, GitHub #7695: an image whose backend has no wire)
  *
  * W5.c removed ~~`nros_freertos_diag_network`~~ — ~180 lines of raw LAN9118 CSR
  * pokes and a hand-assembled ARP frame, duplicated into the retired
@@ -23,6 +25,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#ifndef NROS_BOARD_NO_NETWORK
 #include "lwip/netif.h"
 #include "lwip/netifapi.h"
 #include "lwip/ip4_addr.h"
@@ -33,6 +36,7 @@
 /* Drain-loop hooks in nros-board-freertos/c/network_glue.c (issue 0917). */
 void nros_freertos_net_rx_backlog(void);
 void nros_freertos_net_wake_from_isr(void);
+#endif
 
 /* ---- Linker symbols ---- */
 extern uint32_t _etext;
@@ -68,8 +72,13 @@ void DUALTIMER_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void SPI_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void UARTOVF_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 /* ETHERNET_IRQHandler (IRQ 13) is the board's own: the LAN9118 RX interrupt,
- * defined below next to the netif it services. */
+ * defined below next to the netif it services. With no network there is no
+ * netif, and the line is never enabled. */
+#ifndef NROS_BOARD_NO_NETWORK
 void ETHERNET_IRQHandler(void);
+#else
+void ETHERNET_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+#endif
 void I2S_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void TSC_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void GPIO2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
@@ -115,6 +124,7 @@ extern void vPortSVCHandler(void);
  */
 extern int main(void);
 
+#ifndef NROS_BOARD_NO_NETWORK
 /* ---- LAN9118 netif globals (152.1.B.2 lift) ---- *
  * Phase 152.1.B.2 — these lived in `network_glue.c` until 152.1.B.1;
  * 152.1.B.2 moved them into the board-specific TU together with
@@ -189,6 +199,7 @@ void ETHERNET_IRQHandler(void) {
     lan9118_lwip_rx_irq_mask(&lan9118_netif);
     nros_freertos_net_wake_from_isr();
 }
+#endif /* NROS_BOARD_NO_NETWORK */
 
 /* ---- Interrupt vector table ---- */
 typedef void (*vector_fn)(void);

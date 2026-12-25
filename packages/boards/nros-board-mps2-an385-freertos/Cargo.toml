@@ -82,3 +82,7 @@ rmw-zenoh = ["dep:zpico-sys", "nros-board-freertos/rmw-zenoh"]
 # family crate to the zenoh backend's safety-e2e (CRC attach/validate). The descriptor
 # (`nros-board-mps2-an385-freertos`) advertises this via capability_features.
 safety-e2e = ["nros-board-freertos/safety-e2e"]
+# GitHub #7695 -- the transport-less form, for an image whose backend has no wire
+# (the `local` RMW, where every endpoint is in the image): no lwIP bring-up, no
+# drain task, and no LAN9118 netif driver compiled. Exclusive with `rmw-zenoh`.
+no-transport = ["nros-board-freertos/no-network"]

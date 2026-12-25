@@ -65,6 +65,13 @@ fn base_config() -> Config {
 fn base_config() -> Config {
     Config::serial_default()
 }
+#[cfg(all(
+    feature = "no-transport",
+    not(any(feature = "ethernet", feature = "serial"))
+))]
+fn base_config() -> Config {
+    Config::default()
+}
 
 /// Build the board boot [`Config`] from the per-link base default, overlaying
 /// any `[image.*]` fields the leaf's `system.toml` supplied
