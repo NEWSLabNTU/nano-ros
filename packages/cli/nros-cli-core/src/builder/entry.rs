@@ -565,6 +565,11 @@ pub fn framework_entry_deps(
 /// its network link (`ethernet` on the mps2 bare-metal and esp32 crates).
 pub const IP_LINK_FEATURE: &str = "ethernet";
 
+/// The board crate's transport-less form (GitHub #7695): no link at all, for an
+/// image whose RMW has no wire. Declared by the mps2 bare-metal and FreeRTOS
+/// crates.
+pub const NO_TRANSPORT_FEATURE: &str = "no-transport";
+
 /// The board-crate features an image's declared LINK and RMW imply, applied to
 /// `features` (the board features derived so far, defaults included).
 ///
@@ -584,8 +589,14 @@ pub const IP_LINK_FEATURE: &str = "ethernet";
 ///   `xrce-transport`: that feature too. Over an IP link the XRCE client
 ///   dials the agent itself and needs no board transport.
 ///
+/// * an RMW with no wire (`rmw_has_wire` false: its descriptor states
+///   `[rmw.facts] wire = false`, as `local` does), on a board that declares
+///   [`NO_TRANSPORT_FEATURE`]: every link feature leaves the list and that one
+///   joins it, so the image links no network stack and no serial driver. It
+///   wins over a locator, which nothing in such an image dials (GitHub #7695).
+///
 /// Only a feature the crate DECLARES is named (`declares`), so a board whose
-/// link is not a feature choice (the RTOS crates) is left as it was.
+/// link is not a feature choice is left as it was.
 ///
 /// Called for a single-package leaf's selection package and, since phase-531
 /// W4, for every workspace entry through `facade::apply_image_link`: the
@@ -596,9 +607,15 @@ pub const IP_LINK_FEATURE: &str = "ethernet";
 pub fn image_link_features(
     transport: Option<&str>,
     rmw: &str,
+    rmw_has_wire: bool,
     features: &mut Vec<String>,
     declares: impl Fn(&str) -> bool,
 ) {
+    if !rmw_has_wire && declares(NO_TRANSPORT_FEATURE) {
+        features.retain(|f| f != IP_LINK_FEATURE && f != "serial");
+        features.push(NO_TRANSPORT_FEATURE.to_string());
+        return;
+    }
     if !nros_orchestration_ir::leaf_system::is_byte_stream_link(transport) || !declares("serial") {
         return;
     }
@@ -2363,11 +2380,11 @@ mod tests {
     fn a_serial_image_swaps_the_ip_link_for_serial_and_xrce_adds_its_transport() {
         let mps2 = |f: &str| ["ethernet", "serial", "xrce-transport", "board-entry"].contains(&f);
         let mut f = vec!["ethernet".to_string(), "rmw-zenoh".to_string()];
-        image_link_features(Some("serial"), "zenoh", &mut f, mps2);
+        image_link_features(Some("serial"), "zenoh", true, &mut f, mps2);
         assert_eq!(f, ["rmw-zenoh", "serial"]);
 
         let mut f = vec!["ethernet".to_string()];
-        image_link_features(Some("serial"), "xrce", &mut f, mps2);
+        image_link_features(Some("serial"), "xrce", true, &mut f, mps2);
         assert_eq!(f, ["serial", "xrce-transport"]);
     }
 
@@ -2378,13 +2395,13 @@ mod tests {
         // over IP needs no board transport.
         for t in [None, Some("tcp"), Some("udp")] {
             let mut f = vec!["ethernet".to_string()];
-            image_link_features(t, "xrce", &mut f, mps2);
+            image_link_features(t, "xrce", true, &mut f, mps2);
             assert_eq!(f, ["ethernet"], "transport {t:?}");
         }
         // A board whose link is no feature choice (the RTOS crates) gets
         // nothing, serial or not.
         let mut f = vec!["rmw-zenoh".to_string()];
-        image_link_features(Some("serial"), "xrce", &mut f, |_| false);
+        image_link_features(Some("serial"), "xrce", true, &mut f, |_| false);
         assert_eq!(f, ["rmw-zenoh"]);
     }
 
@@ -2396,11 +2413,43 @@ mod tests {
         let board = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../packages/boards/nros-board-mps2-an385");
         assert!(board.join("Cargo.toml").is_file(), "{}", board.display());
-        for f in [IP_LINK_FEATURE, "serial", "xrce-transport"] {
+        for f in [
+            IP_LINK_FEATURE,
+            "serial",
+            "xrce-transport",
+            NO_TRANSPORT_FEATURE,
+        ] {
             assert!(
                 crate::orchestration::facade::crate_declares_feature(&board, f),
                 "`nros-board-mps2-an385` no longer declares `{f}`"
             );
         }
+        let freertos = board.with_file_name("nros-board-mps2-an385-freertos");
+        assert!(
+            crate::orchestration::facade::crate_declares_feature(&freertos, NO_TRANSPORT_FEATURE),
+            "`nros-board-mps2-an385-freertos` no longer declares `{NO_TRANSPORT_FEATURE}`"
+        );
+    }
+
+    /// GitHub #7695 -- an RMW with no wire takes the board's transport-less
+    /// form, whatever link the board defaults to or a locator names; an RMW
+    /// with one, or a board without the form, is left to the rules above.
+    #[test]
+    fn a_wireless_rmw_takes_the_transport_less_form() {
+        let mps2 = |f: &str| ["ethernet", "serial", NO_TRANSPORT_FEATURE].contains(&f);
+        for t in [None, Some("serial"), Some("tcp")] {
+            let mut f = vec!["ethernet".to_string(), "board-entry".to_string()];
+            image_link_features(t, "local", false, &mut f, mps2);
+            assert_eq!(f, ["board-entry", NO_TRANSPORT_FEATURE], "transport {t:?}");
+        }
+        // A wired RMW never gets it.
+        let mut f = vec!["ethernet".to_string()];
+        image_link_features(None, "zenoh", true, &mut f, mps2);
+        assert_eq!(f, ["ethernet"]);
+        // A board without the form keeps its link: its own build refuses or
+        // carries the image, never this derivation.
+        let mut f = vec!["ethernet".to_string()];
+        image_link_features(None, "local", false, &mut f, |f| f == "ethernet");
+        assert_eq!(f, ["ethernet"]);
     }
 }

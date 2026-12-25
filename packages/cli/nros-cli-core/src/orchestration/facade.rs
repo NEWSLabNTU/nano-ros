@@ -627,7 +627,7 @@ impl AdapterSite<'_> {
             deps.board.as_ref().map(|(_, p)| p.as_path()),
         )?;
         if let Some((_, bd)) = &deps.board {
-            apply_image_link(image_id, sys, &declared_rmw, bd, &mut board_features);
+            apply_image_link(rmws, image_id, sys, &declared_rmw, bd, &mut board_features);
         }
         // GitHub #7073 -- the callback trace the image's knobs ask for.
         let mut nros_features = nros_features;
@@ -1024,6 +1024,7 @@ pub fn entry_selection_in(
     )?;
     if let Some(bd) = board_dir {
         apply_image_link(
+            rmws,
             claimed.as_deref(),
             sys,
             &declared_rmw,
@@ -1423,12 +1424,21 @@ fn crate_default_features(dir: &Path) -> Vec<String> {
 /// generated entry ([`entry_selection`]) and an owned entry's adapter
 /// ([`write_facade`]), so the two cannot disagree about the link.
 fn apply_image_link(
+    rmws: &RmwIndex,
     image_id: Option<&str>,
     sys: &SystemToml,
     declared_rmw: &str,
     board_dir: &Path,
     board_features: &mut Vec<String>,
 ) {
+    // GitHub #7695 -- an RMW whose descriptor states it has no wire
+    // (`[rmw.facts] wire = false`) takes the board's transport-less form. An
+    // unstated fact is unknown, so it keeps the link.
+    let rmw_has_wire = rmws
+        .resolve(declared_rmw)
+        .ok()
+        .and_then(|r| r.states_fact("wire"))
+        != Some(false);
     let image = image_id.and_then(|id| sys.image.get(id).cloned());
     let base = sys.image_defaults.clone().unwrap_or_default();
     let locator = image
@@ -1438,9 +1448,13 @@ fn apply_image_link(
     let transport = locator
         .as_deref()
         .and_then(nros_orchestration_ir::leaf_system::link_kind_of_locator);
-    crate::builder::entry::image_link_features(transport, declared_rmw, board_features, |f| {
-        crate_declares_feature(board_dir, f)
-    });
+    crate::builder::entry::image_link_features(
+        transport,
+        declared_rmw,
+        rmw_has_wire,
+        board_features,
+        |f| crate_declares_feature(board_dir, f),
+    );
     board_features.sort();
     board_features.dedup();
 }

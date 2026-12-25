@@ -169,6 +169,11 @@ serial = ["dep:zpico-serial", "dep:cmsdk-uart", "dep:mps2-an385-pac"]
 # `UART_DEVICE` with the zenoh-pico serial path) + a depender on
 # `nros-rmw-xrce-cffi` (the XRCE example).
 xrce-transport = ["serial", "dep:nros-rmw-xrce-cffi"]
+# GitHub #7695 -- the transport-less form: no link at all, for an image whose
+# backend has no wire (the `local` RMW, where every endpoint is in the image).
+# Neither smoltcp and the LAN9118 driver nor the UART driver is linked, and the
+# boot brings up the clock and nothing else. Exclusive with both links.
+no-transport = []
 # TLS support (requires mbedTLS, increases heap, ethernet only)
 link-tls = ["nros-platform-mps2-an385/link-tls"]
 # Phase 97.3.mps2-an385 — DDS / DDS heap budget (2 MB). Off by

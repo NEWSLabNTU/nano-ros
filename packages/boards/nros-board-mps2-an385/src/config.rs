@@ -99,6 +99,21 @@ impl Default for Config {
     }
 }
 
+/// GitHub #7695 -- the transport-less form has no link, so nothing dials the
+/// locator; it stays empty, and only the domain is meaningful.
+#[cfg(all(
+    feature = "no-transport",
+    not(any(feature = "ethernet", feature = "serial"))
+))]
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            zenoh_locator: "",
+            domain_id: 0,
+        }
+    }
+}
+
 impl Config {
     /// Configuration preset for serial transport with default settings.
     ///

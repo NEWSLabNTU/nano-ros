@@ -120,6 +120,11 @@ level-image = []
 # heap_4's high-water. The kernel/platform compile is the board crate's
 # (`nros-board-freertos-posix`); this crate's `build.rs` skips a host target.
 posix-port = []
+# GitHub #7695 -- the transport-less form: an image whose backend has no wire
+# (the `local` RMW, where every endpoint is in the image). The entry skips lwIP's
+# bring-up, the drain task and the netif check, so nothing references the network
+# stack and the board's link drops it. Exclusive with `rmw-zenoh`, which needs one.
+no-network = []
 # `reference-mps2` removed (issue 1309). It named an optional dep that formed a
 # package cycle; its re-export was retired by phase-313 and nothing enabled the
 # feature afterwards.

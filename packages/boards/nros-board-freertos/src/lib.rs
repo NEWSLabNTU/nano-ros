@@ -50,6 +50,13 @@
 
 #![no_std]
 
+// GitHub #7695 -- `no-network` brings up no link, and zenoh needs one.
+#[cfg(all(feature = "no-network", feature = "rmw-zenoh"))]
+compile_error!(
+    "`no-network` brings up no link, and `rmw-zenoh` needs one: a transport-less image uses a \
+     backend with no wire (`local`)"
+);
+
 mod config;
 mod entry;
 mod error;
