@@ -1,0 +1,1 @@
+Each publisher, subscription, service, client and action in the entity census now records where the code created it, when that is known, so tools can link an endpoint to its source line. Census files from older releases still read, with the location unknown.

@@ -237,6 +237,11 @@ pub struct SourcePublisher {
     /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<EndpointCreator>,
+    /// Schema v16 (GitHub #7731) -- where the code created this endpoint.
+    /// Absent when nobody recorded it, and in every older sidecar: `None`
+    /// reads as "unknown", never as an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceLocation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -289,6 +294,11 @@ pub struct SourceSubscriber {
     /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<EndpointCreator>,
+    /// Schema v16 (GitHub #7731) -- where the code created this endpoint.
+    /// Absent when nobody recorded it, and in every older sidecar: `None`
+    /// reads as "unknown", never as an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceLocation>,
 }
 
 // GitHub #6693.
@@ -435,6 +445,11 @@ pub struct SourceService {
     /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<EndpointCreator>,
+    /// Schema v16 (GitHub #7731) -- where the code created this endpoint.
+    /// Absent when nobody recorded it, and in every older sidecar: `None`
+    /// reads as "unknown", never as an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceLocation>,
 }
 
 /// issue 0900 — an action or service CLIENT.
@@ -464,6 +479,11 @@ pub struct SourceClient {
     /// for the `deny_unknown_fields` reason `in_place` is (issue 0518).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<EndpointCreator>,
+    /// Schema v16 (GitHub #7731) -- where the code created this endpoint.
+    /// Absent when nobody recorded it, and in every older sidecar: `None`
+    /// reads as "unknown", never as an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceLocation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -486,6 +506,11 @@ pub struct SourceAction {
     pub accepted_callback: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accepted_callback_slot: Option<u32>,
+    /// Schema v16 (GitHub #7731) -- where the code created this endpoint.
+    /// Absent when nobody recorded it, and in every older sidecar: `None`
+    /// reads as "unknown", never as an error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceLocation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -677,6 +702,23 @@ mod tests {
         )
         .expect("v2 client row");
         assert_eq!(client.qos.map(|q| q.depth), Some(1));
+        // GitHub #7731 -- a row from before schema v16 names no source, and
+        // reads as "unknown", never as an error.
+        assert_eq!(client.source, None);
+
+        let publisher: SourcePublisher = serde_json::from_str(
+            r#"{"id":"p","unresolved_topic":{"value":"chatter","kind":"relative"},
+                "interface":{"package":"std_msgs","name":"msg/String","kind":"message"},
+                "qos":{"reliability":"reliable","durability":"volatile","history":"keep_last",
+                       "depth":1,"deadline_ms":null,"lifespan_ms":null,"liveliness":"system_default",
+                       "liveliness_lease_duration_ms":null,"extensions":{}},
+                "source":{"artifact":"src/talker.rs","line":12,"column":9}}"#,
+        )
+        .expect("v16 publisher row");
+        let at = publisher
+            .source
+            .expect("a v16 endpoint row names its source");
+        assert_eq!((at.artifact.as_str(), at.line), ("src/talker.rs", Some(12)));
     }
 
     /// Issue 2689 -- the GOLDEN probe sidecar, written by the REAL producer
