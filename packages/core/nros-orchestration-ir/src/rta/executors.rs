@@ -59,6 +59,12 @@ pub struct ExecutorPass {
     /// across a pass's whole tail whatever [`Self::pass_tail`] says.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub measure_whole_tail: bool,
+    // GitHub #7802 -- an image fact, as `measure_whole_tail` is: the road
+    // sets it from the image's knob `executor.max_cbs`.
+    /// The capacity of the executor that runs it, when the image states one;
+    /// `None` when the image derives it from what it registers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor_capacity: Option<u64>,
 }
 
 /// Each node's [`ExecutorPass`], by node FQN; a node absent states nothing.
@@ -178,6 +184,7 @@ pub fn apply_executor_facts(
         core.pass_unbounded = Vec::new();
         core.pass_tail = None;
         core.pass_tail_measured = false;
+        core.executor_capacity = None;
         core.pass_wake = None;
         return;
     };
@@ -209,6 +216,12 @@ pub fn apply_executor_facts(
     core.pass_tail_measured = nodes
         .iter()
         .any(|n| facts.get(*n).is_some_and(|p| p.measure_whole_tail));
+    // GitHub #7802 -- the image's executor capacity, which every node on the
+    // core states alike; the largest when they differ.
+    core.executor_capacity = nodes
+        .iter()
+        .filter_map(|n| facts.get(*n).and_then(|p| p.executor_capacity))
+        .max();
     // GitHub #6832 -- the same for the wake sources: stated only when every
     // node's executor states them, and the union when they differ.
     core.pass_wake = nodes

@@ -717,12 +717,18 @@ fn hold_work<'a>(
 ) -> Result<Hold, Refusal> {
     let ov = &core.overheads;
     let is_boot = core.boot_level.is_none_or(|b| b == l);
-    let chores = match &ov.pass_chores {
-        Some(t) => {
+    // GitHub #7802 -- the chores of this core's executor, at its shape.
+    let chores = match super::pass_chores_us(core) {
+        Ok(Some(us)) => {
             charged.push(&ov.pass_chores);
-            t.us
+            us
         }
-        None => {
+        Err(g) => {
+            charged.push(&ov.pass_chores);
+            missing.push(g);
+            0
+        }
+        Ok(None) => {
             missing.push(gap(
                 "kernel-overhead",
                 "the board's timing profile states no `pass_chores_us`, the executor's chores \
@@ -1153,8 +1159,9 @@ pub(crate) mod stated {
             executors: Some(executors),
             timing: Some(
                 toml::from_str(
-                    "board = \"test\"\nsource = \"stated\"\npass_chores_us = 0\n\
-                     idle_poll_us = 0\nmonitor_check_us = 0\n",
+                    "board = \"test\"\nsource = \"stated\"\nidle_poll_us = 0\n\
+                     monitor_check_us = 0\n[pass_chores]\nbase_ns = 0\nper_entry_ns = 0\n\
+                     per_slot_ns = 0\nmeasured_entries = 1000\nmeasured_capacity = 1000\n",
                 )
                 .expect("a timing profile"),
             ),

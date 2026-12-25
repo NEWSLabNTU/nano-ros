@@ -117,6 +117,27 @@ pub enum TimingSource {
     Measured,
 }
 
+// GitHub #7802.
+/// `[timing.profiles.<name>.pass_chores]`: the executor's per-pass chores as
+/// a line over its shape. Each coefficient bounds every measured sample from
+/// above (rta-check reads costs as upper bounds), so a mean or a median fit
+/// is not one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PassChores {
+    /// An idle pass of an executor with no entry and no capacity, ns.
+    pub base_ns: u64,
+    /// Per registered entry, ns.
+    pub per_entry_ns: u64,
+    /// Per slot of capacity, used or not, ns.
+    pub per_slot_ns: u64,
+    /// The largest entry count the run measured: a larger executor gets no
+    /// bound from this line.
+    pub measured_entries: u64,
+    /// The largest capacity the run measured.
+    pub measured_capacity: u64,
+}
+
 /// One board's timing facts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -175,6 +196,13 @@ pub struct TimingProfile {
     /// level runs them once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass_chores_us: Option<u64>,
+    // GitHub #7802.
+    /// The chores as a line over the executor's shape, with the shape it was
+    /// measured at: `[timing.profiles.<name>.pass_chores]`. In place of
+    /// `pass_chores_us`, which is read as this line's base with a measured
+    /// shape of 0 (so it bounds no executor with an entry).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_chores: Option<PassChores>,
     /// One idle poll of a service server under the executor's lock at the end
     /// of a pass; a hold polls each server its level serves once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -440,6 +468,9 @@ pub struct RunConditions {
 pub enum TimingError {
     /// `source = "measured"` with no `run`.
     MeasuredWithoutRun,
+    // GitHub #7802.
+    /// Both `pass_chores_us` and a `[pass_chores]` table.
+    PassChoresTwice,
     /// `source = "measured"` with no `[conditions]`.
     MeasuredWithoutConditions,
     /// `source = "measured"` from a run on an emulator.
@@ -496,6 +527,11 @@ impl std::fmt::Display for TimingError {
                 "`source = \"measured\"` from a run on an emulator; an emulator's timing is \
                  not the board's, so measure on the board or state the facts with \
                  `source = \"stated\"`"
+            ),
+            Self::PassChoresTwice => write!(
+                f,
+                "the profile states both `pass_chores_us` and a `[pass_chores]` table; state \
+                 the table alone"
             ),
             Self::ZeroTick => write!(
                 f,
@@ -585,6 +621,9 @@ impl TimingProfile {
         }
         if self.tick_us == Some(0) {
             errors.push(TimingError::ZeroTick);
+        }
+        if self.pass_chores_us.is_some() && self.pass_chores.is_some() {
+            errors.push(TimingError::PassChoresTwice);
         }
         let mut seen = std::collections::BTreeSet::new();
         for i in self.interrupts.iter().flatten() {
@@ -756,7 +795,30 @@ impl TimingProfile {
             ipi: term(self.ipi_us),
             crpd: term(self.crpd_us),
             monitor_check: term(self.monitor_check_us),
-            pass_chores: term(self.pass_chores_us),
+            // GitHub #7802 -- the base, rounded up, and the line over the
+            // executor's shape; a bare `pass_chores_us` was measured at no
+            // shape at all.
+            pass_chores: term(
+                self.pass_chores
+                    .as_ref()
+                    .map(|t| t.base_ns.div_ceil(1_000))
+                    .or(self.pass_chores_us),
+            ),
+            pass_chores_shape: match (&self.pass_chores, self.pass_chores_us) {
+                (Some(t), _) => Some(crate::rta::ChoresShape {
+                    per_entry_ns: t.per_entry_ns,
+                    per_slot_ns: t.per_slot_ns,
+                    measured_entries: t.measured_entries,
+                    measured_capacity: t.measured_capacity,
+                }),
+                (None, Some(_)) => Some(crate::rta::ChoresShape {
+                    per_entry_ns: 0,
+                    per_slot_ns: 0,
+                    measured_entries: 0,
+                    measured_capacity: 0,
+                }),
+                (None, None) => None,
+            },
             idle_poll: term(self.idle_poll_us),
             interrupts: self.interrupts.as_ref().map(|sources| {
                 sources
@@ -923,6 +985,47 @@ mod tests {
         let p = profile("board = \"mps2-an385\"\nsource = \"stated\"\ntick_us = 1000\n").unwrap();
         assert_eq!(p.tick_us, Some(1000));
         assert_eq!(p.validate(), []);
+    }
+
+    // GitHub #7802.
+    #[test]
+    fn the_chores_table_is_a_line_with_its_measured_shape() {
+        let p = profile(
+            "board = \"b\"\nsource = \"stated\"\n[pass_chores]\nbase_ns = 600\n\
+             per_entry_ns = 95\nper_slot_ns = 4\nmeasured_entries = 64\n\
+             measured_capacity = 64\n",
+        )
+        .unwrap();
+        assert_eq!(p.validate(), []);
+        let o = p.overheads();
+        assert_eq!(o.pass_chores.map(|t| t.us), Some(1), "600 ns, rounded up");
+        assert_eq!(
+            o.pass_chores_shape,
+            Some(crate::rta::ChoresShape {
+                per_entry_ns: 95,
+                per_slot_ns: 4,
+                measured_entries: 64,
+                measured_capacity: 64,
+            })
+        );
+    }
+
+    // GitHub #7802.
+    #[test]
+    fn a_bare_chores_number_was_measured_at_no_shape() {
+        let p = profile("board = \"b\"\nsource = \"stated\"\npass_chores_us = 6\n").unwrap();
+        assert_eq!(p.validate(), []);
+        let o = p.overheads();
+        assert_eq!(o.pass_chores.map(|t| t.us), Some(6));
+        let shape = o.pass_chores_shape.expect("a shape");
+        assert_eq!((shape.measured_entries, shape.measured_capacity), (0, 0));
+        let both = profile(
+            "board = \"b\"\nsource = \"stated\"\npass_chores_us = 6\n[pass_chores]\n\
+             base_ns = 600\nper_entry_ns = 95\nper_slot_ns = 4\nmeasured_entries = 64\n\
+             measured_capacity = 64\n",
+        )
+        .unwrap();
+        assert_eq!(both.validate(), [TimingError::PassChoresTwice]);
     }
 
     #[test]

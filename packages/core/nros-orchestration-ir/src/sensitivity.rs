@@ -209,6 +209,7 @@ mod tests {
             interrupts: Some(vec![]),
             pass_tail: None,
             pass_tail_measured: false,
+            executor_capacity: None,
             tail_pieces: Vec::new(),
             boot_level: None,
             drain_link: None,

@@ -845,6 +845,18 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 }
                 _ => false,
             },
+            // GitHub #7802 -- the executor capacity the image states.
+            executor_capacity: match (&system, &args.bringup_dir) {
+                (Some(sys), Some(dir)) => {
+                    crate::orchestration::image_facts::executor_capacity_for_image(
+                        sys,
+                        args.image.as_deref(),
+                        dir,
+                        crate::orchestration::nano_ros_root::resolve(None, dir).as_deref(),
+                    )
+                }
+                _ => None,
+            },
             // GitHub #6307 -- the board's core count.
             board_cores: match (&system, &args.bringup_dir) {
                 (Some(sys), Some(dir)) => crate::orchestration::image_facts::board_cores_for_image(

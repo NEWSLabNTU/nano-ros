@@ -764,6 +764,13 @@ impl AdapterSite<'_> {
                     bringup_dir,
                     crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
                 ),
+                // GitHub #7802 -- the executor capacity the image states.
+                executor_capacity: crate::orchestration::image_facts::executor_capacity_for_image(
+                    sys,
+                    image_id,
+                    bringup_dir,
+                    crate::orchestration::nano_ros_root::resolve(None, workspace).as_deref(),
+                ),
                 // GitHub #6307 -- the board's core count.
                 board_cores: crate::orchestration::image_facts::board_cores_for_image(
                     sys,
@@ -2089,6 +2096,7 @@ mod tests {
                 pass_tail: None,
                 pass_wake: None,
                 measure_whole_tail: false,
+                executor_capacity: None,
             },
         )]
         .into();

@@ -109,6 +109,11 @@ pub struct ImageFacts {
     /// tail, which the probe, built without the knob, does not report. The
     /// real-time analysis refuses such an image rather than bound it.
     pub measure_whole_tail: bool,
+    // GitHub #7802.
+    /// The image's executor capacity (`executor.max_cbs`) when it states
+    /// one; `None` when it derives it. The analysis charges the executor's
+    /// per-pass chores over it.
+    pub executor_capacity: Option<u64>,
     // GitHub #6307.
     /// How many cores the image's board says one image's kernel schedules
     /// (`[board.sched] cores`); `None` when the image names no board or the
@@ -244,6 +249,9 @@ impl ImageFactsFile {
             }
             if f.measure_whole_tail {
                 out.push_str("measure_whole_tail = true\n");
+            }
+            if let Some(n) = f.executor_capacity {
+                out.push_str(&format!("executor_capacity = {n}\n"));
             }
             match f.board_cores {
                 Some(crate::cores::BoardCores::Count(n)) => {
@@ -391,6 +399,20 @@ impl ImageFactsFile {
                         origin.display()
                     )
                 })?,
+            };
+            // GitHub #7802.
+            let executor_capacity = match t.get("executor_capacity") {
+                None => None,
+                Some(v) => Some(
+                    v.as_integer()
+                        .and_then(|n| u64::try_from(n).ok())
+                        .ok_or_else(|| {
+                            format!(
+                                "{}: `{at}.executor_capacity` is not a count",
+                                origin.display()
+                            )
+                        })?,
+                ),
             };
             // GitHub #6307.
             let board_cores = match t.get("board_cores") {
@@ -601,6 +623,7 @@ impl ImageFactsFile {
                 session_drive,
                 executors,
                 measure_whole_tail,
+                executor_capacity,
                 board_cores,
             })
         };
@@ -737,6 +760,7 @@ mod tests {
             session_drive: None,
             rmw_write: None,
             measure_whole_tail: false,
+            executor_capacity: None,
             board_cores: None,
         }
     }
@@ -830,6 +854,7 @@ mod tests {
             Some("measured".into()),
             ImageFacts {
                 measure_whole_tail: true,
+                executor_capacity: None,
                 ..facts(None)
             },
         );
@@ -935,6 +960,7 @@ mod tests {
                             pass_tail: None,
                             pass_wake: None,
                             measure_whole_tail: false,
+                            executor_capacity: None,
                         },
                     ),
                 ])),
@@ -1070,6 +1096,7 @@ mod tests {
                 }]),
                 rmw_write: None,
                 measure_whole_tail: false,
+                executor_capacity: None,
                 board_cores: None,
             },
         );
@@ -1109,6 +1136,7 @@ mod tests {
                 rmw_tasks: Some(vec![]),
                 rmw_write: None,
                 measure_whole_tail: false,
+                executor_capacity: None,
                 board_cores: None,
             },
         );

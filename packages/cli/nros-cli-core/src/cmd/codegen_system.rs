@@ -454,6 +454,7 @@ pub fn run(args: Args) -> Result<()> {
         }),
         written: Default::default(),
         measure_whole_tail: false,
+        executor_capacity: None,
         // GitHub #6307: this road puts the board's count in the facts.
         board_cores: None,
     };
@@ -961,6 +962,21 @@ pub fn run(args: Args) -> Result<()> {
                 )
             });
             rt.measure_whole_tail = facts.measure_whole_tail;
+            // GitHub #7802 -- the executor capacity the image states.
+            facts.executor_capacity = bringup.manifest_path.parent().and_then(|dir| {
+                crate::orchestration::image_facts::executor_capacity_on(
+                    &bringup.system,
+                    target.as_deref(),
+                    dir,
+                    crate::orchestration::nano_ros_root::resolve(
+                        args.nano_ros_path.clone(),
+                        &workspace,
+                    )
+                    .as_deref(),
+                    &board_catalog,
+                )
+            });
+            rt.executor_capacity = facts.executor_capacity;
             // GitHub #6307 -- the board's core count.
             facts.board_cores = crate::orchestration::image_facts::board_cores_on(
                 &bringup.system,
