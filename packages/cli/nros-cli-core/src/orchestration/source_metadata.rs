@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 
 use super::schema::{InterfaceRef, ParameterValue, QosProfile, SourceLocation, SourceName};
@@ -57,6 +59,140 @@ pub struct SourceMetadata {
     /// component. The Rust harness writes it too (phase-566 W4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe: Option<super::probe_seeds::ProbeSeedRecord>,
+    /// GitHub #7683 (design D2) -- set on `<component>.json` only when the
+    /// component's launch instances resolve to two or more value sets, each
+    /// probed into `<component>.variants/<id>.json`. Absent otherwise, so a
+    /// component with one variant keeps the sidecar it had before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<SidecarVariants>,
+}
+
+/// GitHub #7683 -- what `<component>.json` says about the variant sidecars
+/// beside it (`<component>.variants/<id>.json`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SidecarVariants {
+    /// Every variant's id, sorted.
+    pub ids: Vec<String>,
+    /// The variant whose probe this file is a copy of.
+    pub copy_of: String,
+    /// `copy_of` is at least as large as every other variant in every entity
+    /// kind, so this file is their per-kind maximum. When `false` no variant
+    /// dominates (they differ in structure): the file still serves readers
+    /// that see the whole workspace, and every per-image reader REFUSES it
+    /// (ruling on GitHub #7683, open point 1).
+    pub dominates: bool,
+}
+
+/// GitHub #7683 -- the directory holding `top`'s variant sidecars:
+/// `<dir>/<component>.variants/`. Its name has no `.json` extension, so no
+/// `metadata/*.json` glob lists it or anything in it.
+pub fn variants_dir(top: &Path) -> PathBuf {
+    nros_orchestration_ir::sidecar_variants::variants_dir(top)
+}
+
+/// GitHub #7683 -- the sidecar of launch variant `id` of the component whose
+/// sidecar is `top` (`nros_orchestration_ir::sidecar_variants`, the rule the
+/// `nros::main!` macro reads them by).
+pub fn variant_sidecar_path(top: &Path, id: &str) -> PathBuf {
+    nros_orchestration_ir::sidecar_variants::variant_sidecar_path(top, id)
+}
+
+/// GitHub #7683 (design D4) -- the sidecar a per-image reader reads for one
+/// instance of `decl`, whose launch values are `params` (the plan record's,
+/// or `launch_param_text::baked_params`; `qos_overrides.*` are ignored).
+pub fn sidecar_for_instance(
+    decl: &super::workspace::ComponentDeclaration,
+    params: &[(String, String)],
+) -> Result<PathBuf, String> {
+    sidecar_for_instance_at(&decl.source_metadata_path(), params)
+}
+
+/// [`sidecar_for_instance`] for the component whose sidecar is `top`.
+///
+/// The instance's variant sidecar when it exists; else `top`, unless `top`
+/// says the component has variants -- then the instance's is missing (a stale
+/// probe directory), which is refused naming the component and the id, never
+/// answered from another variant. A `top` that does not parse, or does not
+/// exist, is returned as is: its reader reports it as it always has.
+pub fn sidecar_for_instance_at(top: &Path, params: &[(String, String)]) -> Result<PathBuf, String> {
+    let id = super::probe_seeds::variant_id(params);
+    let variant = variant_sidecar_path(top, &id);
+    if variant.is_file() {
+        return Ok(variant);
+    }
+    match read_variants(top) {
+        Some(v) => Err(format!(
+            "{}: the component has {} launch variants ({}) and none is the probe of this              instance's launch values (variant `{id}`, expected at {}); re-run `nros configure`              so its probe runs",
+            top.display(),
+            v.ids.len(),
+            v.ids.join(", "),
+            variant.display()
+        )),
+        None => Ok(top.to_path_buf()),
+    }
+}
+
+/// GitHub #7683 -- refuse `top` for a per-image reader that cannot name an
+/// instance's variant, when it is not the per-kind maximum of its variants.
+/// `Ok` for a component with one variant, or none.
+pub fn check_top_serves_an_image(top: &Path) -> Result<(), String> {
+    match read_variants(top) {
+        Some(v) if !v.dominates => Err(format!(
+            "{}: its launch variants ({}) differ in structure and none is at least as              large as the others in every entity kind, so this file cannot size one              image; a per-image reader must read the instance's own variant sidecar",
+            top.display(),
+            v.ids.join(", ")
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The `variants` field of the sidecar at `path`, read leniently (a reader
+/// that only routes to a file need not hold the whole schema).
+pub fn read_variants(path: &Path) -> Option<SidecarVariants> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    serde_json::from_value(v.get("variants")?.clone()).ok()
+}
+
+/// GitHub #7683 -- how many entities of each kind a sidecar records: every
+/// array under its `nodes[*]` summed by key, plus its `callbacks` and
+/// `parameters`. What "per-kind maximum" ranges over.
+pub fn entity_kind_counts(doc: &serde_json::Value) -> std::collections::BTreeMap<String, usize> {
+    let mut out = std::collections::BTreeMap::new();
+    for node in doc
+        .get("nodes")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(obj) = node.as_object() {
+            for (k, v) in obj {
+                if let Some(a) = v.as_array() {
+                    *out.entry(format!("nodes.{k}")).or_insert(0) += a.len();
+                }
+            }
+        }
+    }
+    for k in ["callbacks", "parameters", "nodes"] {
+        if let Some(a) = doc.get(k).and_then(serde_json::Value::as_array) {
+            *out.entry(k.to_string()).or_insert(0) += a.len();
+        }
+    }
+    out
+}
+
+/// GitHub #7683 -- the index of the variant that is at least as large as
+/// every other in every kind ([`entity_kind_counts`]), or `None`.
+pub fn dominating_variant(docs: &[serde_json::Value]) -> Option<usize> {
+    let counts: Vec<_> = docs.iter().map(entity_kind_counts).collect();
+    (0..counts.len()).find(|&i| {
+        counts.iter().all(|other| {
+            other
+                .iter()
+                .all(|(k, n)| counts[i].get(k).copied().unwrap_or(0) >= *n)
+        })
+    })
 }
 
 /// A sidecar's `executor` (schema v10): what the code set on its executors.

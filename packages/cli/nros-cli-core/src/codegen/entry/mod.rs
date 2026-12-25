@@ -1147,9 +1147,11 @@ fn derive_entry_sched_tasks(
         .parent()
         .and_then(crate::cmd::image_facts::enclosing_workspace)
         .and_then(|ws| {
-            crate::orchestration::image_facts::executor_facts_in(
+            // GitHub #7683 -- this image's own launch variants.
+            crate::orchestration::image_facts::executor_facts_for(
                 &ws,
                 crate::orchestration::metadata_refresh::probe_nano_ros_root(&ws, None).as_deref(),
+                Some(&model.model),
             )
         });
     let inputs = nros_rt_driver::Inputs {

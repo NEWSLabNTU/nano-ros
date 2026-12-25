@@ -175,6 +175,8 @@ pub mod priority_plan;
 pub mod px4;
 pub mod rtos_realizer;
 pub mod sidecar_slots;
+// GitHub #7683 -- the launch variants a sidecar reader with no instance folds.
+pub mod sidecar_variants;
 // RFC-0079's table - a sched task's spin period, derived from its members' releases.
 /// Each callback's budget request, β(κ) (S5).
 pub mod budget_request;

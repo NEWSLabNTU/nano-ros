@@ -32,8 +32,11 @@ use sha2::Digest as _;
 
 use super::{
     metadata_build::{MetadataBuildOptions, host_triple, probe_blocker},
-    probe_seeds::{ProbeSeedRecord, SeedModels, Seeding},
-    source_metadata::{ComponentLanguage, SourceMetadata, SourceMetadataProvenance},
+    probe_seeds::{ProbeSeedRecord, SeedModels, Seeding, Variant},
+    source_metadata::{
+        ComponentLanguage, SidecarVariants, SourceMetadata, SourceMetadataProvenance,
+        variant_sidecar_path, variants_dir,
+    },
     workspace::{ComponentDeclaration, Workspace},
 };
 
@@ -68,9 +71,9 @@ pub struct RefreshReport {
     /// write them and will not delete them. Every reader that globs the
     /// directory still sees them, so they are REPORTED.
     pub undeclared_kept: Vec<PathBuf>,
-    /// Issue 2640 -- components whose launch instances disagree on their
-    /// parameters and whose probe ran, and succeeded, on the declaration
-    /// defaults (phase-566 D2): one line each, said and not fatal.
+    /// Notes said beside the refresh and never fatal: a C/C++ component
+    /// probed with host stubs for its device libraries (issue 3030), a
+    /// component whose launch variants differ in structure (GitHub #7683).
     pub notes: Vec<String>,
 }
 
@@ -146,12 +149,12 @@ pub struct ProbeFailure {
     /// Where the full text is: the component's failure marker, when one was
     /// written.
     pub log: Option<PathBuf>,
-    /// The component's launch instances disagree on some keys, so the probe
-    /// ran on its declaration defaults for them and failed. Its default sizes
-    /// are then known to be wrong for at least one image that launches it, so
+    /// The probe of ONE launch variant of a component whose instances
+    /// resolve to several value sets failed (GitHub #7683 D6, keeping #7684's
+    /// rule). The default sizes a warning would keep are then known to be
+    /// wrong for the images that variant serves, so
     /// [`RefreshReport::check_failures`] refuses it under either policy.
-    // GitHub #7684.
-    pub seed_conflict: bool,
+    pub launch_variant: bool,
 }
 
 impl ProbeFailure {
@@ -160,16 +163,16 @@ impl ProbeFailure {
             node,
             first_error: first_error_line(text),
             log,
-            seed_conflict: false,
+            launch_variant: false,
         }
     }
 
-    /// [`Self::new`] for a probe seeded by `seeding`: a seed conflict when its
-    /// launch instances disagree ([`Seeding::Disagree`]).
-    fn seeded(node: String, text: &str, log: Option<PathBuf>, seeding: &Seeding) -> Self {
+    /// [`Self::new`] for the probe `unit`: a launch-variant failure when it
+    /// is one variant of several.
+    fn of_unit(node: &str, text: &str, log: Option<PathBuf>, unit: &ProbeUnit) -> Self {
         Self {
-            seed_conflict: matches!(seeding, Seeding::Disagree { .. }),
-            ..Self::new(node, text, log)
+            launch_variant: unit.split,
+            ..Self::new(unit.label(node), text, log)
         }
     }
 }
@@ -194,28 +197,29 @@ impl RefreshReport {
     /// never an error. A failed probe is an error under
     /// [`ProbeFailurePolicy::Refuse`], and under `Warn` when NO probe of the
     /// run succeeded (nothing was rebuilt or current), because then every
-    /// component is on default sizes. A seed conflict
-    /// ([`ProbeFailure::seed_conflict`]) is an error under either policy.
+    /// component is on default sizes. A launch variant's failure
+    /// ([`ProbeFailure::launch_variant`]) is an error under either policy.
     pub fn check_failures(&self, policy: ProbeFailurePolicy) -> Result<()> {
         if self.failed.is_empty() {
             return Ok(());
         }
         let all_failed = self.total() == 0;
-        // GitHub #7684 -- launch instances that disagree, on a probe that then
-        // failed: the default sizes a warning would keep are known to be
-        // wrong for an image that launches the component (a board image
-        // measured an 8-slot parameter store against 149 declared parameters,
-        // and refused to boot), so no policy keeps them.
-        let seed_conflicts: Vec<&ProbeFailure> =
-            self.failed.iter().filter(|f| f.seed_conflict).collect();
-        if !seed_conflicts.is_empty() {
+        // GitHub #7684, kept by #7683 D6 -- the probe of one launch variant
+        // failed: the default sizes a warning would keep are known to be wrong
+        // for the images that variant serves (a board image measured an
+        // 8-slot parameter store against 149 declared parameters, and refused
+        // to boot), so no policy keeps them.
+        let variants: Vec<&ProbeFailure> =
+            self.failed.iter().filter(|f| f.launch_variant).collect();
+        if !variants.is_empty() {
             let mut msg = format!(
-                "{} metadata probe(s) failed because the component's launch instances \
-                 disagree, so the default sizes they would keep are wrong for an image \
-                 that launches it. This is refused under any NROS_PROBE_FAILURE:",
-                seed_conflicts.len()
+                "{} metadata probe(s) of a launch variant failed: the component's launch \
+                 instances resolve to different values, each probed with its own, and the \
+                 default sizes a failed one would keep are wrong for the images it serves. \
+                 This is refused under any NROS_PROBE_FAILURE:",
+                variants.len()
             );
-            for f in &seed_conflicts {
+            for f in &variants {
                 msg.push_str(&format!("\n  {f}"));
             }
             eyre::bail!(msg)
@@ -309,9 +313,26 @@ pub fn refresh_stale_sidecars(
         .then(|| crate::builder::preflight::check_host_toolchain(ws_root, nano_ros))
         .filter(|missing| !missing.is_empty())
         .map(|missing| crate::builder::preflight::PreflightRefusal(missing).summary());
+    // Issue 2640 (phase-566 D1) -- the launch values of every component, read
+    // once from the models the sync just resolved.
+    let seed_models = SeedModels::load(ws_root, model_dir);
     // Issue 1639 — before anything is probed, so a stale sidecar can never be
-    // read by this pass either.
-    prune_undeclared_sidecars(&declarations, &mut report);
+    // read by this pass either. GitHub #7683 -- nor a variant no launch
+    // produces any more.
+    let produced: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>> =
+        declarations
+            .iter()
+            .map(|d| {
+                let seeding = seeding_of(&seed_models, d);
+                let ids = if seeding.is_split() {
+                    seeding.variants().iter().map(|v| v.id.clone()).collect()
+                } else {
+                    std::collections::BTreeSet::new()
+                };
+                (d.source_metadata_path(), ids)
+            })
+            .collect();
+    prune_undeclared_sidecars(&declarations, &produced, &mut report);
     let probe_root = ws_root.join("build").join("nros-metadata");
     // RFC-0117 D8: the probe's arguments are the workspace-wide block's, set
     // before any freshness check so a change re-probes.
@@ -321,14 +342,19 @@ pub fn refresh_stale_sidecars(
     )?;
     // Issue 0286 — resolved once, not per component.
     let host = host_triple();
-    // Issue 2640 (phase-566 D1) -- the launch values of every component, read
-    // once from the models the sync just resolved.
-    let seed_models = SeedModels::load(ws_root, model_dir);
-    // What each C/C++ probe of this pass is seeded with, by
-    // `(package, component)`: its key, its sidecar's `probe` object and, when
-    // its instances disagree, its note or refusal all come from it.
-    let mut cpp_seeding: std::collections::BTreeMap<(String, String), Seeding> =
+    // GitHub #7683 -- what each C/C++ probe of this pass is, by
+    // `(package, component, launch variant)`: its sidecar, key and `probe`
+    // object come from it.
+    type CppKey = (String, String, Option<String>);
+    let mut cpp_units: std::collections::BTreeMap<CppKey, ProbeUnit> =
         std::collections::BTreeMap::new();
+    // The C/C++ components of this pass with several launch variants, by
+    // `(package, component)`: `<component>.json` is composed from their
+    // sidecars once every probed variant succeeded.
+    let mut cpp_split: std::collections::BTreeMap<
+        (String, String),
+        (&ComponentDeclaration, Seeding),
+    > = std::collections::BTreeMap::new();
     // phase-313 — C/C++ components to probe in ONE workspace-scoped project.
     // Issue 2238 -- every C/C++ component the probe project ADDS (fresh or
     // not), beside the stale ones it re-probes.
@@ -352,6 +378,18 @@ pub fn refresh_stale_sidecars(
         // Issue 2972 -- ONE decision per component, which the configure
         // stamp's freshness check asks too (`plan_component`).
         let seeding = seeding_of(&seed_models, decl);
+        // GitHub #7683 -- every variant current and only `<component>.json`
+        // missing or stale: it is composed from them, no probe runs.
+        if seeding.is_split()
+            && !component_fresh(decl, nano_ros, &seeding)
+            && probe_units(decl, nano_ros, &seeding)
+                .iter()
+                .all(ProbeUnit::fresh)
+            && probe_blocker(&decl.package_root, Some(&host)).is_none()
+            && let Ok(note) = compose_split_top(decl, nano_ros, &seeding)
+        {
+            report.notes.extend(note);
+        }
         let plan = plan_component(
             decl,
             nano_ros,
@@ -379,7 +417,7 @@ pub fn refresh_stale_sidecars(
                 node: format!("{}::{}", decl.config.package, decl.config.component),
                 first_error: format!("this host cannot build it: {why}"),
                 log: None,
-                seed_conflict: false,
+                launch_variant: false,
             });
             continue;
         }
@@ -388,8 +426,6 @@ pub fn refresh_stale_sidecars(
             // batch below, so the workspace builds the runtime (and the ~1.2 GB
             // of nested sizes-probe cargo builds) once rather than once per
             // component.
-            let node = (decl.config.package.clone(), decl.config.component.clone());
-            cpp_seeding.insert(node, seeding.clone());
             match plan {
                 // issue 0641 — a C/C++ probe that FAILED at this exact source is
                 // not re-attempted until something changes. The Rust branch
@@ -400,7 +436,8 @@ pub fn refresh_stale_sidecars(
                 // configure: 17 components, 1.2 s of cmake per sync, no
                 // possible progress. `nros sync` is run 22 times by
                 // `regenerate-bindings.sh` at the head of every fixture build.
-                ComponentPlan::CppKnownFailure(opts) => {
+                ComponentPlan::CppKnownFailure(known) => {
+                    let (opts, unit) = *known;
                     // issue 1469 — carry the RECORDED CAUSE up, not just the
                     // fact of the skip. "probe failed at this source last sync;
                     // unchanged" named the node and nothing else, and because
@@ -412,23 +449,24 @@ pub fn refresh_stale_sidecars(
                     let why = recorded_unprobeable_reason(&opts.output_path).unwrap_or_else(|| {
                         "probe failed at this source on an earlier sync".to_string()
                     });
+                    let node = format!("{}::{}", decl.config.package, decl.config.component);
                     // Issue 3030 -- a component the host probe cannot serve
                     // stays a degrade on every later sync, as on the first.
                     if why
                         .starts_with(crate::orchestration::metadata_probe_cmake::UNPROBEABLE_PREFIX)
                     {
                         report.degraded.push(format!(
-                            "{}::{} ({why}; recorded on an earlier sync, the source is unchanged)",
-                            decl.config.package, decl.config.component
+                            "{} ({why}; recorded on an earlier sync, the source is unchanged)",
+                            unit.label(&node)
                         ));
                     } else {
-                        report.failed.push(ProbeFailure::seeded(
-                            format!("{}::{}", decl.config.package, decl.config.component),
+                        report.failed.push(ProbeFailure::of_unit(
+                            &node,
                             &format!(
                                 "{why} (recorded on an earlier sync; the source is unchanged)"
                             ),
                             Some(unprobeable_marker(&opts.output_path)),
-                            &seeding,
+                            &unit,
                         ));
                     }
                     if verbose {
@@ -440,15 +478,33 @@ pub fn refresh_stale_sidecars(
                         );
                     }
                 }
-                ComponentPlan::CppProbe(opts) => {
-                    cpp_members.push(opts.clone());
-                    cpp_batch.push(opts);
+                ComponentPlan::CppProbe(stale) => {
+                    if seeding.is_split() {
+                        cpp_split.insert(
+                            (decl.config.package.clone(), decl.config.component.clone()),
+                            (decl, seeding.clone()),
+                        );
+                    }
+                    for (opts, unit) in stale {
+                        cpp_units.insert(
+                            (
+                                opts.package.clone(),
+                                opts.component.clone(),
+                                opts.variant.clone(),
+                            ),
+                            unit,
+                        );
+                        cpp_members.push(opts.clone());
+                        cpp_batch.push(opts);
+                    }
                 }
                 // Already current — no probe needed, but still a MEMBER of the
                 // probe project (issue 2238): its configure writes the
                 // aggregate every member's row must stay in.
                 ComponentPlan::CppFresh => {
-                    if let Ok(opts) = cpp_probe_member(decl, nano_ros, &probe_root, &seeding) {
+                    if let Some(unit) = probe_units(decl, nano_ros, &seeding).first()
+                        && let Ok(opts) = cpp_probe_member(decl, nano_ros, &probe_root, unit)
+                    {
                         cpp_members.push(opts);
                     }
                     report.fresh.push(decl.source_metadata_path())
@@ -462,38 +518,40 @@ pub fn refresh_stale_sidecars(
         let sidecar = decl.source_metadata_path();
         // phase-566 W4 -- the Rust probe is seeded by the C/C++ rule (D1/D2).
         let node = format!("{}::{}", decl.config.package, decl.config.component);
-        let key = match plan {
+        let units = match plan {
             ComponentPlan::RustFresh => {
-                clear_unprobeable(&sidecar);
+                for u in probe_units(decl, nano_ros, &seeding) {
+                    clear_unprobeable(&u.sidecar);
+                }
                 report.fresh.push(sidecar);
                 continue;
             }
             // #0288 negative cache — a deploy-bound example whose probe failed
             // at THIS source last sync is not re-attempted (a full failing
             // build) until its sources change and the digest differs.
-            ComponentPlan::RustKnownFailure => {
+            ComponentPlan::RustKnownFailure(unit) => {
                 // issue 1469, same class as the C/C++ branch above: the skip is
                 // absorbing, so the marker's recorded cause is the only place the
                 // reason survives.
-                let why = match recorded_unprobeable_reason(&sidecar) {
+                let why = match recorded_unprobeable_reason(&unit.sidecar) {
                     Some(line) => format!("; last error: {line}"),
                     None => String::new(),
                 };
                 report.degraded.push(format!(
-                    "{}::{} (deploy-bound: probe failed at this source last sync; unchanged{why})",
-                    decl.config.package, decl.config.component
+                    "{} (deploy-bound: probe failed at this source last sync; unchanged{why})",
+                    unit.label(&node)
                 ));
                 if verbose {
                     println!(
                         "sync: metadata {}::{} — skipped; recorded failure in {}",
                         decl.config.package,
                         decl.config.component,
-                        unprobeable_marker(&sidecar).display()
+                        unprobeable_marker(&unit.sidecar).display()
                     );
                 }
                 continue;
             }
-            ComponentPlan::RustProbe { key } => key,
+            ComponentPlan::RustProbe(units) => units,
             // The C/C++ plans continued above.
             _ => continue,
         };
@@ -501,100 +559,117 @@ pub fn refresh_stale_sidecars(
         let Some(nano_ros) = nano_ros else {
             continue;
         };
-        let opts = build_options(decl, nano_ros, &probe_root, &seeding);
-        // GitHub #7127 -- a probe already run against these exact inputs, in
-        // any workspace of this checkout, is this probe's answer.
-        let kept = key
-            .as_deref()
-            .and_then(|k| probe_result_key(k, decl, &opts))
-            .and_then(|k| Some((probe_result_path(nano_ros, &k)?, k)));
-        let cached = kept
-            .as_ref()
-            .and_then(|(path, k)| reuse_probe_result(path, k, &sidecar));
-        if verbose {
-            println!(
-                "sync: metadata {}::{} — sources changed, {}",
-                decl.config.package,
-                decl.config.component,
-                if cached.is_some() {
-                    "reusing the probe result for these inputs"
-                } else {
-                    "rebuilding"
-                }
-            );
-        }
-        // Issue 2827 -- staged, so the stamp below is what puts it in place.
-        let built = match cached {
-            Some(staged) => Ok(staged),
-            None => crate::orchestration::metadata_build::build_metadata_staged(&opts).inspect(
-                |staged| {
-                    if let Some((path, k)) = kept.as_ref() {
-                        keep_probe_result(path, k, staged);
+        let mut all_ok = true;
+        for unit in &units {
+            let key = unit.key.clone();
+            let opts = build_options(decl, nano_ros, &probe_root, unit);
+            // GitHub #7127 -- a probe already run against these exact inputs, in
+            // any workspace of this checkout, is this probe's answer.
+            let kept = key
+                .as_deref()
+                .and_then(|k| probe_result_key(k, decl, &opts))
+                .and_then(|k| Some((probe_result_path(nano_ros, &k)?, k)));
+            let cached = kept
+                .as_ref()
+                .and_then(|(path, k)| reuse_probe_result(path, k, &unit.sidecar));
+            if verbose {
+                println!(
+                    "sync: metadata {} — sources changed, {}",
+                    unit.label(&node),
+                    if cached.is_some() {
+                        "reusing the probe result for these inputs"
+                    } else {
+                        "rebuilding"
                     }
-                },
-            ),
-        };
-        match built {
-            Ok(_staged) => {
-                clear_unprobeable(&sidecar);
-                stamp_probe(
-                    &sidecar,
-                    key.as_deref().unwrap_or(UNKEYED),
-                    seeding.record(),
-                )?;
-                if let Some(note) = seeding.unseeded_note(&node) {
-                    report.notes.push(note);
-                }
-                report.rebuilt.push(sidecar);
+                );
             }
-            // #0288 — a deploy-bound standalone example degrades best-effort:
-            // record the failure (negative cache) and fall back to the
-            // SystemModel bound, exactly as before the flip, instead of failing
-            // the whole sync. A REGULAR workspace package that fails to probe is
-            // a real bug and still hard-fails.
-            //
-            // Issue 1817 — so is a deploy-bound package whose OWN manifest does
-            // not resolve: that fails on every target, not just the host, so
-            // the degrade would only move the error from `nros sync` (which
-            // printed `done.` and exited 0) to the build. No marker either: a
-            // resolution failure costs no compile to re-check.
-            Err(why) if decl.deploy_bound => {
-                if let Some(cause) =
-                    crate::orchestration::metadata_build::component_resolution_error(&opts)
-                {
-                    eyre::bail!(
-                        // issue 1817.
-                        "{}::{}: cargo cannot resolve {}:\n{cause}\n\n\
-                         This fails the image's own build too, so sync stops here rather \
-                         than fall back to the SystemModel bound.",
-                        decl.config.package,
-                        decl.config.component,
-                        decl.package_root.join("Cargo.toml").display()
-                    );
+            // Issue 2827 -- staged, so the stamp below is what puts it in place.
+            let built = match cached {
+                Some(staged) => Ok(staged),
+                None => crate::orchestration::metadata_build::build_metadata_staged(&opts).inspect(
+                    |staged| {
+                        if let Some((path, k)) = kept.as_ref() {
+                            keep_probe_result(path, k, staged);
+                        }
+                    },
+                ),
+            };
+            match built {
+                Ok(_staged) => {
+                    clear_unprobeable(&unit.sidecar);
+                    stamp_probe(
+                        &unit.sidecar,
+                        key.as_deref().unwrap_or(UNKEYED),
+                        unit.record.clone(),
+                    )?;
+                    report.rebuilt.push(unit.sidecar.clone());
                 }
-                // Issue 2640 (phase-566 D2) -- instances that disagree name
-                // both causes, as the C/C++ road does.
-                let raw = format!("{why:#}");
-                let text = seeding
-                    .refusal(&node, &first_error_line(&raw))
-                    .map_or(raw.clone(), |r| format!("{r}\n{raw}"));
-                // Issue 3128 -- recorded against the runtime too, like C/C++.
-                if let Some(k) = key.as_deref().and_then(|k| negative_key(k, Some(nano_ros))) {
-                    // A cargo probe path-depends on `nano_ros` itself, so that
-                    // IS the compile root.
-                    mark_unprobeable_with_reason(&sidecar, &k, Some(nano_ros), Some(&text));
+                // #0288 — a deploy-bound standalone example degrades best-effort:
+                // record the failure (negative cache) and fall back to the
+                // SystemModel bound, exactly as before the flip, instead of failing
+                // the whole sync. A REGULAR workspace package that fails to probe is
+                // a real bug and still hard-fails.
+                //
+                // Issue 1817 — so is a deploy-bound package whose OWN manifest does
+                // not resolve: that fails on every target, not just the host, so
+                // the degrade would only move the error from `nros sync` (which
+                // printed `done.` and exited 0) to the build. No marker either: a
+                // resolution failure costs no compile to re-check.
+                Err(why) if decl.deploy_bound => {
+                    all_ok = false;
+                    if let Some(cause) =
+                        crate::orchestration::metadata_build::component_resolution_error(&opts)
+                    {
+                        eyre::bail!(
+                            // issue 1817.
+                            "{}::{}: cargo cannot resolve {}:\n{cause}\n\n\
+                             This fails the image's own build too, so sync stops here rather \
+                             than fall back to the SystemModel bound.",
+                            decl.config.package,
+                            decl.config.component,
+                            decl.package_root.join("Cargo.toml").display()
+                        );
+                    }
+                    let text = format!("{why:#}");
+                    // Issue 3128 -- recorded against the runtime too, like C/C++.
+                    if let Some(k) = key.as_deref().and_then(|k| negative_key(k, Some(nano_ros))) {
+                        // A cargo probe path-depends on `nano_ros` itself, so that
+                        // IS the compile root.
+                        mark_unprobeable_with_reason(
+                            &unit.sidecar,
+                            &k,
+                            Some(nano_ros),
+                            Some(&text),
+                        );
+                    }
+                    report.degraded.push(format!(
+                        "{} (deploy-bound probe failed: {text})",
+                        unit.label(&node)
+                    ));
+                    break;
                 }
-                report
-                    .degraded
-                    .push(format!("{node} (deploy-bound probe failed: {text})"));
+                // GitHub #7683 D6 -- a launch variant's failure names the
+                // variant and the instances it serves.
+                Err(why) => {
+                    return Err(why).wrap_err_with(|| {
+                        format!(
+                            "refresh source metadata for `{}`{}",
+                            decl.config.package,
+                            if unit.split {
+                                format!(": the probe of {} failed", unit.label(&node))
+                            } else {
+                                String::new()
+                            }
+                        )
+                    });
+                }
             }
-            Err(why) => {
-                let refusal = seeding.refusal(&node, &first_error_line(&format!("{why:#}")));
-                return Err(why).wrap_err_with(|| match refusal {
-                    Some(r) => r,
-                    None => format!("refresh source metadata for `{}`", decl.config.package),
-                });
-            }
+        }
+        if all_ok && seeding.is_split() {
+            report
+                .notes
+                .extend(compose_split_top(decl, Some(nano_ros), &seeding)?);
+            report.rebuilt.push(sidecar);
         }
     }
 
@@ -619,6 +694,10 @@ pub fn refresh_stale_sidecars(
         let sysroots = nano_ros
             .map(|nr| workspace_image_sysroots(&workspace, nr))
             .unwrap_or_default();
+        // GitHub #7683 -- the split components one of whose variants failed:
+        // their `<component>.json` is not recomposed.
+        let mut split_failed: std::collections::BTreeSet<(String, String)> =
+            std::collections::BTreeSet::new();
         match crate::orchestration::metadata_probe_cmake::run_probes(
             &dir,
             &cpp_members,
@@ -631,23 +710,17 @@ pub fn refresh_stale_sidecars(
                 // rest configure is reported AFTER the ones that ran (phase-367
                 // W4), so the outcome order is not the batch order.
                 for o in &outcomes {
-                    let Some(opts) = cpp_batch
-                        .iter()
-                        .find(|b| b.package == o.package && b.component == o.component)
-                    else {
+                    let id = (o.package.clone(), o.component.clone(), o.variant.clone());
+                    let Some(unit) = cpp_units.get(&id) else {
                         continue;
                     };
                     let node = format!("{}::{}", o.package, o.component);
-                    let seeding = cpp_seeding
-                        .get(&(o.package.clone(), o.component.clone()))
-                        .cloned()
-                        .unwrap_or(Seeding::None);
                     // Issue 2640 -- the key the probe ran under, seeds included.
-                    let key = component_probe_key(
-                        &opts.package_dir,
-                        Some(&opts.nano_ros_workspace),
-                        &seeding,
-                    );
+                    let key = unit.key.clone();
+                    let output = unit.sidecar.clone();
+                    if o.result.is_err() {
+                        split_failed.insert((o.package.clone(), o.component.clone()));
+                    }
                     match &o.result {
                         Ok(()) => {
                             // Stamp only on success; a failed probe leaves the
@@ -658,23 +731,20 @@ pub fn refresh_stale_sidecars(
                             // it read as stale on every configure and nothing
                             // said why. Fail like the Rust road above does.
                             stamp_probe(
-                                &opts.output_path,
+                                &output,
                                 key.as_deref().unwrap_or(UNKEYED),
-                                seeding.record(),
+                                unit.record.clone(),
                             )
                             .wrap_err_with(|| {
                                 format!(
-                                    "stamp the C/C++ probe sidecar for `{}::{}`",
-                                    o.package, o.component
+                                    "stamp the C/C++ probe sidecar for `{}`",
+                                    unit.label(&node)
                                 )
                             })?;
-                            if let Some(note) = seeding.unseeded_note(&node) {
-                                report.notes.push(note);
-                            }
                             if !o.without.is_empty() {
                                 report.notes.push(probed_without_note(&node, &o.without));
                             }
-                            report.rebuilt.push(opts.output_path.clone());
+                            report.rebuilt.push(output.clone());
                         }
                         // Issue 3030 -- the host probe cannot serve this
                         // component by design. Recorded, so the next sync at
@@ -684,43 +754,54 @@ pub fn refresh_stale_sidecars(
                                 .downcast_ref::<crate::orchestration::metadata_probe_cmake::Unprobeable>()
                                 .is_some() =>
                         {
-                            let _ = std::fs::remove_file(probe_staging_path(&opts.output_path));
+                            let _ = std::fs::remove_file(probe_staging_path(&output));
                             let text = format!("{why}");
                             mark_unprobeable_now(
-                                &opts.output_path,
+                                &output,
                                 key.as_deref(),
                                 nano_ros,
                                 compile_root().as_deref(),
                                 &text,
                             );
-                            report.degraded.push(format!("{node} ({text})"));
+                            report.degraded.push(format!("{} ({text})", unit.label(&node)));
                         }
                         Err(why) => {
                             // Issue 2827 -- a failed probe's partial output is
                             // nobody's: its staging file goes.
-                            let _ = std::fs::remove_file(probe_staging_path(&opts.output_path));
-                            let raw = format!("{why:#}");
-                            // Issue 2640 (phase-566 D2) -- an unseeded probe of
-                            // instances that disagree fails naming both causes.
-                            let text = seeding
-                                .refusal(&node, &first_error_line(&raw))
-                                .map_or(raw.clone(), |r| format!("{r}\n{raw}"));
+                            let _ = std::fs::remove_file(probe_staging_path(&output));
+                            let text = format!("{why:#}");
                             // Issue 3128 -- recorded against the runtime too.
                             let negative = key.as_deref().and_then(|k| negative_key(k, nano_ros));
                             mark_unprobeable_now(
-                                &opts.output_path,
+                                &output,
                                 negative.as_deref(),
                                 nano_ros,
                                 compile_root().as_deref(),
                                 &text,
                             );
-                            report.failed.push(ProbeFailure::seeded(
-                                node.clone(),
+                            report.failed.push(ProbeFailure::of_unit(
+                                &node,
                                 &text,
-                                Some(unprobeable_marker(&opts.output_path)),
-                                &seeding,
+                                Some(unprobeable_marker(&output)),
+                                unit,
                             ));
                         }
+                    }
+                }
+                // GitHub #7683 -- `<component>.json` of each split component
+                // whose probed variants all succeeded.
+                for (k, (decl, seeding)) in &cpp_split {
+                    if split_failed.contains(k) {
+                        continue;
+                    }
+                    if probe_units(decl, nano_ros, seeding)
+                        .iter()
+                        .all(ProbeUnit::fresh)
+                    {
+                        report
+                            .notes
+                            .extend(compose_split_top(decl, nano_ros, seeding)?);
+                        report.rebuilt.push(decl.source_metadata_path());
                     }
                 }
             }
@@ -733,11 +814,9 @@ pub fn refresh_stale_sidecars(
                     .is_some() =>
             {
                 for opts in &cpp_batch {
-                    report.failed.push(ProbeFailure::new(
-                        format!("{}::{}", opts.package, opts.component),
-                        &format!("{why}"),
-                        None,
-                    ));
+                    report
+                        .failed
+                        .push(ProbeFailure::new(opts.who(), &format!("{why}"), None));
                 }
             }
             // A configure failure is the whole project, not one component, and
@@ -755,11 +834,9 @@ pub fn refresh_stale_sidecars(
                      tries again): {why:#}"
                 );
                 for opts in &cpp_batch {
-                    report.failed.push(ProbeFailure::new(
-                        format!("{}::{}", opts.package, opts.component),
-                        &text,
-                        None,
-                    ));
+                    report
+                        .failed
+                        .push(ProbeFailure::new(opts.who(), &text, None));
                 }
             }
         }
@@ -773,26 +850,45 @@ pub fn refresh_stale_sidecars(
 /// `Ok(None)` = the sidecar is already current. `Err` = this component only;
 /// the caller records it in the unsupported ledger and the bake falls back to
 /// the SystemModel bound, which is what these components get today.
+/// GitHub #7683 -- `Some` holds one probe per STALE launch variant (or the
+/// one probe of a component with one variant, or none).
+#[allow(clippy::type_complexity)]
 fn cpp_probe_options(
     decl: &ComponentDeclaration,
     nano_ros: Option<&Path>,
     probe_root: &Path,
     seeding: &Seeding,
     tables_needed: Option<&[String]>,
-) -> Result<Option<crate::orchestration::metadata_probe_cmake::CmakeProbeOptions>, String> {
+) -> Result<
+    Option<
+        Vec<(
+            crate::orchestration::metadata_probe_cmake::CmakeProbeOptions,
+            ProbeUnit,
+        )>,
+    >,
+    String,
+> {
+    let units = probe_units(decl, nano_ros, seeding);
     // The declaration's refusals first, as before the split (issue 2238).
-    let opts = cpp_probe_member(decl, nano_ros, probe_root, seeding)?;
+    let first = cpp_probe_member(decl, nano_ros, probe_root, &units[0])?;
     // Issue 1578 — the same key as the Rust branch; `nano_ros` is known
     // present here (`cpp_probe_member` refused otherwise), so a `None` means
     // only that the closure list is missing, which is never fresh.
     // Issue 2640 -- and the launch values it is seeded with.
-    if component_probe_key(&decl.package_root, nano_ros, seeding)
-        .is_some_and(|k| sidecar_is_fresh(&opts.output_path, &k))
-        && probe_build_present(probe_root, tables_needed)
-    {
+    let build_present = probe_build_present(probe_root, tables_needed);
+    if component_fresh(decl, nano_ros, seeding) && build_present {
         return Ok(None);
     }
-    Ok(Some(opts))
+    let mut out = vec![(first, units[0].clone())];
+    for u in &units[1..] {
+        out.push((cpp_probe_member(decl, nano_ros, probe_root, u)?, u.clone()));
+    }
+    // Only the stale variants re-probe; with the probe build absent, every
+    // one does (its outputs are the build's too, issue 2435).
+    if build_present && out.iter().any(|(_, u)| u.fresh()) {
+        out.retain(|(_, u)| !u.fresh());
+    }
+    Ok(Some(out))
 }
 
 /// Issue 2435 -- the probe's OUTPUTS are two: the sidecar beside the package
@@ -858,7 +954,7 @@ fn cpp_probe_member(
     decl: &ComponentDeclaration,
     nano_ros: Option<&Path>,
     probe_root: &Path,
-    seeding: &Seeding,
+    unit: &ProbeUnit,
 ) -> Result<crate::orchestration::metadata_probe_cmake::CmakeProbeOptions, String> {
     // Issue 2280 -- a package whose CMakeLists.txt calls
     // `find_package(Zephyr)` is a west application, and the probe adds it to a
@@ -894,7 +990,7 @@ fn cpp_probe_member(
     let Some(library_target) = decl.library_target.clone() else {
         return Err("no CMake library target to link".into());
     };
-    let sidecar = decl.source_metadata_path();
+    let sidecar = unit.sidecar.clone();
     // Issue 2680 -- the workspace packages the probe adds before this one. A
     // cycle, or a dependency the host probe cannot configure, refuses the
     // component, naming why.
@@ -945,7 +1041,8 @@ fn cpp_probe_member(
             output_path: sidecar,
             probe_dir: probe_root.to_path_buf(),
             deps,
-            seeds: seeding.params().to_vec(),
+            seeds: unit.seeds(),
+            variant: unit.split_id(),
         },
     )
 }
@@ -1029,10 +1126,16 @@ fn build_options(
     decl: &ComponentDeclaration,
     nano_ros: &Path,
     probe_root: &Path,
-    seeding: &Seeding,
+    unit: &ProbeUnit,
 ) -> MetadataBuildOptions {
     let id = decl.config.component.clone();
     let name = id.rsplit("::").next().unwrap_or(&id).to_string();
+    // GitHub #7683 -- one harness per launch variant, over the one shared
+    // target dir, so the component's own crate builds once.
+    let harness = match unit.split_id() {
+        Some(v) => format!("{}__v{v}", id.replace("::", "__")),
+        None => id.replace("::", "__"),
+    };
     MetadataBuildOptions {
         component_id: id.clone(),
         class: decl.class.clone(),
@@ -1043,12 +1146,10 @@ fn build_options(
         component: name,
         component_dir: decl.package_root.clone(),
         nano_ros_workspace: nano_ros.to_path_buf(),
-        output_path: decl.source_metadata_path(),
-        harness_dir: probe_root
-            .join("metadata-probe")
-            .join(id.replace("::", "__")),
+        output_path: unit.sidecar.clone(),
+        harness_dir: probe_root.join("metadata-probe").join(harness),
         // phase-566 W4 -- the values D2 chose, the C/C++ probe's own.
-        seeds: seeding.params().to_vec(),
+        seeds: unit.seeds(),
     }
 }
 
@@ -1076,9 +1177,25 @@ pub fn fresh_probe_inventory(
     Vec<PathBuf>,
     Vec<String>,
 )> {
+    fresh_probe_inventory_for(ws_root, nano_ros, None)
+}
+
+/// GitHub #7683 (design D4) -- [`fresh_probe_inventory`] for the image `model`
+/// resolves: a component with several launch variants is read from the
+/// variant its instances in `model` resolve to ([`probe_rows_and_stale_for`]).
+#[allow(clippy::type_complexity)]
+pub fn fresh_probe_inventory_for(
+    ws_root: &Path,
+    nano_ros: Option<&Path>,
+    model: Option<&ros_launch_manifest_model::SystemModel>,
+) -> Result<(
+    crate::entity_inventory::EntityInventory,
+    Vec<PathBuf>,
+    Vec<String>,
+)> {
     use crate::entity_inventory::EntityInventory;
 
-    let (rows, read, mut notes) = fresh_probe_rows(ws_root, nano_ros)?;
+    let (rows, read, mut notes, _) = probe_rows_and_stale_for(ws_root, nano_ros, model)?;
     let mut inv = EntityInventory::new("source-metadata");
     for row in &rows {
         if rows
@@ -1129,18 +1246,19 @@ pub fn floor_by_recorded(
     Vec<StaleSidecar>,
 ) {
     let nano_ros = crate::orchestration::nano_ros_root::resolve(None, ws_root);
-    let (rows, read, mut notes, stale) = match probe_rows_and_stale(ws_root, nano_ros.as_deref()) {
-        Ok(v) => v,
-        Err(e) => (
-            Vec::new(),
-            Vec::new(),
-            vec![format!(
-                "no probe sidecar read ({e}); every launched node the contract does not \
+    let (rows, read, mut notes, stale) =
+        match probe_rows_and_stale_for(ws_root, nano_ros.as_deref(), Some(model)) {
+            Ok(v) => v,
+            Err(e) => (
+                Vec::new(),
+                Vec::new(),
+                vec![format!(
+                    "no probe sidecar read ({e}); every launched node the contract does not \
                      describe refuses the derivation"
-            )],
-            Vec::new(),
-        ),
-    };
+                )],
+                Vec::new(),
+            ),
+        };
     let recorded = crate::entity_inventory::EntityInventory::recorded_for_launch(model, &rows);
     notes.dedup();
     (recorded.merged_per_kind_max(contract), read, notes, stale)
@@ -1335,20 +1453,21 @@ fn probe_inventory_with(
     if model.structure.nodes.is_empty() {
         return (None, Vec::new(), Vec::new(), Vec::new());
     }
-    let (rows, read, mut notes, stale) = match probe_rows_and_stale(ws_root, nano_ros) {
-        Ok(v) => v,
-        Err(e) => {
-            return (
-                None,
-                Vec::new(),
-                vec![format!(
-                    "no probe sidecar read ({e}); with no contract, the image keeps its \
+    let (rows, read, mut notes, stale) =
+        match probe_rows_and_stale_for(ws_root, nano_ros, Some(&model.model)) {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    None,
+                    Vec::new(),
+                    vec![format!(
+                        "no probe sidecar read ({e}); with no contract, the image keeps its \
                      configured pool knobs"
-                )],
-                Vec::new(),
-            );
-        }
-    };
+                    )],
+                    Vec::new(),
+                );
+            }
+        };
     let launched = model.structure.nodes.len();
     let inv = match crate::entity_inventory::EntityInventory::from_probe(source, model, &rows) {
         Ok(inv) => Some(inv),
@@ -1439,7 +1558,25 @@ pub struct StaleSidecar {
 pub type ProbeRead = (Vec<ProbeRow>, Vec<PathBuf>, Vec<String>, Vec<StaleSidecar>);
 
 /// [`fresh_probe_rows`], plus every stale sidecar it skipped, by package.
+/// Workspace scope: each component's `<component>.json`.
 pub fn probe_rows_and_stale(ws_root: &Path, nano_ros: Option<&Path>) -> Result<ProbeRead> {
+    probe_rows_and_stale_for(ws_root, nano_ros, None)
+}
+
+/// GitHub #7683 (design D4) -- [`probe_rows_and_stale`] for the image
+/// `model` resolves, when given: a component with several launch variants is
+/// read from the variant its instances in `model` resolve to, so each image
+/// is sized from its own probe. Instances of one component that resolve to
+/// different variants within the one image read `<component>.json`, which is
+/// their per-kind maximum -- or refuse when it is not. A variant sidecar that
+/// is missing is refused naming the component and the id. A refusal is a
+/// [`StaleSidecar`]: the probe described the package and its description
+/// could not be read.
+pub fn probe_rows_and_stale_for(
+    ws_root: &Path,
+    nano_ros: Option<&Path>,
+    model: Option<&ros_launch_manifest_model::SystemModel>,
+) -> Result<ProbeRead> {
     use crate::entity_inventory::ComponentEntities;
 
     let workspace = Workspace::discover(ws_root)?;
@@ -1450,93 +1587,194 @@ pub fn probe_rows_and_stale(ws_root: &Path, nano_ros: Option<&Path>) -> Result<P
     // Issue 2640 -- the key the refresh probed under includes the launch values.
     let seed_models = SeedModels::load(ws_root, None);
     for decl in workspace.component_declarations()? {
-        let sidecar = decl.source_metadata_path();
-        if !sidecar.is_file() {
+        let top = decl.source_metadata_path();
+        if !top.is_file() {
             continue;
         }
         // Issue 2361 -- an input whatever its state, before any `continue`.
-        read.push(sidecar.clone());
-        let fresh = component_probe_key(
-            &decl.package_root,
-            nano_ros,
-            &seeding_of(&seed_models, &decl),
-        )
-        .is_some_and(|k| sidecar_is_fresh(&sidecar, &k));
-        if !fresh {
-            let note = format!(
-                "{}: stale against its sources (re-run `nros configure`), so neither its counts nor \
-                 its registration observations are used. Moved: {}",
-                sidecar.display(),
-                stale_key_attribution(
-                    &sidecar,
-                    &decl.package_root,
-                    nano_ros,
-                    &seeding_of(&seed_models, &decl),
-                )
-            );
-            // The package the stale sidecar describes, from the sidecar itself
-            // (it still parses: staleness is about its key, not its shape).
-            let pkg = std::fs::read_to_string(&sidecar)
-                .ok()
-                .and_then(|raw| crate::leaf_entity_env::declaration_from_probe(&raw).ok())
-                .map(|(pkg, _, _)| pkg)
-                .or_else(|| {
-                    decl.package_root
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                });
-            if let Some(pkg) = pkg {
+        read.push(top.clone());
+        let seeding = seeding_of(&seed_models, &decl);
+        // Which file this reader reads, and the seed field of its key.
+        let picks = match pick_image_sidecar(&decl, &top, &seeding, model) {
+            Ok(picks) => picks,
+            Err(why) => {
                 stale.push(StaleSidecar {
-                    pkg,
-                    why: note.clone(),
+                    pkg: decl.config.package.clone(),
+                    why: why.clone(),
                 });
+                notes.push(why);
+                continue;
             }
-            notes.push(note);
-            continue;
-        }
-        let raw = std::fs::read_to_string(&sidecar)
-            .wrap_err_with(|| format!("read {}", sidecar.display()))?;
-        match crate::leaf_entity_env::declaration_from_probe(&raw) {
-            Ok((pkg, component, declaration)) => {
-                // Issue 2689 -- through the STRICT reader, never a lenient
-                // `serde_json::Value`: one typed mirror of the sidecar, so a
-                // key this CLI does not know fails here the same way it fails
-                // the freshness check, instead of reading as absent. A fresh
-                // sidecar has already parsed (`sidecar_is_fresh`), so this
-                // only fails if it changed underfoot.
-                let doc: SourceMetadata = serde_json::from_str(&raw).map_err(|e| {
-                    eyre::eyre!(
-                        "{} does not parse as SourceMetadata ({e})",
-                        sidecar.display()
-                    )
-                })?;
-                let executable = doc.executable;
-                let description_max_len = doc
-                    .parameter_description_max_len
-                    .and_then(|n| usize::try_from(n).ok());
-                let parameters = doc
-                    .parameters
-                    .iter()
-                    .filter_map(|p| p.declared_type().map(|t| (p.name.clone(), t)))
-                    .collect();
-                rows.push(ProbeRow {
-                    executable,
-                    description_max_len,
-                    parameters,
-                    parameters_watched: doc.parameter_declarations_watched,
-                    executor: doc.executor,
-                    entities: ComponentEntities {
+        };
+        for (sidecar, seed) in picks {
+            if sidecar != top {
+                read.push(sidecar.clone());
+            }
+            let fresh = seeded_probe_key(&decl.package_root, nano_ros, seed.as_deref())
+                .is_some_and(|k| sidecar_is_fresh(&sidecar, &k));
+            if !fresh {
+                let note = format!(
+                    "{}: stale against its sources (re-run `nros configure`), so neither its counts nor \
+                     its registration observations are used. Moved: {}",
+                    sidecar.display(),
+                    stale_key_attribution(&sidecar, &decl.package_root, nano_ros, seed.as_deref())
+                );
+                // The package the stale sidecar describes, from the sidecar itself
+                // (it still parses: staleness is about its key, not its shape).
+                let pkg = std::fs::read_to_string(&sidecar)
+                    .ok()
+                    .and_then(|raw| crate::leaf_entity_env::declaration_from_probe(&raw).ok())
+                    .map(|(pkg, _, _)| pkg)
+                    .or_else(|| {
+                        decl.package_root
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                    });
+                if let Some(pkg) = pkg {
+                    stale.push(StaleSidecar {
                         pkg,
-                        class: component.clone(),
-                        component,
-                        declaration,
-                    },
-                });
+                        why: note.clone(),
+                    });
+                }
+                notes.push(note);
+                continue;
             }
-            Err(e) => notes.push(format!("{}: {e}", sidecar.display())),
+            let raw = std::fs::read_to_string(&sidecar)
+                .wrap_err_with(|| format!("read {}", sidecar.display()))?;
+            match crate::leaf_entity_env::declaration_from_probe(&raw) {
+                Ok((pkg, component, declaration)) => {
+                    // Issue 2689 -- through the STRICT reader, never a lenient
+                    // `serde_json::Value`: one typed mirror of the sidecar, so a
+                    // key this CLI does not know fails here the same way it fails
+                    // the freshness check, instead of reading as absent. A fresh
+                    // sidecar has already parsed (`sidecar_is_fresh`), so this
+                    // only fails if it changed underfoot.
+                    let doc: SourceMetadata = serde_json::from_str(&raw).map_err(|e| {
+                        eyre::eyre!(
+                            "{} does not parse as SourceMetadata ({e})",
+                            sidecar.display()
+                        )
+                    })?;
+                    let executable = doc.executable;
+                    let description_max_len = doc
+                        .parameter_description_max_len
+                        .and_then(|n| usize::try_from(n).ok());
+                    let parameters = doc
+                        .parameters
+                        .iter()
+                        .filter_map(|p| p.declared_type().map(|t| (p.name.clone(), t)))
+                        .collect();
+                    rows.push(ProbeRow {
+                        executable,
+                        description_max_len,
+                        parameters,
+                        parameters_watched: doc.parameter_declarations_watched,
+                        executor: doc.executor,
+                        entities: ComponentEntities {
+                            pkg,
+                            class: component.clone(),
+                            component,
+                            declaration,
+                        },
+                    });
+                }
+                Err(e) => notes.push(format!("{}: {e}", sidecar.display())),
+            }
         }
     }
     Ok((rows, read, notes, stale))
+}
+
+/// GitHub #7683 (design D4) -- the sidecar a reader of `model` reads for
+/// `decl` (top-level path `top`), and the seed field of the key it is held
+/// to. Without a model, or for a component with one variant (or none),
+/// `<component>.json` under [`component_probe_key`].
+fn pick_image_sidecar(
+    decl: &ComponentDeclaration,
+    top: &Path,
+    seeding: &Seeding,
+    model: Option<&ros_launch_manifest_model::SystemModel>,
+) -> std::result::Result<Vec<(PathBuf, Option<String>)>, String> {
+    let whole = || vec![(top.to_path_buf(), seeding.digest().map(str::to_string))];
+    let listed = super::source_metadata::read_variants(top);
+    let Some(model) = model else {
+        // GitHub #7683 -- workspace scope: a component file that does not
+        // stand for every variant is read as ALL of them, each held to its
+        // own key (the rule `sidecar_variants::component_documents` states for
+        // the readers that fold documents). A missing one is refused.
+        return match listed {
+            Some(v) if !v.dominates => v
+                .ids
+                .iter()
+                .map(|id| {
+                    let path = variant_sidecar_path(top, id);
+                    if !path.is_file() {
+                        return Err(format!(
+                            "{}: its launch variants differ in structure, so every one is \
+                             read, and variant `{id}` ({}) is missing; re-run `nros configure`",
+                            top.display(),
+                            path.display()
+                        ));
+                    }
+                    // A variant the current launches no longer produce has no
+                    // current key, so it reads as stale.
+                    let seed = seeding.variants().iter().find(|x| &x.id == id).map_or_else(
+                        || format!("sha256:no-launch-produces-{id}"),
+                        |x| x.digest.clone(),
+                    );
+                    Ok((path, Some(seed)))
+                })
+                .collect(),
+            _ => Ok(whole()),
+        };
+    };
+    if listed.is_none() && !seeding.is_split() {
+        return Ok(whole());
+    }
+    let exec = decl
+        .config
+        .linkage
+        .resolved_executable(&decl.config.component);
+    let instances = super::probe_seeds::model_instance_params(
+        model,
+        &decl.config.package,
+        &exec,
+        decl.class.as_deref(),
+    );
+    let mut ids: Vec<String> = instances
+        .iter()
+        .map(|(_, p)| super::probe_seeds::variant_id(p))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    match instances.as_slice() {
+        [] => Ok(whole()),
+        [(_, params), ..] if ids.len() == 1 => {
+            let path = super::source_metadata::sidecar_for_instance_at(top, params)?;
+            if path == top {
+                // `<component>.json` names no variants: a probe from before
+                // the split, stale under the component-wide key.
+                return Ok(whole());
+            }
+            Ok(vec![(
+                path,
+                Some(super::probe_seeds::variant_digest(params)),
+            )])
+        }
+        _ => {
+            super::source_metadata::check_top_serves_an_image(top).map_err(|why| {
+                format!(
+                    "{why} (this image launches {} instances of `{}::{}` resolving to the \
+                     variants {})",
+                    instances.len(),
+                    decl.config.package,
+                    decl.config.component,
+                    ids.join(", ")
+                )
+            })?;
+            Ok(whole())
+        }
+    }
 }
 
 /// The stale sidecars of packages `model` launches, as one failure reason, or
@@ -1588,7 +1826,17 @@ pub fn stale_launched_reason(
 /// fixture) is not this pass's to delete; it is reported instead, because the
 /// readers still see it. An orphaned `.json.unprobeable` marker is always this
 /// module's, and goes with its component.
-fn prune_undeclared_sidecars(declarations: &[ComponentDeclaration], report: &mut RefreshReport) {
+///
+/// GitHub #7683 (design D5) -- and in each `<component>.variants/` directory
+/// beside them, every variant sidecar `produced` does not name for that
+/// component (a launch that changed its values, a component now launched with
+/// one value set, or none), under the same rule: removed only when the probe
+/// stamped it, reported otherwise. A variant directory left empty goes too.
+fn prune_undeclared_sidecars(
+    declarations: &[ComponentDeclaration],
+    produced: &std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
+    report: &mut RefreshReport,
+) {
     use std::collections::BTreeSet;
     let declared: BTreeSet<PathBuf> = declarations
         .iter()
@@ -1609,6 +1857,15 @@ fn prune_undeclared_sidecars(declarations: &[ComponentDeclaration], report: &mut
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or_default();
+            if let Some(stem) = name.strip_suffix(".variants")
+                && path.is_dir()
+            {
+                let top = dir.join(format!("{stem}.json"));
+                let empty = BTreeSet::new();
+                let ids = produced.get(&top).unwrap_or(&empty);
+                prune_variant_dir(&path, ids, report);
+                continue;
+            }
             if let Some(json) = name.strip_suffix(".unprobeable") {
                 if json.ends_with(".json") && !declared.contains(&dir.join(json)) {
                     let _ = std::fs::remove_file(&path);
@@ -1633,6 +1890,54 @@ fn prune_undeclared_sidecars(declarations: &[ComponentDeclaration], report: &mut
             }
         }
     }
+}
+
+/// GitHub #7683 -- [`prune_undeclared_sidecars`] for one `<component>.variants/`
+/// directory: keep the sidecars of `ids`, remove every other the probe
+/// stamped (and its failure marker), report the rest, and remove the
+/// directory when nothing is left in it.
+fn prune_variant_dir(
+    dir: &Path,
+    ids: &std::collections::BTreeSet<String>,
+    report: &mut RefreshReport,
+) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+    entries.sort();
+    let kept = |json: &str| {
+        json.strip_suffix(".json")
+            .is_some_and(|id| ids.contains(id))
+    };
+    for path in entries {
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if let Some(json) = name.strip_suffix(".unprobeable") {
+            if !kept(json) {
+                let _ = std::fs::remove_file(&path);
+            }
+            continue;
+        }
+        if !name.ends_with(".json") || kept(&name) {
+            continue;
+        }
+        let probe_wrote = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<SourceMetadata>(&raw).ok())
+            .is_some_and(|m| m.provenance.is_some());
+        if probe_wrote && std::fs::remove_file(&path).is_ok() {
+            let _ = std::fs::remove_file(unprobeable_marker(&path));
+            report.pruned.push(path);
+        } else if path.exists() {
+            report.undeclared_kept.push(path);
+        }
+    }
+    // Only when empty: `remove_dir` refuses otherwise.
+    let _ = std::fs::remove_dir(dir);
 }
 
 /// A sidecar is fresh iff it parses AND its recorded provenance digest matches
@@ -1901,9 +2206,23 @@ pub fn forget_recorded_failures(ws_root: &Path) -> Result<Vec<PathBuf>> {
     let workspace = Workspace::discover(ws_root)?;
     let mut removed = Vec::new();
     for decl in workspace.component_declarations()? {
-        let marker = unprobeable_marker(&decl.source_metadata_path());
+        let top = decl.source_metadata_path();
+        let marker = unprobeable_marker(&top);
         if std::fs::remove_file(&marker).is_ok() {
             removed.push(marker);
+        }
+        // GitHub #7683 -- and every launch variant's.
+        let mut variant_markers: Vec<PathBuf> = std::fs::read_dir(variants_dir(&top))
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.to_string_lossy().ends_with(".json.unprobeable"))
+            .collect();
+        variant_markers.sort();
+        for m in variant_markers {
+            if std::fs::remove_file(&m).is_ok() {
+                removed.push(m);
+            }
         }
     }
     Ok(removed)
@@ -1922,15 +2241,11 @@ fn unprobeable_marker(sidecar: &Path) -> PathBuf {
 /// the POSITIVE cache is held to the same standard — issue 0641 called a stale
 /// positive sidecar "fine — caught by the coverage gate", and #1578 was one
 /// that nothing caught.
-fn is_known_unprobeable_now(
-    sidecar: &Path,
-    decl: &ComponentDeclaration,
-    nano_ros: Option<&Path>,
-    seeding: &Seeding,
-) -> bool {
-    component_probe_key(&decl.package_root, nano_ros, seeding)
-        .and_then(|k| negative_key(&k, nano_ros))
-        .is_some_and(|k| is_known_unprobeable(sidecar, &k, nano_ros))
+fn is_known_unprobeable_now(unit: &ProbeUnit, nano_ros: Option<&Path>) -> bool {
+    unit.key
+        .as_deref()
+        .and_then(|k| negative_key(k, nano_ros))
+        .is_some_and(|k| is_known_unprobeable(&unit.sidecar, &k, nano_ros))
 }
 
 /// Issue 3128 -- the key a recorded FAILURE is held to: the probe key plus
@@ -2463,11 +2778,15 @@ fn probe_inputs_parts(
 /// per-input attribution, applied to the probe key). Falls back to both whole
 /// values when the recorded text does not split, e.g. one written under an
 /// older key layout.
+///
+/// `seed` is the seed field of the key the sidecar is held to: the
+/// component-wide [`Seeding::digest`] for `<component>.json`, a launch
+/// variant's own digest for its sidecar (GitHub #7683).
 pub(crate) fn stale_key_attribution(
     sidecar: &Path,
     package_root: &Path,
     nano_ros: Option<&Path>,
-    seeding: &Seeding,
+    seed: Option<&str>,
 ) -> String {
     let parsed = std::fs::read_to_string(sidecar)
         .ok()
@@ -2486,10 +2805,7 @@ pub(crate) fn stale_key_attribution(
     // Issue 2640's sixth input, appended by `component_probe_key`.
     let seeded = (
         "launch values the probe is seeded with",
-        Ok(seeding
-            .digest()
-            .map(|d| format!(":{d}"))
-            .unwrap_or_default()),
+        Ok(seed.map(|d| format!(":{d}")).unwrap_or_default()),
     );
     let parts: Vec<(&str, Result<String, String>)> =
         base.into_iter().chain(std::iter::once(seeded)).collect();
@@ -2504,7 +2820,7 @@ pub(crate) fn stale_key_attribution(
         );
     }
     let Some(old) = split_recorded_key(&recorded) else {
-        let now = component_probe_key(package_root, nano_ros, seeding).unwrap_or_default();
+        let now = seeded_probe_key(package_root, nano_ros, seed).unwrap_or_default();
         return format!("recorded `{recorded}`, current `{now}`");
     };
     let moved: Vec<String> = parts
@@ -2560,21 +2876,202 @@ fn split_recorded_key(recorded: &str) -> Option<[String; 7]> {
 
 /// Issue 2640 (phase-566 D4) -- one component's WHOLE probe key: the
 /// package's [`probe_inputs_key`] and, when launch instances name the
-/// component, the `sha256` digest of the values it is probed with. A component
-/// no launch names keeps the key it had before seeds existed. Every freshness
-/// decision on a component (the refresh's, its failure marker's, and every
-/// reader that trusts a sidecar) asks this, so an edited parameter file
-/// re-probes and a sidecar probed under other values is never read as current.
+/// component, the `sha256` digest over every value set they resolve to. A
+/// component no launch names keeps the key it had before seeds existed. Every
+/// freshness decision on `<component>.json` (the refresh's, its failure
+/// marker's, and every reader that trusts it) asks this, so an edited
+/// parameter file re-probes and a sidecar probed under other values is never
+/// read as current. A launch variant's own sidecar is keyed by
+/// [`variant_probe_key`].
 pub fn component_probe_key(
     package_root: &Path,
     nano_ros: Option<&Path>,
     seeding: &Seeding,
 ) -> Option<String> {
+    seeded_probe_key(package_root, nano_ros, seeding.digest())
+}
+
+/// GitHub #7683 (design D3) -- the key of one launch variant's sidecar: the
+/// component's key with the variant's own digest in the seed field. With one
+/// variant it equals [`component_probe_key`].
+pub fn variant_probe_key(
+    package_root: &Path,
+    nano_ros: Option<&Path>,
+    variant: &Variant,
+) -> Option<String> {
+    seeded_probe_key(package_root, nano_ros, Some(&variant.digest))
+}
+
+fn seeded_probe_key(
+    package_root: &Path,
+    nano_ros: Option<&Path>,
+    seed: Option<&str>,
+) -> Option<String> {
     let base = probe_inputs_key(package_root, nano_ros)?;
-    Some(match seeding.digest() {
+    Some(match seed {
         Some(d) => format!("{base}:{d}"),
         None => base,
     })
+}
+
+/// GitHub #7683 -- one probe a component needs: the component itself (no
+/// launch instance, or one variant), or one of its launch variants.
+#[derive(Clone, Debug)]
+pub(crate) struct ProbeUnit {
+    /// The values the probe is seeded with; `None` when nothing launches the
+    /// component.
+    variant: Option<Variant>,
+    /// One variant of several: it writes `<component>.variants/<id>.json`.
+    split: bool,
+    /// Where its sidecar goes.
+    sidecar: PathBuf,
+    /// The key its sidecar is stamped with; `None` when none can be formed.
+    key: Option<String>,
+    /// Its sidecar's `probe` object.
+    record: Option<ProbeSeedRecord>,
+}
+
+impl ProbeUnit {
+    fn seeds(&self) -> Vec<(String, String)> {
+        self.variant
+            .as_ref()
+            .map(|v| v.params.clone())
+            .unwrap_or_default()
+    }
+
+    /// The variant id, when this unit is one of several.
+    fn split_id(&self) -> Option<String> {
+        self.split
+            .then(|| self.variant.as_ref().map(|v| v.id.clone()))
+            .flatten()
+    }
+
+    /// `node`, and for a variant of several the variant and what it serves.
+    fn label(&self, node: &str) -> String {
+        match (&self.variant, self.split) {
+            (Some(v), true) => format!(
+                "{node} (launch variant {}, serving {})",
+                v.id,
+                v.served_text()
+            ),
+            _ => node.to_string(),
+        }
+    }
+
+    fn fresh(&self) -> bool {
+        self.key
+            .as_deref()
+            .is_some_and(|k| sidecar_is_fresh(&self.sidecar, k))
+    }
+}
+
+/// GitHub #7683 (design D1/D2) -- the probes `decl` needs under `seeding`. One
+/// for a component no launch names or launched with one value set, writing
+/// `<component>.json` exactly as before; one per variant otherwise, each
+/// writing its own `<component>.variants/<id>.json`.
+pub(crate) fn probe_units(
+    decl: &ComponentDeclaration,
+    nano_ros: Option<&Path>,
+    seeding: &Seeding,
+) -> Vec<ProbeUnit> {
+    let top = decl.source_metadata_path();
+    let split = seeding.is_split();
+    if !split {
+        return vec![ProbeUnit {
+            variant: seeding.variants().first().cloned(),
+            split,
+            sidecar: top,
+            key: component_probe_key(&decl.package_root, nano_ros, seeding),
+            record: seeding.record(),
+        }];
+    }
+    seeding
+        .variants()
+        .iter()
+        .map(|v| ProbeUnit {
+            variant: Some(v.clone()),
+            split,
+            sidecar: variant_sidecar_path(&top, &v.id),
+            key: variant_probe_key(&decl.package_root, nano_ros, v),
+            record: Some(v.record()),
+        })
+        .collect()
+}
+
+/// GitHub #7683 -- every sidecar of `decl` is current: `<component>.json`
+/// under [`component_probe_key`] and, for a component with several launch
+/// variants, each variant's under its own key.
+fn component_fresh(
+    decl: &ComponentDeclaration,
+    nano_ros: Option<&Path>,
+    seeding: &Seeding,
+) -> bool {
+    let top_fresh = component_probe_key(&decl.package_root, nano_ros, seeding)
+        .is_some_and(|k| sidecar_is_fresh(&decl.source_metadata_path(), &k));
+    top_fresh
+        && (!seeding.is_split()
+            || probe_units(decl, nano_ros, seeding)
+                .iter()
+                .all(ProbeUnit::fresh))
+}
+
+/// GitHub #7683 (design D2) -- write `<component>.json` for a component with
+/// several launch variants, from their (current) sidecars: a copy of the
+/// variant that is at least as large as every other in every entity kind,
+/// or, when none is, of the largest by total (marked so every per-image
+/// reader refuses it). Stamped with [`component_probe_key`] and the
+/// component-wide `probe` object. Returns a note when no variant dominates.
+fn compose_split_top(
+    decl: &ComponentDeclaration,
+    nano_ros: Option<&Path>,
+    seeding: &Seeding,
+) -> Result<Option<String>> {
+    let top = decl.source_metadata_path();
+    let units = probe_units(decl, nano_ros, seeding);
+    let mut docs: Vec<serde_json::Value> = Vec::new();
+    for u in &units {
+        let raw = std::fs::read_to_string(&u.sidecar)
+            .wrap_err_with(|| format!("read launch variant sidecar {}", u.sidecar.display()))?;
+        docs.push(
+            serde_json::from_str(&raw)
+                .wrap_err_with(|| format!("parse {}", u.sidecar.display()))?,
+        );
+    }
+    let ids: Vec<String> = units.iter().filter_map(ProbeUnit::split_id).collect();
+    let dominant = super::source_metadata::dominating_variant(&docs);
+    let pick = dominant.unwrap_or_else(|| {
+        let total = |d: &serde_json::Value| -> usize {
+            super::source_metadata::entity_kind_counts(d).values().sum()
+        };
+        (0..docs.len())
+            .max_by_key(|&i| (total(&docs[i]), std::cmp::Reverse(i)))
+            .unwrap_or(0)
+    });
+    let mut parsed: SourceMetadata = serde_json::from_value(docs[pick].clone())
+        .wrap_err_with(|| format!("parse {}", units[pick].sidecar.display()))?;
+    parsed.provenance = Some(SourceMetadataProvenance {
+        inputs_digest: component_probe_key(&decl.package_root, nano_ros, seeding)
+            .unwrap_or_else(|| UNKEYED.to_string()),
+        generator: format!("nros {}", env!("CARGO_PKG_VERSION")),
+    });
+    parsed.probe = seeding.record();
+    parsed.variants = Some(SidecarVariants {
+        ids: ids.clone(),
+        copy_of: ids.get(pick).cloned().unwrap_or_default(),
+        dominates: dominant.is_some(),
+    });
+    crate::atomic_file::atomic_write(&top, &serde_json::to_string_pretty(&parsed)?)?;
+    Ok(dominant.is_none().then(|| {
+        format!(
+            "metadata {}::{}: its launch variants ({}) differ in structure and none is the \
+             largest in every entity kind, so {} serves the whole workspace only; each image \
+             reads its own variant",
+            decl.config.package,
+            decl.config.component,
+            ids.join(", "),
+            top.display()
+        )
+    }))
 }
 
 /// Issue 2640 -- what `decl`'s probe is seeded with (phase-566 D2), whichever
@@ -2764,22 +3261,31 @@ pub(crate) fn stale_sidecar_components(root: &Path, nano_ros: Option<&Path>) -> 
             .ok()
             .and_then(|m| m.provenance)
             .is_some_and(|p| p.inputs_digest == UNKEYED);
+        let seeding = seeding_of(&seed_models, decl);
+        // GitHub #7683 -- `<component>.json`, then each launch variant's.
+        let stale_unit = probe_units(decl, nano_ros, &seeding)
+            .into_iter()
+            .filter(|u| u.split)
+            .find(|u| !u.fresh());
         let fresh = unkeyed
-            || component_probe_key(
-                &decl.package_root,
-                nano_ros,
-                &seeding_of(&seed_models, decl),
-            )
-            .is_some_and(|k| sidecar_is_fresh(&sidecar, &k));
+            || component_probe_key(&decl.package_root, nano_ros, &seeding)
+                .is_some_and(|k| sidecar_is_fresh(&sidecar, &k));
         if !fresh {
             out.push(format!(
                 "metadata sidecar `{}` is stale. Moved: {}",
                 sidecar.display(),
+                stale_key_attribution(&sidecar, &decl.package_root, nano_ros, seeding.digest())
+            ));
+        } else if let Some(u) = stale_unit {
+            out.push(format!(
+                "metadata sidecar `{}` (a launch variant of `{}`) is stale. Moved: {}",
+                u.sidecar.display(),
+                sidecar.display(),
                 stale_key_attribution(
-                    &sidecar,
+                    &u.sidecar,
                     &decl.package_root,
                     nano_ros,
-                    &seeding_of(&seed_models, decl),
+                    u.variant.as_ref().map(|v| v.digest.as_str()),
                 )
             ));
         } else if decl.config.language != ComponentLanguage::Rust
@@ -2819,20 +3325,31 @@ enum ComponentPlan {
     /// 2972).
     CppFresh,
     RustFresh,
-    /// Its probe failed at this exact source; not retried until it changes.
-    CppKnownFailure(crate::orchestration::metadata_probe_cmake::CmakeProbeOptions),
-    RustKnownFailure,
-    /// The refresh probes it and writes its sidecar.
-    CppProbe(crate::orchestration::metadata_probe_cmake::CmakeProbeOptions),
-    RustProbe {
-        key: Option<String>,
-    },
+    /// Its probe (or one launch variant's) failed at this exact source; not
+    /// retried until it changes.
+    /// Boxed: the two are large beside every other plan.
+    CppKnownFailure(
+        Box<(
+            crate::orchestration::metadata_probe_cmake::CmakeProbeOptions,
+            ProbeUnit,
+        )>,
+    ),
+    RustKnownFailure(Box<ProbeUnit>),
+    /// The refresh probes it and writes its sidecar(s): one probe per stale
+    /// launch variant (GitHub #7683).
+    CppProbe(
+        Vec<(
+            crate::orchestration::metadata_probe_cmake::CmakeProbeOptions,
+            ProbeUnit,
+        )>,
+    ),
+    RustProbe(Vec<ProbeUnit>),
 }
 
 impl ComponentPlan {
     /// Whether the refresh writes this component's sidecar on this pass.
     fn writes_sidecar(&self) -> bool {
-        matches!(self, Self::CppProbe(_) | Self::RustProbe { .. })
+        matches!(self, Self::CppProbe(_) | Self::RustProbe(_))
     }
 }
 
@@ -2854,36 +3371,35 @@ fn plan_component(
     }
     if decl.config.language != ComponentLanguage::Rust {
         return match cpp_probe_options(decl, nano_ros, probe_root, seeding, tables_needed) {
-            Ok(Some(opts))
-                if is_known_unprobeable_now(&opts.output_path, decl, nano_ros, seeding) =>
-            {
-                ComponentPlan::CppKnownFailure(opts)
+            Ok(Some(stale)) => {
+                match stale
+                    .iter()
+                    .find(|(_, u)| is_known_unprobeable_now(u, nano_ros))
+                {
+                    Some((opts, unit)) => {
+                        ComponentPlan::CppKnownFailure(Box::new((opts.clone(), unit.clone())))
+                    }
+                    None => ComponentPlan::CppProbe(stale),
+                }
             }
-            Ok(Some(opts)) => ComponentPlan::CppProbe(opts),
             Ok(None) => ComponentPlan::CppFresh,
             Err(why) => ComponentPlan::Unsupported(why),
         };
     }
-    let sidecar = decl.source_metadata_path();
     // Issue 1578 — ONE key for every freshness decision below: the
     // component's sources, the CLI, and the nano-ros crates the probe
     // compiles. `None` (no nano-ros path, or no closure list) is never
     // fresh, so the probe re-runs rather than trusting a smaller key.
-    // Issue 2640 -- and the launch values it is seeded with (phase-566 W4).
-    let key = component_probe_key(&decl.package_root, nano_ros, seeding);
-    if key
-        .as_deref()
-        .is_some_and(|k| sidecar_is_fresh(&sidecar, k))
-    {
+    // Issue 2640 -- and the launch values it is seeded with (phase-566 W4);
+    // GitHub #7683 -- per launch variant.
+    if component_fresh(decl, nano_ros, seeding) {
         return ComponentPlan::RustFresh;
     }
+    let units = probe_units(decl, nano_ros, seeding);
     if decl.deploy_bound
-        && key
-            .as_deref()
-            .and_then(|k| negative_key(k, nano_ros))
-            .is_some_and(|k| is_known_unprobeable(&sidecar, &k, nano_ros))
+        && let Some(u) = units.iter().find(|u| is_known_unprobeable_now(u, nano_ros))
     {
-        return ComponentPlan::RustKnownFailure;
+        return ComponentPlan::RustKnownFailure(Box::new(u.clone()));
     }
     if nano_ros.is_none() {
         // No harness is buildable. Not an error — a sidecar-less bake falls
@@ -2891,7 +3407,10 @@ fn plan_component(
         // sidecar is current.
         return ComponentPlan::Unsupported("no nano-ros path".to_string());
     }
-    ComponentPlan::RustProbe { key }
+    // Only the stale variants re-probe; the composition of `<component>.json`
+    // reads every variant's current sidecar.
+    let stale: Vec<ProbeUnit> = units.iter().filter(|u| !u.fresh()).cloned().collect();
+    ComponentPlan::RustProbe(if stale.is_empty() { units } else { stale })
 }
 
 /// Newest mtime under a package root — diagnostics only (`nros ws status`).
@@ -3196,62 +3715,59 @@ mod tests {
         assert!(report.check_failures(ProbeFailurePolicy::Refuse).is_err());
     }
 
-    /// GitHub #7684 -- a probe that failed because its launch instances
-    /// disagree is refused under `warn` too, even beside a probe that worked:
-    /// the default sizes it would keep are known to be wrong for an image
-    /// that launches it. Only a disagreement counts; an ordinary failure
-    /// beside it stays the warning above.
+    /// GitHub #7684, kept by #7683 D6 -- the failed probe of one launch
+    /// variant is refused under `warn` too, even beside a probe that worked:
+    /// the default sizes it would keep are known to be wrong for the images
+    /// that variant serves. The failure names the variant and what it serves.
+    /// A component launched with one value set fails as an ordinary failure,
+    /// still the warning above.
     #[test]
-    fn a_seed_conflict_failure_is_refused_under_warn() {
-        let disagree = SeedModels::for_test(&[
-            (
-                "ctl",
-                "controller",
-                "/a/controller",
-                &[("ctrl_period", "0.03")],
-            ),
-            (
-                "ctl",
-                "controller",
-                "/b/controller",
-                &[("ctrl_period", "0.25")],
-            ),
-        ])
-        .seeding("ctl", "controller", None);
-        assert!(matches!(disagree, Seeding::Disagree { .. }));
-        let conflict =
-            ProbeFailure::seeded("ctl::controller".into(), "error: boom", None, &disagree);
+    fn a_launch_variant_probe_failure_is_refused_under_warn() {
+        let dir = tmp("variant-failure-pkg");
+        let decl = probeable_decl(&dir, ComponentLanguage::Cpp);
+        let exec = decl
+            .config
+            .linkage
+            .resolved_executable(&decl.config.component);
+        let split = SeedModels::for_test(&[
+            ("demo_pkg", &exec, "/a/talker", &[("ctrl_period", "0.03")]),
+            ("demo_pkg", &exec, "/b/talker", &[("ctrl_period", "0.25")]),
+        ]);
+        let seeding = seeding_of(&split, &decl);
+        assert!(seeding.is_split(), "{seeding:?}");
+        let units = probe_units(&decl, None, &seeding);
+        assert_eq!(units.len(), 2);
+        let failed = ProbeFailure::of_unit("demo_pkg::talker", "error: boom", None, &units[1]);
+        assert!(failed.launch_variant);
         let report = RefreshReport {
             rebuilt: vec![PathBuf::from("ok.json")],
-            failed: vec![conflict, one_failure()],
+            failed: vec![failed, one_failure()],
             ..Default::default()
         };
         let err = format!(
             "{:#}",
             report.check_failures(ProbeFailurePolicy::Warn).unwrap_err()
         );
+        let v = units[1].variant.as_ref().unwrap();
         assert!(
-            err.contains("launch instances disagree")
-                && err.contains("ctl::controller")
+            err.contains("of a launch variant failed")
+                && err.contains(&format!("demo_pkg::talker (launch variant {}", v.id))
+                && err.contains(&v.serves[0].instance)
                 && !err.contains("p::n"),
             "{err}"
         );
 
-        // Agreeing (or absent) instances: an ordinary failure, still a warning.
-        let agree = SeedModels::for_test(&[(
-            "ctl",
-            "controller",
-            "/a/controller",
-            &[("ctrl_period", "0.03")],
-        )])
-        .seeding("ctl", "controller", None);
+        // One value set: an ordinary failure, still a warning.
+        let one =
+            SeedModels::for_test(&[("demo_pkg", &exec, "/a/talker", &[("ctrl_period", "0.03")])]);
+        let units = probe_units(&decl, None, &seeding_of(&one, &decl));
         let plain = RefreshReport {
             rebuilt: vec![PathBuf::from("ok.json")],
-            failed: vec![ProbeFailure::seeded(
-                "ctl::controller".into(),
+            failed: vec![ProbeFailure::of_unit(
+                "demo_pkg::talker",
                 "error: boom",
                 None,
-                &agree,
+                &units[0],
             )],
             ..Default::default()
         };
@@ -3485,7 +4001,8 @@ mod tests {
         let seeded = component_probe_key(&dir, Some(&root), &seeding).expect("keyed");
         assert_ne!(seeded, unseeded, "the seed digest is in the key");
         assert!(seeded.starts_with(&unseeded), "{seeded} extends {unseeded}");
-        let opts = build_options(&decl, &root, &dir.join("probe"), &seeding);
+        let unit = |s: &Seeding| probe_units(&decl, Some(&root), s).remove(0);
+        let opts = build_options(&decl, &root, &dir.join("probe"), &unit(&seeding));
         assert_eq!(
             opts.seeds,
             vec![("period_ms".to_string(), "20".to_string())],
@@ -3500,25 +4017,14 @@ mod tests {
             Some(unseeded.as_str())
         );
         assert!(
-            build_options(&decl, &root, &dir.join("probe"), &Seeding::None)
+            build_options(&decl, &root, &dir.join("probe"), &unit(&Seeding::None))
                 .seeds
                 .is_empty()
         );
 
-        // Disagreeing instances take D2, as a C/C++ component does.
-        let two = SeedModels::for_test(&[
-            ("demo_pkg", &exec, "/a/talker", &[("period_ms", "20")]),
-            ("demo_pkg", &exec, "/b/talker", &[("period_ms", "50")]),
-        ]);
-        let seeding = seeding_of(&two, &decl);
-        assert!(matches!(seeding, Seeding::Disagree { .. }), "{seeding:?}");
-        assert!(
-            seeding.refusal("demo_pkg::talker", "boom").is_some(),
-            "a failed probe of disagreeing instances is refused naming them"
-        );
-
-        // Issue 2901 -- instances that agree on one key and differ on another
-        // hand the harness the agreed key only.
+        // GitHub #7683 -- differing instances: one fully seeded probe per
+        // launch variant, each its own harness writing its own sidecar under
+        // its own key; no key is left to its declaration default.
         let partial = SeedModels::for_test(&[
             (
                 "demo_pkg",
@@ -3534,12 +4040,28 @@ mod tests {
             ),
         ]);
         let seeding = seeding_of(&partial, &decl);
-        assert!(matches!(seeding, Seeding::Disagree { .. }), "{seeding:?}");
-        assert_eq!(
-            build_options(&decl, &root, &dir.join("probe"), &seeding).seeds,
-            vec![("period_ms".to_string(), "20".to_string())],
-            "the agreed key is seeded, the disagreeing one is left to its default"
-        );
+        assert!(seeding.is_split(), "{seeding:?}");
+        let units = probe_units(&decl, Some(&root), &seeding);
+        assert_eq!(units.len(), 2);
+        let top = decl.source_metadata_path();
+        let mut harnesses = std::collections::BTreeSet::new();
+        for u in &units {
+            let o = build_options(&decl, &root, &dir.join("probe"), u);
+            assert_eq!(o.seeds.len(), 2, "fully seeded: {:?}", o.seeds);
+            let v = u.variant.as_ref().unwrap();
+            assert_eq!(
+                o.output_path,
+                crate::orchestration::source_metadata::variant_sidecar_path(&top, &v.id)
+            );
+            assert_eq!(
+                u.key,
+                variant_probe_key(&dir, Some(&root), v),
+                "each variant is keyed by its own values"
+            );
+            assert_ne!(u.key, component_probe_key(&dir, Some(&root), &seeding));
+            harnesses.insert(o.harness_dir);
+        }
+        assert_eq!(harnesses.len(), 2, "one harness per variant");
     }
 
     /// Issue 1528 — the probe's language is decided by an exhaustive match,
@@ -3566,7 +4088,8 @@ mod tests {
             )
             .unwrap_or_else(|why| panic!("{language:?} must be probeable: {why}"))
             .unwrap_or_else(|| panic!("{language:?}: no sidecar exists, so a probe is needed"));
-            assert_eq!(opts.language, language, "{language:?}");
+            assert_eq!(opts.len(), 1, "one probe for a component nothing launches");
+            assert_eq!(opts[0].0.language, language, "{language:?}");
         }
 
         let why = cpp_probe_options(
@@ -3617,7 +4140,7 @@ mod tests {
         std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         std::fs::write(&sidecar, sidecar_body("demo_pkg::talker", false)).unwrap();
         stamp_provenance(&sidecar, &bounded).unwrap();
-        let why = stale_key_attribution(&sidecar, &dir, Some(&root), &Seeding::None);
+        let why = stale_key_attribution(&sidecar, &dir, Some(&root), None);
         assert!(why.starts_with("message field bounds: recorded"), "{why}");
     }
 
@@ -3660,7 +4183,7 @@ mod tests {
         // The planning stamp the sidecar was written under is not this CLI's.
         let old = key.replacen(env!("NROS_CLI_PLANNING_STAMP"), "0123456789abcdef", 1);
         stamp_provenance(&sidecar, &old).unwrap();
-        let why = stale_key_attribution(&sidecar, &dir, Some(&root), &Seeding::None);
+        let why = stale_key_attribution(&sidecar, &dir, Some(&root), None);
         assert!(
             why.starts_with("CLI planning stamp: recorded `0123456789abcdef`"),
             "{why}"
@@ -3673,14 +4196,14 @@ mod tests {
         // The component's own source moved.
         stamp_provenance(&sidecar, &key).unwrap();
         std::fs::write(dir.join("src/lib.rs"), "// edited\n").unwrap();
-        let why = stale_key_attribution(&sidecar, &dir, Some(&root), &Seeding::None);
+        let why = stale_key_attribution(&sidecar, &dir, Some(&root), None);
         assert!(
             why.starts_with("component sources: recorded `fnv1a64:"),
             "{why}"
         );
 
         // No nano-ros checkout: the reader cannot compute a key at all.
-        let why = stale_key_attribution(&sidecar, &dir, None, &Seeding::None);
+        let why = stale_key_attribution(&sidecar, &dir, None, None);
         assert!(why.contains("no nano-ros checkout resolved"), "{why}");
     }
 
@@ -4256,7 +4779,7 @@ mod tests {
         std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         mark_unprobeable_with_reason(&sidecar, &key, Some(&root), None);
         assert!(
-            matches!(plan(), ComponentPlan::CppKnownFailure(_)),
+            matches!(plan(), ComponentPlan::CppKnownFailure(..)),
             "a failure recorded at this source holds the probe off"
         );
         assert!(!plan().writes_sidecar());
@@ -4287,7 +4810,7 @@ mod tests {
         let key = negative_key(&key, Some(&root)).expect("runtime keyed");
         std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         mark_unprobeable_with_reason(&sidecar, &key, Some(&root), None);
-        assert!(matches!(plan(), ComponentPlan::RustKnownFailure));
+        assert!(matches!(plan(), ComponentPlan::RustKnownFailure(_)));
         assert!(!plan().writes_sidecar());
 
         mark_unprobeable_with_reason(&sidecar, "fnv1a64:an-older-source", Some(&root), None);
@@ -4360,7 +4883,7 @@ mod tests {
         assert!(
             matches!(
                 plan_component(&decl, Some(&root), &host, &probe_root, None, &Seeding::None),
-                ComponentPlan::CppKnownFailure(_)
+                ComponentPlan::CppKnownFailure(..)
             ),
             "the plan honours a failure recorded against this runtime"
         );
@@ -4490,11 +5013,9 @@ mod tests {
             component_probe_key(&pkg, Some(&root), &Seeding::None),
             Some(base.clone())
         );
-        let seeded = |v: &str| Seeding::Seeded {
-            instances: vec!["/c".into()],
-            params: vec![("ctrl_period_ms".into(), v.into())],
-            sources: Vec::new(),
-            digest: format!("sha256:{v}"),
+        let seeded = |v: &str| {
+            SeedModels::for_test(&[("p", "e", "/c", &[("ctrl_period_ms", v)])])
+                .seeding("p", "e", None)
         };
         let a = component_probe_key(&pkg, Some(&root), &seeded("20")).expect("keyed");
         let b = component_probe_key(&pkg, Some(&root), &seeded("25")).expect("keyed");
@@ -4744,7 +5265,7 @@ mod tests {
             "an older recorder's sidecar is stale even with its inputs unmoved"
         );
         assert_eq!(
-            stale_key_attribution(&sidecar, &pkg, Some(&root), &Seeding::None),
+            stale_key_attribution(&sidecar, &pkg, Some(&root), None),
             format!(
                 "recorder schema {}; this tree reads {RECORDER_SCHEMA_VERSION}",
                 RECORDER_SCHEMA_VERSION - 1
@@ -5007,7 +5528,11 @@ mod tests {
         );
 
         let mut report = RefreshReport::default();
-        prune_undeclared_sidecars(std::slice::from_ref(&decl), &mut report);
+        prune_undeclared_sidecars(
+            std::slice::from_ref(&decl),
+            &Default::default(),
+            &mut report,
+        );
 
         assert_eq!(report.pruned, vec![md.join("old_talker.json")]);
         assert_eq!(report.undeclared_kept, vec![md.join("hand.json")]);
@@ -5033,7 +5558,7 @@ mod tests {
 
         // Idempotent: a second pass finds nothing more to remove.
         let mut again = RefreshReport::default();
-        prune_undeclared_sidecars(std::slice::from_ref(&decl), &mut again);
+        prune_undeclared_sidecars(std::slice::from_ref(&decl), &Default::default(), &mut again);
         assert!(again.pruned.is_empty());
     }
 }
@@ -5082,5 +5607,409 @@ mod reprobe_tests {
         assert!(stranger.exists());
         // Nothing left to forget: a second run is a no-op, never an error.
         assert!(forget_recorded_failures(t.path()).unwrap().is_empty());
+    }
+}
+
+/// GitHub #7683 -- each launch variant probed with its own values.
+#[cfg(test)]
+mod variant_tests {
+    use super::*;
+    use crate::orchestration::{
+        config::{ComponentConfig, ComponentLinkage, ComponentMetadataConfig, ComponentOverrides},
+        source_metadata::{check_top_serves_an_image, sidecar_for_instance_at, variants_dir},
+    };
+    use ros_launch_manifest_model::{NodeInstance, ParamValue, SystemModel};
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = crate::test_support::scratch_dir(&format!("md-variant-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/controller.cpp"), "// the component\n").unwrap();
+        dir
+    }
+
+    /// A nano-ros root holding just the probe closure list the key reads.
+    fn nano_ros(name: &str) -> PathBuf {
+        let root = tmp(name);
+        let list = root.join(PROBE_SOURCE_DIRS);
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(&list, "packages/core/probed\n").unwrap();
+        let src = root.join("packages/core/probed/src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("lib.rs"), "\n").unwrap();
+        root
+    }
+
+    fn decl(dir: &Path) -> ComponentDeclaration {
+        ComponentDeclaration {
+            package_root: dir.to_path_buf(),
+            manifest_path: dir.join("nros.toml"),
+            class: Some("ctl_pkg::Controller".into()),
+            crate_name: None,
+            deploy_bound: false,
+            header: None,
+            factory: false,
+            shape: None,
+            library_target: Some("ctl_pkg".into()),
+            config: ComponentConfig {
+                version: 1,
+                package: "ctl_pkg".into(),
+                component: "controller".into(),
+                class: Some("ctl_pkg::Controller".into()),
+                language: ComponentLanguage::Cpp,
+                linkage: ComponentLinkage::default(),
+                metadata: ComponentMetadataConfig {
+                    source_metadata: "metadata/controller.json".into(),
+                    generated_by: None,
+                },
+                overrides: ComponentOverrides::default(),
+            },
+        }
+    }
+
+    /// One image's model: the controller at `/control/controller` with
+    /// `ctrl_period` set to `period`.
+    fn model(period: &str) -> SystemModel {
+        let mut m = SystemModel::default();
+        m.structure.nodes.insert(
+            "/control/controller".into(),
+            NodeInstance {
+                pkg: Some("ctl_pkg".into()),
+                exec: Some("controller".into()),
+                params: [("ctrl_period".to_string(), ParamValue::Str(period.into()))].into(),
+                ..Default::default()
+            },
+        );
+        m
+    }
+
+    /// What D1 reads from `models`, each its own image (model path).
+    fn seeding_over(d: &ComponentDeclaration, models: &[(&str, &SystemModel)]) -> Seeding {
+        let rows: Vec<(String, Vec<(String, String)>)> = models
+            .iter()
+            .flat_map(|(_, m)| {
+                super::super::probe_seeds::model_instance_params(m, "ctl_pkg", "controller", None)
+            })
+            .collect();
+        let owned: Vec<Vec<(&str, &str)>> = rows
+            .iter()
+            .map(|(_, p)| p.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect())
+            .collect();
+        let inst: Vec<super::super::probe_seeds::TestInstance<'_>> = rows
+            .iter()
+            .zip(&owned)
+            .map(|((fqn, _), p)| ("ctl_pkg", "controller", fqn.as_str(), p.as_slice()))
+            .collect();
+        seeding_of(&SeedModels::for_test(&inst), d)
+    }
+
+    /// A probe's output: `nodes` nodes, each with `timers` timers firing
+    /// every `period_ms`.
+    fn probe_output(period_ms: u64, nodes: usize, timers: usize) -> String {
+        let node = |n: usize| {
+            let tims: Vec<String> = (0..timers)
+                .map(|i| {
+                    format!(
+                        r#"{{"id": "timer{n}_{i}", "period_ms": {period_ms}, "callback": "cb{n}_{i}"}}"#
+                    )
+                })
+                .collect();
+            format!(
+                r#"{{"id": "node{n}", "unresolved_name": {{"value": "controller{n}", "kind": "relative"}},
+                    "namespace": null, "publishers": [], "subscribers": [],
+                    "timers": [{}], "services": [], "actions": []}}"#,
+                tims.join(",")
+            )
+        };
+        let nodes: Vec<String> = (0..nodes).map(node).collect();
+        format!(
+            r#"{{"version": {RECORDER_SCHEMA_VERSION}, "package": "ctl_pkg", "component": "controller",
+                "language": "cpp", "executable": "controller", "exported_symbol": null,
+                "nodes": [{}],
+                "callbacks": [], "parameters": [],
+                "trace": {{"generator": "t", "package_manifest": "package.xml", "source_artifacts": []}}}}"#,
+            nodes.join(",")
+        )
+    }
+
+    /// Stand in for the probe of `unit`: write its output where the probe
+    /// would, and stamp it as the refresh does.
+    fn probe(unit: &ProbeUnit, output: &str) {
+        let staged = probe_staging_path(&unit.sidecar);
+        std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        std::fs::write(&staged, output).unwrap();
+        stamp_probe(
+            &unit.sidecar,
+            unit.key.as_deref().expect("keyed"),
+            unit.record.clone(),
+        )
+        .unwrap();
+    }
+
+    fn timer_period(path: &Path) -> u64 {
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        doc["nodes"][0]["timers"][0]["period_ms"].as_u64().unwrap()
+    }
+
+    /// The reduction of the case that measured it: two images launch the
+    /// controller with `ctrl_period` 0.03 and 0.25. Each value set is probed
+    /// into its own variant sidecar, `<component>.json` names both, and each
+    /// image's per-image reader reads its own: 30 ms for one, 250 ms for the
+    /// other.
+    #[test]
+    fn each_image_reads_the_probe_of_its_own_launch_values() {
+        let root = nano_ros("repro-root");
+        let dir = tmp("repro-pkg");
+        let d = decl(&dir);
+        let (fast, slow) = (model("0.03"), model("0.25"));
+        let seeding = seeding_over(&d, &[("a", &fast), ("b", &slow)]);
+        assert!(seeding.is_split(), "{seeding:?}");
+        let units = probe_units(&d, Some(&root), &seeding);
+        assert_eq!(units.len(), 2, "one probe per launch variant");
+        let top = d.source_metadata_path();
+        for u in &units {
+            assert_eq!(u.sidecar.parent(), Some(variants_dir(&top).as_path()));
+            assert_eq!(u.seeds().len(), 1, "fully seeded: {:?}", u.seeds());
+            let period = if u.seeds()[0].1.contains("0.25") {
+                250
+            } else {
+                30
+            };
+            probe(u, &probe_output(period, 1, 1));
+        }
+        assert!(
+            !component_fresh(&d, Some(&root), &seeding),
+            "precondition: `<component>.json` is not written yet"
+        );
+        let note = compose_split_top(&d, Some(&root), &seeding).unwrap();
+        assert!(note.is_none(), "equal structure: one variant dominates");
+        assert!(component_fresh(&d, Some(&root), &seeding));
+        let listed = super::super::source_metadata::read_variants(&top).expect("variants");
+        assert_eq!(listed.ids.len(), 2);
+        assert!(listed.dominates);
+
+        let read = |m: &SystemModel| {
+            let (path, seed) = pick_image_sidecar(&d, &top, &seeding, Some(m))
+                .unwrap()
+                .remove(0);
+            assert_ne!(path, top, "an image reads its own variant");
+            let key = seeded_probe_key(&d.package_root, Some(&root), seed.as_deref()).unwrap();
+            assert!(
+                sidecar_is_fresh(&path, &key),
+                "the image's key is its variant's"
+            );
+            timer_period(&path)
+        };
+        assert_eq!(read(&fast), 30);
+        assert_eq!(read(&slow), 250);
+        // Workspace scope still reads `<component>.json`.
+        assert_eq!(
+            pick_image_sidecar(&d, &top, &seeding, None).unwrap()[0].0,
+            top
+        );
+    }
+
+    /// A component launched with ONE value set keeps the sidecar and the key
+    /// it had before variants existed: one probe, at `<component>.json`, under
+    /// `<inputs>:sha256:<digest over its one map>`, with a `probe` object that
+    /// names no variant and nothing it serves.
+    #[test]
+    fn a_component_with_one_launch_variant_keeps_its_sidecar_and_key() {
+        use sha2::Digest as _;
+        let root = nano_ros("one-root");
+        let dir = tmp("one-pkg");
+        let d = decl(&dir);
+        let (a, b) = (model("0.03"), model("0.03"));
+        let seeding = seeding_over(&d, &[("a", &a), ("b", &b)]);
+        assert!(!seeding.is_split());
+        let units = probe_units(&d, Some(&root), &seeding);
+        assert_eq!(units.len(), 1);
+        let top = d.source_metadata_path();
+        assert_eq!(units[0].sidecar, top);
+        // The key as it was spelled before: the seed digest over the one map.
+        let mut h = sha2::Sha256::new();
+        h.update(b"ctrl_period\x000.03\n\x1e");
+        let before = format!(
+            "{}:sha256:{:x}",
+            probe_inputs_key(&dir, Some(&root)).unwrap(),
+            h.finalize()
+        );
+        assert_eq!(units[0].key.as_deref(), Some(before.as_str()));
+        assert_eq!(
+            component_probe_key(&dir, Some(&root), &seeding).as_deref(),
+            Some(before.as_str())
+        );
+        probe(&units[0], &probe_output(30, 1, 1));
+        let raw = std::fs::read_to_string(&top).unwrap();
+        for absent in ["\"variants\"", "\"variant\"", "\"serves\""] {
+            assert!(!raw.contains(absent), "{absent} in {raw}");
+        }
+        assert!(component_fresh(&d, Some(&root), &seeding));
+        assert!(!variants_dir(&top).exists(), "no variant directory");
+        assert_eq!(
+            pick_image_sidecar(&d, &top, &seeding, Some(&a)).unwrap()[0].0,
+            top
+        );
+    }
+
+    /// The prune removes a variant sidecar no launch produces any more -- only
+    /// one the probe stamped -- with its failure marker, keeps the current
+    /// variant and reports a hand-written file it did not write.
+    #[test]
+    fn the_prune_removes_a_variant_nothing_launches_and_only_a_stamped_one() {
+        let dir = tmp("prune-pkg");
+        let d = decl(&dir);
+        let top = d.source_metadata_path();
+        let vdir = variants_dir(&top);
+        std::fs::create_dir_all(&vdir).unwrap();
+        let stamped = |id: &str| {
+            let mut doc: serde_json::Value = serde_json::from_str(&probe_output(30, 1, 1)).unwrap();
+            doc["provenance"] =
+                serde_json::json!({"inputs_digest": "fnv1a64:0", "generator": "nros test"});
+            std::fs::write(vdir.join(format!("{id}.json")), doc.to_string()).unwrap();
+        };
+        stamped("aaaaaaaaaaaa");
+        stamped("bbbbbbbbbbbb");
+        std::fs::write(vdir.join("bbbbbbbbbbbb.json.unprobeable"), "k").unwrap();
+        std::fs::write(vdir.join("cccccccccccc.json"), probe_output(30, 1, 1)).unwrap();
+        std::fs::write(&top, probe_output(30, 1, 1)).unwrap();
+
+        let produced = [(top.clone(), ["aaaaaaaaaaaa".to_string()].into())].into();
+        let mut report = RefreshReport::default();
+        prune_undeclared_sidecars(std::slice::from_ref(&d), &produced, &mut report);
+        assert_eq!(report.pruned, vec![vdir.join("bbbbbbbbbbbb.json")]);
+        assert_eq!(report.undeclared_kept, vec![vdir.join("cccccccccccc.json")]);
+        assert!(
+            vdir.join("aaaaaaaaaaaa.json").exists(),
+            "the current variant stays"
+        );
+        assert!(!vdir.join("bbbbbbbbbbbb.json.unprobeable").exists());
+        assert!(top.exists());
+
+        // Launched with one value set now: every stamped variant goes.
+        std::fs::remove_file(vdir.join("cccccccccccc.json")).unwrap();
+        let mut again = RefreshReport::default();
+        prune_undeclared_sidecars(std::slice::from_ref(&d), &Default::default(), &mut again);
+        assert_eq!(again.pruned, vec![vdir.join("aaaaaaaaaaaa.json")]);
+        assert!(!vdir.exists(), "an emptied variant directory goes too");
+    }
+
+    /// A per-image reader never answers from another variant: a variant file
+    /// that is missing is refused naming the component's file and the id, in
+    /// the source-metadata helper and in the sizing join's pick.
+    #[test]
+    fn a_missing_variant_sidecar_is_refused_naming_the_component_and_the_id() {
+        let root = nano_ros("missing-root");
+        let dir = tmp("missing-pkg");
+        let d = decl(&dir);
+        let (fast, slow) = (model("0.03"), model("0.25"));
+        let seeding = seeding_over(&d, &[("a", &fast), ("b", &slow)]);
+        for u in probe_units(&d, Some(&root), &seeding) {
+            probe(&u, &probe_output(30, 1, 1));
+        }
+        compose_split_top(&d, Some(&root), &seeding).unwrap();
+        let top = d.source_metadata_path();
+        let gone = probe_units(&d, Some(&root), &seeding)
+            .into_iter()
+            .find(|u| u.seeds()[0].1.contains("0.25"))
+            .unwrap();
+        let id = gone.split_id().unwrap();
+        std::fs::remove_file(&gone.sidecar).unwrap();
+
+        let params = vec![("ctrl_period".to_string(), "0.25".to_string())];
+        let why = sidecar_for_instance_at(&top, &params).unwrap_err();
+        assert!(
+            why.contains(&top.display().to_string()) && why.contains(&id),
+            "{why}"
+        );
+        let why = pick_image_sidecar(&d, &top, &seeding, Some(&slow)).unwrap_err();
+        assert!(why.contains(&id), "{why}");
+        // The other image still reads its own.
+        assert!(pick_image_sidecar(&d, &top, &seeding, Some(&fast)).is_ok());
+    }
+
+    /// Variants that differ in structure (one has a node more, the other more
+    /// timers): `<component>.json` is still written, for
+    /// the readers that see the whole workspace, and every per-image reader
+    /// that would have to read it refuses, naming the variants.
+    #[test]
+    fn a_component_file_no_variant_dominates_is_refused_for_one_image() {
+        let root = nano_ros("structure-root");
+        let dir = tmp("structure-pkg");
+        let d = decl(&dir);
+        let (fast, slow) = (model("0.03"), model("0.25"));
+        let seeding = seeding_over(&d, &[("a", &fast), ("b", &slow)]);
+        for u in probe_units(&d, Some(&root), &seeding) {
+            // One node with three timers against two nodes with one each.
+            let out = if u.seeds()[0].1.contains("0.25") {
+                probe_output(250, 2, 1)
+            } else {
+                probe_output(30, 1, 3)
+            };
+            probe(&u, &out);
+        }
+        let note = compose_split_top(&d, Some(&root), &seeding).unwrap();
+        assert!(note.is_some_and(|n| n.contains("differ in structure")));
+        let top = d.source_metadata_path();
+        assert!(top.is_file(), "the component file is never dropped");
+        assert!(component_fresh(&d, Some(&root), &seeding));
+        let listed = super::super::source_metadata::read_variants(&top).unwrap();
+        assert!(!listed.dominates);
+        let why = check_top_serves_an_image(&top).unwrap_err();
+        for id in &listed.ids {
+            assert!(why.contains(id), "{why}");
+        }
+
+        // One image launching BOTH value sets must read the component file,
+        // and refuses it.
+        let mut both = model("0.03");
+        both.structure.nodes.insert(
+            "/backup/controller".into(),
+            NodeInstance {
+                pkg: Some("ctl_pkg".into()),
+                exec: Some("controller".into()),
+                params: [("ctrl_period".to_string(), ParamValue::Str("0.25".into()))].into(),
+                ..Default::default()
+            },
+        );
+        let why = pick_image_sidecar(&d, &top, &seeding, Some(&both)).unwrap_err();
+        assert!(why.contains("differ in structure"), "{why}");
+        // Each single-variant image still reads its own.
+        assert!(pick_image_sidecar(&d, &top, &seeding, Some(&slow)).is_ok());
+    }
+
+    /// GitHub #7683 -- the workspace-scope probe rows (what the executor
+    /// facts and the workspace inventory read) of a component whose variants
+    /// differ in structure are EVERY variant, each held to its own key, never
+    /// the copy; a missing one is refused.
+    #[test]
+    fn the_workspace_probe_rows_read_every_variant_of_a_non_dominating_component() {
+        let root = nano_ros("ws-rows-root");
+        let dir = tmp("ws-rows-pkg");
+        let d = decl(&dir);
+        let (fast, slow) = (model("0.03"), model("0.25"));
+        let seeding = seeding_over(&d, &[("a", &fast), ("b", &slow)]);
+        let units = probe_units(&d, Some(&root), &seeding);
+        for u in &units {
+            let out = if u.seeds()[0].1.contains("0.25") {
+                probe_output(250, 2, 1)
+            } else {
+                probe_output(30, 1, 3)
+            };
+            probe(u, &out);
+        }
+        compose_split_top(&d, Some(&root), &seeding).unwrap();
+        let top = d.source_metadata_path();
+        let picks = pick_image_sidecar(&d, &top, &seeding, None).unwrap();
+        assert_eq!(picks.len(), 2);
+        for (path, seed) in &picks {
+            assert_ne!(path, &top, "never the copy");
+            let key = seeded_probe_key(&d.package_root, Some(&root), seed.as_deref()).unwrap();
+            assert!(sidecar_is_fresh(path, &key), "{}", path.display());
+        }
+        std::fs::remove_file(&units[1].sidecar).unwrap();
+        let why = pick_image_sidecar(&d, &top, &seeding, None).unwrap_err();
+        assert!(why.contains(&units[1].split_id().unwrap()), "{why}");
     }
 }

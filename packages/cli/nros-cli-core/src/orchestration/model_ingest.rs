@@ -469,34 +469,82 @@ pub fn metadata_slot_counts(metadata: &[JsonValue]) -> BTreeMap<(String, String)
 /// bake: the fallback is the SystemModel bound, which is merely less precise,
 /// and a bake that dies because a stale sidecar exists would be a worse
 /// failure than the one this phase set out to fix.
-pub fn load_workspace_metadata(ws_root: &Path) -> Vec<JsonValue> {
+///
+/// GitHub #7683 -- a `<component>.json` whose launch variants differ in
+/// structure (`variants.dominates: false`) does not stand for them, so EVERY
+/// variant it lists is returned in its place, through the rule the
+/// `nros::main!` macro reads them by
+/// (`nros_orchestration_ir::sidecar_variants::component_documents`). Each
+/// consumer folds per component by its own rule: the slot count by max (one
+/// image's node runs one variant, so the max over variants covers every
+/// image), the callback groups by union. A listed variant that cannot be read
+/// is an `Err`, never the copy: counting the copy alone could size an image
+/// below its own variant.
+pub fn load_workspace_metadata(ws_root: &Path) -> eyre::Result<Vec<JsonValue>> {
+    let (docs, errors) = workspace_metadata_documents(ws_root);
+    if !errors.is_empty() {
+        eyre::bail!("source metadata cannot be counted: {}", errors.join("; "));
+    }
+    Ok(docs)
+}
+
+/// [`load_workspace_metadata`]'s documents, and the launch variants that could
+/// not be read, for a reader that reports them rather than refusing.
+pub fn workspace_metadata_documents(ws_root: &Path) -> (Vec<JsonValue>, Vec<String>) {
     let Ok(workspace) = crate::orchestration::workspace::Workspace::discover(ws_root) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut out = Vec::new();
+    let mut errors = Vec::new();
     for path in workspace.source_metadata_files() {
         // Parsed TYPED first — that parse is the schema gate, and it is why a
         // garbage or schema-drifted sidecar is skipped instead of silently
         // counted as zero. The counting then runs on the raw value through the
         // shared rule, so the macro (which cannot dep this crate for the typed
         // schema) and this bake do the same arithmetic.
-        match std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|raw| {
-                serde_json::from_str::<SourceMetadata>(&raw)
-                    .map_err(|e| e.to_string())
-                    .and_then(|_| {
-                        serde_json::from_str::<JsonValue>(&raw).map_err(|e| e.to_string())
-                    })
-            }) {
-            Ok(md) => out.push(md),
-            Err(err) => eprintln!(
-                "codegen-system: ignoring unreadable source metadata {}: {err}",
-                path.display()
-            ),
+        let parse = |path: &Path| {
+            std::fs::read_to_string(path)
+                .map_err(|e| e.to_string())
+                .and_then(|raw| {
+                    serde_json::from_str::<SourceMetadata>(&raw)
+                        .map_err(|e| e.to_string())
+                        .and_then(|_| {
+                            serde_json::from_str::<JsonValue>(&raw).map_err(|e| e.to_string())
+                        })
+                })
+        };
+        let md = match parse(&path) {
+            Ok(md) => md,
+            Err(err) => {
+                eprintln!(
+                    "codegen-system: ignoring unreadable source metadata {}: {err}",
+                    path.display()
+                );
+                continue;
+            }
+        };
+        match nros_orchestration_ir::sidecar_variants::component_documents(&path, md) {
+            Ok(docs) => {
+                for (doc_path, doc) in docs {
+                    if doc_path == path {
+                        out.push(doc);
+                        continue;
+                    }
+                    // A variant goes through the same schema gate.
+                    match parse(&doc_path) {
+                        Ok(_) => out.push(doc),
+                        Err(err) => errors.push(format!(
+                            "{}: launch variant {} does not parse as source metadata: {err}",
+                            path.display(),
+                            doc_path.display()
+                        )),
+                    }
+                }
+            }
+            Err(why) => errors.push(why),
         }
     }
-    out
+    (out, errors)
 }
 
 /// phase-307 W4 — the entity count the capacity check runs on:
@@ -2451,5 +2499,108 @@ mod cyclonedds_type_capacity_tests {
                 .unwrap()
                 .contains("\"256\"")
         );
+    }
+}
+
+/// GitHub #7683 -- the workspace-scope sidecar readers fold every launch
+/// variant of a component whose variants differ in structure.
+#[cfg(test)]
+mod launch_variant_reader_tests {
+    use std::path::Path;
+
+    /// A typed sidecar: `nodes` nodes of `timers` timers, each timer's
+    /// callback in `group`.
+    fn sidecar(nodes: usize, timers: usize, group: &str) -> serde_json::Value {
+        let mut ns = Vec::new();
+        let mut cbs = Vec::new();
+        for n in 0..nodes {
+            let mut ts = Vec::new();
+            for t in 0..timers {
+                let cb = format!("cb{n}_{t}");
+                ts.push(
+                    serde_json::json!({"id": format!("t{n}_{t}"), "period_ms": 10, "callback": cb}),
+                );
+                cbs.push(
+                    serde_json::json!({"id": cb, "kind": "timer", "group": group, "effects": [],
+                    "source": {"artifact": "src/c.cpp", "line": null, "column": null}}),
+                );
+            }
+            ns.push(serde_json::json!({"id": format!("node{n}"),
+                "unresolved_name": {"value": format!("c{n}"), "kind": "relative"},
+                "namespace": null, "publishers": [], "subscribers": [], "timers": ts,
+                "services": [], "actions": []}));
+        }
+        serde_json::json!({
+            "version": crate::orchestration::metadata_refresh::RECORDER_SCHEMA_VERSION,
+            "package": "ctl_pkg", "component": "controller", "language": "cpp",
+            "executable": "controller", "exported_symbol": null,
+            "nodes": ns, "callbacks": cbs, "parameters": [],
+            "trace": {"generator": "t", "package_manifest": "package.xml", "source_artifacts": []}
+        })
+    }
+
+    fn workspace(dir: &Path, b_present: bool) -> std::path::PathBuf {
+        let pkg = dir.join("src/ctl_pkg");
+        let md = pkg.join("metadata");
+        std::fs::create_dir_all(md.join("controller.variants")).unwrap();
+        std::fs::write(
+            pkg.join("package.xml"),
+            "<?xml version=\"1.0\"?>\n<package format=\"3\"><name>ctl_pkg</name>\
+             <version>0.0.0</version><description>t</description>\
+             <maintainer email=\"a@b.c\">a</maintainer><license>MIT</license></package>",
+        )
+        .unwrap();
+        // A: one node with three timers (3 slots). B: three nodes with two
+        // timers each (6 slots). The component file copies A, not dominating.
+        let a = sidecar(1, 3, "a_group");
+        let b = sidecar(3, 2, "b_group");
+        let mut top = a.clone();
+        top["variants"] = serde_json::json!({"ids": ["aaaaaaaaaaaa", "bbbbbbbbbbbb"],
+            "copy_of": "aaaaaaaaaaaa", "dominates": false});
+        std::fs::write(md.join("controller.json"), top.to_string()).unwrap();
+        std::fs::write(
+            md.join("controller.variants/aaaaaaaaaaaa.json"),
+            a.to_string(),
+        )
+        .unwrap();
+        if b_present {
+            std::fs::write(
+                md.join("controller.variants/bbbbbbbbbbbb.json"),
+                b.to_string(),
+            )
+            .unwrap();
+        }
+        md
+    }
+
+    /// The capacity check's slot count and the callback groups read every
+    /// variant: the slots are B's (the copy states A's 3), the groups both.
+    /// A listed variant that is missing refuses the slot count and is said by
+    /// the group reader -- never the copy alone.
+    #[test]
+    fn the_workspace_readers_fold_every_launch_variant() {
+        let td = tempfile::tempdir().unwrap();
+        workspace(td.path(), true);
+        let docs = super::load_workspace_metadata(td.path()).unwrap();
+        assert_eq!(docs.len(), 2, "both variants, not the copy");
+        let slots = super::metadata_slot_counts(&docs);
+        assert_eq!(
+            slots.get(&("ctl_pkg".to_string(), "controller".to_string())),
+            Some(&6),
+            "{slots:?}"
+        );
+        let groups = crate::orchestration::sched_task_resolver::sidecar_callback_groups(td.path());
+        assert_eq!(
+            groups[&("ctl_pkg".to_string(), "controller".to_string())],
+            ["a_group", "b_group"]
+        );
+
+        let td = tempfile::tempdir().unwrap();
+        workspace(td.path(), false);
+        let err = format!(
+            "{:#}",
+            super::load_workspace_metadata(td.path()).unwrap_err()
+        );
+        assert!(err.contains("bbbbbbbbbbbb"), "{err}");
     }
 }

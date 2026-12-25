@@ -163,6 +163,18 @@ pub fn run(args: WestLeafSizingArgs) -> Result<()> {
         files.sort();
         for f in files {
             println!("input {}", f.display());
+            // GitHub #7683 -- and the launch variant sidecars the reader folds.
+            let mut variants: Vec<PathBuf> =
+                std::fs::read_dir(nros_orchestration_ir::sidecar_variants::variants_dir(&f))
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                    .collect();
+            variants.sort();
+            for v in variants {
+                println!("input {}", v.display());
+            }
         }
     }
     println!(

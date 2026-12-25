@@ -83,6 +83,11 @@ pub struct CmakeProbeOptions {
     /// it constructs it, as baked text (`probe_seeds`, phase-566 D3). Empty
     /// when no launch instance names the component, or its instances disagree.
     pub seeds: Vec<(String, String)>,
+    /// GitHub #7683 -- the launch variant this probe is of, when the
+    /// component has two or more (`probe_seeds::Variant::id`): each is its
+    /// own harness target writing its own sidecar, over the one library the
+    /// package builds. `None` for a component with one variant, or none.
+    pub variant: Option<String>,
 }
 
 /// The workspace's single probe project (phase-313).
@@ -425,8 +430,22 @@ fn add_order(comps: &[CmakeProbeOptions]) -> Vec<(String, PathBuf)> {
 impl CmakeProbeOptions {
     /// CMake target name for this component's probe. Package + component, so a
     /// workspace with several components per package stays unambiguous.
+    /// GitHub #7683 -- and the launch variant, when there are several.
     pub fn probe_target(&self) -> String {
-        format!("probe_{}__{}", self.package, self.component).replace(['-', '.', '/'], "_")
+        let base = format!("probe_{}__{}", self.package, self.component);
+        match &self.variant {
+            Some(v) => format!("{base}__v{v}"),
+            None => base,
+        }
+        .replace(['-', '.', '/'], "_")
+    }
+
+    /// `<package>::<component>`, and ` (launch variant <id>)` when it is one.
+    pub fn who(&self) -> String {
+        match &self.variant {
+            Some(v) => format!("{}::{} (launch variant {v})", self.package, self.component),
+            None => format!("{}::{}", self.package, self.component),
+        }
     }
 }
 
@@ -524,6 +543,8 @@ fn probe_plan(o: &CmakeProbeOptions, language: nros_lang::Language) -> Plan {
 pub struct ProbeOutcome {
     pub package: String,
     pub component: String,
+    /// GitHub #7683 -- the launch variant probed ([`CmakeProbeOptions::variant`]).
+    pub variant: Option<String>,
     /// `Ok(())` = the sidecar was written; `Err` = this component only. An
     /// [`Unprobeable`] error is a component the host probe cannot serve by
     /// design (issue 3030), never a failure of the probe.
@@ -683,7 +704,7 @@ pub fn run_probes(
     // issue 0641 means a workspace pays this once per source change rather
     // than every sync.
     let mut live: Vec<&CmakeProbeOptions> = comps.iter().collect();
-    let mut rejected: Vec<(String, String)> = Vec::new();
+    let mut rejected: Vec<(CmakeProbeOptions, String)> = Vec::new();
     let configure = loop {
         match configure_project(probe_dir, &build_dir, nano_ros, rmw) {
             Ok(()) => break Ok(()),
@@ -695,15 +716,11 @@ pub fn run_probes(
                 }
                 for (c, via) in &blamed {
                     rejected.push((
-                        format!("{}::{}", c.package, c.component),
+                        (*c).clone(),
                         blame_reason(via.as_deref(), &format!("{why:#}")),
                     ));
                 }
-                live.retain(|c| {
-                    !blamed
-                        .iter()
-                        .any(|(b, _)| b.package == c.package && b.component == c.component)
-                });
+                live.retain(|c| !blamed.iter().any(|(b, _)| same_component(b, c)));
                 if live.is_empty() {
                     break Err(why);
                 }
@@ -738,6 +755,7 @@ pub fn run_probes(
             out.push(ProbeOutcome {
                 package: c.package.clone(),
                 component: c.component.clone(),
+                variant: c.variant.clone(),
                 result: Err(Unprobeable(libs.unprobeable.join("; ")).into()),
                 without: libs.without,
             });
@@ -772,6 +790,7 @@ pub fn run_probes(
         out.push(ProbeOutcome {
             package: c.package.clone(),
             component: c.component.clone(),
+            variant: c.variant.clone(),
             result,
             without: read_device_libs(&build_dir, &target).without,
         });
@@ -781,19 +800,16 @@ pub fn run_probes(
     // vanishes from the outcome list is a sidecar nobody knows is missing,
     // which is the failure mode this wave exists to end: seventeen of them
     // fell back to the SystemModel bound with no line of output.
-    for (name, why) in rejected {
-        let (package, component) = name.split_once("::").unwrap_or((name.as_str(), ""));
+    for (c, why) in rejected {
         // A fresh member that could not configure keeps its sidecar; it is
         // not this run's outcome to report.
-        if !stale
-            .iter()
-            .any(|s| s.package == package && s.component == component)
-        {
+        if !stale.iter().any(|s| same_component(s, &c)) {
             continue;
         }
         out.push(ProbeOutcome {
-            package: package.to_string(),
-            component: component.to_string(),
+            package: c.package.clone(),
+            component: c.component.clone(),
+            variant: c.variant.clone(),
             result: Err(eyre::eyre!("{why}")),
             without: Vec::new(),
         });
@@ -828,8 +844,9 @@ pub fn probe_project_members(
     out
 }
 
+/// One probe target: the component, and its launch variant (GitHub #7683).
 fn same_component(a: &CmakeProbeOptions, b: &CmakeProbeOptions) -> bool {
-    a.package == b.package && a.component == b.component
+    a.package == b.package && a.component == b.component && a.variant == b.variant
 }
 
 /// Drop the probe's cmake build tree when the caller says it is not worth
@@ -997,11 +1014,7 @@ fn build_and_run_one(build_dir: &Path, c: &CmakeProbeOptions, target: &str) -> R
         .arg("--target")
         .arg(target);
     pin_probe_env(&mut cmd, &c.nano_ros_workspace);
-    run_step(
-        &mut cmd,
-        "build",
-        &format!("{}::{}", c.package, c.component),
-    )?;
+    run_step(&mut cmd, "build", &c.who())?;
     super::shared_build_dir::check(build_dir)?;
     run_one(build_dir, c, target)
 }
@@ -1009,7 +1022,7 @@ fn build_and_run_one(build_dir: &Path, c: &CmakeProbeOptions, target: &str) -> R
 /// Run a probe that is already built, and check it wrote its sidecar.
 fn run_one(build_dir: &Path, c: &CmakeProbeOptions, target: &str) -> Result<()> {
     let staged = crate::orchestration::metadata_refresh::probe_staging_path(&c.output_path);
-    let who = format!("{}::{}", c.package, c.component);
+    let who = c.who();
     // Selecting by NAME is why the backend registers that way: the probe
     // also links the component's real backend, and with two registered and
     // no selector the executor refuses to open.
@@ -1023,9 +1036,7 @@ fn run_one(build_dir: &Path, c: &CmakeProbeOptions, target: &str) -> Result<()> 
     check_run(&who, &out)?;
     if !staged.is_file() {
         bail!(
-            "metadata probe for `{}::{}` exited 0 but wrote no sidecar at {}",
-            c.package,
-            c.component,
+            "metadata probe for `{who}` exited 0 but wrote no sidecar at {}",
             staged.display()
         );
     }
@@ -1477,10 +1488,7 @@ fn components_named_in<'a>(
         } else {
             continue;
         };
-        if !out
-            .iter()
-            .any(|(o, _)| o.package == c.package && o.component == c.component)
-        {
+        if !out.iter().any(|(o, _)| same_component(o, c)) {
             out.push((c, via));
         }
     }
@@ -1725,6 +1733,7 @@ mod w4_configure_attribution_tests {
             probe_dir: PathBuf::from("/probe"),
             deps: Vec::new(),
             seeds: Vec::new(),
+            variant: None,
         }
     }
 
@@ -1877,6 +1886,7 @@ mod tests {
             probe_dir: PathBuf::from("/scratch/probe"),
             deps: Vec::new(),
             seeds: Vec::new(),
+            variant: None,
         }
     }
 
@@ -2428,6 +2438,54 @@ mod tests {
         );
     }
 
+    /// GitHub #7683 (design D3) -- a component with two launch variants is
+    /// two probe targets, each seeded with its own values and writing its own
+    /// sidecar, over the ONE package the project adds (its library builds
+    /// once). A component with one variant keeps today's target name.
+    #[test]
+    fn each_launch_variant_is_its_own_probe_target_over_one_package() {
+        let plain = opts();
+        assert_eq!(plain.probe_target(), "probe_talker_pkg__talker");
+        let variant = |id: &str, v: &str| {
+            let mut o = opts();
+            o.variant = Some(id.into());
+            o.seeds = vec![("ctrl_period".into(), v.into())];
+            o.output_path = PathBuf::from(format!(
+                "/ws/src/talker_pkg/metadata/talker.variants/{id}.json"
+            ));
+            o
+        };
+        let (a, b) = (
+            variant("0123456789ab", "0.03"),
+            variant("ba9876543210", "0.25"),
+        );
+        let txt = render_probe_cmakelists(&[a.clone(), b.clone()]);
+        assert_eq!(
+            txt.matches("add_subdirectory(/ws/src/talker_pkg").count(),
+            1,
+            "{txt}"
+        );
+        for (o, v) in [(&a, "0.03"), (&b, "0.25")] {
+            let t = o.probe_target();
+            assert!(t.ends_with(o.variant.as_deref().unwrap()), "{t}");
+            assert!(
+                txt.contains(&format!("add_executable({t} {t}.cpp)")),
+                "{t}\n{txt}"
+            );
+            let main = render_probe_main(o).unwrap();
+            assert!(
+                main.contains(&format!("\"ctrl_period\", \"{v}\"")),
+                "{main}"
+            );
+        }
+        assert_ne!(a.probe_target(), b.probe_target());
+        assert!(!same_component(&a, &b), "two variants are two probes");
+        assert_eq!(
+            probe_project_members(std::slice::from_ref(&a), std::slice::from_ref(&b)).len(),
+            2
+        );
+    }
+
     /// Several components share one project: one `add_subdirectory` per
     /// PACKAGE (deduped), one executable per COMPONENT.
     #[test]
@@ -2490,6 +2548,7 @@ mod workspace_dep_render_tests {
             probe_dir: PathBuf::from("/probe"),
             deps,
             seeds: Vec::new(),
+            variant: None,
         }
     }
 
@@ -2615,6 +2674,7 @@ mod incremental_membership_tests {
             probe_dir: PathBuf::from("/probe"),
             deps: Vec::new(),
             seeds: Vec::new(),
+            variant: None,
         }
     }
 

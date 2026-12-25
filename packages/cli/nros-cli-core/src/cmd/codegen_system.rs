@@ -735,7 +735,8 @@ pub fn run(args: Args) -> Result<()> {
             );
         }
         let metadata_slots = crate::orchestration::model_ingest::metadata_slot_counts(
-            &crate::orchestration::model_ingest::load_workspace_metadata(&workspace),
+            // GitHub #7683 -- every launch variant of a split component.
+            &crate::orchestration::model_ingest::load_workspace_metadata(&workspace)?,
         );
         crate::orchestration::model_ingest::check_executor_capacity(
             &model,
@@ -913,13 +914,15 @@ pub fn run(args: Args) -> Result<()> {
             // GitHub #6713 -- this bake generates the entry, so what each
             // node's executor runs is what its component's code set, which
             // the workspace's fresh probe sidecars state.
-            facts.executors = crate::orchestration::image_facts::executor_facts_in(
+            // GitHub #7683 -- this image's own launch variants.
+            facts.executors = crate::orchestration::image_facts::executor_facts_for(
                 &workspace,
                 crate::orchestration::metadata_refresh::probe_nano_ros_root(
                     &workspace,
                     args.nano_ros_path.clone(),
                 )
                 .as_deref(),
+                Some(&model.model),
             );
             // GitHub #6852 -- who reads the sessions: the backend's rx rows
             // over the image's platform and knobs; unknown when they cannot

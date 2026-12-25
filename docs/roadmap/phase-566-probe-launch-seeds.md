@@ -62,6 +62,16 @@ so a seed and a baked value are one computation, not two that agree.
 
 ### D2 -- which instance seeds a component
 
+> **Superseded for differing instances by GitHub #7683 (2026-12-25).** Every
+> distinct value set is now a launch VARIANT, probed fully seeded into
+> `<pkg>/metadata/<component>.variants/<id>.json` (`<id>` = the first 12 hex
+> digits of the variant's seed digest), and `<component>.json` is composed from
+> them with a `variants` field. Per-image readers (planner, sizing join,
+> registration observation) read the instance's own variant. The
+> `probe.unseeded` / `probe.partial_seeds` records below are no longer written;
+> a variant sidecar's `probe.seeds` carries `variant` and `serves`. A component
+> launched with one value set is unchanged.
+
 The probe is per COMPONENT (`package`, `executable` or `plugin`). The models
 may instantiate it several times, across bringups and launch files. A
 component whose instances differ is common (Autoware launches one node type
