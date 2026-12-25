@@ -692,7 +692,9 @@ support-status:
 # list; this gate keeps an image from quietly opting out of it, keeps the shared
 # set covering what `[tool.clang-format] system` and the tree's own `import
 # tomli` chain demand, and keeps the published image TAG and its `container:`
-# consumers in step.
+# consumers in step. Since #7718 the list is GENERATED from
+# `ci/docker/apt-packages.in` (`prereq <key>` lines expand through the index),
+# and this gate refuses a list that is not exactly that render.
 #
 # Rule `ci-image-inputs`:
 # Issues 1201 / 1760 / 1868 — a file a CI Dockerfile COPYs from the tree is an
