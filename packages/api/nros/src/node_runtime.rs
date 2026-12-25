@@ -1321,7 +1321,7 @@ impl ExecutorNodeRuntime {
             nodes: heapless::Vec::new(),
             node_identity: LaunchIdentity::NONE, // direct API — no launch injection
             remaps: crate::node::LaunchParams::EMPTY, // direct API — no launch remaps
-            qos_overrides: &[],                  // direct API — no plan overrides
+            qos_overrides: nros_rmw::QoSOverrideTable::EMPTY, // direct API — no plan overrides
             launch_params: crate::node::LaunchParams::EMPTY, // direct API -- no launch params
         };
         let result = {
@@ -1932,7 +1932,7 @@ struct ExecutorSink<'a> {
     /// node this sink creates (`Executor::set_node_qos_overrides`) BEFORE the
     /// component declares entities, so `create_publisher`/`create_subscription`
     /// fold the matching ones in. Empty → nothing installed, zero cost.
-    qos_overrides: &'static [nros_node::executor::node_record::QoSOverrideCode],
+    qos_overrides: nros_rmw::QoSOverrideTable,
     /// issue 1272 -- the launch `<param>` initials `nros::main!` baked for this
     /// component (`RuntimeCtx::params`). `create_node` seeds them on the node it
     /// builds (see [`ExecutorSink::seed_launch_params`]). Empty for the direct
@@ -2080,7 +2080,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
         // Issue 0052 — install the bake BEFORE the component declares any
         // entity on this node; entities created earlier could not be folded.
         if !self.qos_overrides.is_empty() {
-            executor.set_node_qos_overrides(node_id, self.qos_overrides);
+            executor.set_node_qos_override_table(node_id, self.qos_overrides);
         }
         // issue 1272 -- the launch values belong to the component's launch
         // node, which is the FIRST node it builds (the same node its cell reads
@@ -3834,7 +3834,7 @@ fn register_node_borrowed<
     params: crate::node::LaunchParams<'p>,
     node_identity: LaunchIdentity,
     remaps: crate::node::LaunchParams<'p>,
-    qos_overrides: &'static [nros_node::executor::node_record::QoSOverrideCode],
+    qos_overrides: nros_rmw::QoSOverrideTable,
     slot_mu: &'static mut MaybeUninit<TypedSlot<C>>,
     cell_mu: &'static mut MaybeUninit<ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>>,
 ) -> NodeResult<&'static ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>>
@@ -4056,7 +4056,7 @@ where
         crate::node::LaunchParams::Pairs(params),
         LaunchIdentity::from(node_identity),
         crate::node::LaunchParams::Pairs(remaps),
-        qos_overrides,
+        nros_rmw::QoSOverrideTable::from_codes(qos_overrides),
         slot_mu,
         cell_mu,
     ) {
@@ -4111,7 +4111,7 @@ where
             crate::node::LaunchParams::Pairs(params),
             LaunchIdentity::from(node_identity),
             crate::node::LaunchParams::Pairs(remaps),
-            qos_overrides,
+            nros_rmw::QoSOverrideTable::from_codes(qos_overrides),
         )
     }
 }
@@ -4132,7 +4132,12 @@ where
 ///   value stands for that half;
 /// - `remaps` / `n_remaps`: the node's launch `<remap from= to=/>` rules as a
 ///   flat `[from0, to0, from1, to1, ...]` array (NULL + 0 for none), applied
-///   to every name the component declares.
+///   to every name the component declares;
+/// - `qos_overrides` / `n_qos_overrides`: the node's `qos_overrides.*` table
+///   as [`nros_rmw::QoSOverrideRow`]s (NULL + 0 for none), installed on every
+///   node the component creates before it declares an entity, exactly as the
+///   `nros::main!` road installs its codes. An override the active RMW cannot
+///   honour still fails that entity's creation.
 ///
 /// Returns `-5`, before the class's storage is taken, when an array is null
 /// with a non-zero count, or any string is null (except `name`/`namespace`)
@@ -4145,7 +4150,10 @@ where
 /// NUL-terminated string, all valid for the call (`remaps` likewise).
 /// `name` and `namespace` must each be NULL or a NUL-terminated string that
 /// lives as long as the image: the node keeps it (a generated entry passes
-/// string literals).
+/// string literals). When `n_qos_overrides > 0`, `qos_overrides` must point
+/// to that many rows that, with every topic they name, are never written and
+/// live as long as the image: the node borrows the table for its lifetime
+/// (a generated entry passes a `static const` array of literals).
 #[allow(clippy::too_many_arguments)] // the C-ABI seam's arguments, forwarded one for one
 pub unsafe fn install_node_typed_with_c_params_in<
     C: ExecutableNode + 'static,
@@ -4165,6 +4173,8 @@ pub unsafe fn install_node_typed_with_c_params_in<
     namespace: *const core::ffi::c_char,
     remaps: *const *const core::ffi::c_char,
     n_remaps: usize,
+    qos_overrides: *const nros_rmw::QoSOverrideRow,
+    n_qos_overrides: usize,
 ) -> i32
 where
     C::State: 'static,
@@ -4204,6 +4214,18 @@ where
         );
         return -5;
     };
+    // GitHub #7789 -- and before it carried no override table, the node ran
+    // with the code's QoS while the plan stated another.
+    // SAFETY: forwarded per this fn's contract.
+    let Some(qos_overrides) = (unsafe { static_qos_override_rows(qos_overrides, n_qos_overrides) })
+    else {
+        nros_log::log_error!(
+            nros_log::get_logger("nros"),
+            "component install refused its QoS overrides: the table is null or a \
+             row's topic is null or not UTF-8 ({n_qos_overrides} row(s))"
+        );
+        return -5;
+    };
     // SAFETY: forwarded per this fn's contract.
     unsafe {
         install_in_with_launch_params(
@@ -4212,9 +4234,32 @@ where
             params,
             LaunchIdentity { name, namespace },
             remaps,
-            &[],
+            qos_overrides,
         )
     }
+}
+
+/// The QoS-override table a C or C++ entry passes: NULL with `n == 0` is no
+/// table; NULL with `n > 0`, or a row whose topic is null or not UTF-8, is
+/// `None`.
+///
+/// # Safety
+/// When `n > 0`, `rows` points to `n` rows that, with every topic they name,
+/// are never written and live as long as the image.
+unsafe fn static_qos_override_rows(
+    rows: *const nros_rmw::QoSOverrideRow,
+    n: usize,
+) -> Option<nros_rmw::QoSOverrideTable> {
+    if n == 0 {
+        return Some(nros_rmw::QoSOverrideTable::EMPTY);
+    }
+    if rows.is_null() {
+        return None;
+    }
+    // SAFETY: `n` rows living as long as the image, per this fn's contract.
+    let rows: &'static [nros_rmw::QoSOverrideRow] = unsafe { core::slice::from_raw_parts(rows, n) };
+    // SAFETY: every topic lives as long as the image, per this fn's contract.
+    unsafe { nros_rmw::QoSOverrideTable::from_rows(rows) }
 }
 
 /// A launch identity half from a C string: `Some(None)` for NULL (the launch
@@ -4251,7 +4296,7 @@ unsafe fn install_in_with_launch_params<
     params: crate::node::LaunchParams<'_>,
     node_identity: LaunchIdentity,
     remaps: crate::node::LaunchParams<'_>,
-    qos_overrides: &'static [nros_node::executor::node_record::QoSOverrideCode],
+    qos_overrides: nros_rmw::QoSOverrideTable,
 ) -> i32
 where
     C::State: 'static,

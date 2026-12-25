@@ -273,6 +273,7 @@ static NATIVE_WORKSPACE_C_ENTRY_PLACED_BINARY: OnceCell<PathBuf> = OnceCell::new
 static NATIVE_WORKSPACE_CPP_COMPANION_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_DEADLINE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_CPP_DEADLINE_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_CPP_ENTRY_PARAM_DEADLINE_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_ENTRY_ROBOT2_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_SERVICE_SERVER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_C_SERVICE_CLIENT_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -5024,6 +5025,24 @@ pub fn build_native_workspace_cpp_deadline_entry() -> TestResult<&'static Path> 
                 "workspace-safety-cpp-deadline",
                 "safety",
                 "linux_cpp_deadline_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7789.
+/// The `linux_cpp_entry_param_deadline` image of the `safety` workspace: a
+/// generated C++ entry installs a Rust listener whose requested deadline on
+/// /chatter comes from a launch parameter, handing it the node's
+/// `qos_overrides.*` table across the install seam (cached). Consumed by
+/// tests/safety_e2e.rs.
+pub fn build_native_workspace_cpp_entry_param_deadline() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_CPP_ENTRY_PARAM_DEADLINE_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-safety-cpp-entry-param-deadline",
+                "safety",
+                "linux_cpp_entry_param_deadline_entry",
             )
         })
         .map(|p| p.as_path())

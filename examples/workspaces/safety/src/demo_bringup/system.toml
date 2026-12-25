@@ -126,6 +126,10 @@ out    = "c_deadline_model.yaml"
 launch = "cpp_deadline.launch.xml"
 out    = "cpp_deadline_model.yaml"
 
+[[model]]
+launch = "cpp_entry_param_deadline.launch.xml"
+out    = "cpp_entry_param_deadline_model.yaml"
+
 
 # --- phase-383 W9 (RFC-0065 D6) — images are the buildable unit.
 # Derived from the entry packages that existed at migration time; each
@@ -188,6 +192,15 @@ launch = "c_deadline.launch.xml"
 [image.linux_cpp_deadline]
 board = "linux"
 launch = "cpp_deadline.launch.xml"
+
+# GitHub #7789 -- a Rust listener whose requested deadline on /chatter comes
+# from a launch parameter, in an image a generated C++ entry builds (it runs a
+# C++ node too). The deadline reaches the Rust node as a `qos_overrides.*`
+# table across the C-ABI install seam, and the executor keeps it at the
+# parameter's value. Live test: tests/safety_e2e.rs.
+[image.linux_cpp_entry_param_deadline]
+board = "linux"
+launch = "cpp_entry_param_deadline.launch.xml"
 
 # The same C++ listener source, unchanged, built for a freestanding FreeRTOS
 # image: rclcpp's `deadline_callback` takes a callable that allocates nothing,

@@ -421,6 +421,10 @@ fn node_impl(input: TokenStream) -> TokenStream {
         // none) and `remaps` / `n_remaps` (a flat `[from0, to0, ...]` array)
         // carry the rest of the node's launch facts, so the node is named and
         // remapped as on the `nros::main!` road.
+        // GitHub #7789 -- `qos_overrides` / `n_qos_overrides` (null + 0 for
+        // none) carry the node's `qos_overrides.*` table, a `static const`
+        // array the entry keeps for the image's lifetime: the node borrows it
+        // and folds it into every entity, as on the `nros::main!` road.
         #[allow(clippy::not_unsafe_ptr_arg_deref, clippy::too_many_arguments)]
         #[unsafe(no_mangle)]
         pub extern "C" fn #component_install_fn_name(
@@ -433,6 +437,8 @@ fn node_impl(input: TokenStream) -> TokenStream {
             namespace: *const ::core::ffi::c_char,
             remaps: *const *const ::core::ffi::c_char,
             n_remaps: usize,
+            qos_overrides: *const ::nros::__macro::QoSOverrideRow,
+            n_qos_overrides: usize,
         ) -> i32 {
             unsafe {
                 ::nros::__macro::install_node_typed_with_c_params_in(
@@ -444,6 +450,8 @@ fn node_impl(input: TokenStream) -> TokenStream {
                     namespace,
                     remaps,
                     n_remaps,
+                    qos_overrides,
+                    n_qos_overrides,
                 )
             }
         }

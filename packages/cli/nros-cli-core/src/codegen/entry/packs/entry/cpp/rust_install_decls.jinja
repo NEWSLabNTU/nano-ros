@@ -15,10 +15,15 @@
   the node took its `NodeOptions` name and every remap was dropped. `name` and
   `ns` must live as long as the image: the entry passes string literals.
 
+  GitHub #7789 -- `qos_overrides` / `n_qos_overrides` are the node's
+  `qos_overrides.*` table (`nullptr, 0` when it has none). The node borrows it
+  for its lifetime, so it must live as long as the image: the entry passes a
+  `static const` array of literals.
+
   What the caller puts in scope: `rust_pkgs`, the Rust components.
 -#}
 extern "C" {
 {%- for c in rust_pkgs %}
-    int32_t __nros_component_{{ c.pkg | pkg_ident }}_install(const void* node, void* executor, void* self, const char* const* params, size_t n_params, const char* name, const char* ns, const char* const* remaps, size_t n_remaps);
+    int32_t __nros_component_{{ c.pkg | pkg_ident }}_install(const void* node, void* executor, void* self, const char* const* params, size_t n_params, const char* name, const char* ns, const char* const* remaps, size_t n_remaps, const ::nros_cpp_qos_override_t* qos_overrides, size_t n_qos_overrides);
 {%- endfor %}
 }

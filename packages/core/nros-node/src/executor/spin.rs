@@ -7902,6 +7902,21 @@ impl<'s> Executor<'s> {
         node_id: super::node_record::NodeId,
         overrides: &'static [super::node_record::QoSOverrideCode],
     ) {
+        self.set_node_qos_override_table(
+            node_id,
+            nros_rmw::QoSOverrideTable::from_codes(overrides),
+        );
+    }
+
+    // GitHub #7789.
+    /// [`Self::set_node_qos_overrides`] for a table in either form, so the
+    /// C-ABI rows a C or C++ entry hands a Rust component's install seam fold
+    /// exactly as the Rust entry's codes do. Unknown `node_id` is a no-op.
+    pub fn set_node_qos_override_table(
+        &mut self,
+        node_id: super::node_record::NodeId,
+        overrides: nros_rmw::QoSOverrideTable,
+    ) {
         if let Some(r) = self.nodes.get_mut(node_id.index()) {
             r.qos_overrides = overrides;
         }
@@ -8121,12 +8136,7 @@ impl<'s> Executor<'s> {
         // Issue 0052 — fold the node's baked overrides for this topic BEFORE
         // `validate_against`, so an override the backend cannot honour errors
         // loudly instead of being silently dropped.
-        let qos = super::node_record::apply_qos_override_codes(
-            qos,
-            topic_name,
-            nros_rmw::QoSOverrideRole::Publisher,
-            overrides,
-        );
+        let qos = overrides.apply(qos, topic_name, nros_rmw::QoSOverrideRole::Publisher);
         // Issue 2956 -- `on_demand` for the runtime's always-held writers,
         // which publish through `session::publish_on_demand`.
         let mut topic = TopicInfo::new(topic_name, type_name, type_hash)
@@ -11975,12 +11985,7 @@ impl<'s> Executor<'s> {
             .get(node_id.index())
             .ok_or(NodeError::InvalidSchedContextBinding)?
             .qos_overrides;
-        Ok(super::node_record::apply_qos_override_codes(
-            qos,
-            topic,
-            nros_rmw::QoSOverrideRole::Subscription,
-            overrides,
-        ))
+        Ok(overrides.apply(qos, topic, nros_rmw::QoSOverrideRole::Subscription))
     }
 
     /// Register a raw (type-erased) buffered subscription whose callback

@@ -11,8 +11,8 @@ use nros_tests::fixtures::{
     build_native_cpp_example_rmw, build_native_declarative_safety_listener,
     build_native_e2e_fault_talker, build_native_listener_safety, build_native_talker_safety,
     build_native_workspace_c_deadline_entry, build_native_workspace_cpp_companion_entry,
-    build_native_workspace_cpp_deadline_entry, build_native_workspace_rust_deadline_entry,
-    require_zenohd, zenohd_unique,
+    build_native_workspace_cpp_deadline_entry, build_native_workspace_cpp_entry_param_deadline,
+    build_native_workspace_rust_deadline_entry, require_zenohd, zenohd_unique,
 };
 use rstest::rstest;
 use std::time::Duration;
@@ -700,6 +700,77 @@ fn a_c_or_cpp_subscription_deadline_reacts_when_its_topic_goes_silent(
         .env("NROS_LOCATOR", zenohd_unique.locator())
         .env("RUST_LOG", "info");
     deadline_reacts_when_the_talker_stops(&zenohd_unique, listener_cmd, lang);
+}
+
+// GitHub #7789.
+/// A Rust listener installed by a generated C++ entry, whose requested
+/// deadline on `/chatter` comes from a launch parameter
+/// (4 s, set in `cpp_entry_param_deadline.launch.xml`): the entry hands the node its `qos_overrides.*` table
+/// across the install seam, and once the talker stops the reaction runs at
+/// the PARAMETER's deadline. The last message is at most a talker period
+/// (1 s) before the stop, so the reaction lands in [3 s, 4.5 s]: a 1.5 s
+/// deadline, or none, would fall outside it.
+#[rstest]
+fn a_cpp_entry_hands_its_rust_node_a_parameter_sourced_deadline(zenohd_unique: ZenohRouter) {
+    use std::{process::Command, time::Instant};
+    require_zenohd();
+    let listener_path = build_native_workspace_cpp_entry_param_deadline()
+        .require("cpp entry with a Rust deadline listener");
+    let talker_path = nros_tests::fixtures::build_native_talker().require("native talker");
+    let locator = zenohd_unique.locator();
+    let mut listener_cmd = Command::new(listener_path);
+    listener_cmd
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let mut listener = ManagedProcess::spawn_image(listener_cmd, "cpp-entry-rust-deadline")
+        .expect("start the listener image");
+    listener
+        .wait_for_output_pattern(
+            nros_tests::output::DEADLINE_LISTENER_READY_MARKER,
+            Duration::from_secs(10),
+        )
+        .unwrap_or_else(|e| panic!("the deadline listener did not start: {e:?}"));
+    let mut talker_cmd = Command::new(talker_path);
+    talker_cmd
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let mut talker =
+        ManagedProcess::spawn_image(talker_cmd, "native-talker").expect("start the talker");
+    for i in 0..3 {
+        let between = listener
+            .wait_for_output_pattern(
+                nros_tests::output::DEADLINE_LISTENER_RECEIVED_MARKER,
+                Duration::from_secs(10),
+            )
+            .unwrap_or_else(|e| panic!("the listener received nothing: {e:?}"));
+        assert!(
+            i == 0 || !between.contains(nros_tests::output::DEADLINE_MISSED_MARKER),
+            "a deadline missed while the talker ran:\n{between}"
+        );
+    }
+    talker.kill();
+    let stopped = Instant::now();
+    let after = listener
+        .wait_for_output_pattern(
+            nros_tests::output::DEADLINE_MISSED_MARKER,
+            Duration::from_secs(8),
+        )
+        .unwrap_or_else(|e| panic!("no reaction after the talker stopped: {e:?}"));
+    let waited = stopped.elapsed();
+    assert!(
+        waited >= Duration::from_millis(3000),
+        "the reaction ran {waited:?} after the talker stopped, before the 4 s \
+         parameter deadline could expire:\n{after}"
+    );
+    assert!(
+        waited <= Duration::from_millis(4000 + 500),
+        "the reaction ran {waited:?} after the talker stopped, past the 4 s parameter \
+         deadline plus the margin:\n{after}"
+    );
+    assert!(
+        after.contains("change=1"),
+        "the first silent period, counted once:\n{after}"
+    );
 }
 
 /// Start `listener_cmd`, run the 1 Hz talker for three messages, stop it, and

@@ -431,10 +431,11 @@ pub use node_runtime::{ExecutorError, RegisteredNode};
 /// generated code and takes them off the surface a porting user browses.
 #[doc(hidden)]
 pub mod __macro {
-    // Issue 2590.
+    // Issue 2590. GitHub #7789 appended the QoS-override table.
     /// The type of `__nros_component_<pkg>_install`, the C-ABI
     /// install symbol `nros::node!` emits: `(node, executor, self, params,
-    /// n_params, name, namespace, remaps, n_remaps)`. ONE spelling: the macro
+    /// n_params, name, namespace, remaps, n_remaps, qos_overrides,
+    /// n_qos_overrides)`. ONE spelling: the macro
     /// re-exports it per crate as `__NrosComponentInstallFn`, and a consumer
     /// that anchors the symbol by type (`NanoRosRuntimeCrate.cmake`) names
     /// that alias instead of writing the signature again.
@@ -448,7 +449,13 @@ pub mod __macro {
         *const core::ffi::c_char,
         *const *const core::ffi::c_char,
         usize,
+        *const nros_rmw::QoSOverrideRow,
+        usize,
     ) -> i32;
+
+    /// The C-ABI row of the install seam's QoS-override table, named here so
+    /// the `nros::node!` expansion can spell it.
+    pub use nros_rmw::QoSOverrideRow;
 
     #[cfg(feature = "rmw-cffi")]
     pub use crate::node::{__record_with_context, record_node_metadata, register_node};

@@ -827,6 +827,138 @@ pub enum QoSOverrideValue {
 /// `topic` is `&'static` because every producer bakes a literal.
 pub type QoSOverrideCode = (&'static str, u8, u8, u32);
 
+// GitHub #7789.
+/// One [`QoSOverrideCode`] in its C-ABI row form: the layout a C or C++ entry
+/// writes when it hands a table to a Rust component's install seam.
+///
+/// The C declaration of this row is `nros_cpp_qos_override_t`
+/// (`<rclcpp/detail/nros_cpp_ffi.h>`) and, field for field, `rclc_qos_override_t`
+/// (`<rclc/detail/nros_generated.h>`). This crate sits below both API crates, so
+/// it cannot name either: each of them asserts at compile time that its row
+/// has this layout (size, alignment, every field's offset and type), and
+/// `check-ffi-struct-mirrors` compares the three declarations textually.
+/// Append-only, like the codes.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct QoSOverrideRow {
+    /// The resolved topic, a NUL-terminated UTF-8 string.
+    pub topic: *const core::ffi::c_char,
+    /// A [`qos_override_role`] code.
+    pub role: u8,
+    /// A [`qos_override_policy`] code.
+    pub policy: u8,
+    /// The policy's value, as for [`QoSOverrideCode`].
+    pub value: u32,
+}
+
+// SAFETY: the row is plain data. Its `topic` pointer is only ever read through
+// unsafe code (`QoSOverrideTable::from_rows`, whose contract makes every topic
+// a NUL-terminated string that is never written and lives as long as the
+// image), so sharing a row across threads shares no mutable state. This is
+// what lets a producer keep its table in a `static`.
+unsafe impl Send for QoSOverrideRow {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for QoSOverrideRow {}
+
+/// A node's baked QoS-override table, in either of the two forms a producer
+/// hands over: the Rust entry's [`QoSOverrideCode`] slice, or the
+/// [`QoSOverrideRow`] array a C or C++ entry passes across the component
+/// install seam. Both are `'static`: the node folds them into every entity it
+/// creates for as long as it lives.
+#[derive(Debug, Clone, Copy)]
+pub struct QoSOverrideTable(QoSOverrideTableRepr);
+
+#[derive(Debug, Clone, Copy)]
+enum QoSOverrideTableRepr {
+    Codes(&'static [QoSOverrideCode]),
+    Rows(&'static [QoSOverrideRow]),
+}
+
+impl Default for QoSOverrideTable {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl QoSOverrideTable {
+    /// No overrides: the system pays nothing.
+    pub const EMPTY: Self = Self(QoSOverrideTableRepr::Codes(&[]));
+
+    /// A table of baked codes (the Rust entry's form).
+    pub const fn from_codes(codes: &'static [QoSOverrideCode]) -> Self {
+        Self(QoSOverrideTableRepr::Codes(codes))
+    }
+
+    /// A table of C-ABI rows (a C or C++ entry's form).
+    ///
+    /// `None` when a row's `topic` is null or not UTF-8: a row that can never
+    /// match is a producer bug, refused here rather than skipped at every
+    /// entity. An unknown role or policy code is skipped at fold time, as for
+    /// [`Self::from_codes`].
+    ///
+    /// # Safety
+    /// Every row's `topic` must be null or a NUL-terminated string that is
+    /// never written and lives as long as the image (a generated entry passes
+    /// string literals in a `static const` array).
+    pub unsafe fn from_rows(rows: &'static [QoSOverrideRow]) -> Option<Self> {
+        for row in rows {
+            // SAFETY: per this fn's contract.
+            unsafe { row_topic(row) }?;
+        }
+        Some(Self(QoSOverrideTableRepr::Rows(rows)))
+    }
+
+    /// The number of overrides in the table.
+    pub const fn len(&self) -> usize {
+        match self.0 {
+            QoSOverrideTableRepr::Codes(c) => c.len(),
+            QoSOverrideTableRepr::Rows(r) => r.len(),
+        }
+    }
+
+    /// Whether the table holds no override.
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Fold the table's overrides for one `(topic, role)` into `qos`, in
+    /// table order (last write wins).
+    pub fn apply(&self, qos: QoSProfile, topic: &str, role: QoSOverrideRole) -> QoSProfile {
+        match self.0 {
+            QoSOverrideTableRepr::Codes(codes) => qos.apply_override_codes(topic, role, codes),
+            QoSOverrideTableRepr::Rows(rows) => {
+                let mut qos = qos;
+                for row in rows {
+                    // SAFETY: `from_rows` checked every topic under its contract.
+                    let Some(row_topic) = (unsafe { row_topic(row) }) else {
+                        continue;
+                    };
+                    if let Some(ovr) =
+                        decode_qos_override_parts(row_topic, row.role, row.policy, row.value)
+                    {
+                        qos = qos.apply_overrides(topic, role, core::slice::from_ref(&ovr));
+                    }
+                }
+                qos
+            }
+        }
+    }
+}
+
+/// A row's topic as a `&'static str`; `None` when null or not UTF-8.
+///
+/// # Safety
+/// As [`QoSOverrideTable::from_rows`].
+unsafe fn row_topic(row: &QoSOverrideRow) -> Option<&'static str> {
+    if row.topic.is_null() {
+        return None;
+    }
+    // SAFETY: a NUL-terminated string living as long as the image, per the
+    // caller's contract.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(row.topic) }.to_bytes();
+    core::str::from_utf8(bytes).ok()
+}
+
 /// `role` codes for [`QoSOverrideCode`].
 pub mod qos_override_role {
     /// The override targets publishers on the topic.
@@ -5055,6 +5187,73 @@ pub trait Rmw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // GitHub #7789 -- a C entry's row table folds exactly as the codes do.
+    #[test]
+    fn qos_override_rows_fold_like_codes() {
+        static ROWS: [QoSOverrideRow; 3] = [
+            QoSOverrideRow {
+                topic: c"/hb".as_ptr(),
+                role: qos_override_role::SUBSCRIPTION,
+                policy: qos_override_policy::DEADLINE,
+                value: 250,
+            },
+            QoSOverrideRow {
+                topic: c"/hb".as_ptr(),
+                role: qos_override_role::SUBSCRIPTION,
+                policy: qos_override_policy::DEPTH,
+                value: 1,
+            },
+            QoSOverrideRow {
+                topic: c"/other".as_ptr(),
+                role: qos_override_role::SUBSCRIPTION,
+                policy: qos_override_policy::DEPTH,
+                value: 9,
+            },
+        ];
+        static CODES: [QoSOverrideCode; 3] =
+            [("/hb", 1, 4, 250), ("/hb", 1, 3, 1), ("/other", 1, 3, 9)];
+        // SAFETY: literal topics in a static.
+        let rows = unsafe { QoSOverrideTable::from_rows(&ROWS) }.expect("valid rows");
+        let codes = QoSOverrideTable::from_codes(&CODES);
+        assert_eq!(rows.len(), 3);
+        let base = QoSProfile::default();
+        let folded = rows.apply(base, "/hb", QoSOverrideRole::Subscription);
+        assert_eq!(folded.deadline_ms, 250);
+        assert_eq!(folded.depth, 1);
+        assert_eq!(
+            folded,
+            codes.apply(base, "/hb", QoSOverrideRole::Subscription)
+        );
+        // The role and the topic both select.
+        assert_eq!(rows.apply(base, "/hb", QoSOverrideRole::Publisher), base);
+        assert_eq!(
+            rows.apply(base, "/nope", QoSOverrideRole::Subscription),
+            base
+        );
+        assert!(QoSOverrideTable::EMPTY.is_empty());
+    }
+
+    // GitHub #7789 -- a row that can never match is refused, not skipped.
+    #[test]
+    fn qos_override_rows_refuse_a_null_or_non_utf8_topic() {
+        static NULL: [QoSOverrideRow; 1] = [QoSOverrideRow {
+            topic: core::ptr::null(),
+            role: 1,
+            policy: 3,
+            value: 1,
+        }];
+        static BAD: [QoSOverrideRow; 1] = [QoSOverrideRow {
+            topic: c"\xff".as_ptr(),
+            role: 1,
+            policy: 3,
+            value: 1,
+        }];
+        // SAFETY: null, or a literal in a static.
+        assert!(unsafe { QoSOverrideTable::from_rows(&NULL) }.is_none());
+        // SAFETY: as above.
+        assert!(unsafe { QoSOverrideTable::from_rows(&BAD) }.is_none());
+    }
 
     /// phase-515 R8 -- rclrs's `*_duration` QoS builders, in the record's ms.
     #[test]

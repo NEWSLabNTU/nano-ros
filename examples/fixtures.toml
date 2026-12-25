@@ -7274,6 +7274,20 @@ bringup = "src/demo_bringup"
 image = "linux_cpp_deadline"
 codegen_out = "build-workspace-codegen/demo_bringup"
 
+# GitHub #7789 -- a Rust listener installed by a generated C++ entry, with a
+# parameter-sourced requested deadline: the entry hands the node its
+# `qos_overrides.*` table across the install seam, and the reaction runs at
+# the parameter's value, not a default.
+[[workspace_fixture]]
+id = "workspace-safety-cpp-entry-param-deadline"
+platform = "linux"
+lang = "cpp"
+rmw = "zenoh"
+dir = "examples/workspaces/safety"
+bringup = "src/demo_bringup"
+image = "linux_cpp_entry_param_deadline"
+codegen_out = "build-workspace-codegen/demo_bringup"
+
 # GitHub #7582 -- the C++ deadline listener's source, unchanged, cross-built for
 # a freestanding FreeRTOS image: the build is the evidence that one
 # `create_subscription(..., options)` with a `deadline_callback` member call
