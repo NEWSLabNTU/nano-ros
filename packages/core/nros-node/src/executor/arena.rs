@@ -473,6 +473,9 @@ pub(crate) struct ActionClientRawArenaEntry<
     /// their request slots) and hand each to this callback; see
     /// [`RawCancelResponseCallback`].
     pub(crate) cancel_response_callback: Option<RawCancelResponseCallback>,
+    /// Send the `get_result` request when a goal is accepted, and only then;
+    /// see `RawActionClientSpec::request_result_on_accept`.
+    pub(crate) request_result_on_accept: bool,
     pub(crate) context: *mut core::ffi::c_void,
 }
 
@@ -3823,6 +3826,7 @@ pub(crate) unsafe fn action_client_raw_try_process<
         feedback_callback,
         result_callback,
         cancel_response_callback,
+        request_result_on_accept,
         context,
     } = entry;
 
@@ -3833,9 +3837,15 @@ pub(crate) unsafe fn action_client_raw_try_process<
     // to be rebuilt from `goal_counter`, i.e. the most recently SENT goal, so
     // two goals in flight swapped acceptances.
     if let Ok(Some((total_len, goal_id))) = core.try_recv_send_goal_reply_for() {
+        // Reply CDR: header (4) + accepted (u8) + stamp
+        let accepted = crate::action_frame::goal_accepted(&core.result_buffer[..total_len]);
+        // GitHub #7821 -- the result is asked for only once the server has
+        // the goal. A failed send is not retried here: no result comes, which
+        // a caller that resends on silence already handles.
+        if accepted && *request_result_on_accept {
+            let _ = core.send_get_result_request(&goal_id);
+        }
         if let Some(cb) = goal_response_callback {
-            // Reply CDR: header (4) + accepted (u8) + stamp
-            let accepted = crate::action_frame::goal_accepted(&core.result_buffer[..total_len]);
             // Phase 8 — hooked at the invocation, inside both the
             // `Ok(Some(..))` arm and the `Some(cb)` guard: an unregistered
             // callback or an empty poll emits nothing.

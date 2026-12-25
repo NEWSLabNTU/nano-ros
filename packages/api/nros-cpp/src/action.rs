@@ -1356,6 +1356,9 @@ pub unsafe extern "C" fn nros_cpp_action_client_create(
             // was `None`, so a cancel nobody polled for held its slot and the
             // fifth was refused.
             cancel_response_callback: Some(cpp_cancel_response_trampoline),
+            // The C++ client asks for the result itself, after its goal
+            // response says accepted.
+            request_result_on_accept: false,
             context: storage, // context = CppActionClient pointer
         }) {
         Ok(h) => h,

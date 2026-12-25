@@ -2574,6 +2574,10 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                             feedback_callback,
                             result_callback,
                             cancel_response_callback: None,
+                            // GitHub #7821 -- the executor asks for the
+                            // result when the goal is ACCEPTED, never at send
+                            // time; see `send_goal_raw` below.
+                            request_result_on_accept: result_callback.is_some(),
                             context: ctx,
                         },
                     )
@@ -3128,11 +3132,18 @@ fn expire_calls(
 #[cfg_attr(not(nros_actions), allow(dead_code))]
 unsafe extern "C" fn action_result_trampoline(
     _goal_id: *const GoalUuid,
-    _status: GoalStatusCode,
+    status: GoalStatusCode,
     result_data: *const u8,
     result_len: usize,
     ctx: *mut core::ffi::c_void,
 ) {
+    // GitHub #7821 -- UNKNOWN is the server saying it has no such goal, and
+    // its result is the type's default, not one any goal produced. It is not
+    // a result, so the component is not told it got one; a client that
+    // resends on silence then resends.
+    if status == GoalStatusCode::Unknown {
+        return;
+    }
     let actx = unsafe { &*(ctx as *const ActionClientCtx) };
     let result_slice = unsafe { core::slice::from_raw_parts(result_data, result_len) };
     // GitHub #6840 -- the reply is a whole `GetResult_Response`.
@@ -3140,7 +3151,7 @@ unsafe extern "C" fn action_result_trampoline(
     cell.note_dispatch(!result_slice.is_empty());
     let resolver = CellResolver { cell };
     let mut cctx = CallbackCtx::new(result_slice, &resolver);
-    cctx.mark_action_result();
+    cctx.mark_action_result(status);
     #[cfg(feature = "param-store")]
     cctx.set_param_server(cell.view_param_server(), cell.view_param_node());
     let cb_id: &str = &actx.result_callback_id;
@@ -3658,14 +3669,16 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
         let executor = unsafe { &mut *self.executor };
         let core = unsafe { executor.action_client_core_mut(entry_index) }
             .ok_or(NodeDeclError::Runtime)?;
-        let goal_id = core.send_goal_raw(goal_cdr).map_err(decl_err_from_node)?;
-        // rclcpp-style: request the result immediately. The server queues the
-        // get_result request until the goal terminates, then replies — the
-        // executor's spin auto-delivers it to the bound result callback (the
-        // executor never auto-sends this request, so the declarative client
-        // must). Best-effort: a transport hiccup just means no result callback.
-        let _ = core.send_get_result_request(&goal_id);
-        Ok(goal_id)
+        // GitHub #7821 -- the result is NOT requested here. The executor asks
+        // for it when this goal's response says accepted (the entry was
+        // registered with `request_result_on_accept`), as rclcpp does. Asked
+        // here, at send time, a goal lost before it reached the server (XRCE's
+        // Agent matches endpoints asynchronously, so a blind send can be
+        // dropped) still had its `get_result` answered: a server answers an
+        // unknown goal at once with status UNKNOWN and the default result,
+        // and the component was handed an empty result for a goal that never
+        // ran.
+        core.send_goal_raw(goal_cdr).map_err(decl_err_from_node)
     }
 }
 

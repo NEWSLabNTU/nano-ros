@@ -13655,6 +13655,7 @@ fn detaching_a_raw_action_client_clears_the_callbacks_that_read_its_context() {
             feedback_callback: None,
             result_callback: None,
             cancel_response_callback: None,
+            request_result_on_accept: false,
             context: owner_ptr,
         })
         .expect("the mock session registers a raw action client");
@@ -13728,6 +13729,7 @@ fn a_raw_action_client_hands_its_callbacks_header_framed_fields() {
             feedback_callback: Some(on_feedback),
             result_callback: Some(on_result),
             cancel_response_callback: None,
+            request_result_on_accept: false,
             context: core::ptr::null_mut(),
         })
         .expect("the mock session registers a raw action client");
@@ -13771,6 +13773,106 @@ fn a_raw_action_client_hands_its_callbacks_header_framed_fields() {
         )),
         "the result callback gets the goal, the status, and the whole reply"
     );
+}
+
+/// GitHub #7821 -- a client registered with `request_result_on_accept` asks
+/// for the result when, and only when, a goal's response says ACCEPTED.
+///
+/// The declarative runtime used to ask at send time. On XRCE the goal could be
+/// lost to the Agent's asynchronous endpoint match while the `get_result` sent
+/// just after it arrived, and the server answered that request for a goal it
+/// never had with status UNKNOWN and the default result: the component logged
+/// an empty Fibonacci sequence for a goal that never ran. Here the early
+/// UNKNOWN reply is injected and must reach no callback, a rejected goal must
+/// ask for nothing, and an accepted one must ask exactly once.
+#[test]
+fn a_raw_action_client_asks_for_the_result_only_after_its_goal_is_accepted() {
+    use super::{action::RawActionClientSpec, arena::ActionClientRawArenaEntry};
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+    const B: usize = crate::config::DEFAULT_RX_BUF_SIZE;
+    static RESULTS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn on_result(
+        _id: *const nros_core::GoalUuid,
+        _status: nros_core::GoalStatusCode,
+        _data: *const u8,
+        _len: usize,
+        _ctx: *mut core::ffi::c_void,
+    ) {
+        RESULTS.fetch_add(1, SeqCst);
+    }
+
+    let mut executor = executor_with_clock(MockSession::new());
+    let handle = executor
+        .register_action_client_raw(RawActionClientSpec {
+            node_id: None,
+            action_name: "/fibonacci",
+            type_name: "test_msgs/action/Fibonacci",
+            type_hash: "RIHS01_0000",
+            hashes: nros_rmw::ActionEndpointHashes::uniform("RIHS01_0000"),
+            goal_response_callback: None,
+            feedback_callback: None,
+            result_callback: Some(on_result),
+            cancel_response_callback: None,
+            request_result_on_accept: true,
+            context: core::ptr::null_mut(),
+        })
+        .expect("the mock session registers a raw action client");
+    let offset = executor.entries[handle.entry_index()]
+        .as_ref()
+        .expect("the slot is live")
+        .offset;
+    let entry_ptr = unsafe { (executor.arena.as_mut_ptr() as *mut u8).add(offset) };
+    let core = || unsafe { &mut (*(entry_ptr as *mut ActionClientRawArenaEntry<B, B, B>)).core };
+    let get_results_sent = || core().get_result_client.next_seq.get();
+    let goal_cdr = [0u8, 1, 0, 0, 10, 0, 0, 0];
+
+    // Sending a goal asks for no result.
+    core().send_goal_raw(&goal_cdr).unwrap();
+    let rejected_seq = core().send_goal_client.last_sent_seq.get().unwrap();
+    assert_eq!(
+        get_results_sent(),
+        0,
+        "no get_result goes out with the goal"
+    );
+
+    // What a server answers for a goal it never received: UNKNOWN (0) and the
+    // default result. Nothing asked for it, so nothing is dispatched.
+    let mut unknown = [0u8; 256];
+    unknown[0..4].copy_from_slice(&[0, 1, 0, 0]);
+    core().get_result_client.load_reply(unknown, 12);
+    executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        RESULTS.load(SeqCst),
+        0,
+        "an UNKNOWN reply for a goal never accepted reaches no result callback"
+    );
+
+    // A REJECTED goal asks for nothing.
+    let mut reply = [0u8; 256];
+    reply[..5].copy_from_slice(&[0, 1, 0, 0, 0]);
+    core()
+        .send_goal_client
+        .load_reply_for(rejected_seq, reply, 5);
+    executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(get_results_sent(), 0, "a rejected goal asks for no result");
+
+    // An ACCEPTED goal asks exactly once.
+    core().send_goal_raw(&goal_cdr).unwrap();
+    let accepted_seq = core().send_goal_client.last_sent_seq.get().unwrap();
+    reply[4] = 1;
+    core()
+        .send_goal_client
+        .load_reply_for(accepted_seq, reply, 5);
+    executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        get_results_sent(),
+        1,
+        "an accepted goal asks for its result"
+    );
+    executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(get_results_sent(), 1, "and asks once");
 }
 
 unsafe extern "C" fn no_op_goal_response(
@@ -15435,6 +15537,7 @@ fn register_raw_client(executor: &mut Executor<'_>) -> Result<usize, NodeError> 
             feedback_callback: None,
             result_callback: None,
             cancel_response_callback: None,
+            request_result_on_accept: false,
             context: core::ptr::null_mut(),
         })
         .map(|h| h.entry_index())
@@ -19203,6 +19306,7 @@ fn raw_action_endpoints_are_keyed_on_their_own_hashes() {
             feedback_callback: None,
             result_callback: None,
             cancel_response_callback: None,
+            request_result_on_accept: false,
             context: core::ptr::null_mut(),
         })
         .expect("the mock session registers a raw action client");
@@ -26084,6 +26188,7 @@ fn raw_action_client_spec() -> super::action::RawActionClientSpec<'static> {
         feedback_callback: None,
         result_callback: None,
         cancel_response_callback: None,
+        request_result_on_accept: false,
         context: core::ptr::null_mut(),
     }
 }

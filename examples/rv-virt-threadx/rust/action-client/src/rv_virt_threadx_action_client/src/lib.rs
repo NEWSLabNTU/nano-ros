@@ -23,8 +23,8 @@ mod app_main;
 
 use example_interfaces::action::{Fibonacci, FibonacciFeedback, FibonacciGoal, FibonacciResult};
 use nros::{
-    Callback, CallbackCtx, Component, DeclarativeNode, ExecutableNode, NodeContext, NodeOptions,
-    NodeResult, TickCtx,
+    Callback, CallbackCtx, Component, DeclarativeNode, ExecutableNode, GoalStatusCode, NodeContext,
+    NodeOptions, NodeResult, TickCtx,
 };
 
 /// Fibonacci action client — declares the client, then issues a single goal
@@ -88,9 +88,19 @@ impl ExecutableNode for FibonacciClient {
                 }
             }
             "on_result" => {
-                if let Ok(r) = ctx.message::<FibonacciResult>() {
-                    state.done = true;
-                    log::info!("Result received: {:?}", r.sequence);
+                // A goal that did not succeed still comes with a result, but
+                // not one worth printing as the answer: say how it ended.
+                match ctx.goal_status() {
+                    Some(GoalStatusCode::Succeeded) | None => {
+                        if let Ok(r) = ctx.message::<FibonacciResult>() {
+                            state.done = true;
+                            log::info!("Result received: {:?}", r.sequence);
+                        }
+                    }
+                    Some(status) => {
+                        state.done = true;
+                        log::info!("Goal ended without a result: {:?}", status);
+                    }
                 }
             }
             _ => {}

@@ -4803,6 +4803,9 @@ pub unsafe extern "C" fn rclc_executor_attach_action_client(
             feedback_callback: feedback_cb,
             result_callback: result_cb,
             cancel_response_callback: cancel_response_cb,
+            // The C client asks for the result itself, after its goal
+            // response says accepted.
+            request_result_on_accept: false,
             context: client_ctx,
         });
 
