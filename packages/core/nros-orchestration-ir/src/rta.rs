@@ -3769,6 +3769,10 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
     // Whether the executor does work of its own after a pass's callbacks
     // that this bound charges: rlm's `tail` premise.
     let mut tail_work = tail::one_tail(core, me.level) > 0;
+    // Every load from here on is pass work riding a release (a tick, a
+    // piece, a pass's own work): each job of it is a tail, for the proved
+    // check's format 4.
+    let tail_from = before.len();
     for loads in [
         tail::piece_loads(core, me, os, preemption),
         tail::pass_overhead_loads(core, me),
@@ -3983,6 +3987,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                         c: c + os,
                         own,
                         before: &before,
+                        tail_from,
                         before_suspends: &before_suspends,
                         preempt_of: &preempt_of,
                         preempt_len: preempt.len(),
