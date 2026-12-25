@@ -192,6 +192,11 @@ fn main() -> Result<()> {
         // image is built from its contract, so no error is accepted here: a
         // refused contract stops the build.
         accept_errors: &[],
+        // How a plan that cannot be made exactly as asked is reported. This
+        // resolver applies nothing to a kernel (the image does, from the
+        // plan), so it keeps the resolver's default: warn, as before the
+        // field existed.
+        sched_apply: ros_launch_resolve::config::SchedApplyMode::Warn,
     })?;
 
     let yaml = model.to_yaml_string()?;
