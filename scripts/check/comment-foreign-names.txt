@@ -571,8 +571,10 @@ PathDecl
 PathDecl::effective_trigger
 ResponseExample
 TailExample
+TailSplit
 UPDATE_RANKED_PLAN_SNAPSHOT
 answerAllTail
+answerOwnTail_sound
 answerTail
 answerTail_sound
 answer_sound
@@ -590,6 +592,9 @@ pub_contract
 reaction_hop_ms
 rt_priority_band
 tailLevelsHold
+tailLockOk
+tailsHeld
+taskTailsHold
 
 # The ELF specification (System V gABI)
 SHN_COMMON

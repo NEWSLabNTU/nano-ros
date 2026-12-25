@@ -1,0 +1,1 @@
+The response-time check now reads certificate format 4 from ros-contract v0.3.69: each callback task states its own executor tail, a bound can end at the end of the callback or of the tail, and the tails may run under the executor's own lock, whose blocking is charged to more urgent levels.

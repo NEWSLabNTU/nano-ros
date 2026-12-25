@@ -7,7 +7,7 @@ lock facts it judges under a ceiling protocol or priority inheritance, to Rust.
 This directory holds the evidence that the port answers as the Lean checker
 does:
 
-- `cases.jsonl`: 1000 cores in rlm's `rta-check` case format, written by
+- `cases.jsonl`: 1200 cores in rlm's `rta-check` case format, written by
   `scripts/dev/gen-rta-check-cases.py` (fixed seed). Each claim
   holds the analysis's own fixed points for its task, left as found or
   perturbed (a bound one too small, an early start, a dropped job, less
@@ -19,7 +19,7 @@ does:
   points over the charged costs, some over the plain ones (so the charge
   breaks the bound), and some cores have a task holding a level above its
   own on a charged level (refused), leave a level's cost unlisted (cost 0),
-  or state no tail at all (the costs are not read). The last 200
+  or state no tail at all (the costs are not read). The next 200
   are version 3 and state one or two shared locks (`facts.lock_facts`,
   `facts.nested`): most are under a ceiling protocol or priority
   inheritance with every section stated and none nested, so the claims hold
@@ -27,9 +27,16 @@ does:
   every task behind) in the blocking; some break one premise of the judged
   locks (a plain lock, a section not stated, a ceiling below a taker, nested
   or unstated nesting), and some state `locks` false or not at all beside
-  the facts.
+  the facts. The last 200 are version 4 and state each task's own tail
+  (`facts.tail_cost` by `task`), where `R` ends (`r_ends`, the end of the
+  tail or of the callback) and the lock the tails run under
+  (`facts.tail_lock`): most claims hold the fixed points over each task's
+  cost plus its own tail, with the tail lock a ceiling at the most urgent
+  level and each tailed task's longest hold as its section; some hold them
+  over the plain costs (so the charge breaks the bound), and some leave a
+  hold or handoff unstated or state a section shorter than the hold.
 - `lean-answers.jsonl`: what rlm's `lake exe rta-check` prints for those
-  cases, at rlm commit `v0.3.68`.
+  cases, at rlm commit `v0.3.69`.
 
 The test `rta_check::tests::the_port_answers_every_generated_case_as_the_lean_checker_does`
 compares the port's answer to every one of them, and fails if the cases stop

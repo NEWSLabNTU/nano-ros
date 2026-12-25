@@ -2,7 +2,7 @@
 """Generate the cases of nros-orchestration-ir's rta_check differential test.
 
 Writes rlm's `rta-check` case format (rlm `proofs/docs/rta-check-format.md`,
-versions 1 to 3), one case per line, to stdout. Each claim's numbers are the
+versions 1 to 4), one case per line, to stdout. Each claim's numbers are the
 response-time analysis's own fixed points for that task, then perturbed or
 left as found, so the cases reach every answer: bounded, not shown, and each
 reason a premise can fail. The Lean checker is the oracle; nothing here
@@ -29,6 +29,10 @@ TAIL_CASES = 200
 # priority inheritance). A seed of their own again, after the format 2 cases.
 LOCK_SEED = 7724
 LOCK_CASES = 200
+# Format 4 cases (rlm #129: each task's own tail, and `R` to the end of the
+# tail or of the callback). A seed of their own, after the format 3 cases.
+OWN_SEED = 7729
+OWN_CASES = 200
 CAP = 2000  # a busy period longer than this is not followed to its end
 
 
@@ -117,12 +121,14 @@ class Core:
             b = max(b, sum(self.share(i, m) for m in range(self.n) if self.behind_task(i, m)))
         return b
 
-    def solve(self, i, counted, short=0):
+    def solve(self, i, counted, short=0, finish=None):
         """The fixed points for task i: (blocking, length, starts, ends), or
         None when the busy period runs past CAP. `counted` says whether the
         task's level charges the pass count; `short` charges that much less
-        of it, so the numbers fall just short of what the check asks."""
+        of it, so the numbers fall just short of what the check asks. `finish`,
+        when given, is the service the finish asks for in place of the cost."""
         t = self.t[i]
+        p = t["cost"] if finish is None else finish
         B = self.blocking(i)
         L = max(1, B + t["cost"])
         for _ in range(CAP):
@@ -149,9 +155,9 @@ class Core:
                 if nxt > CAP:
                     return None
                 s = nxt
-            f = s + t["cost"]
+            f = s + p
             for _ in range(CAP):
-                nxt = s + t["cost"] + sum(
+                nxt = s + p + sum(
                     max(0, self.demand(m, f) - self.demand(m, s + 1))
                     for m in range(self.n)
                     if self.preempts(i, m)
@@ -224,7 +230,7 @@ def gen_locks(rng, tasks):
     return out, nested
 
 
-def gen_case(rng, k, tail_case=False, lock_case=False):
+def gen_case(rng, k, tail_case=False, lock_case=False, own_case=False):
     n = rng.randint(1, 5)
     tasks = []
     for _ in range(n):
@@ -294,7 +300,54 @@ def gen_case(rng, k, tail_case=False, lock_case=False):
                 t["threshold"] = t["level"]
         if rng.random() < 0.8:
             solve_tasks = [dict(t, cost=t["cost"] + tc.get(t["level"], 0)) for t in tasks]
-    lock_facts, nested = None, None
+    task_tail, r_ends = None, None
+    if own_case:
+        # Each task's own tail, and where `R` ends. The numbers are solved over
+        # the charged costs (each task's cost plus its own tail), with the
+        # claimed job's finish at its callback's cost where `R` ends there;
+        # sometimes over the plain costs, so the charge can break a bound.
+        tail = rng.choices([True, None, False], weights=[8, 1, 1])[0]
+        r_ends = rng.choice(["tail", "callback"])
+        task_tail = [
+            {"task": m, "cost": rng.choice([0, 1, 1, 2, 3])}
+            for m in range(n)
+            if rng.random() < 0.8
+        ]
+        rng.shuffle(task_tail)
+        tt = {e["task"]: e["cost"] for e in task_tail}
+        if rng.random() < 0.6:
+            for t in tasks:
+                t["threshold"] = t["level"]
+        if rng.random() < 0.8:
+            solve_tasks = [dict(t, cost=t["cost"] + tt.get(m, 0)) for m, t in enumerate(tasks)]
+    lock_facts, nested, tail_lock = None, None, None
+    if own_case and rng.random() < 0.4:
+        # The tails run under the executor's lock: a ceiling lock at the most
+        # urgent level, every tailed task a taker with its longest hold as its
+        # section. Held whole the section must cover the callback and the
+        # tail; per piece with a handoff it is the hold work and one piece.
+        # Some holds or handoffs go unstated, some sections fall short.
+        hold = rng.choices(["whole_tail", "per_piece", None], weights=[5, 5, 1])[0]
+        handoff = rng.choices([True, False, None], weights=[5, 3, 1])[0]
+        ceiling = min(t["level"] for t in tasks)
+        takers = []
+        for m, t in enumerate(tasks):
+            if tt.get(m, 0) == 0 and rng.random() < 0.7:
+                continue
+            whole = t["cost"] + tt.get(m, 0)
+            sec = whole if rng.random() < 0.7 else rng.randint(0, whole)
+            takers.append({"task": m, "section": sec})
+        if not takers:
+            takers.append({"task": 0, "section": tasks[0]["cost"] + tt.get(0, 0)})
+        rng.shuffle(takers)
+        lock_facts = [{"protocol": "ceiling", "ceiling": ceiling, "takers": takers}]
+        nested = False
+        locks = True
+        tail_lock = {"lock": 0}
+        if hold is not None:
+            tail_lock["hold"] = hold
+        if handoff is not None:
+            tail_lock["handoff"] = handoff
     if lock_case:
         # Shared locks, stated. Mostly `locks: true` with every premise of
         # `locksJudged` met; sometimes `locks` is false or unstated with the
@@ -320,7 +373,8 @@ def gen_case(rng, k, tail_case=False, lock_case=False):
         # Some claims charge one unit less of the pass count than the check
         # asks: the check must catch a count that is too small.
         short = 1 if counted and rng.random() < 0.3 else 0
-        sol = core.solve(i, counted, short) if core else None
+        finish = tasks[i]["cost"] if own_case and r_ends == "callback" else None
+        sol = core.solve(i, counted, short, finish) if core else None
         if sol is None:
             B, L = rng.randint(0, 4), rng.randint(1, 30)
             starts = sorted(rng.randint(0, L) for _ in range(rng.randint(0, 3)))
@@ -366,8 +420,12 @@ def gen_case(rng, k, tail_case=False, lock_case=False):
         facts["lock_facts"] = lock_facts
         if nested is not None:
             facts["nested"] = nested
-    return {
-        "format": 3 if lock_case else 2 if tail_case else 1,
+    if task_tail is not None:
+        facts["tail_cost"] = task_tail
+    if tail_lock is not None:
+        facts["tail_lock"] = tail_lock
+    case = {
+        "format": 4 if own_case else 3 if lock_case else 2 if tail_case else 1,
         "id": f"gen-{k:04d}",
         "producer": {"name": "nano-ros gen-rta-check-cases.py", "version": "1"},
         "facts": facts,
@@ -375,6 +433,9 @@ def gen_case(rng, k, tail_case=False, lock_case=False):
         "check": mode,
         "claims": claims,
     }
+    if r_ends is not None:
+        case["r_ends"] = r_ends
+    return case
 
 
 def main():
@@ -389,6 +450,12 @@ def main():
     for k in range(base, base + LOCK_CASES):
         sys.stdout.write(
             json.dumps(gen_case(rng, k, lock_case=True), separators=(",", ":")) + "\n"
+        )
+    rng = random.Random(OWN_SEED)
+    base += LOCK_CASES
+    for k in range(base, base + OWN_CASES):
+        sys.stdout.write(
+            json.dumps(gen_case(rng, k, own_case=True), separators=(",", ":")) + "\n"
         )
 
 
