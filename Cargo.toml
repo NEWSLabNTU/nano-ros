@@ -18,6 +18,7 @@ members = [
     # registration ctor is `not(target_os = "none")`, so it cannot reach
     # firmware.
     "packages/rmw/metadata",
+    "packages/rmw/local/nros-rmw-local",
     # phase-451 W3 (issue 1217) — was in `exclude` with no reason of its own,
     # wedged between the comments belonging to its two neighbours. It builds
     # clean on the host (`cargo check --manifest-path …`, 2026-09-11), so the

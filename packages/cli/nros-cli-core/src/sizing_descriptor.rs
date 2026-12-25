@@ -3399,9 +3399,9 @@ fn backend_schema(rmw: &str) -> Option<BackendSchema> {
         // `default_subscription_rx_bytes` reaches the bound at a type-erased
         // site.
         "cyclonedds" | "cyclone" => Some(BackendSchema::Descriptors),
-        // `MessageForRmw` carries no schema on either, so the schemaless arm
-        // returns `None` for every type and the registration takes `RX_BUF`.
-        "zenoh" | "xrce" => Some(BackendSchema::Schemaless),
+        // `MessageForRmw` carries no schema on any of these, so the schemaless
+        // arm returns `None` for every type and the registration takes `RX_BUF`.
+        "zenoh" | "xrce" | "local" => Some(BackendSchema::Schemaless),
         _ => None,
     }
 }
@@ -3422,7 +3422,9 @@ fn backend_schema(rmw: &str) -> Option<BackendSchema> {
 fn backend_dispatch(rmw: &str) -> Option<BackendDispatch> {
     match rmw {
         "cyclonedds" | "cyclone" => Some(BackendDispatch::Buffered),
-        "zenoh" | "xrce" => Some(BackendDispatch::InPlace),
+        // GitHub #7695 -- `nros-rmw-local`'s `supports_process_in_place` is
+        // unconditionally `true`: a take borrows the pool slot.
+        "zenoh" | "xrce" | "local" => Some(BackendDispatch::InPlace),
         _ => None,
     }
 }

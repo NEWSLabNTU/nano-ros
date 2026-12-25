@@ -125,6 +125,7 @@ fn rmw_str(r: Rmw) -> &'static str {
         Rmw::Cyclonedds => "cyclonedds",
         Rmw::Xrce => "xrce",
         Rmw::Uorb => "uorb",
+        Rmw::Local => "local",
     }
 }
 

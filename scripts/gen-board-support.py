@@ -129,12 +129,12 @@ MATRIX_RS = "packages/testing/nros-tests/src/matrix.rs"
 
 LANG_WORD = {"Rust": "Rust", "C": "C", "Cpp": "C++"}
 RMW_WORD = {"Zenoh": "zenoh", "Cyclonedds": "cyclonedds", "Xrce": "XRCE-DDS",
-            "Uorb": "uORB"}
+            "Uorb": "uORB", "Local": "local"}
 # The matrix's RMW axis in the spelling a user types (`rmw = "…"`, `nros rmw
 # show <name>`): the descriptor's canonical name. `nros rmw list` reads the
 # `rmws` field built from it, so it must match `nros-rmw.toml`, not the prose.
 RMW_NAME = {"Zenoh": "zenoh", "Cyclonedds": "cyclonedds", "Xrce": "xrce",
-            "Uorb": "uorb"}
+            "Uorb": "uorb", "Local": "local"}
 
 
 # --------------------------------------------------------------------------

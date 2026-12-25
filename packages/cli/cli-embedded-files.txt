@@ -200,6 +200,8 @@ packages/core/nros-serdes/nros-serdes.toml
 packages/core/nros-serdes/package.xml
 packages/rmw/cyclonedds/nros-rmw-cyclonedds/nros-rmw.toml
 packages/rmw/cyclonedds/nros-rmw-cyclonedds/package.xml
+packages/rmw/local/nros-rmw-local/nros-rmw.toml
+packages/rmw/local/nros-rmw-local/package.xml
 packages/rmw/uorb/nros-rmw-uorb/nros-rmw.toml
 packages/rmw/uorb/nros-rmw-uorb/package.xml
 packages/rmw/xrce/nros-rmw-xrce/nros-rmw.toml

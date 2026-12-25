@@ -1,0 +1,18 @@
+[package]
+name = "local_rmw_image"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "local_rmw_image"
+crate-type = ["rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+nros = { version = "*", default-features = false, features = ["log", "alloc", "env", "rmw-cffi", "macros"] }
+nros-platform-cffi = { version = "*", features = ["posix-c-port"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
+example_interfaces = { path = "../../generated/example_interfaces", default-features = false }  # nros-managed
+log = "0.4"

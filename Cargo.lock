@@ -1241,6 +1241,7 @@ dependencies = [
  "nros-platform",
  "nros-platform-cffi",
  "nros-rmw-cyclonedds-sys",
+ "nros-rmw-local",
  "nros-rmw-metadata",
  "nros-rmw-xrce-cffi",
  "nros-rmw-zenoh",
@@ -1778,6 +1779,17 @@ dependencies = [
  "nros-rmw-cffi",
  "nros-rmw-cyclonedds",
  "nros-zephyr-build",
+]
+
+[[package]]
+name = "nros-rmw-local"
+version = "0.6.0"
+dependencies = [
+ "nros",
+ "nros-platform-cffi",
+ "nros-rmw",
+ "nros-rmw-cffi",
+ "nros-sizing-descriptor",
 ]
 
 [[package]]

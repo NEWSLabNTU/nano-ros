@@ -46,6 +46,9 @@ FOLLOWS = {"yes", "no", "no stamp", "unknown"}
 NO_MEASURABLE_SURFACE = {
     "uorb": "it runs only inside PX4, and its vtable has no take-with-info entry, "
     "so no MessageInfo reaches a subscriber to read a stamp from",
+    # GitHub #7695.
+    "local": "it implements no take-with-info entry (the trait default answers "
+    "`None`), so no MessageInfo reaches a subscriber to read a stamp from",
 }
 
 CITE = re.compile(r"^`([A-Za-z0-9_]+)::([A-Za-z0-9_]+)`$")

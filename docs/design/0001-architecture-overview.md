@@ -34,7 +34,7 @@ three stale answers and no authoritative list.
 | `packages/interfaces/` | pre-generated core msg packages | committed under `nros-`-prefixed names; the one `generated/` tree that IS tracked |
 | `packages/platform/` | `nros-platform-*` | six of the RTOS ports are pure C, with no `Cargo.toml` |
 | `packages/reference/` | reference / comparison material | |
-| `packages/rmw/` | `packages/rmw/{bridge,cffi,cyclonedds,metadata,transport-callbacks,uorb,xrce,zenoh}/` | the three transports that used to be `packages/{zpico,xrce,dds}/` |
+| `packages/rmw/` | `packages/rmw/{bridge,cffi,cyclonedds,local,metadata,transport-callbacks,uorb,xrce,zenoh}/` | the three transports that used to be `packages/{zpico,xrce,dds}/` |
 | `packages/runners/` | `nros-extension`, and the first-party runner packages (`nros_runner_*`) | a **sub-workspace**, own `Cargo.toml`/`Cargo.lock`, host tools (RFC-0119 D5); `just setup-cli` builds it |
 | `packages/testing/` | `nros-tests`, `nros-bench`, `nros-smoke`, `nros-build-profile` | |
 | `packages/tooling/` | `nros-build-*`, `nros-cc-flags`, `nros-zephyr-build`, … | build-support crates for this repo |

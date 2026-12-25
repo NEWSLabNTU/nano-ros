@@ -51,6 +51,7 @@ fn rmw_from_str(s: &str) -> Option<Rmw> {
         "zenoh" => Rmw::Zenoh,
         "cyclonedds" => Rmw::Cyclonedds,
         "xrce" => Rmw::Xrce,
+        "local" => Rmw::Local,
         _ => return None,
     })
 }

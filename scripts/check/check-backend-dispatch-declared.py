@@ -86,6 +86,12 @@ CLASSIFICATION: dict[str, tuple[str | None, tuple[str, ...], str]] = {
         "the C vtable's `subscription_supports_in_place` writes `true` and "
         "`process_raw_in_place` is non-NULL",
     ),
+    "nros-rmw-local": (
+        IN_PLACE,
+        ("local",),
+        "`Subscription::supports_process_in_place` is unconditionally `true`; a take "
+        "borrows the pool slot",
+    ),
     "nros-rmw-cyclonedds": (
         BUFFERED,
         ("cyclonedds", "cyclone"),

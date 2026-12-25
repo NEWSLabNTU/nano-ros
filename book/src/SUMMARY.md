@@ -44,6 +44,7 @@
   - [Configure zenoh](./guide/rmw/configure-zenoh.md)
   - [Use Cyclone DDS](./guide/rmw/use-cyclone-dds.md)
   - [Use XRCE-DDS](./guide/rmw/use-xrce-dds.md)
+  - [Use the local-only backend](./guide/rmw/use-the-local-backend.md)
   - [Switch the RMW per image](./guide/rmw/switch-the-rmw-per-image.md)
   - [Use a serial link](./guide/rmw/use-a-serial-link.md)
   - [Bridge between backends](./guide/rmw/bridge-between-backends.md)

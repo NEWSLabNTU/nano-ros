@@ -54,7 +54,7 @@ Pick a board for its evidence: what runs it, how often, what its tests cover and
 | Test-matrix platform | Linux |
 | Runs on | host executable |
 | Cadence | daily |
-| Breadth | witness — Runtime: Pubsub, ExecutorBoundNode, CustomLink, Service, Action, Port, PortSmoke, PortMonitor, PortWorkspace, Params, Qos, CustomMsg, Safety, Logging, EntryPubsub, AdvertisedState, Lifecycle, Remap, BeforeBoot, ChainMerges, RealtimeSchedTasks, Multihost in Rust, C, C++, Mixed over zenoh, cyclonedds, XRCE-DDS |
+| Breadth | witness — Runtime: Pubsub, ExecutorBoundNode, CustomLink, Service, Action, Port, PortSmoke, PortMonitor, PortWorkspace, Params, Qos, CustomMsg, Safety, Logging, EntryPubsub, AdvertisedState, Lifecycle, Remap, BeforeBoot, ChainMerges, RealtimeSchedTasks, Multihost in Rust, C, C++, Mixed over zenoh, cyclonedds, XRCE-DDS, local |
 | Book | Run: [linux host](../starters/linux-host.md#run-it-on-this-machine) |
 | Book probe tracks | `linux` (weekly), `linux-rust` (weekly), `linux-c` (weekly), `platform-linux`, `custom-rmw` |
 

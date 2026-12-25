@@ -77,6 +77,10 @@ SKIP_EXT = {"md", "json", "lock", "xml", "yaml", "yml", "msg", "srv", "action",
 # (path, name) -> why this is NOT the RMW axis. An entry that matches nothing is
 # a failure, so an exemption cannot outlive the code it describes.
 EXEMPT = {
+    # GitHub #7695: a callback's rank SOURCE (its own contract, a path, or
+    # background), spelled for the planner's report; not the RMW axis.
+    ("packages/core/nros-orchestration-ir/src/callback_rank.rs", "local"):
+        "callback rank-source axis (`RankSource::Local`), not the RMW axis",
     # RFC-0088: `uorb` is also a SERIALIZATION FORMAT — the wire encoding a
     # message is laid out in — orthogonal to which RMW carries it. Issue 1219
     # counted these and did not indict them.
@@ -144,9 +148,40 @@ def backend_names() -> set[str]:
     return set(mod.cmake_known())
 
 
+# GitHub #7695 -- backend names that are also ordinary English words. Matched
+# as a token part, `local` would flag every `transient_local`, `thread_local`
+# and `set_local` in core (142 lines, all false), so a name listed here matches
+# only where it can mean the backend: its crate spellings (`nros_rmw_local`,
+# `nros-rmw-local`, `rmw-local`, `NROS_RMW_LOCAL`) as a whole token, and the
+# bare value `"local"` in a whitespace-free literal (`rmw = "local"`). A new
+# word-like backend name joins this list with its reason; the rule is never
+# special-cased per name.
+WORD_NAMES = {
+    "local": "the local-only backend; `local` is also an everyday word in QoS "
+             "(`transient_local`) and in code (`thread_local`, `set_local`)",
+}
+
+
 def name_re(names) -> re.Pattern:
-    alt = "|".join(sorted((re.escape(n) for n in names), key=len, reverse=True))
-    return re.compile(rf"(?i)(?<![a-z0-9])({alt})(?![a-z])")
+    """One pattern whose FIRST non-empty group is the backend named (see
+    [`_name`])."""
+    def alt(ns):
+        return "|".join(sorted((re.escape(n) for n in ns), key=len, reverse=True))
+    plain = [n for n in names if n not in WORD_NAMES]
+    words = [n for n in names if n in WORD_NAMES]
+    parts = []
+    if plain:
+        parts.append(rf"(?<![a-z0-9])({alt(plain)})(?![a-z])")
+    if words:
+        w = alt(words)
+        parts.append(rf"(?<![a-z0-9_])(?:nros[_-])?rmw[_-]({w})(?![a-z0-9_])")
+        parts.append(rf"\"({w})\"")
+    return re.compile("(?i)(?:" + "|".join(parts) + ")")
+
+
+def _name(m: re.Match) -> str:
+    """The backend a [`name_re`] match names."""
+    return next(g for g in m.groups() if g).lower()
 
 
 def _kind(path: str) -> str | None:
@@ -291,7 +326,7 @@ def scan_text(path: str, text: str, rx: re.Pattern, exempt=None) -> list[tuple[i
         return []
     hits = []
     for ln, line in enumerate(code.split("\n"), 1):
-        names = sorted({m.group(1).lower() for m in rx.finditer(line)}
+        names = sorted({_name(m) for m in rx.finditer(line)}
                        - {n for (p, n) in exempt if p == path})
         if names:
             hits.append((ln, line.strip(), names))
@@ -300,7 +335,7 @@ def scan_text(path: str, text: str, rx: re.Pattern, exempt=None) -> list[tuple[i
 
 def exempt_used(path: str, text: str, rx: re.Pattern) -> set[tuple[str, str]]:
     code = code_of(path, text) or ""
-    return {(path, m.group(1).lower()) for m in rx.finditer(code)}
+    return {(path, _name(m)) for m in rx.finditer(code)}
 
 
 def tracked() -> list[str]:
@@ -367,6 +402,22 @@ def self_test(rx: re.Pattern) -> list[str]:
         got = len(scan_text(path, text, rx, exempt={}))
         if got != want:
             bad.append(f"scan case {text!r} in {path}: {got} offending line(s), want {want}")
+    # GitHub #7695 -- a word-like name (`WORD_NAMES`) is caught in its crate
+    # spellings and as a bare value, and passes as an everyday word.
+    wrx = name_re(set(backend_names()) | {"local"})
+    for text, want in (
+        ('use nros_rmw_local as l;\n', 1),
+        ('rmw-local = ["dep:nros-rmw-local"]\n', 1),
+        ('#ifdef NROS_RMW_LOCAL\n', 1),
+        ('let rmw = "local";\n', 1),
+        ('let q = QoSDurabilityPolicy::TransientLocal; let d = DURABILITY_TRANSIENT_LOCAL;\n', 0),
+        ('thread_local! { static X: u8 = 0; } let p = transient_local; set_local(1);\n', 0),
+        ('let lq = rmw_local_queryable();\n', 0),
+        ('let r = "zenoh";\n', 1),
+    ):
+        got = len(scan_text("packages/core/x/src/a.rs", text, wrx, exempt={}))
+        if got != want:
+            bad.append(f"word-name case {text!r}: {got} offending line(s), want {want}")
     # An exemption is per (path, NAME): the exempt name passes, another backend
     # in the same file is still caught.
     ex = {("p/f.rs", "uorb"): "planted"}

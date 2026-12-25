@@ -1,0 +1,24 @@
+[package]
+name = "nros-rmw-local"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The local-only RMW backend: every endpoint lives in this image, with no wire and no network stack, and full ROS QoS semantics."
+
+[dependencies]
+# In place: a take borrows the pool slot (`process_raw_in_place`).
+nros-rmw = { path = "../../../core/nros-rmw", default-features = false, features = ["in-place-dispatch"] }
+nros-rmw-cffi = { path = "../../cffi", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+# The executor test opens the backend by name through `nros`, as an image does.
+nros = { path = "../../../api/nros", default-features = false, features = ["alloc", "rmw-cffi"] }
+nros-platform-cffi = { path = "../../../platform/nros-platform-cffi", features = ["posix-c-port"] }
+
+[build-dependencies]
+nros-sizing-descriptor = { path = "../../../tooling/nros-sizing-descriptor" }
+
+[lints]
+workspace = true

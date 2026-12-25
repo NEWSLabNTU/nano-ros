@@ -350,6 +350,8 @@ pub enum Rmw {
     Cyclonedds,
     Xrce,
     Uorb,
+    /// GitHub #7695 -- the local-only backend: every endpoint in one image.
+    Local,
 }
 
 impl Rmw {
@@ -359,6 +361,7 @@ impl Rmw {
             Rmw::Cyclonedds => 1,
             Rmw::Xrce => 2,
             Rmw::Uorb => 3,
+            Rmw::Local => 4,
         }
     }
 }
@@ -1097,6 +1100,9 @@ pub enum Consumer {
     /// `tests/lending_freertos_e2e.rs` — loan publish on FreeRTOS, delivery
     /// and payload copies counted on target (phase-510 W5).
     LendingFreertos,
+    /// `tests/local_rmw_image_e2e.rs` — one image on the local-only backend:
+    /// pubsub and a service call delivered with no network (GitHub #7695).
+    LocalRmwImage,
     /// `tests/parameters_roundtrip.rs` — the Linux C/C++ parameter examples
     /// (phase-511 A1).
     ParametersRoundtrip,
@@ -1192,6 +1198,7 @@ impl Consumer {
         Consumer::ParamLiveRead,
         Consumer::LoanE2e,
         Consumer::LendingFreertos,
+        Consumer::LocalRmwImage,
         Consumer::ParametersRoundtrip,
         Consumer::QosOverrides,
         Consumer::CustomMsg,
@@ -1247,6 +1254,7 @@ impl Consumer {
             Consumer::ParamLiveRead => "param_live_read_e2e",
             Consumer::LoanE2e => "loan_e2e",
             Consumer::LendingFreertos => "lending_freertos_e2e",
+            Consumer::LocalRmwImage => "local_rmw_image_e2e",
             Consumer::ParametersRoundtrip => "parameters_roundtrip",
             Consumer::QosOverrides => "qos_overrides_runtime_delivery",
             Consumer::CustomMsg => "custom_msg",
@@ -1940,6 +1948,8 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         (P::FreertosMps2, L::Rust, R::Zenoh, W::Pubsub, K::Workspace) => Some(FreertosQemu),
         (P::Px4, L::Rust, R::Xrce, W::Pubsub, K::Example) => Some(Px4Xrce),
         (P::Px4, L::Cpp, R::Uorb, W::Pubsub, K::Example) => Some(Px4Sitl),
+        // GitHub #7695.
+        (P::Linux, L::Rust, R::Local, W::Pubsub, K::Example) => Some(LocalRmwImage),
         (P::Linux, _, _, W::Pubsub, K::Example) => Some(LinuxExamplePubsub),
         (P::Linux, _, _, W::Service | W::Action, K::Example) => Some(LinuxExampleReqresp),
         (P::Linux, _, _, W::ExecutorBoundNode, K::Example) => Some(LinuxExampleExecutorBoundNode),

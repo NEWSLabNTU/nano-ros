@@ -478,6 +478,11 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(Linux, Rust, Xrce, EntryPubsub, Workspace, BuildOnly(NO_DELIVERY_TEST)),
     cell(Linux, C, Xrce, EntryPubsub, Workspace, BuildOnly(NO_DELIVERY_TEST)),
     cell(Linux, Cpp, Xrce, EntryPubsub, Workspace, BuildOnly(NO_DELIVERY_TEST)),
+    // GitHub #7695 -- the local-only backend: one node publishing to its own
+    // subscription and calling its own service, every endpoint in ONE image, no
+    // network stack linked (`bins/local-rmw-image`). `tests/local_rmw_image_e2e.rs`
+    // runs it.
+    cell(Linux, Rust, Local, Pubsub, Example, Runtime),
     // GitHub #7388 -- the C++ publisher's upstream-shaped accessors against a
     // real backend (`bins/publisher-graph-gid-probe-cpp`): the zero-argument
     // `get_subscription_count()` of two publishers read from the zenoh graph while

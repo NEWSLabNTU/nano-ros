@@ -86,7 +86,7 @@ DEFAULT_RMW = "zenoh"
 # that keeps the two in step (a row naming an RMW the matrix has no cell for
 # fails there). Listed here so a TYPO fails as a typo, at validation, instead of
 # silently landing the row on a coordinate no lane will ever select.
-KNOWN_RMWS = ("zenoh", "cyclonedds", "xrce")
+KNOWN_RMWS = ("zenoh", "cyclonedds", "xrce", "local")
 
 
 def load(path):

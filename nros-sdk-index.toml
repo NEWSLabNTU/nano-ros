@@ -1506,6 +1506,11 @@ packages = ["cyclonedds", "cyclonedds-src", "rosidl"]
 # so is what `check-rmw-descriptors` S5 asks of every backend.
 packages = []
 
+[rmw.local]
+# GitHub #7695 — the local-only backend: every endpoint is in the image, so
+# the host needs nothing for it.
+packages = []
+
 # --- boards (Phase 191.1): board → required package set, the board→toolchain
 # SSOT. `nros setup <board>` looks the board up here (no name guessing); an
 # unknown board errors. `packages` lists [tool]/[source]/[gated] names; empty is
