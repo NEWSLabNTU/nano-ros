@@ -37,7 +37,10 @@ pub const MAX_LEVELS: usize = 32;
 
 /// The liveness of an image's levels.
 pub(crate) struct LevelRegistry {
-    count: AtomicU8,
+    /// The level count less one, so a registry that states nothing (one
+    /// level) is all zeroes and `LEVELS` sits in `.bss` rather than costing
+    /// flash. Read through [`LevelRegistry::count`].
+    count_minus_one: AtomicU8,
     checked_in: AtomicU32,
     spins: [AtomicU32; MAX_LEVELS],
     last_spin_us: [AtomicU32; MAX_LEVELS],
@@ -46,7 +49,7 @@ pub(crate) struct LevelRegistry {
 impl LevelRegistry {
     pub(crate) const fn new() -> Self {
         Self {
-            count: AtomicU8::new(1),
+            count_minus_one: AtomicU8::new(0),
             checked_in: AtomicU32::new(0),
             spins: [const { AtomicU32::new(0) }; MAX_LEVELS],
             last_spin_us: [const { AtomicU32::new(0) }; MAX_LEVELS],
@@ -54,7 +57,7 @@ impl LevelRegistry {
     }
 
     fn all(&self) -> u32 {
-        let n = self.count.load(SeqCst) as u32;
+        let n = u32::from(self.count());
         if n >= 32 { u32::MAX } else { (1u32 << n) - 1 }
     }
 
@@ -62,12 +65,12 @@ impl LevelRegistry {
         if n == 0 || n as usize > MAX_LEVELS {
             return false;
         }
-        self.count.store(n, SeqCst);
+        self.count_minus_one.store(n - 1, SeqCst);
         true
     }
 
     pub(crate) fn count(&self) -> u8 {
-        self.count.load(SeqCst)
+        self.count_minus_one.load(SeqCst) + 1
     }
 
     /// Every spin of an executor calls this; a build with no executor (no

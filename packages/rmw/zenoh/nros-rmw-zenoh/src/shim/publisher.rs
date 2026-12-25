@@ -115,7 +115,10 @@ pub(super) mod transient_local {
         /// has to tolerate.
         writing: AtomicBool,
         session: AtomicPtr<zpico_sys::zpico_session_t>,
-        queryable: AtomicI32,
+        /// The queryable's handle as `handle + 1`, 0 = none: an unarmed slot
+        /// is then all zeroes, so `TL_SLOTS` sits in `.bss` rather than
+        /// costing its whole size in flash as well.
+        queryable_plus_one: AtomicI32,
         /// Where the next sample is written, `0..DEPTH`.
         head: AtomicUsize,
         /// How many complete samples the ring holds, `0..=DEPTH`.
@@ -149,7 +152,7 @@ pub(super) mod transient_local {
                 claimed: AtomicBool::new(false),
                 writing: AtomicBool::new(false),
                 session: AtomicPtr::new(core::ptr::null_mut()),
-                queryable: AtomicI32::new(-1),
+                queryable_plus_one: AtomicI32::new(0),
                 head: AtomicUsize::new(0),
                 count: AtomicUsize::new(0),
                 lens: [const { AtomicUsize::new(0) }; DEPTH],
@@ -247,7 +250,7 @@ pub(super) mod transient_local {
         s.head.store(0, Ordering::Relaxed);
         s.oversize.store(0, Ordering::Relaxed);
         s.session.store(core::ptr::null_mut(), Ordering::Release);
-        s.queryable.store(-1, Ordering::Release);
+        s.queryable_plus_one.store(0, Ordering::Release);
         s.claimed.store(false, Ordering::Release);
     }
 
@@ -269,7 +272,8 @@ pub(super) mod transient_local {
         s.session.store(session, Ordering::Release);
         // LAST: a non-negative handle is what the callback treats as "this slot
         // is answerable".
-        s.queryable.store(queryable, Ordering::Release);
+        s.queryable_plus_one
+            .store(queryable.max(-1).saturating_add(1), Ordering::Release);
     }
 
     /// Retain one sample as the NEWEST of the history, evicting the oldest
@@ -377,7 +381,7 @@ pub(super) mod transient_local {
         }
         let s = &TL_SLOTS[slot];
         let session = s.session.load(Ordering::Acquire);
-        let queryable = s.queryable.load(Ordering::Acquire);
+        let queryable = s.queryable_plus_one.load(Ordering::Acquire) - 1;
         if session.is_null() || queryable < 0 {
             return;
         }
