@@ -72,9 +72,12 @@ gate controls. `pyo3-path-stable` took 34.9 s of wall for 2.4 s of CPU, and
 not touch it. So a wall overrun is re-measured alone after the lane, and
 refused only if it reproduces there. A gate that really waits (a sleep, a lock
 it holds itself, serial subprocesses) waits alone too, so it is still refused.
-When more than MAX_REMEASURE gates are over their wall medians at once, that
-is the runner, not the gates: they are reported, not refused (their CPU is
-still judged by the cpu rule, and every wall by the cap).
+Every gate over its wall limit is re-run, one after another, so a change that
+slows many gates together (a shared helper) is refused gate by gate rather
+than mistaken for a slow runner. The re-runs are bounded: at most
+MAX_WALL_REMEASURE, the worst overruns (wall over limit) first; any past that
+are reported, since the gates already re-run carry the verdict for a change
+that slows everything alike.
 
 Every gate's wall-minus-CPU is printed for the slowest waiters, pass or
 fail, so a gate that is slow because it WAITS (a sleep, a lock, serial
@@ -128,6 +131,9 @@ TIER = "fast::"
 
 CPU_FACTOR, CPU_SLACK_S = 2.0, 10.0
 MAX_REMEASURE = 3
+# GitHub #7810: fast gates are small (medians of seconds), so re-running every
+# wall overrun alone is cheap; this only bounds a pathologically slow runner.
+MAX_WALL_REMEASURE = 20
 TOTAL_FACTOR, TOTAL_COVERAGE = 1.25, 0.9
 WALL_FACTOR, WALL_SLACK_S = 3.0, 30.0
 SCALARS = ("default_cpu_s", "total_cpu_s", "wall_cap_s", "hosted_cpu_scale")
@@ -249,11 +255,14 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool,
             alone_cache[name] = remeasure(name)
         return alone_cache[name]
 
-    if len(wall_over) > MAX_REMEASURE:
-        report.append("  runner %d gates over their hosted wall medians at once: the runner "
-                      "was slow, not the gates, so wall is reported here, not refused "
-                      "(CPU and the cap still judged): %s"
-                      % (len(wall_over), ", ".join(sorted(wall_over))))
+    # The worst overruns first, so the bound keeps the ones that matter.
+    wall_over.sort(key=lambda n: fast[n][0] / wall_limit(medians[n]), reverse=True)
+    wall_rerun = set(wall_over[:MAX_WALL_REMEASURE])
+    if len(wall_over) > MAX_WALL_REMEASURE:
+        report.append("  runner %d gates over their hosted wall medians; the %d worst were "
+                      "re-run alone, and these were not (reported, not refused): %s"
+                      % (len(wall_over), MAX_WALL_REMEASURE,
+                         ", ".join(sorted(wall_over[MAX_WALL_REMEASURE:]))))
     for name, (wall, cpu) in sorted(fast.items()):
         budget = b.gates.get(name, b.default_cpu_s) * scale
         limit = cpu_limit(budget)
@@ -278,7 +287,7 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool,
         if wall > b.wall_cap_s:
             bad.append("  cap   %s: %.1f s wall, over the fast line's cap of %.0f s "
                        "(cpu %.1f s)" % (name, wall, b.wall_cap_s, cpu))
-        if name in wall_over and len(wall_over) <= MAX_REMEASURE:
+        if name in wall_rerun:
             med = medians[name]
             line = ("  wall  %s: %.1f s wall against a hosted median of %.1f s "
                     "(refused above %.1f s); cpu %.1f s" % (name, wall, med, wall_limit(med), cpu))
@@ -669,19 +678,32 @@ def self_test(quiet: bool = False) -> int:
     bad, _ = judge_run(r, b, dict(med, **pyo3), True, alone(None))
     expect("a wall overrun that cannot be re-measured is refused",
            any("wall  fast::check::p" in x and "could not be re-measured" in x for x in bad))
-    # A saturated runner: many gates over their walls at once is the runner.
-    sat_med = {"fast::check::w%d" % i: 2.0 for i in range(MAX_REMEASURE + 1)}
+    # A saturated runner: four gates over their walls, every one fast alone.
+    sat_med = {"fast::check::w%d" % i: 2.0 for i in range(4)}
     sat = dict(ok, **{n: (40, 1) for n in sat_med})
     asked.clear()
-    bad, rep_ = judge_run(sat, b, dict(med, **sat_med), True, alone(1.0, wall=40.0))
-    expect("past MAX_REMEASURE wall overruns, the runner is reported, not refused, and "
-           "nothing is re-run", not bad and not asked
-           and any(x.startswith("  runner %d gates" % (MAX_REMEASURE + 1)) for x in rep_))
-    # ...and a real CPU regression on that same saturated runner still fails.
+    bad, _ = judge_run(sat, b, dict(med, **sat_med), True, alone(1.0, wall=3.0))
+    expect("four wall overruns from contention are each re-run, and none is refused",
+           not bad and sorted(asked) == sorted(sat_med))
+    # Negative control: four gates slowed together (a shared helper) stay slow alone.
+    bad, _ = judge_run(sat, b, dict(med, **sat_med), True, alone(1.0, wall=40.0))
+    expect("four gates that regress together are each refused, not called the runner",
+           sum(x.startswith("  wall  fast::check::w") and "alone too" in x for x in bad) == 4)
+    # ...and a real CPU regression on a saturated runner still fails.
     sat_cpu = dict(sat, **{"fast::check::b": (75, 73)})
-    bad, _ = judge_run(sat_cpu, b, dict(med, **sat_med), True, alone(73.0, wall=75.0))
+    bad, _ = judge_run(sat_cpu, b, dict(med, **sat_med), True, alone(73.0, wall=3.0))
     expect("...while a CPU regression on a saturated runner is still refused",
            any("cpu   fast::check::b:" in x for x in bad))
+    # The bound: past MAX_WALL_REMEASURE, the worst overruns are re-run first.
+    big_med = {"fast::check::x%02d" % i: 2.0 for i in range(MAX_WALL_REMEASURE + 2)}
+    big = dict(ok, **{n: (40 + i, 1) for i, n in enumerate(sorted(big_med))})
+    asked.clear()
+    bad, rep_ = judge_run(big, b, dict(med, **big_med), True, alone(1.0, wall=3.0))
+    expect("past MAX_WALL_REMEASURE, only the worst are re-run and the rest reported",
+           len(asked) == MAX_WALL_REMEASURE and "fast::check::x00" not in asked
+           and "fast::check::x%02d" % (MAX_WALL_REMEASURE + 1) in asked
+           and any(x.startswith("  runner") and "fast::check::x00" in x for x in rep_)
+           and not bad)
     # One re-run serves both rules.
     both = dict(ok, **{"fast::check::p": (40, 25)})
     asked.clear()
