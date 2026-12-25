@@ -1,5 +1,5 @@
-//! The byte layout of an E2E companion message, without the code that reads
-//! or writes one.
+//! The byte layout and type name of an E2E companion message, without the
+//! code that reads or writes one.
 //!
 //! The runtime ([`crate::companion`], behind `safety-e2e`) and the build's
 //! sizing both need these numbers: the build to reserve the receive block a
@@ -22,3 +22,7 @@ pub const UINT8_MULTI_ARRAY_PREFIX: usize = 16;
 /// receives `bound + RECEIVE_OVERHEAD_BYTES` bytes for a message of at most
 /// `bound`, and the build sizes its receive storage with the same number.
 pub const RECEIVE_OVERHEAD_BYTES: usize = UINT8_MULTI_ARRAY_PREFIX + HEADER_LEN;
+
+/// The message type every companion topic carries, as a stock ROS 2 peer
+/// names it: `std_msgs/msg/UInt8MultiArray`.
+pub const TYPE_NAME: &str = "std_msgs::msg::dds_::UInt8MultiArray_";

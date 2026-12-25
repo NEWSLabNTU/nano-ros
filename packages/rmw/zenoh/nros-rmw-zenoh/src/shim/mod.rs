@@ -761,7 +761,10 @@ pub struct LivelinessEntity<'a> {
 /// and zenoh refuses an empty chunk as `KeyExpr`: the entity worked and was
 /// invisible to `ros2 node list`. The placeholder is the one the Humble data
 /// key already uses for "no hash" (`keyexpr.rs`).
-fn hash_segment(type_hash: &str) -> &str {
+/// The hash itself is this build's edition's for `type_name`
+/// ([`crate::keyexpr::wire_type_hash`], GitHub #7703).
+fn hash_segment<'a>(type_name: &str, type_hash: &'a str) -> &'a str {
+    let type_hash = crate::keyexpr::wire_type_hash(type_name, type_hash);
     if type_hash.is_empty() {
         "TypeHashNotSupported"
     } else {
@@ -841,7 +844,7 @@ impl Ros2Liveliness {
                 node_name,
                 topic_mangled.as_str(),
                 crate::keyexpr::DdsTypeName(topic.type_name),
-                hash_segment(topic.type_hash),
+                hash_segment(topic.type_name, topic.type_hash),
                 qos_string.as_str()
             ),
         );
@@ -881,7 +884,7 @@ impl Ros2Liveliness {
                 node_name,
                 topic_mangled.as_str(),
                 crate::keyexpr::DdsTypeName(topic.type_name),
-                hash_segment(topic.type_hash),
+                hash_segment(topic.type_name, topic.type_hash),
                 qos_string.as_str()
             ),
         );
@@ -921,7 +924,7 @@ impl Ros2Liveliness {
                 node_name,
                 service_mangled.as_str(),
                 crate::keyexpr::DdsTypeName(service.type_name),
-                hash_segment(service.type_hash),
+                hash_segment(service.type_name, service.type_hash),
                 qos_string.as_str()
             ),
         );
@@ -961,7 +964,7 @@ impl Ros2Liveliness {
                 node_name,
                 service_mangled.as_str(),
                 crate::keyexpr::DdsTypeName(service.type_name),
-                hash_segment(service.type_hash),
+                hash_segment(service.type_name, service.type_hash),
                 qos_string.as_str()
             ),
         );

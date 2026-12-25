@@ -712,16 +712,7 @@ impl ZenohSession {
                 )
             };
             ok.map_err(|_| TransportError::InvalidArgument)?;
-            let companion_topic = TopicInfo {
-                name: &name,
-                type_name: COMPANION_TYPE_NAME,
-                type_hash: COMPANION_TYPE_HASH,
-                source_name: None,
-                companion_data_id: None,
-                // Its frames carry the original topic's companion Data ID.
-                data_id: 0,
-                ..topic.clone()
-            };
+            let companion_topic = companion_publisher_topic(&name, topic);
             let inner = nros_rmw::Session::create_publisher(self, &companion_topic, _qos)?;
             _publisher.set_companion(super::publisher::CompanionTx::new(inner, _data_id));
             Ok(())
@@ -729,12 +720,24 @@ impl ZenohSession {
     }
 }
 
-/// The companion message type, as a stock ROS 2 peer names it.
+/// The companion publisher beside the publisher of `topic`: the companion
+/// type on the companion topic `name`, as a stock subscriber of this build's
+/// edition keys it, with the original's QoS-relevant fields.
 #[cfg(all(feature = "safety-e2e", feature = "alloc"))]
-const COMPANION_TYPE_NAME: &str = "std_msgs::msg::dds_::UInt8MultiArray_";
-/// Its type hash as a Humble peer states it (Humble has no type hashes).
-#[cfg(all(feature = "safety-e2e", feature = "alloc"))]
-const COMPANION_TYPE_HASH: &str = "TypeHashNotSupported";
+fn companion_publisher_topic<'a>(name: &'a str, topic: &TopicInfo<'a>) -> TopicInfo<'a> {
+    TopicInfo {
+        name,
+        type_name: nros_rmw::companion::TYPE_NAME,
+        // Every key this backend writes states the edition's hash for it
+        // (`keyexpr::wire_type_hash`).
+        type_hash: nros_rmw::type_hash::PLACEHOLDER,
+        source_name: None,
+        companion_data_id: None,
+        // Its frames carry the original topic's companion Data ID.
+        data_id: 0,
+        ..topic.clone()
+    }
+}
 
 impl ZenohSession {
     /// Create a new shim session with the given configuration
@@ -2405,5 +2408,100 @@ mod data_key_tests {
         let mut express = topic("/parameter_events", "alpha");
         express.tx_express = true;
         assert!(base != DataKey::of(&express, &qos));
+    }
+}
+
+// GitHub #7350 / #7703 -- every key and graph token states the type hash a
+// stock peer of this build's edition keys with. A subscription matches its
+// data by a wildcard on the hash, so a wrong hash there shows only in the
+// graph token; a publisher's or service's key is exact, and a stock Jazzy
+// peer keyed on the real hash never met one stating Humble's placeholder.
+#[cfg(test)]
+mod edition_hash_tests {
+    use crate::keyexpr::{ServiceKeyExpr, TopicKeyExpr};
+    use nros_rmw::{ServiceInfo, TopicInfo, type_hash::PLACEHOLDER};
+
+    /// What a stock peer of this build's edition keys `type_name` with.
+    fn edition(type_name: &str) -> &'static str {
+        #[cfg(any(feature = "ros-iron", feature = "ros-jazzy"))]
+        {
+            nros_rmw::type_hash::runtime_rihs01(type_name).expect("a runtime type")
+        }
+        #[cfg(not(any(feature = "ros-iron", feature = "ros-jazzy")))]
+        {
+            let _ = type_name;
+            PLACEHOLDER
+        }
+    }
+
+    fn hash_of(key: &str) -> &str {
+        key.rsplit('/').next().unwrap()
+    }
+
+    #[test]
+    fn rosout_keys_the_editions_hash() {
+        let log = TopicInfo::new("/rosout", "rcl_interfaces::msg::dds_::Log_", PLACEHOLDER);
+        let key: heapless::String<256> = log.to_key();
+        assert_eq!(hash_of(&key), edition("rcl_interfaces/msg/Log"), "{key}");
+    }
+
+    #[test]
+    fn a_parameter_service_keys_the_editions_hash() {
+        let srv = ServiceInfo::new(
+            "/node/get_parameters",
+            "rcl_interfaces::srv::dds_::GetParameters_",
+            PLACEHOLDER,
+        );
+        let key: heapless::String<256> = srv.to_key();
+        assert_eq!(
+            hash_of(&key),
+            edition("rcl_interfaces/srv/GetParameters"),
+            "{key}"
+        );
+    }
+
+    #[test]
+    fn a_graph_token_states_the_editions_hash() {
+        let event = TopicInfo::new(
+            "/parameter_events",
+            "rcl_interfaces::msg::dds_::ParameterEvent_",
+            PLACEHOLDER,
+        );
+        let token: heapless::String<512> = super::super::Ros2Liveliness::subscriber_keyexpr(
+            0,
+            &super::super::ZenohId::from_bytes([1; 16]),
+            1,
+            "/",
+            "node",
+            &event,
+            &nros_rmw::QoSProfile::default(),
+        );
+        let hash = edition("rcl_interfaces/msg/ParameterEvent");
+        let segment = token.split('/').any(|part| part == hash);
+        assert!(segment, "{token}");
+    }
+
+    #[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+    #[test]
+    fn a_companion_publisher_keys_the_editions_hash() {
+        let original = TopicInfo::new("/a/b", "pkg::msg::dds_::T_", "RIHS01_original");
+        let companion = super::companion_publisher_topic("/si/e2e/a/b", &original);
+        let key: heapless::String<256> = companion.to_key();
+        let prefix = "0/si/e2e/a/b/std_msgs::msg::dds_::UInt8MultiArray_/";
+        assert_eq!(
+            key.strip_prefix(prefix),
+            Some(edition("std_msgs/msg/UInt8MultiArray")),
+            "{key}"
+        );
+    }
+
+    #[test]
+    fn a_user_types_stated_hash_is_kept() {
+        let user = TopicInfo::new("/chatter", "std_msgs::msg::dds_::Int32_", "RIHS01_user");
+        let key: heapless::String<256> = user.to_key();
+        #[cfg(any(feature = "ros-iron", feature = "ros-jazzy"))]
+        assert_eq!(hash_of(&key), "RIHS01_user");
+        #[cfg(not(any(feature = "ros-iron", feature = "ros-jazzy")))]
+        assert_eq!(hash_of(&key), PLACEHOLDER);
     }
 }

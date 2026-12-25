@@ -221,7 +221,10 @@ pub(crate) fn publisher_topic(
 }
 
 /// The companion message type every companion topic carries.
-pub const COMPANION_TYPE_NAME: &str = "std_msgs::msg::dds_::UInt8MultiArray_";
+pub const COMPANION_TYPE_NAME: &str = nros_rmw::companion_layout::TYPE_NAME;
 
-/// Its type hash as a Humble peer states it (Humble has no type hashes).
-pub const COMPANION_TYPE_HASH: &str = "TypeHashNotSupported";
+/// The type hash a companion subscription is created with: Humble's
+/// placeholder. The ROS edition is the backend's build choice, so a backend
+/// that keys on the hash states its edition's own
+/// ([`nros_rmw::type_hash::edition_hash`]).
+pub const COMPANION_TYPE_HASH: &str = nros_rmw::type_hash::PLACEHOLDER;
