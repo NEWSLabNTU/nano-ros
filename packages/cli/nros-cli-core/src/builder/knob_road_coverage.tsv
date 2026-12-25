@@ -96,6 +96,7 @@ PARAMS_SERVICE_INBOX_DEPTH	yes	yes	yes
 PARAMS_STORE	yes	yes	yes	
 PUBSUB_MAX_PUBLISHER_BLOCKS	yes	yes	yes	
 PUBSUB_QOS_DEPTH	yes	yes	yes	
+RMW_GRAPH_INTROSPECTION	yes	yes	yes	
 RMW_LOCAL_QUERYABLE	yes	yes	yes	
 RMW_MATCHED_ONLY_WIRE	yes	yes	yes	
 RMW_MAX_BACKENDS	yes	yes	yes	
