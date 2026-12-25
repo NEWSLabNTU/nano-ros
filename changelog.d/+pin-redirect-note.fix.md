@@ -1,0 +1,1 @@
+Running a versioned `nros` by its full path inside a project whose `nros-toolchain.toml` pins a different version now prints one line on stderr naming both versions and the pin file, instead of silently running the pinned one. `nros version` also names the nano-ros commit the binary was built from.

@@ -347,8 +347,55 @@ pub fn redispatch() -> Result<()> {
     let version = pin::running_version(&bin)
         .map(|(v, _)| v)
         .unwrap_or_default();
+    // GitHub #7793: a user who names one version's binary by its full path and
+    // gets another's, because a pin redirected it, must be told. Read off
+    // `argv[0]` here, never in `decide`, which stays a function of the
+    // filesystem alone. Stderr only: scripted stdout is unchanged.
+    if let Some(argv0) = std::env::args_os().next()
+        && let Some(named) =
+            invoked_store_version(&argv0, &ctx.cwd, std::env::var_os("PATH").as_deref())
+        && named != version
+        && let Ok(Some(p)) = pin::find_and_load(&ctx.cwd)
+    {
+        eprintln!("{}", redirect_note(&named, &version, &p.path));
+    }
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     exec(&bin, &version, &args)
+}
+
+/// The store version of the binary the user NAMED, when they named one.
+///
+/// `argv[0]` as invoked, made absolute against `cwd` or looked up on `path`,
+/// and never canonicalised: the store front `$NROS_HOME/bin/nros` resolves to
+/// the newest toolchain's binary, but the user who typed `nros` asked for the
+/// launcher, not for that version, so only a path that itself reads
+/// `<...>/sdk/nros/<version>/bin/nros` (or `toolchains/<version>`) counts.
+#[must_use]
+pub fn invoked_store_version(
+    argv0: &std::ffi::OsStr,
+    cwd: &Path,
+    path: Option<&std::ffi::OsStr>,
+) -> Option<String> {
+    let given = Path::new(argv0);
+    let invoked = if given.components().count() > 1 {
+        cwd.join(given)
+    } else {
+        std::env::split_paths(path?)
+            .map(|dir| dir.join(given))
+            .find(|candidate| candidate.is_file())?
+    };
+    pin::version_from_store_prefix(&invoked)
+}
+
+/// The one line printed when a pin runs a different version from the one the
+/// user named (#7793).
+#[must_use]
+pub fn redirect_note(named: &str, pinned: &str, pin_path: &Path) -> String {
+    format!(
+        "nros: running {pinned}, not {named}: {} pins {pinned}. \
+         Run {named} anyway with {SKIP_ENV}=1, or adopt it with `nros pin {named}`.",
+        pin_path.display()
+    )
 }
 
 /// Become `bin`. Never returns on success.
@@ -377,4 +424,68 @@ pub fn exec(bin: &Path, version: &str, args: &[OsString]) -> Result<()> {
         .status()
         .map_err(|e| eyre::eyre!("run {}: {e}", bin.display()))?;
     std::process::exit(status.code().unwrap_or(1));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_path_into_the_store_names_its_version() {
+        let v = invoked_store_version(
+            "/store/sdk/nros/nightly-2026-12-24/bin/nros".as_ref(),
+            Path::new("/work"),
+            None,
+        );
+        assert_eq!(v.as_deref(), Some("nightly-2026-12-24"));
+        let v = invoked_store_version(
+            "../store/toolchains/0.6.0-nros9/bin/nros".as_ref(),
+            Path::new("/work/proj"),
+            None,
+        );
+        assert_eq!(v.as_deref(), Some("0.6.0-nros9"));
+    }
+
+    #[test]
+    fn the_store_front_names_no_version() {
+        // `$NROS_HOME/bin/nros`: the launcher, whatever it resolves to.
+        let v = invoked_store_version("/store/bin/nros".as_ref(), Path::new("/work"), None);
+        assert_eq!(v, None);
+    }
+
+    #[test]
+    fn a_bare_name_is_looked_up_on_path_without_canonicalising() {
+        let d = tempfile::tempdir().unwrap();
+        let front = d.path().join("bin");
+        std::fs::create_dir_all(&front).unwrap();
+        std::fs::write(front.join("nros"), "").unwrap();
+        let path = std::env::join_paths([front.as_path()]).unwrap();
+        assert_eq!(
+            invoked_store_version("nros".as_ref(), Path::new("/"), Some(&path)),
+            None
+        );
+        let ver = d.path().join("sdk/nros/nightly-2026-12-20/bin");
+        std::fs::create_dir_all(&ver).unwrap();
+        std::fs::write(ver.join("nros"), "").unwrap();
+        let path = std::env::join_paths([ver.as_path()]).unwrap();
+        assert_eq!(
+            invoked_store_version("nros".as_ref(), Path::new("/"), Some(&path)).as_deref(),
+            Some("nightly-2026-12-20")
+        );
+    }
+
+    #[test]
+    fn the_note_names_both_versions_and_the_pin() {
+        let n = redirect_note(
+            "nightly-2026-12-24",
+            "nightly-2026-12-20",
+            Path::new("/p/nros-toolchain.toml"),
+        );
+        assert!(
+            n.contains("running nightly-2026-12-20, not nightly-2026-12-24"),
+            "{n}"
+        );
+        assert!(n.contains("/p/nros-toolchain.toml"), "{n}");
+        assert!(n.contains(SKIP_ENV), "{n}");
+    }
 }

@@ -47,6 +47,7 @@ fn main() {
     let Some(root) = root else {
         println!("cargo:rustc-env=NROS_CLI_SOURCE_STAMP=unknown");
         println!("cargo:rustc-env=NROS_CLI_PLANNING_STAMP=unknown");
+        println!("cargo:rustc-env=NROS_CLI_COMMIT=unknown");
         return;
     };
 
@@ -142,6 +143,29 @@ fn main() {
     }
     let stamp = source_stamp(&root).unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=NROS_CLI_SOURCE_STAMP={stamp}");
+
+    // GitHub #7793 — the nano-ros commit this binary was built from, for
+    // `nros version` and the release smoke check that compares it with the
+    // tag. The reflog moves on every HEAD move (commit, checkout, rebase,
+    // reset), including a commit on a branch, which `<gitdir>/HEAD` alone
+    // does not; the index watch above covers most of them too. Asked of git,
+    // never joined onto `.git` (issue 1336).
+    if let Some(log) = git(
+        &root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "logs/HEAD",
+        ],
+    ) {
+        println!("cargo:rerun-if-changed={}", log.trim());
+    }
+    let commit = git(&root, &["rev-parse", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string());
+    println!("cargo:rustc-env=NROS_CLI_COMMIT={commit}");
 
     // Issue 1018 — bake the stamp PER INPUT beside the fold, so the run-time
     // refusal can say WHICH input moved instead of inferring it.

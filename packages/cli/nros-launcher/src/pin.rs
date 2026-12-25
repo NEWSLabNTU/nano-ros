@@ -567,7 +567,7 @@ pub fn running_version(exe: &Path) -> Option<(String, VersionOrigin)> {
 /// the `sdk/nros/<version>` `scripts/install.sh` writes today and W7 is not the
 /// wave that performs it. A reader who only taught this the new name would have
 /// written a dispatcher that cannot recognise a single installed host.
-fn version_from_store_prefix(exe: &Path) -> Option<String> {
+pub fn version_from_store_prefix(exe: &Path) -> Option<String> {
     // .../<version>/bin/<exe>
     let bin = exe.parent()?;
     if bin.file_name()? != "bin" {
