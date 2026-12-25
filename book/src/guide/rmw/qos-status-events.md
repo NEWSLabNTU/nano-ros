@@ -12,9 +12,11 @@ The events are the ones ROS 2 defines, with the
 [QoS](https://docs.ros.org/en/humble/Concepts/Intermediate/About-Quality-of-Service-Settings.html)
 policies behind them. Two things differ in nano-ros. A callback you register
 runs from inside `spin_once`, on the executor thread, like a message
-callback; there is no waitset to poll. And an incompatible QoS pair is not an
-event: it fails at `create_publisher` or `create_subscription` with
-`NROS_RMW_RET_INCOMPATIBLE_QOS`, so you see it at start-up.
+callback; there is no waitset to poll. And a QoS the backend cannot serve at
+all is not an event: it fails at `create_publisher` or `create_subscription`
+with `NROS_RMW_RET_INCOMPATIBLE_QOS`, so you see it at start-up. Two endpoints
+that each work but do not match each other are reported as the
+incompatible-QoS pair below, on a backend that can tell.
 
 | Event | Side | Fires when |
 | --- | --- | --- |
@@ -25,6 +27,7 @@ event: it fails at `create_publisher` or `create_subscription` with
 | `OfferedDeadlineMissed` | publisher | this publisher fell behind its offered rate |
 | `PublicationMatched`, `SubscriptionMatched` | either | an endpoint on the other side appears or leaves |
 | `PublisherIncompatibleType`, `SubscriptionIncompatibleType` | either | the same topic name appears with another type |
+| `OfferedIncompatibleQos`, `RequestedIncompatibleQos` | either | an endpoint on the same topic and type has QoS that does not match; the status names the policies that disagree |
 
 ## Before you start
 
@@ -195,6 +198,11 @@ the contract's reaction id.
 - **XRCE-DDS** generates the two deadline events only, by a clock check on
   the client. The agent's DDS entity keeps an infinite deadline, so a DDS
   peer matching on deadline sees none.
+
+No backend generates the incompatible-QoS pair yet. Registering for it is
+refused on a backend that does not, as for any event the backend does not
+generate. In Rust it is `on_incompatible_qos` on a publisher or a
+subscription.
 
 A subscription with any status callback is asked on every spin, not only
 when data arrives, so a publisher leaving is noticed at the next spin after

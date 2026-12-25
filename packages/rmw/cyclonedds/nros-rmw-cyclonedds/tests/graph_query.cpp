@@ -301,13 +301,13 @@ int main() {
     server.service_name = kService;
     server.type_name = kSrvType;
     const rmw_service_type_support_t sts{kSrvType, ""};
-    expect(g_vt->create_service(&adder, &sts, kService, domain, nullptr, &server) ==
+    expect(g_vt->create_service(&adder, &sts, kService, domain, nullptr, nullptr, &server) ==
                NROS_RMW_RET_OK,
            "create_service");
     rmw_client_t client{};
     client.service_name = kService;
     client.type_name = kSrvType;
-    expect(g_vt->create_client(&caller, &sts, kService, domain, nullptr, &client) ==
+    expect(g_vt->create_client(&caller, &sts, kService, domain, nullptr, nullptr, &client) ==
                NROS_RMW_RET_OK,
            "create_client");
 #endif

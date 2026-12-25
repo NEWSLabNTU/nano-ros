@@ -102,8 +102,8 @@ int run_pair(rmw_node_t* node, uint32_t domain) {
         cli[c].service_name = "add_two_ints";
         cli[c].type_name = "example_interfaces::srv::dds_::AddTwoInts";
         const rmw_service_type_support_t ts{cli[c].type_name, ""};
-        if (g_vt->create_client(node, &ts, cli[c].service_name, domain, nullptr, &cli[c]) !=
-            NROS_RMW_RET_OK) {
+        if (g_vt->create_client(node, &ts, cli[c].service_name, domain, nullptr, nullptr,
+                                &cli[c]) != NROS_RMW_RET_OK) {
             std::fprintf(stderr, "create_client %d failed\n", c);
             return 3;
         }
@@ -206,7 +206,7 @@ int main() {
     cli.service_name = "add_two_ints";
     cli.type_name = "example_interfaces::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_1{cli.type_name, ""};
-    if (g_vt->create_client(&node, &ts_1, cli.service_name, domain, nullptr, &cli) !=
+    if (g_vt->create_client(&node, &ts_1, cli.service_name, domain, nullptr, nullptr, &cli) !=
         NROS_RMW_RET_OK) {
         std::fprintf(stderr, "create_client failed\n");
         return 3;

@@ -167,6 +167,7 @@ unsafe extern "C" fn noop_create_srv(
     _: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_service_options_t,
     _: *mut NrosRmwService,
 ) -> NrosRmwRet {
     NROS_RMW_RET_UNSUPPORTED
@@ -204,6 +205,7 @@ unsafe extern "C" fn noop_create_client(
     _: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_client_options_t,
     _: *mut NrosRmwClient,
 ) -> NrosRmwRet {
     NROS_RMW_RET_UNSUPPORTED

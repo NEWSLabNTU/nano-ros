@@ -806,6 +806,18 @@ pub mod status_event_slots {
                 ) = unsafe { core::mem::transmute(cb) };
                 unsafe { f(entity, *s, ctx) };
             }
+            EventPayload::OfferedIncompatibleQos(s) | EventPayload::RequestedIncompatibleQos(s) => {
+                // SAFETY: as above, for the incompatible-QoS shape. No C or
+                // C++ surface registers these kinds yet (GitHub #7695), so a
+                // slot holding one was registered by a later surface that
+                // takes `QosIncompatibleStatus` by value.
+                let f: unsafe extern "C" fn(
+                    *mut c_void,
+                    nros_rmw::QosIncompatibleStatus,
+                    *mut c_void,
+                ) = unsafe { core::mem::transmute(cb) };
+                unsafe { f(entity, *s, ctx) };
+            }
             // Issue 1993 — the Tier-1 kinds. No `_` arm: a payload variant
             // added later must be routed here, not dropped without a trace.
             EventPayload::LivelinessChanged(s) => {

@@ -975,6 +975,10 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         // GitHub #6038 -- the C RMW ABI carries no Data ID: no backend
         // written in C has a safety tail to seed with one.
         data_id: 0,
+        // GitHub #7695 -- where the subscribers are, from the same struct.
+        locality: nros_rmw::Locality::from_u8(
+            unsafe { options.as_ref() }.map_or(0, |o| o.locality),
+        ),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_publisher(s, &topic, qos_settings) {
@@ -1225,6 +1229,8 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         // GitHub #6038 -- the C RMW ABI carries no Data ID: no backend
         // written in C has a safety tail to seed with one.
         data_id: 0,
+        // GitHub #7695 -- where the publishers are, from the same struct.
+        locality: nros_rmw::Locality::from_u8(opts.map_or(0, |o| o.locality)),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_subscription(s, &topic, qos_settings) {
@@ -1479,6 +1485,8 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
     service_name: *const core::ffi::c_char,
     domain_id: u32,
     qos: *const NrosRmwQos,
+    // GitHub #7695 -- NULLable; NULL = all defaults.
+    options: *const crate::generated::rmw_service_options_t,
     out: *mut NrosRmwService,
 ) -> NrosRmwRet {
     // phase-406 W1 — unpack once, so the body below is untouched. A NULL
@@ -1522,6 +1530,10 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
         runtime_created: false,
         // See `create_publisher_trampoline`.
         source_name: crate::written_name::lookup(name, &mut written_buf),
+        // GitHub #7695 -- where the clients are.
+        locality: nros_rmw::Locality::from_u8(
+            unsafe { options.as_ref() }.map_or(0, |o| o.locality),
+        ),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_service(s, &info, qos_settings) {
@@ -1661,6 +1673,8 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
     service_name: *const core::ffi::c_char,
     domain_id: u32,
     qos: *const NrosRmwQos,
+    // GitHub #7695 -- NULLable; NULL = all defaults.
+    options: *const crate::generated::rmw_client_options_t,
     out: *mut NrosRmwClient,
 ) -> NrosRmwRet {
     // phase-406 W1 — unpack once, so the body below is untouched. A NULL
@@ -1704,6 +1718,10 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
         runtime_created: false,
         // See `create_publisher_trampoline`.
         source_name: crate::written_name::lookup(name, &mut written_buf),
+        // GitHub #7695 -- where the service is.
+        locality: nros_rmw::Locality::from_u8(
+            unsafe { options.as_ref() }.map_or(0, |o| o.locality),
+        ),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_client(s, &info, qos_settings) {
@@ -1914,7 +1932,16 @@ const _: () = {
         align_of::<crate::generated::rmw_incompatible_type_status_t>()
             == align_of::<nros_rmw::IncompatibleTypeStatus>()
     );
-    // EventKind tags must round-trip 0..=8 between the generated C
+    // GitHub #7695 -- the incompatible-QoS payload.
+    assert!(
+        size_of::<crate::generated::rmw_qos_incompatible_status_t>()
+            == size_of::<nros_rmw::QosIncompatibleStatus>()
+    );
+    assert!(
+        align_of::<crate::generated::rmw_qos_incompatible_status_t>()
+            == align_of::<nros_rmw::QosIncompatibleStatus>()
+    );
+    // EventKind tags must round-trip 0..=10 between the generated C
     // discriminants and the `#[repr(u8)]` trait enum.
     use crate::rmw_event_type_t as ck;
     assert!(
@@ -1945,6 +1972,14 @@ const _: () = {
     assert!(
         ck::NROS_RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE
             == nros_rmw::EventKind::SubscriptionIncompatibleType as ck::Type
+    );
+    assert!(
+        ck::NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS
+            == nros_rmw::EventKind::OfferedIncompatibleQos as ck::Type
+    );
+    assert!(
+        ck::NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS
+            == nros_rmw::EventKind::RequestedIncompatibleQos as ck::Type
     );
 };
 
@@ -2535,6 +2570,8 @@ unsafe extern "C" fn event_type_is_supported_trampoline<R: RustBackend>(
             | ck::NROS_RMW_EVENT_SUBSCRIPTION_MATCHED
             | ck::NROS_RMW_EVENT_PUBLISHER_INCOMPATIBLE_TYPE
             | ck::NROS_RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE
+            | ck::NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS
+            | ck::NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS
     );
     known && <R::Session as Session>::event_type_is_supported(event_kind_from_c(event_type))
 }

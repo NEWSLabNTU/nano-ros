@@ -116,6 +116,7 @@ unsafe extern "C" fn create_service(
     _: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_service_options_t,
     out: *mut NrosRmwService,
 ) -> NrosRmwRet {
     unsafe { (*out).backend_data = std::ptr::dangling_mut::<c_void>() };
@@ -149,6 +150,7 @@ unsafe extern "C" fn create_client(
     _: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_client_options_t,
     out: *mut NrosRmwClient,
 ) -> NrosRmwRet {
     unsafe { (*out).backend_data = std::ptr::dangling_mut::<c_void>() };

@@ -820,7 +820,13 @@ typedef struct rmw_publisher_options_t {
      *  that does not act on it holds the writer as for any publisher. The
      *  runtime sets it only when `publish_on_demand` is non-NULL. */
     uint8_t on_demand;
-    uint8_t _reserved[2];     /**< Reserved; must be zero. */
+    /** Where this publisher's subscribers are (`NROS_RMW_LOCALITY_*`):
+     *  `NROS_RMW_LOCALITY_UNKNOWN` (0, what every caller that names nothing
+     *  passes; this byte was reserved and zero) or `NROS_RMW_LOCALITY_LOCAL`
+     *  (every subscriber is in this image). See `NROS_RMW_LOCALITY_LOCAL`
+     *  for what a backend may do with it. */
+    uint8_t locality;
+    uint8_t _reserved; /**< Reserved; must be zero. */
     /** The publisher also sends E2E companion frames: every sample goes out
      *  unchanged on its topic AND, wrapped in a frame carrying `data_id`, on
      *  the companion topic (`/si/e2e` + the topic) as a
@@ -932,7 +938,30 @@ typedef struct rmw_subscription_options_t {
      *  contract's `max_latency`); `0` = no bound. Read only when
      *  `e2e_companion` is present. */
     uint32_t e2e_max_latency_ms;
+    /** Where this subscription's publishers are (`NROS_RMW_LOCALITY_*`).
+     *  APPENDED: a caller owns the struct it passes, so a backend built
+     *  against the older, smaller header reads within this one and sees no
+     *  mark, which is `NROS_RMW_LOCALITY_UNKNOWN`. */
+    uint8_t locality;
+    uint8_t _reserved[3]; /**< Reserved; must be zero. */
 } rmw_subscription_options_t;
+
+/** Service creation options (upstream has none: `rmw_create_service` takes
+ *  the QoS profile alone). Passed as a NULLable trailing param to
+ *  `create_service`; NULL = all defaults. */
+typedef struct rmw_service_options_t {
+    /** Where this service's clients are (`NROS_RMW_LOCALITY_*`). */
+    uint8_t locality;
+    uint8_t _reserved[7]; /**< Reserved; must be zero. */
+} rmw_service_options_t;
+
+/** Client creation options, the sibling of `rmw_service_options_t`. Passed
+ *  as a NULLable trailing param to `create_client`; NULL = all defaults. */
+typedef struct rmw_client_options_t {
+    /** Where this client's service is (`NROS_RMW_LOCALITY_*`). */
+    uint8_t locality;
+    uint8_t _reserved[7]; /**< Reserved; must be zero. */
+} rmw_client_options_t;
 
 /** The present bit of `rmw_subscription_options_t.e2e_companion` and
  *  `rmw_publisher_options_t.e2e_companion`. */
@@ -941,6 +970,18 @@ typedef struct rmw_subscription_options_t {
 /** The plain bit of `rmw_subscription_options_t.e2e_companion`: the
  *  subscription is never told a verdict. */
 #define NROS_RMW_E2E_COMPANION_PLAIN 0x20000u
+/** The `locality` byte of the entity option structs: nothing is known about
+ *  where the far ends are. Every caller that names nothing passes it. */
+#define NROS_RMW_LOCALITY_UNKNOWN 0u
+/** The `locality` byte of the entity option structs: every far end of this
+ *  endpoint is in this image, so nothing outside it needs to see the
+ *  endpoint or its data.
+ *
+ *  - A backend MAY ignore the mark and treat the endpoint as any other.
+ *  - A backend MUST NOT read `NROS_RMW_LOCALITY_UNKNOWN`, or any value it
+ *    does not know, as LOCAL: hiding an endpoint a remote peer needs loses
+ *    its data with no error. */
+#define NROS_RMW_LOCALITY_LOCAL 1u
 
 /* ---- Standard QoS profile constants ---- */
 /*

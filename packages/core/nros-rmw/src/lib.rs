@@ -69,7 +69,7 @@ pub mod type_hash;
 pub use event::{
     CountStatus, DeadlineMissedStatus, EventCallback, EventKind, EventPayload,
     IncompatibleTypeCounter, IncompatibleTypeStatus, LivelinessChangedStatus, MatchedCounter,
-    MatchedStatus, MessageLostStatus, payload_from_raw,
+    MatchedStatus, MessageLostStatus, QosIncompatibleStatus, payload_from_raw,
 };
 pub use namespace::{ROOT_NAMESPACE, canonical_namespace, same_namespace};
 
@@ -107,7 +107,7 @@ pub use safety::{
 pub use traits::{
     ActionEndpointHashes, ActionInfo, BestAvailablePeers, BestAvailableRole, ClientTrait,
     DEPTH_SYSTEM_DEFAULT, DURATION_BEST_AVAILABLE_MS, DURATION_INFINITE_MS, GraphEndpointInfo,
-    GraphEntityKind, LocatorProtocol, Publisher, QoSDurabilityPolicy, QoSHistoryPolicy,
+    GraphEntityKind, Locality, LocatorProtocol, Publisher, QoSDurabilityPolicy, QoSHistoryPolicy,
     QoSLivelinessPolicy, QoSOverride, QoSOverrideCode, QoSOverrideRole, QoSOverrideRow,
     QoSOverrideTable, QoSOverrideValue, QoSPolicyMask, QoSProfile, QoSReliabilityPolicy,
     QoSSystemDefaults, ReadinessSource, RefusedLen, Rmw, RmwConfig, ServiceInfo, ServiceRequest,

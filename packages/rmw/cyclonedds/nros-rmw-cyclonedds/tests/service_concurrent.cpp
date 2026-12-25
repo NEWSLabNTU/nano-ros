@@ -97,7 +97,8 @@ static int run_client(int client_idx, std::atomic<int> *failures) {
     cli.service_name = "concurrent_test";
     cli.type_name    = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_1{cli.type_name, ""};
-    if (g_vt->create_client(&node, &ts_1, cli.service_name, 99, nullptr, &cli) != NROS_RMW_RET_OK) {
+    if (g_vt->create_client(&node, &ts_1, cli.service_name, 99, nullptr, nullptr, &cli) !=
+        NROS_RMW_RET_OK) {
         (void) g_vt->destroy_session(&my_s);
         failures->fetch_add(1);
         return 1;
@@ -177,7 +178,8 @@ int main() {
     srv.service_name = "concurrent_test";
     srv.type_name    = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_2{srv.type_name, ""};
-    if (g_vt->create_service(&node, &ts_2, srv.service_name, 99, nullptr, &srv) != NROS_RMW_RET_OK) {
+    if (g_vt->create_service(&node, &ts_2, srv.service_name, 99, nullptr, nullptr, &srv) !=
+        NROS_RMW_RET_OK) {
         return 3;
     }
 

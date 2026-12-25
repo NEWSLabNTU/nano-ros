@@ -161,6 +161,7 @@ unsafe extern "C" fn noop_csrv(
     _: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_service_options_t,
     _: *mut NrosRmwService,
 ) -> NrosRmwRet {
     NROS_RMW_RET_UNSUPPORTED
@@ -193,6 +194,7 @@ unsafe extern "C" fn noop_ccli(
     _: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_client_options_t,
     out: *mut NrosRmwClient,
 ) -> NrosRmwRet {
     unsafe { (*out).backend_data = 0x6110_0003usize as *mut c_void };

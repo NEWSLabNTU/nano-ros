@@ -484,6 +484,30 @@ impl<M: RosMessage> EmbeddedPublisher<M> {
         )
     }
 
+    /// Register a callback for `OfferedIncompatibleQos` — upstream
+    /// `RMW_EVENT_OFFERED_QOS_INCOMPATIBLE` / rclcpp's
+    /// `PublisherEventCallbacks::incompatible_qos_callback`. Fires when a
+    /// subscription on this topic and type requests QoS this publisher does
+    /// not offer; the status names the policies that disagreed.
+    #[cfg(feature = "alloc")]
+    pub fn on_incompatible_qos<F>(&mut self, cb: F) -> Result<(), NodeError>
+    where
+        F: FnMut(nros_rmw::QosIncompatibleStatus) + Send + 'static,
+    {
+        register_pub_event::<F, _>(
+            &mut self.handle,
+            &mut self.event_regs,
+            nros_rmw::EventKind::OfferedIncompatibleQos,
+            0,
+            cb,
+            |payload, f| {
+                if let nros_rmw::EventPayload::OfferedIncompatibleQos(s) = payload {
+                    f(*s);
+                }
+            },
+        )
+    }
+
     /// The topic this publisher was created on — rclrs's
     /// `PublisherState::topic_name`, C's `rcl_publisher_get_topic_name`,
     /// C++'s `Publisher::get_topic_name`.
@@ -560,13 +584,14 @@ impl<M: RosMessage> EmbeddedPublisher<M> {
 }
 
 /// Cap on registered event callbacks per entity. Subscribers can hold
-/// up to 5 (LivelinessChanged + RequestedDeadlineMissed + MessageLost +
-/// SubscriptionMatched + SubscriptionIncompatibleType); publishers up to 4
-/// (LivelinessLost + OfferedDeadlineMissed + PublicationMatched +
-/// PublisherIncompatibleType, issue 1972). One vec type fits both — the
-/// extra slot is unused on publishers.
+/// up to 6 (LivelinessChanged + RequestedDeadlineMissed + MessageLost +
+/// SubscriptionMatched + SubscriptionIncompatibleType +
+/// RequestedIncompatibleQos); publishers up to 5 (LivelinessLost +
+/// OfferedDeadlineMissed + PublicationMatched + PublisherIncompatibleType +
+/// OfferedIncompatibleQos; issue 1972, GitHub #7695). One vec type fits
+/// both — the extra slot is unused on publishers.
 #[cfg(feature = "alloc")]
-pub(crate) const MAX_EVENTS_PER_ENTITY: usize = 5;
+pub(crate) const MAX_EVENTS_PER_ENTITY: usize = 6;
 
 /// One row of the per-entity event-callback registry. Stores enough to
 /// type-erase the boxed closure for `Drop`-time deallocation.
@@ -1553,6 +1578,30 @@ impl<M: RosMessage, const RX_BUF: usize> Subscription<M, RX_BUF> {
         )
     }
 
+    /// Register a callback for `RequestedIncompatibleQos` — upstream
+    /// `RMW_EVENT_REQUESTED_QOS_INCOMPATIBLE` / rclcpp's
+    /// `SubscriptionEventCallbacks::incompatible_qos_callback`. Fires when a
+    /// publisher on this topic and type offers less QoS than this
+    /// subscription requested; the status names the policies that disagreed.
+    #[cfg(feature = "alloc")]
+    pub fn on_incompatible_qos<F>(&mut self, cb: F) -> Result<(), NodeError>
+    where
+        F: FnMut(nros_rmw::QosIncompatibleStatus) + Send + 'static,
+    {
+        register_sub_event_count::<F, _>(
+            &mut self.handle,
+            &mut self.event_regs,
+            nros_rmw::EventKind::RequestedIncompatibleQos,
+            0,
+            cb,
+            |payload, f| {
+                if let nros_rmw::EventPayload::RequestedIncompatibleQos(s) = payload {
+                    f(*s);
+                }
+            },
+        )
+    }
+
     /// Check if data is available without consuming it.
     pub fn has_data(&self) -> bool {
         self.handle.has_data()
@@ -1900,6 +1949,30 @@ impl<const RX_BUF: usize> RawSubscription<RX_BUF> {
             cb,
             |payload, f| {
                 if let nros_rmw::EventPayload::SubscriptionIncompatibleType(s) = payload {
+                    f(*s);
+                }
+            },
+        )
+    }
+
+    /// Register a callback for `RequestedIncompatibleQos` — upstream
+    /// `RMW_EVENT_REQUESTED_QOS_INCOMPATIBLE` / rclcpp's
+    /// `SubscriptionEventCallbacks::incompatible_qos_callback`. Fires when a
+    /// publisher on this topic and type offers less QoS than this
+    /// subscription requested; the status names the policies that disagreed.
+    #[cfg(feature = "alloc")]
+    pub fn on_incompatible_qos<F>(&mut self, cb: F) -> Result<(), NodeError>
+    where
+        F: FnMut(nros_rmw::QosIncompatibleStatus) + Send + 'static,
+    {
+        register_sub_event_count::<F, _>(
+            &mut self.handle,
+            &mut self.event_regs,
+            nros_rmw::EventKind::RequestedIncompatibleQos,
+            0,
+            cb,
+            |payload, f| {
+                if let nros_rmw::EventPayload::RequestedIncompatibleQos(s) = payload {
                     f(*s);
                 }
             },

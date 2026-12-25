@@ -235,8 +235,8 @@ int main() {
         rmw_service_t srv{};
         rmw_client_t cli{};
         const rmw_service_type_support_t sts{"test::Srv", "H"};
-        const rmw_ret_t s = vt->create_service(&node, &sts, "/svc", 0, nullptr, &srv);
-        const rmw_ret_t c = vt->create_client(&node, &sts, "/svc", 0, nullptr, &cli);
+        const rmw_ret_t s = vt->create_service(&node, &sts, "/svc", 0, nullptr, nullptr, &srv);
+        const rmw_ret_t c = vt->create_client(&node, &sts, "/svc", 0, nullptr, nullptr, &cli);
         const bool serves = s != NROS_RMW_RET_UNSUPPORTED || c != NROS_RMW_RET_UNSUPPORTED;
         const int fact = descriptor_services_fact(NROS_RMW_UORB_DESCRIPTOR);
         if (serves || fact != 0) {

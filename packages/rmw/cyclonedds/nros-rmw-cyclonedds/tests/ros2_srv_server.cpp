@@ -67,7 +67,8 @@ int main() {
     srv.service_name = "add_two_ints";
     srv.type_name    = "example_interfaces::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_1{srv.type_name, ""};
-    if (g_vt->create_service(&node, &ts_1, srv.service_name, domain, nullptr, &srv) != NROS_RMW_RET_OK) {
+    if (g_vt->create_service(&node, &ts_1, srv.service_name, domain, nullptr, nullptr, &srv) !=
+        NROS_RMW_RET_OK) {
         std::fprintf(stderr, "create_service failed\n");
         return 3;
     }

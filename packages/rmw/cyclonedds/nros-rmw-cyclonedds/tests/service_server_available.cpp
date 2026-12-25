@@ -85,7 +85,7 @@ int main() {
     cli.service_name = "server_available";
     cli.type_name = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t cts{cli.type_name, ""};
-    if (g_vt->create_client(&cnode, &cts, cli.service_name, domain, nullptr, &cli) !=
+    if (g_vt->create_client(&cnode, &cts, cli.service_name, domain, nullptr, nullptr, &cli) !=
         NROS_RMW_RET_OK) {
         std::fprintf(stderr, "create_client failed\n");
         (void)g_vt->destroy_session(&cs);
@@ -128,7 +128,7 @@ int main() {
     srv.service_name = "server_available";
     srv.type_name = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t sts{srv.type_name, ""};
-    if (g_vt->create_service(&snode, &sts, srv.service_name, domain, nullptr, &srv) !=
+    if (g_vt->create_service(&snode, &sts, srv.service_name, domain, nullptr, nullptr, &srv) !=
         NROS_RMW_RET_OK) {
         std::fprintf(stderr, "create_service failed\n");
         return 9;
@@ -146,7 +146,7 @@ int main() {
     other.service_name = "server_available_nobody";
     other.type_name = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ots{other.type_name, ""};
-    if (g_vt->create_client(&cnode, &ots, other.service_name, domain, nullptr, &other) !=
+    if (g_vt->create_client(&cnode, &ots, other.service_name, domain, nullptr, nullptr, &other) !=
         NROS_RMW_RET_OK) {
         std::fprintf(stderr, "create_client(other) failed\n");
         return 11;

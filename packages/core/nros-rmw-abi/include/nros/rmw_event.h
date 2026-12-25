@@ -40,31 +40,39 @@
  *  the END, never in the middle. */
 typedef enum rmw_event_type_t {
     /** Subscriber: a tracked publisher's liveliness state changed. */
-    NROS_RMW_EVENT_LIVELINESS_CHANGED         = 0,
+    NROS_RMW_EVENT_LIVELINESS_CHANGED = 0,
     /** Subscriber: an expected sample didn't arrive within the
      *  configured deadline. */
-    NROS_RMW_EVENT_REQUESTED_DEADLINE_MISSED  = 1,
+    NROS_RMW_EVENT_REQUESTED_DEADLINE_MISSED = 1,
     /** Subscriber: backend dropped a sample (overflow / etc.). */
-    NROS_RMW_EVENT_MESSAGE_LOST               = 2,
+    NROS_RMW_EVENT_MESSAGE_LOST = 2,
     /** Publisher: this publisher missed its own liveliness assertion. */
-    NROS_RMW_EVENT_LIVELINESS_LOST            = 3,
+    NROS_RMW_EVENT_LIVELINESS_LOST = 3,
     /** Publisher: this publisher promised X Hz, fell behind. */
-    NROS_RMW_EVENT_OFFERED_DEADLINE_MISSED    = 4,
+    NROS_RMW_EVENT_OFFERED_DEADLINE_MISSED = 4,
     /** Publisher: the set of subscriptions matched to it changed (one
      *  appeared or left). Payload: `matched`. Upstream
      *  RMW_EVENT_PUBLICATION_MATCHED (Iron+). */
-    NROS_RMW_EVENT_PUBLICATION_MATCHED        = 5,
+    NROS_RMW_EVENT_PUBLICATION_MATCHED = 5,
     /** Subscription: the set of publishers matched to it changed. Payload:
      *  `matched`. Upstream RMW_EVENT_SUBSCRIPTION_MATCHED. */
-    NROS_RMW_EVENT_SUBSCRIPTION_MATCHED       = 6,
+    NROS_RMW_EVENT_SUBSCRIPTION_MATCHED = 6,
     /** Publisher: an endpoint on the same topic was seen with a DIFFERENT
      *  type. Payload: `incompatible_type`. Upstream
      *  RMW_EVENT_PUBLISHER_INCOMPATIBLE_TYPE. */
-    NROS_RMW_EVENT_PUBLISHER_INCOMPATIBLE_TYPE    = 7,
+    NROS_RMW_EVENT_PUBLISHER_INCOMPATIBLE_TYPE = 7,
     /** Subscription: an endpoint on the same topic was seen with a
      *  DIFFERENT type. Payload: `incompatible_type`. Upstream
      *  RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE. */
     NROS_RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE = 8,
+    /** Publisher: a subscription on the same topic and type requested QoS
+     *  this publisher does not offer, so the two do not match. Payload:
+     *  `incompatible_qos`. Upstream RMW_EVENT_OFFERED_QOS_INCOMPATIBLE. */
+    NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS = 9,
+    /** Subscription: a publisher on the same topic and type offers less QoS
+     *  than this subscription requested, so the two do not match. Payload:
+     *  `incompatible_qos`. Upstream RMW_EVENT_REQUESTED_QOS_INCOMPATIBLE. */
+    NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS = 10,
     /** Width pin, not a value: never emitted. New
      *  enumerators go above it. See NROS_RMW_ASSERT_ENUM_INT_WIDTH. */
     NROS_RMW_EVENT_FORCE_INT_WIDTH_ = 0x7fffffff,
@@ -118,6 +126,20 @@ typedef struct rmw_incompatible_type_status_t {
     uint32_t total_count_change;
 } rmw_incompatible_type_status_t;
 
+/** Incompatible-QoS payload — `NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS` /
+ *  `NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS`. Upstream's incompatible-QoS
+ *  status names one policy, the last one that disagreed; this names every
+ *  policy the last incompatible pair disagreed on, as `NROS_RMW_QOS_POLICY_*`
+ *  bits, the vocabulary `supported_qos_policies` already speaks. */
+typedef struct rmw_qos_incompatible_status_t {
+    uint32_t total_count;
+    uint32_t total_count_change;
+    /** `NROS_RMW_QOS_POLICY_*` bits of the last incompatible pair. Never
+     *  `NROS_RMW_QOS_POLICY_NONE` once `total_count` is non-zero. */
+    uint32_t last_policy_mask;
+    uint32_t _reserved; /**< Reserved; must be zero. */
+} rmw_qos_incompatible_status_t;
+
 /** Borrow-shaped union the backend supplies to the registered
  *  callback. The `kind` argument selects which member is valid.
  *
@@ -129,6 +151,7 @@ typedef union rmw_event_payload_t {
     rmw_count_status_t              count;
     rmw_matched_status_t            matched;
     rmw_incompatible_type_status_t  incompatible_type;
+    rmw_qos_incompatible_status_t incompatible_qos;
 } rmw_event_payload_t;
 
 /**

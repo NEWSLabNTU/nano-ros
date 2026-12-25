@@ -228,6 +228,7 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (E("handles.rs"), "next_spin_interval", "clock"): ("chore", 1, "the board's clock hook"),
     (E("handles.rs"), "observe_publish_stamp", "epoch"): ("chore", 1, "the board's wall-clock hook"),
     (E("handles.rs"), "on_incompatible_type", "f"): ("callback", 3, "an RMW event callback, run when its event dispatches"),
+    (E("handles.rs"), "on_incompatible_qos", "f"): ("callback", 3, "an RMW event callback, run when its event dispatches"),
     (E("handles.rs"), "on_liveliness_lost", "f"): ("callback", 1, "an RMW event callback, run when its event dispatches"),
     (E("handles.rs"), "on_matched", "f"): ("callback", 3, "an RMW event callback, run when its event dispatches"),
     (E("handles.rs"), "on_message_lost", "f"): ("callback", 2, "an RMW event callback, run when its event dispatches"),

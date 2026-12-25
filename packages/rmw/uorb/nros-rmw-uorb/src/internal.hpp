@@ -73,7 +73,7 @@ rmw_ret_t subscription_set_on_new_message_callback(rmw_subscription_t* subscribe
 /* ---- service.cpp ---- */
 rmw_ret_t service_create(const rmw_node_t* node, const rmw_service_type_support_t* type_support,
                          const char* service_name, uint32_t domain_id, const rmw_qos_profile_t* qos,
-                         rmw_service_t* out);
+                         const rmw_service_options_t* options, rmw_service_t* out);
 rmw_ret_t service_destroy(rmw_service_t* server);
 rmw_ret_t service_take_request(const rmw_service_t* server, rmw_mut_byte_span_t* request,
                                int64_t* seq_out, bool* taken);
@@ -82,7 +82,7 @@ rmw_ret_t service_send_response(const rmw_service_t* server, int64_t seq, rmw_by
 
 rmw_ret_t client_create(const rmw_node_t* node, const rmw_service_type_support_t* type_support,
                         const char* service_name, uint32_t domain_id, const rmw_qos_profile_t* qos,
-                        rmw_client_t* out);
+                        const rmw_client_options_t* options, rmw_client_t* out);
 rmw_ret_t client_destroy(rmw_client_t* client);
 /* Phase-301: the deprecated blocking `call_raw` slot was deleted from the
  * vtable; the non-blocking `send_request_raw` / `take_response_raw` pair
