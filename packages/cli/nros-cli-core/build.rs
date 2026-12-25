@@ -36,6 +36,9 @@ fn main() {
     emit_rlm_tag();
     // phase-569 W5 — the Book URL, from the CLI workspace manifest.
     emit_book_url();
+    // GitHub #7793 — before the out-of-tree early return: every build names
+    // its commit, or says it has none.
+    emit_build_commit();
 
     // issue 1558 — the marker walk, not a hop count (RFC-0101 D3).
     // `try_repo_root` and not `repo_root`: this build script must keep working
@@ -47,7 +50,6 @@ fn main() {
     let Some(root) = root else {
         println!("cargo:rustc-env=NROS_CLI_SOURCE_STAMP=unknown");
         println!("cargo:rustc-env=NROS_CLI_PLANNING_STAMP=unknown");
-        println!("cargo:rustc-env=NROS_CLI_COMMIT=unknown");
         return;
     };
 
@@ -143,29 +145,6 @@ fn main() {
     }
     let stamp = source_stamp(&root).unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=NROS_CLI_SOURCE_STAMP={stamp}");
-
-    // GitHub #7793 — the nano-ros commit this binary was built from, for
-    // `nros version` and the release smoke check that compares it with the
-    // tag. The reflog moves on every HEAD move (commit, checkout, rebase,
-    // reset), including a commit on a branch, which `<gitdir>/HEAD` alone
-    // does not; the index watch above covers most of them too. Asked of git,
-    // never joined onto `.git` (issue 1336).
-    if let Some(log) = git(
-        &root,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "logs/HEAD",
-        ],
-    ) {
-        println!("cargo:rerun-if-changed={}", log.trim());
-    }
-    let commit = git(&root, &["rev-parse", "HEAD"])
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".to_string());
-    println!("cargo:rustc-env=NROS_CLI_COMMIT={commit}");
 
     // Issue 1018 — bake the stamp PER INPUT beside the fold, so the run-time
     // refusal can say WHICH input moved instead of inferring it.
@@ -286,4 +265,21 @@ fn emit_rlm_tag() {
         })
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=NROS_RLM_TAG={tag}");
+}
+
+/// GitHub #7793 — the nano-ros commit a RELEASE binary was built from, as
+/// `NROS_CLI_COMMIT`, for `nros version` and the release probe that compares
+/// it with the tag. Taken from `NROS_BUILD_COMMIT`, which only the release
+/// workflow sets; any other build says `dev`. Deliberately NOT `git rev-parse
+/// HEAD`: that value moves on every commit, checkout and rebase, so the CLI
+/// would rebuild on each one and re-stale every workspace fixture keyed on it,
+/// for a fact only a shipped binary needs.
+fn emit_build_commit() {
+    println!("cargo:rerun-if-env-changed=NROS_BUILD_COMMIT");
+    let commit = std::env::var("NROS_BUILD_COMMIT")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "dev".to_string());
+    println!("cargo:rustc-env=NROS_CLI_COMMIT={commit}");
 }
