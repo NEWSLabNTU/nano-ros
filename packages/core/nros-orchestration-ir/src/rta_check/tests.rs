@@ -207,7 +207,41 @@ fn a_case_decodes_as_rta_check_reads_it() {
             [json!({"id": "x", "task": 0, "answer": "bounded"})]
         );
     }
-    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":5"#))[0]["error"].is_string());
+    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":6"#))[0]["error"].is_string());
+}
+
+/// ros-contract's own goldens (`proofs/tests/rta-check-cases.jsonl` and
+/// `rta-check-expected.jsonl`, copied as `rlm-cases.jsonl` and
+/// `rlm-expected.jsonl` at `RLM_REVISION`): every answer line is the port's
+/// too, and a case Lean refuses to decode the port refuses too. The error
+/// text is not compared; the port's is its own.
+#[test]
+fn the_port_answers_every_ros_contract_golden_as_lean_does() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/rta_check");
+    let cases = std::fs::read_to_string(dir.join("rlm-cases.jsonl")).expect("rlm-cases.jsonl");
+    let expected =
+        std::fs::read_to_string(dir.join("rlm-expected.jsonl")).expect("rlm-expected.jsonl");
+    let expected: Vec<Value> = expected
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("an expected line"))
+        .collect();
+    let ours = check_lines(&cases);
+    assert_eq!(
+        ours.len(),
+        expected.len(),
+        "one line per claim or refused case"
+    );
+    for (o, e) in ours.iter().zip(&expected) {
+        if e.get("error").is_some() {
+            assert_eq!(o["id"], e["id"], "{o} against {e}");
+            assert!(
+                o["error"].is_string(),
+                "Lean refuses {e}, the port answered {o}"
+            );
+        } else {
+            assert_eq!(o, e, "the port and the Lean checker disagree");
+        }
+    }
 }
 
 /// The differential: every case of `tests/data/rta_check/cases.jsonl`,
@@ -242,6 +276,7 @@ fn the_port_answers_every_generated_case_as_the_lean_checker_does() {
         r#"{"unanalysable":"queue"}"#,
         r#"{"unanalysable":"invalid"}"#,
         r#"{"unanalysable":"tail"}"#,
+        r#"{"unanalysable":"releases"}"#,
     ] {
         assert!(
             kinds.get(k).copied().unwrap_or(0) > 0,
@@ -670,14 +705,32 @@ fn the_examples_of_answer_own_tail() {
     );
 }
 
+// ros-contract #142: the single claim still refuses a level that bursts, and
+// the check over every claim judges it, asking each burster to be done,
+// tail included, before its next message.
 #[test]
-fn a_bound_to_the_callback_refuses_a_level_that_bursts() {
+fn a_bound_to_the_callback_on_a_level_that_bursts_is_judged_over_every_claim() {
     let w = own_found();
     let f = with(own_facts(), |m, t| t.bursts = Some(m == 1));
     let bound = [90, 60, 70];
     assert_eq!(
-        answer_all_own_tail(&f, Some(&own_tc()), None, &w, Nominal, &bound, 0).unwrap(),
+        answer_own_tail(&f, Some(&own_tc()), None, 0, &w[0], Nominal, 90).unwrap(),
         Unanalysable(Why::Burst)
+    );
+    assert_eq!(
+        answer_all_own_tail(&f, Some(&own_tc()), None, &w, Nominal, &bound, 0).unwrap(),
+        Bounded
+    );
+    // A burster whose job, tail included, is not done before its next
+    // message leaves the level unshown.
+    let tight = with(f.clone(), |m, t| {
+        if m == 1 {
+            t.task.period = 1;
+        }
+    });
+    assert_eq!(
+        answer_all_own_tail(&tight, Some(&own_tc()), None, &w, Nominal, &bound, 0).unwrap(),
+        NotShown
     );
 }
 

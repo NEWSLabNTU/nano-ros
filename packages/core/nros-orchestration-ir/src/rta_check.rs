@@ -44,23 +44,27 @@
 //! cannot compute is refused with that reason, and never reads as
 //! `not_shown`.
 
-// The port follows rlm at v0.3.69 (4fbc921). The own tail and the tail lock
-// (format 4) came in with rlm #129. Lock facts came in with rlm
+// The port follows ros-contract v0.3.71 (8a7f6dd): format 5's releases,
+// single-level plain locks (#138) and the burst-level own-tail check (#142),
+// from v0.3.70; v0.3.71 adds no checker change, and the Lean answers are
+// unchanged since 12c884e. The own tail and the tail
+// lock (format 4) came in with rlm #129. Lock facts came in with rlm
 // #124 (ceiling protocol, then priority inheritance); `Check/Tail.lean` came
 // in at 2e920e5 (rlm #123); `CoreFacts.slot` at 2300e4f, and
 // `lake exe rta-check` at a8eb06b (rlm #115).
 
 /// The rlm revision this port follows, and that the committed Lean answers
 /// (`tests/data/rta_check/lean-answers.jsonl`) were made at.
-pub const RLM_REVISION: &str = "v0.3.69";
+pub const RLM_REVISION: &str = "8a7f6dd";
 
 // Format 2 came with rlm #123, format 3 with rlm #124, format 4 with rlm #129.
 /// The `rta-check` case format versions [`Case::parse`] reads. Version 2
 /// adds `facts.tail_cost`; version 3 adds `facts.lock_facts` and
 /// `facts.nested`; version 4 states each task's own tail cost, the lock the
-/// tails run under (`facts.tail_lock`) and where `R` ends (`r_ends`). Any
-/// other version is refused, never read as one of these.
-pub const CASE_FORMATS: [u64; 4] = [1, 2, 3, 4];
+/// tails run under (`facts.tail_lock`) and where `R` ends (`r_ends`);
+/// version 5 adds each task's `releases`. Any other version is refused,
+/// never read as one of these.
+pub const CASE_FORMATS: [u64; 5] = [1, 2, 3, 4, 5];
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -106,7 +110,9 @@ pub enum Protocol {
     /// is the most urgent level of any taker.
     Inherit,
     /// A plain lock: a holder keeps its own level, so a job of a middle level
-    /// can keep a more urgent one waiting without bound. Never judged.
+    /// can keep a more urgent one waiting without bound. Judged only when
+    /// every taker is on one level (ros-contract #138,
+    /// [`LockFacts::ceiling_in`]).
     Plain,
 }
 
@@ -121,6 +127,34 @@ pub struct LockFacts {
     /// The largest hold time seen in runs is evidence about the lock, not a
     /// bound on it, and is not a section.
     pub takers: Vec<(usize, Option<u64>)>,
+}
+
+impl LockFacts {
+    // ros-contract #138.
+    /// `LockFacts.oneLevel`: the one level every taker is on; `None` for a
+    /// lock with no taker, or with takers on two levels or more.
+    #[must_use]
+    pub fn one_level(&self, tasks: &[TaskFacts]) -> Option<u64> {
+        let level = |m: usize| tasks.get(m).map(|t| t.task.level);
+        let first = level(self.takers.first()?.0)?;
+        self.takers
+            .iter()
+            .all(|p| level(p.0) == Some(first))
+            .then_some(first)
+    }
+
+    // ros-contract #138.
+    /// `LockFacts.ceilingIn`: the ceiling the check analyses the lock with.
+    /// A plain lock whose takers are all on one level `l` is analysed as a
+    /// ceiling lock at `l`, its stated ceiling not read; every other lock
+    /// keeps its stated one.
+    #[must_use]
+    pub fn ceiling_in(&self, tasks: &[TaskFacts]) -> u64 {
+        match (self.protocol, self.one_level(tasks)) {
+            (Protocol::Plain, Some(l)) => l,
+            _ => self.ceiling,
+        }
+    }
 }
 
 /// What an analysis states of one core, `Check.CoreFacts`.
@@ -190,6 +224,10 @@ pub enum Why {
     /// A period of 0, a threshold less urgent than its level, or tasks of one
     /// queue that differ in level or rank.
     Invalid,
+    // ros-contract v0.3.70 (format 5).
+    /// A task of the claim's level or a more urgent one has releases nobody
+    /// proved keep its period and jitter.
+    Releases,
 }
 
 impl Why {
@@ -204,6 +242,7 @@ impl Why {
             Self::Burst => "burst",
             Self::Queue => "queue",
             Self::Invalid => "invalid",
+            Self::Releases => "releases",
         }
     }
 }
@@ -313,7 +352,7 @@ impl Core<'_> {
     fn critical(&self, m: usize, l: u64) -> u64 {
         self.locks
             .iter()
-            .filter(|k| k.ceiling <= l)
+            .filter(|k| k.ceiling_in(self.task) <= l)
             .flat_map(|k| {
                 k.takers
                     .iter()
@@ -405,6 +444,79 @@ impl Core<'_> {
     /// `x`, and the bound `r`.
     fn solves(&self, i: usize, x: &[u128], w: &Found, o: Origin, r: u128) -> Calc<bool> {
         self.solves_up_to(i, x, w, o, r, u128::from(self.t(i).cost))
+    }
+
+    // ros-contract #142 (`Check/OwnTailBursts.lean`).
+    /// `Check.finishAt`: the finish of a job of task `m` that starts by `s`,
+    /// at `x`: its cost and what preempts it, released after `s`. Lean's
+    /// subtraction of naturals stops at 0, and so does this one.
+    fn finish_at(&self, m: usize, s: u128, x: u128) -> Calc<u128> {
+        let pre = self.sum_over(
+            |p| self.preempts(m, p),
+            |p| {
+                Ok(self
+                    .demand(p, x)?
+                    .saturating_sub(self.demand(p, add(s, 1)?)?))
+            },
+        )?;
+        add(add(s, u128::from(self.t(m).cost))?, pre)
+    }
+
+    // ros-contract #142.
+    /// `Check.tailEnd`: the end of job `q` of task `m`, its whole job, from
+    /// the numbers `w` found for the end of its callback: that end raised
+    /// until the finish holds with the task's cost (`settle`, at most
+    /// `length + s + cost + 1` steps).
+    fn tail_end(&self, m: usize, w: &Found, q: usize) -> Calc<u128> {
+        let s = u128::from(w.starts.get(q).copied().unwrap_or(0));
+        let steps = add(
+            add(add(u128::from(w.length), s)?, u128::from(self.t(m).cost))?,
+            1,
+        )?;
+        let mut x = u128::from(w.ends.get(q).copied().unwrap_or(0));
+        let mut k = 0u128;
+        while k < steps {
+            let g = self.finish_at(m, s, x)?;
+            if g <= x {
+                return Ok(x);
+            }
+            x = g;
+            k += 1;
+        }
+        Ok(x)
+    }
+
+    // ros-contract #142.
+    /// `Check.tailFound` and `Check.tailBound`: `w` with each end moved to the
+    /// end of the job, and the bound to the end of the job those ends give,
+    /// from the nominal release.
+    fn tail_found(&self, m: usize, w: &Found) -> Calc<(Found, u128)> {
+        let t = *self.t(m);
+        let jobs = eta(
+            u128::from(t.period),
+            u128::from(t.jitter),
+            u128::from(w.length),
+        )?;
+        let mut ends = Vec::new();
+        let mut bound = 0u128;
+        let mut q = 0u128;
+        while q < jobs {
+            let qi = usize::try_from(q).map_err(|_| CheckError::TooLarge)?;
+            let e = self.tail_end(m, w, qi)?;
+            let late = add(e, u128::from(t.jitter))?.saturating_sub(mul(q, u128::from(t.period))?);
+            bound = bound.max(late);
+            ends.push(u64::try_from(e).map_err(|_| CheckError::TooLarge)?);
+            q += 1;
+        }
+        Ok((
+            Found {
+                blocking: w.blocking,
+                length: w.length,
+                starts: w.starts.clone(),
+                ends,
+            },
+            bound,
+        ))
     }
 
     /// `Check.solvesUpTo`: [`Core::solves`] with `p` in place of the task's
@@ -537,10 +649,11 @@ impl CoreFacts {
             && !self.lock_facts.is_empty()
             && self.nested == Some(false)
             && self.lock_facts.iter().all(|k| {
-                matches!(k.protocol, Protocol::Ceiling | Protocol::Inherit)
+                (matches!(k.protocol, Protocol::Ceiling | Protocol::Inherit)
+                    || k.protocol == Protocol::Plain && k.one_level(&self.tasks).is_some())
                     && k.takers
                         .iter()
-                        .all(|&(m, s)| s.is_some() && k.ceiling <= self.level(m))
+                        .all(|&(m, s)| s.is_some() && k.ceiling_in(&self.tasks) <= self.level(m))
             })
     }
 
@@ -687,6 +800,65 @@ impl CoreFacts {
         }
         Ok(true)
     }
+}
+
+impl CoreFacts {
+    // ros-contract #142.
+    /// `Check.burstersDone`: on level `l`, every task that may burst has its
+    /// bound to the end of its job, derived from its own claim's numbers
+    /// ([`Core::tail_found`]), checked from the nominal release and strictly
+    /// below its period.
+    fn bursters_done(&self, c: &Core<'_>, w: &[Found], l: u64) -> Calc<bool> {
+        for (m, wm) in w.iter().enumerate().take(self.tasks.len()) {
+            if self.level(m) != l || self.tasks[m].bursts == Some(false) {
+                continue;
+            }
+            let x = self.burst_count(c, m, wm.length)?;
+            let (found, bound) = c.tail_found(m, wm)?;
+            if !(c.solves(m, &x, &found, Origin::Nominal, bound)?
+                && bound < u128::from(self.tasks[m].task.period))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+// ros-contract #142.
+/// `Check.answerAllUpTo`: [`answer_all`] with the finish of task `i`'s job
+/// asked for `p` units of service only. On a level with a burst, every
+/// burster must be done before its next message ([`CoreFacts::bursters_done`])
+/// and task `i`'s own finish is checked with the burst count.
+fn answer_all_up_to(
+    f: &CoreFacts,
+    w: &[Found],
+    o: Origin,
+    r: &[u64],
+    p: u64,
+    i: usize,
+) -> Result<Answer, CheckError> {
+    if let Some(why) = f.excluded_common(i) {
+        return Ok(Answer::Unanalysable(why));
+    }
+    let Some(c) = f.core() else {
+        return Ok(Answer::Unanalysable(Why::Invalid));
+    };
+    let (r, p) = (u128::from(r[i]), u128::from(p));
+    let pass = if f.none_on(|t| t.bursts, f.level(i)) {
+        let x = f.behind_count(&c, i, w[i].length)?;
+        c.solves_up_to(i, &x, &w[i], o, r, p)?
+    } else {
+        f.bursters_done(&c, w, f.level(i))? && {
+            let x = f.burst_count(&c, i, w[i].length)?;
+            c.solves_up_to(i, &x, &w[i], o, r, p)?
+        }
+    };
+    Ok(if pass {
+        Answer::Bounded
+    } else {
+        Answer::NotShown
+    })
 }
 
 /// `Check.answerUpTo`: [`answer`] with the finish of task `i`'s job asked
@@ -975,7 +1147,7 @@ impl CoreFacts {
                 || match k.takers.iter().find(|p| p.0 == m).and_then(|p| p.1) {
                     None => false,
                     Some(sec) => {
-                        k.ceiling <= t.task.threshold
+                        k.ceiling_in(&self.tasks) <= t.task.threshold
                             && (hold == TailHold::PerPiece && handoff
                                 || u128::from(t.task.cost) + u128::from(tc.of(m))
                                     <= u128::from(sec))
@@ -1129,14 +1301,8 @@ pub fn answer_all_own_tail(
     match (f.tail, tc) {
         (Some(true), Some(t)) => {
             if f.tails_held(t, tl) {
-                answer_up_to(
-                    &f.with_task_tail(t)?,
-                    i,
-                    &w[i],
-                    o,
-                    r[i],
-                    f.tasks[i].task.cost,
-                )
+                // ros-contract #142: a level with a burst is judged here.
+                answer_all_up_to(&f.with_task_tail(t)?, w, o, r, f.tasks[i].task.cost, i)
             } else {
                 Ok(Answer::Unanalysable(Why::Tail))
             }
@@ -1166,6 +1332,9 @@ struct CaseTask {
     waits: Option<bool>,
     #[serde(default)]
     bursts: Option<bool>,
+    /// Format 5: `"proved"` or `"unproved"`; absent or `null` is proved.
+    #[serde(default)]
+    releases: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1279,6 +1448,9 @@ pub struct Case {
     pub tail_lock: Option<TailLock>,
     /// Where `R` ends (format 4; `None` before it).
     pub r_ends: Option<REnds>,
+    /// Each task's releases proved, in task order (format 5; `None` before
+    /// it, when every answer is as format 4 gives it).
+    pub releases: Option<Vec<bool>>,
     pub origin: Origin,
     pub check: Mode,
     pub claims: Vec<Claim>,
@@ -1434,6 +1606,27 @@ impl Case {
         if raw.check == Mode::AnswerAll && seen.iter().any(|s| !s) {
             return Err("answerAll needs a claim for every task".to_string());
         }
+        // Format 5: whether each task's releases are proved. Formats 1 to 4
+        // have no such field, so one that names it is refused rather than
+        // read as proved.
+        let mut releases = Vec::with_capacity(n);
+        for (m, t) in raw.facts.tasks.iter().enumerate() {
+            releases.push(match t.releases.as_deref() {
+                None => true,
+                Some(_) if raw.format < 5 => {
+                    return Err(format!(
+                        "facts.tasks[{m}].releases: formats 1 to 4 have no releases; state format 5"
+                    ));
+                }
+                Some("proved") => true,
+                Some("unproved") => false,
+                Some(_) => {
+                    return Err(format!(
+                        "facts.tasks[{m}].releases: not \"proved\" or \"unproved\""
+                    ));
+                }
+            });
+        }
         let tasks = raw
             .facts
             .tasks
@@ -1467,14 +1660,27 @@ impl Case {
             task_tail,
             tail_lock,
             r_ends,
+            releases: (raw.format >= 5).then_some(releases),
             origin: raw.origin,
             check: raw.check,
             claims: raw.claims,
         })
     }
 
-    /// Check every claim, in input order: `(task, answer)`.
+    /// Check every claim, in input order: `(task, answer)`. Format 5 answers
+    /// through [`with_releases`].
     pub fn check(&self) -> Vec<(usize, Result<Answer, CheckError>)> {
+        let answers = self.check_format_4();
+        match &self.releases {
+            None => answers,
+            Some(rel) => answers
+                .into_iter()
+                .map(|(i, a)| (i, a.map(|a| with_releases(&self.facts, rel, i, a))))
+                .collect(),
+        }
+    }
+
+    fn check_format_4(&self) -> Vec<(usize, Result<Answer, CheckError>)> {
         match self.check {
             Mode::Answer => self
                 .claims
@@ -1519,6 +1725,29 @@ impl Case {
                     .collect()
             }
         }
+    }
+}
+
+// ros-contract v0.3.70 (format 5).
+/// `Check.withReleases`: the answer `a` of a check of task `i`, with each
+/// task's releases stated (`rel`). `invalid` first, then `releases` when a
+/// task of `i`'s level or a more urgent one is unproved, then `a`. A less
+/// urgent task refuses nothing: it holds `i` up only by blocking.
+#[must_use]
+pub fn with_releases(f: &CoreFacts, rel: &[bool], i: usize, a: Answer) -> Answer {
+    if !f.slots_valid() || f.core().is_none() {
+        return Answer::Unanalysable(Why::Invalid);
+    }
+    let level = f.level(i);
+    let kept = f
+        .tasks
+        .iter()
+        .zip(rel)
+        .all(|(t, &r)| r || t.task.level > level);
+    if kept {
+        a
+    } else {
+        Answer::Unanalysable(Why::Releases)
     }
 }
 
