@@ -214,6 +214,11 @@ static bool cyclone_event_type_is_supported(rmw_event_type_t event_type) {
     case NROS_RMW_EVENT_PUBLISHER_INCOMPATIBLE_TYPE:
     case NROS_RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE:
         return true;
+    /* GitHub #7695 -- the incompatible-QoS pair: neither take slot serves
+     * them yet, so they are not supported. */
+    case NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS:
+    case NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS:
+        break;
     /* Issue 2758 — the int-width pin, not a kind. Listed rather than hidden
      * behind a `default:` so -Wswitch still flags a real kind added later. */
     case NROS_RMW_EVENT_FORCE_INT_WIDTH_:

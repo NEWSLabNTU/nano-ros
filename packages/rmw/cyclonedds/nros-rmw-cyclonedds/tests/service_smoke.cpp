@@ -50,7 +50,7 @@ int main() {
     srv.service_name = "add_two_ints";
     srv.type_name = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_1{srv.type_name, ""};
-    if (g_vt->create_service(&node, &ts_1, srv.service_name, 99, nullptr, &srv) !=
+    if (g_vt->create_service(&node, &ts_1, srv.service_name, 99, nullptr, nullptr, &srv) !=
         NROS_RMW_RET_OK) {
         std::fprintf(stderr, "create_service failed\n");
         (void)g_vt->destroy_session(&s);
@@ -65,7 +65,8 @@ int main() {
     cli.service_name = "add_two_ints";
     cli.type_name = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_2{cli.type_name, ""};
-    if (g_vt->create_client(&node, &ts_2, cli.service_name, 99, nullptr, &cli) != NROS_RMW_RET_OK) {
+    if (g_vt->create_client(&node, &ts_2, cli.service_name, 99, nullptr, nullptr, &cli) !=
+        NROS_RMW_RET_OK) {
         std::fprintf(stderr, "create_client failed\n");
         g_vt->destroy_service(&srv);
         (void)g_vt->destroy_session(&s);
@@ -91,7 +92,7 @@ int main() {
     // codegen helper.
     rmw_service_t any{};
     const rmw_service_type_support_t ts_3{"no::such::Svc", ""};
-    if (g_vt->create_service(&node, &ts_3, "missing", 99, nullptr, &any) !=
+    if (g_vt->create_service(&node, &ts_3, "missing", 99, nullptr, nullptr, &any) !=
         NROS_RMW_RET_UNSUPPORTED) {
         std::fprintf(stderr, "missing type_name should report UNSUPPORTED\n");
         return 8;

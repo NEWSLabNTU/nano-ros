@@ -714,9 +714,14 @@ ARG_DEVIATIONS = {
             "const char *",
             "uint32_t",
             "const rmw_qos_profile_t *",
+            "const rmw_service_options_t *",
             "rmw_service_t *",
         ),
-        why=("as create_publisher"),
+        why=(
+            "as create_publisher, plus a NULLable `const rmw_service_options_t *` "
+            "upstream has no counterpart for: the endpoint's locality mark "
+            "(GitHub #7695), the one per-endpoint hint a service carries"
+        ),
     ),
     "create_client": ArgPin(
         upstream=(
@@ -731,9 +736,14 @@ ARG_DEVIATIONS = {
             "const char *",
             "uint32_t",
             "const rmw_qos_profile_t *",
+            "const rmw_client_options_t *",
             "rmw_client_t *",
         ),
-        why=("as create_publisher"),
+        why=(
+            "as create_publisher, plus a NULLable `const rmw_client_options_t *` "
+            "upstream has no counterpart for: the endpoint's locality mark "
+            "(GitHub #7695), the one per-endpoint hint a client carries"
+        ),
     ),
     # The `const`-only deviations are GONE (2026-08-24). Fifteen slots took a
     # NON-const handle where upstream takes `const`; W5 checked every backend

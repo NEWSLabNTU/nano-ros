@@ -1,0 +1,6 @@
+{
+    "key": "rust:Subscription::on_incompatible_qos",
+    "verdict": "divergence",
+    "why":
+        "part of the IMPERATIVE Rust API, which coexists with the declarative component model and is the rclrs-shaped one: `NodeHandle` (exported from `nros` and IN THE PRELUDE, behind `rmw-cffi`) hands back concrete entities you hold and call. rclrs's counterpart exists and correlates by concept but not by name, because ours carries the storage strategy in the type -- `Embedded*` means the entity lives in the executor's static table rather than behind an `Arc`, which is the no-allocator constraint made visible in the name. GitHub #7695: the REQUESTED_QOS_INCOMPATIBLE kind (rclcpp's `SubscriptionEventCallbacks::incompatible_qos_callback`), a closure taking `nros_rmw::QosIncompatibleStatus`, which names every policy the last incompatible pair disagreed on as `NROS_RMW_QOS_POLICY_*` bits where upstream names one (`last_policy_kind`). No backend generates it yet, so registering is refused as for any event the backend does not generate."
+}

@@ -352,7 +352,17 @@ fn an_exhausted_heap_at_every_create_trampoline_is_bad_alloc_not_an_abort() {
     let mut srv: rmw_service_t = zeroed();
     let rc = refusing_size(
         nros_rmw_cffi::rust_adapter::entity_box_size::<OomServer>(),
-        || unsafe { create_service(&node, &srv_ts, c"/add".as_ptr(), 0, &qos, &mut srv) },
+        || unsafe {
+            create_service(
+                &node,
+                &srv_ts,
+                c"/add".as_ptr(),
+                0,
+                &qos,
+                core::ptr::null(),
+                &mut srv,
+            )
+        },
     );
     assert_eq!(rc, NROS_RMW_RET_BAD_ALLOC, "unboxable service server");
     assert!(srv.backend_data.is_null());
@@ -363,7 +373,17 @@ fn an_exhausted_heap_at_every_create_trampoline_is_bad_alloc_not_an_abort() {
     let mut cli: rmw_client_t = zeroed();
     let rc = refusing_size(
         nros_rmw_cffi::rust_adapter::entity_box_size::<OomClient>(),
-        || unsafe { create_client(&node, &srv_ts, c"/add".as_ptr(), 0, &qos, &mut cli) },
+        || unsafe {
+            create_client(
+                &node,
+                &srv_ts,
+                c"/add".as_ptr(),
+                0,
+                &qos,
+                core::ptr::null(),
+                &mut cli,
+            )
+        },
     );
     assert_eq!(rc, NROS_RMW_RET_BAD_ALLOC, "unboxable service client");
     assert!(cli.backend_data.is_null());

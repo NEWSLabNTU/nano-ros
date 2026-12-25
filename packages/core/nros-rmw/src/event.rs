@@ -18,10 +18,16 @@
 //!
 //! Iron/Jazzy's `*_MATCHED` and `*_INCOMPATIBLE_TYPE` kinds are appended
 //! after the Tier-1 set ([`EventKind::PublicationMatched`] onward), with
-//! payloads [`MatchedStatus`] and [`IncompatibleTypeStatus`]. Upstream's
-//! QOS_INCOMPATIBLE is still surfaced synchronously at create time as
-//! `TransportError::IncompatibleQos` (`NROS_RMW_RET_INCOMPATIBLE_QOS` at the
-//! C boundary); no runtime event for it.
+//! payloads [`MatchedStatus`] and [`IncompatibleTypeStatus`].
+//!
+//! ### Incompatible QoS
+//!
+//! [`EventKind::OfferedIncompatibleQos`] and
+//! [`EventKind::RequestedIncompatibleQos`] report a matching pair (same topic,
+//! same type) whose QoS does not match, with [`QosIncompatibleStatus`]: which
+//! policies disagreed, as `NROS_RMW_QOS_POLICY_*` bits. A QoS the backend
+//! cannot serve at all is still refused at create time as
+//! `TransportError::IncompatibleQos`; the events are about a PAIR.
 
 /// Status-event kinds. `#[non_exhaustive]` so adding a variant later is not
 /// a break for matchers. Discriminants equal the C `rmw_event_type_t`
@@ -54,6 +60,14 @@ pub enum EventKind {
     /// Subscription: an endpoint on the same topic was seen with a different
     /// type. Upstream `RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE`.
     SubscriptionIncompatibleType = 8,
+    /// Publisher: a subscription on the same topic and type requested QoS
+    /// this publisher does not offer. Upstream
+    /// `RMW_EVENT_OFFERED_QOS_INCOMPATIBLE`.
+    OfferedIncompatibleQos = 9,
+    /// Subscription: a publisher on the same topic and type offers less QoS
+    /// than this subscription requested. Upstream
+    /// `RMW_EVENT_REQUESTED_QOS_INCOMPATIBLE`.
+    RequestedIncompatibleQos = 10,
 }
 
 impl EventKind {
@@ -65,6 +79,7 @@ impl EventKind {
                 | EventKind::OfferedDeadlineMissed
                 | EventKind::PublicationMatched
                 | EventKind::PublisherIncompatibleType
+                | EventKind::OfferedIncompatibleQos
         )
     }
 }
@@ -124,6 +139,25 @@ pub struct IncompatibleTypeStatus {
     pub total_count: u32,
     /// Change since the last report.
     pub total_count_change: u32,
+}
+
+/// Incompatible-QoS payload — upstream `rmw_qos_incompatible_event_status_t`,
+/// which names one policy (`last_policy_kind`); this names every policy the
+/// last incompatible pair disagreed on, as `NROS_RMW_QOS_POLICY_*` bits
+/// (`supported_qos_policies`'s vocabulary). Same layout as the C
+/// `rmw_qos_incompatible_status_t`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct QosIncompatibleStatus {
+    /// Cumulative incompatible pairs seen over the entity's lifetime.
+    pub total_count: u32,
+    /// Change since the last report.
+    pub total_count_change: u32,
+    /// The `NROS_RMW_QOS_POLICY_*` bits of the last incompatible pair; never
+    /// zero once `total_count` is non-zero.
+    pub last_policy_mask: u32,
+    /// Reserved; zero.
+    pub _reserved: u32,
 }
 
 /// Turns successive SNAPSHOTS of a matched count into [`MatchedStatus`]
@@ -233,6 +267,8 @@ pub enum EventPayload<'a> {
     SubscriptionMatched(&'a MatchedStatus),
     PublisherIncompatibleType(&'a IncompatibleTypeStatus),
     SubscriptionIncompatibleType(&'a IncompatibleTypeStatus),
+    OfferedIncompatibleQos(&'a QosIncompatibleStatus),
+    RequestedIncompatibleQos(&'a QosIncompatibleStatus),
 }
 
 impl<'a> EventPayload<'a> {
@@ -250,6 +286,8 @@ impl<'a> EventPayload<'a> {
             EventPayload::SubscriptionIncompatibleType(_) => {
                 EventKind::SubscriptionIncompatibleType
             }
+            EventPayload::OfferedIncompatibleQos(_) => EventKind::OfferedIncompatibleQos,
+            EventPayload::RequestedIncompatibleQos(_) => EventKind::RequestedIncompatibleQos,
         }
     }
 }
@@ -317,6 +355,12 @@ pub unsafe fn payload_from_raw<'a>(
             EventPayload::SubscriptionIncompatibleType(
                 &*(payload_ptr as *const IncompatibleTypeStatus),
             )
+        },
+        EventKind::OfferedIncompatibleQos => unsafe {
+            EventPayload::OfferedIncompatibleQos(&*(payload_ptr as *const QosIncompatibleStatus))
+        },
+        EventKind::RequestedIncompatibleQos => unsafe {
+            EventPayload::RequestedIncompatibleQos(&*(payload_ptr as *const QosIncompatibleStatus))
         },
     }
 }
@@ -388,6 +432,7 @@ mod tests {
             OfferedDeadlineMissed,
             PublicationMatched,
             PublisherIncompatibleType,
+            OfferedIncompatibleQos,
         ] {
             assert!(k.is_publisher_side(), "{k:?}");
         }
@@ -397,6 +442,7 @@ mod tests {
             MessageLost,
             SubscriptionMatched,
             SubscriptionIncompatibleType,
+            RequestedIncompatibleQos,
         ] {
             assert!(!k.is_publisher_side(), "{k:?}");
         }

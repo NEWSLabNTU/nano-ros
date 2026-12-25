@@ -159,6 +159,7 @@ unsafe extern "C" fn stub_create_service(
     _: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_service_options_t,
     _: *mut NrosRmwService,
 ) -> NrosRmwRet {
     NROS_RMW_RET_UNSUPPORTED
@@ -196,6 +197,7 @@ unsafe extern "C" fn stub_create_client(
     _: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_client_options_t,
     _: *mut NrosRmwClient,
 ) -> NrosRmwRet {
     NROS_RMW_RET_UNSUPPORTED
@@ -915,6 +917,7 @@ unsafe extern "C" fn service_create(
     name: *const core::ffi::c_char,
     _: u32,
     _: *const NrosRmwQos,
+    _: *const nros_rmw_cffi::generated::rmw_service_options_t,
     out: *mut NrosRmwService,
 ) -> NrosRmwRet {
     let name = unsafe { std::ffi::CStr::from_ptr(name) };

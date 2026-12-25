@@ -244,8 +244,10 @@ pub struct rmw_publisher_options_t {
     pub tx_express: u8,
     #[doc = " On-demand request: non-zero = the runtime publishes this publisher\n  ONLY through `vtable->publish_on_demand`, handing the topic back on\n  every call. A backend may then hold no transport writer for it, only\n  its graph identity (zenoh: a liveliness token, gid and sequence\n  number), and put each sample on a key it builds per call. A backend\n  that does not act on it holds the writer as for any publisher. The\n  runtime sets it only when `publish_on_demand` is non-NULL."]
     pub on_demand: u8,
+    #[doc = " Where this publisher's subscribers are (`NROS_RMW_LOCALITY_*`):\n  `NROS_RMW_LOCALITY_UNKNOWN` (0, what every caller that names nothing\n  passes; this byte was reserved and zero) or `NROS_RMW_LOCALITY_LOCAL`\n  (every subscriber is in this image). See `NROS_RMW_LOCALITY_LOCAL`\n  for what a backend may do with it."]
+    pub locality: u8,
     #[doc = "< Reserved; must be zero."]
-    pub _reserved: [u8; 2usize],
+    pub _reserved: u8,
     #[doc = " The publisher also sends E2E companion frames: every sample goes out\n  unchanged on its topic AND, wrapped in a frame carrying `data_id`, on\n  the companion topic (`/si/e2e` + the topic) as a\n  `std_msgs/msg/UInt8MultiArray` with the topic's QoS, so a stock ROS 2\n  receiver behind a frame checker can verify it. `0` = an ordinary\n  publisher, which every caller that names nothing passes (these four\n  bytes were reserved and zero). Otherwise\n  `NROS_RMW_E2E_COMPANION_PRESENT | data_id`, as for a subscription.\n\n  - NOT advisory: a backend that does not send companion frames MUST\n    refuse the publisher (`NROS_RMW_RET_UNSUPPORTED`). Publishing the\n    topic alone would leave every protected receiver without a frame."]
     pub e2e_companion: u32,
 }
@@ -261,6 +263,28 @@ pub struct rmw_subscription_options_t {
     pub e2e_companion: u32,
     #[doc = " The latency bound, in ms, a companion subscription's backend judges\n  each frame against (the one the subscription states, else its\n  contract's `max_latency`); `0` = no bound. Read only when\n  `e2e_companion` is present."]
     pub e2e_max_latency_ms: u32,
+    #[doc = " Where this subscription's publishers are (`NROS_RMW_LOCALITY_*`).\n  APPENDED: a caller owns the struct it passes, so a backend built\n  against the older, smaller header reads within this one and sees no\n  mark, which is `NROS_RMW_LOCALITY_UNKNOWN`."]
+    pub locality: u8,
+    #[doc = "< Reserved; must be zero."]
+    pub _reserved: [u8; 3usize],
+}
+#[doc = " Service creation options (upstream has none: `rmw_create_service` takes\n  the QoS profile alone). Passed as a NULLable trailing param to\n  `create_service`; NULL = all defaults."]
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rmw_service_options_t {
+    #[doc = " Where this service's clients are (`NROS_RMW_LOCALITY_*`)."]
+    pub locality: u8,
+    #[doc = "< Reserved; must be zero."]
+    pub _reserved: [u8; 7usize],
+}
+#[doc = " Client creation options, the sibling of `rmw_service_options_t`. Passed\n  as a NULLable trailing param to `create_client`; NULL = all defaults."]
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rmw_client_options_t {
+    #[doc = " Where this client's service is (`NROS_RMW_LOCALITY_*`)."]
+    pub locality: u8,
+    #[doc = "< Reserved; must be zero."]
+    pub _reserved: [u8; 7usize],
 }
 #[doc = " Per-process RMW session — the entity returned by `vtable->create_session`.\n\n Carries the node identity (used for diagnostics + wire-level\n topic-key derivation in some backends) plus the opaque\n backend-private state.\n\n The 8-byte `_reserved` slot is sized for a forthcoming\n `vtable: const struct nros_rmw_vtable_t *` field that later\n multi-instance work will land here. Backends and runtime keep\n these bytes zero."]
 #[repr(C)]
@@ -386,6 +410,17 @@ pub struct rmw_incompatible_type_status_t {
     pub total_count: u32,
     pub total_count_change: u32,
 }
+#[doc = " Incompatible-QoS payload — `NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS` /\n  `NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS`. Upstream's incompatible-QoS\n  status names one policy, the last one that disagreed; this names every\n  policy the last incompatible pair disagreed on, as `NROS_RMW_QOS_POLICY_*`\n  bits, the vocabulary `supported_qos_policies` already speaks."]
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct rmw_qos_incompatible_status_t {
+    pub total_count: u32,
+    pub total_count_change: u32,
+    #[doc = " `NROS_RMW_QOS_POLICY_*` bits of the last incompatible pair. Never\n  `NROS_RMW_QOS_POLICY_NONE` once `total_count` is non-zero."]
+    pub last_policy_mask: u32,
+    #[doc = "< Reserved; must be zero."]
+    pub _reserved: u32,
+}
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct rmw_loan_token_t {
@@ -485,6 +520,7 @@ pub struct nros_rmw_vtable_t {
             service_name: *const core::ffi::c_char,
             domain_id: u32,
             qos: *const rmw_qos_profile_t,
+            options: *const rmw_service_options_t,
             out: *mut rmw_service_t,
         ) -> rmw_ret_t,
     >,
@@ -517,6 +553,7 @@ pub struct nros_rmw_vtable_t {
             service_name: *const core::ffi::c_char,
             domain_id: u32,
             qos: *const rmw_qos_profile_t,
+            options: *const rmw_client_options_t,
             out: *mut rmw_client_t,
         ) -> rmw_ret_t,
     >,
@@ -1203,6 +1240,8 @@ pub const NROS_RMW_DURATION_BEST_AVAILABLE_MS: i64 = 4294967294;
 pub const RMW_SESSION_MAX_PROPERTIES: i32 = 16;
 pub const NROS_RMW_E2E_COMPANION_PRESENT: i32 = 65536;
 pub const NROS_RMW_E2E_COMPANION_PLAIN: i32 = 131072;
+pub const NROS_RMW_LOCALITY_UNKNOWN: i32 = 0;
+pub const NROS_RMW_LOCALITY_LOCAL: i32 = 1;
 pub const NROS_RMW_QOS_POLICY_RELIABILITY: i32 = 1;
 pub const NROS_RMW_QOS_POLICY_DURABILITY_VOLATILE: i32 = 2;
 pub const NROS_RMW_QOS_POLICY_DURABILITY_TRANSIENT_LOCAL: i32 = 4;
@@ -1237,6 +1276,7 @@ pub union rmw_event_payload_t {
     pub count: rmw_count_status_t,
     pub matched: rmw_matched_status_t,
     pub incompatible_type: rmw_incompatible_type_status_t,
+    pub incompatible_qos: rmw_qos_incompatible_status_t,
 }
 pub mod rmw_feature_t {
     #[doc = " Upstream `rmw_feature_t` — an optional piece of CONTENT a backend may or may\n  not populate. Upstream defines exactly these two, both about whether\n  message-info sequence numbers are real. Values mirror upstream's."]
@@ -1347,6 +1387,10 @@ pub mod rmw_event_type_t {
     pub const NROS_RMW_EVENT_PUBLISHER_INCOMPATIBLE_TYPE: Type = 7;
     #[doc = " Subscription: an endpoint on the same topic was seen with a\n  DIFFERENT type. Payload: `incompatible_type`. Upstream\n  RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE."]
     pub const NROS_RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE: Type = 8;
+    #[doc = " Publisher: a subscription on the same topic and type requested QoS\n  this publisher does not offer, so the two do not match. Payload:\n  `incompatible_qos`. Upstream RMW_EVENT_OFFERED_QOS_INCOMPATIBLE."]
+    pub const NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS: Type = 9;
+    #[doc = " Subscription: a publisher on the same topic and type offers less QoS\n  than this subscription requested, so the two do not match. Payload:\n  `incompatible_qos`. Upstream RMW_EVENT_REQUESTED_QOS_INCOMPATIBLE."]
+    pub const NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS: Type = 10;
     #[doc = " Width pin, not a value: never emitted. New\n  enumerators go above it. See NROS_RMW_ASSERT_ENUM_INT_WIDTH."]
     pub const NROS_RMW_EVENT_FORCE_INT_WIDTH_: Type = 2147483647;
 }

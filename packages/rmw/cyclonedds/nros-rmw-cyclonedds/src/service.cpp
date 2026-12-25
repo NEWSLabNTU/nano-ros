@@ -766,7 +766,8 @@ rmw_ret_t maybe_flush_request(ClientState* state) {
 
 rmw_ret_t service_create(const rmw_node_t* node, const rmw_service_type_support_t* type_support,
                          const char* service_name, uint32_t /*domain_id*/,
-                         const rmw_qos_profile_t* qos, rmw_service_t* out) {
+                         const rmw_qos_profile_t* qos, const rmw_service_options_t* options,
+                         rmw_service_t* out) {
     /* phase-406 W1 — one argument in, two locals out, so the body below is
        unchanged. A NULL type support is INVALID_ARGUMENT rather than an
        empty type: the identity is what the entity is keyed on, and one
@@ -1135,7 +1136,8 @@ rmw_ret_t service_send_response(const rmw_service_t* server, int64_t seq,
 
 rmw_ret_t client_create(const rmw_node_t* node, const rmw_service_type_support_t* type_support,
                         const char* service_name, uint32_t /*domain_id*/,
-                        const rmw_qos_profile_t* qos, rmw_client_t* out) {
+                        const rmw_qos_profile_t* qos, const rmw_client_options_t* options,
+                        rmw_client_t* out) {
     /* phase-406 W1 — one argument in, two locals out, so the body below is
        unchanged. A NULL type support is INVALID_ARGUMENT rather than an
        empty type: the identity is what the entity is keyed on, and one

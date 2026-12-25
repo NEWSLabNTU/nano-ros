@@ -66,7 +66,7 @@ int main() {
     srv.service_name = "svc_two_outstanding";
     srv.type_name    = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_1{srv.type_name, ""};
-    if (g_vt->create_service(&node, &ts_1, srv.service_name, 99, nullptr, &srv) !=
+    if (g_vt->create_service(&node, &ts_1, srv.service_name, 99, nullptr, nullptr, &srv) !=
         NROS_RMW_RET_OK) {
         (void) g_vt->destroy_session(&s);
         return 3;
@@ -76,7 +76,7 @@ int main() {
     cli.service_name = "svc_two_outstanding";
     cli.type_name    = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_2{cli.type_name, ""};
-    if (g_vt->create_client(&node, &ts_2, cli.service_name, 99, nullptr, &cli) !=
+    if (g_vt->create_client(&node, &ts_2, cli.service_name, 99, nullptr, nullptr, &cli) !=
         NROS_RMW_RET_OK) {
         g_vt->destroy_service(&srv);
         (void) g_vt->destroy_session(&s);

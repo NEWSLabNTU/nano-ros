@@ -306,11 +306,11 @@ typedef struct nros_rmw_vtable_t {
     /* ---- Service (rmw's term; was `service_server`) ---- */
     /* `qos` applies to both the request + reply endpoints
        (one profile per service, mirrors create_publisher/subscription). */
-    rmw_ret_t (*create_service)(const rmw_node_t *node,
-        const rmw_service_type_support_t *type_support,
-        const char *service_name,
-        uint32_t domain_id, const rmw_qos_profile_t *qos,
-        rmw_service_t *out);
+    rmw_ret_t (*create_service)(const rmw_node_t* node,
+                                const rmw_service_type_support_t* type_support,
+                                const char* service_name, uint32_t domain_id,
+                                const rmw_qos_profile_t* qos, const rmw_service_options_t* options,
+                                rmw_service_t* out);
     rmw_ret_t (*destroy_service)(rmw_service_t *server);
     /** Upstream `rmw_take_request`.
      *
@@ -349,11 +349,11 @@ typedef struct nros_rmw_vtable_t {
         int64_t seq, rmw_byte_span_t response);
 
     /* ---- Client (rmw's term; was `service_client`) ---- */
-    rmw_ret_t (*create_client)(const rmw_node_t *node,
-        const rmw_service_type_support_t *type_support,
-        const char *service_name,
-        uint32_t domain_id, const rmw_qos_profile_t *qos,
-        rmw_client_t *out);
+    rmw_ret_t (*create_client)(const rmw_node_t* node,
+                               const rmw_service_type_support_t* type_support,
+                               const char* service_name, uint32_t domain_id,
+                               const rmw_qos_profile_t* qos, const rmw_client_options_t* options,
+                               rmw_client_t* out);
     rmw_ret_t (*destroy_client)(rmw_client_t *client);
 
     /** Non-blocking send_request_raw. The

@@ -96,6 +96,7 @@ mod stub {
         _: *const c_char,
         _: u32,
         _: *const rmw_qos_profile_t,
+        _: *const nros_rmw_cffi::generated::rmw_service_options_t,
         _: *mut rmw_service_t,
     ) -> rmw_ret_t {
         NROS_RMW_RET_OK
@@ -109,6 +110,7 @@ mod stub {
         _: *const c_char,
         _: u32,
         _: *const rmw_qos_profile_t,
+        _: *const nros_rmw_cffi::generated::rmw_client_options_t,
         _: *mut rmw_client_t,
     ) -> rmw_ret_t {
         NROS_RMW_RET_OK

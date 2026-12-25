@@ -263,7 +263,7 @@ int main(void) {
      * (no longer UNSUPPORTED stub). */
     rmw_service_t srv = {0};
     const rmw_service_type_support_t srv_ts = {"Foo_", NULL};
-    rmw_ret_t srv_r = g_received_vtable->create_service(NULL, &srv_ts, "/foo", 0, NULL, &srv);
+    rmw_ret_t srv_r = g_received_vtable->create_service(NULL, &srv_ts, "/foo", 0, NULL, NULL, &srv);
     if (srv_r != NROS_RMW_RET_INVALID_ARGUMENT) {
         fprintf(stderr,
                 "FAIL: create_service with NULL session returned %d, expected INVALID_ARGUMENT\n",

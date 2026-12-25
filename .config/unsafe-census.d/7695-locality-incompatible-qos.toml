@@ -1,0 +1,30 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 2
+reason = "GitHub #7695: the incompatible-QoS event kinds and the locality byte. nros-rmw: payload_from_raw's two new arms cast the event payload pointer to QosIncompatibleStatus, as every other arm does. nros-rmw-cffi: the Rust adapter reads the NULLable options pointer of publisher, service and client creation for the locality byte. nros-c: the event dispatcher's incompatible-QoS arm transmutes the registered callback to its payload shape and calls it, as the other shapes do (one block for the transmute, one for the call, one extern fn type)."
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 1
+reason = "GitHub #7695: the incompatible-QoS event kinds and the locality byte. nros-rmw: payload_from_raw's two new arms cast the event payload pointer to QosIncompatibleStatus, as every other arm does. nros-rmw-cffi: the Rust adapter reads the NULLable options pointer of publisher, service and client creation for the locality byte. nros-c: the event dispatcher's incompatible-QoS arm transmutes the registered callback to its payload shape and calls it, as the other shapes do (one block for the transmute, one for the call, one extern fn type)."
+
+[[change]]
+crate = "nros-rmw"
+kind = "block"
+from = 21
+delta = 2
+reason = "GitHub #7695: the incompatible-QoS event kinds and the locality byte. nros-rmw: payload_from_raw's two new arms cast the event payload pointer to QosIncompatibleStatus, as every other arm does. nros-rmw-cffi: the Rust adapter reads the NULLable options pointer of publisher, service and client creation for the locality byte. nros-c: the event dispatcher's incompatible-QoS arm transmutes the registered callback to its payload shape and calls it, as the other shapes do (one block for the transmute, one for the call, one extern fn type)."
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "block"
+from = 414
+delta = 3
+reason = "GitHub #7695: the incompatible-QoS event kinds and the locality byte. nros-rmw: payload_from_raw's two new arms cast the event payload pointer to QosIncompatibleStatus, as every other arm does. nros-rmw-cffi: the Rust adapter reads the NULLable options pointer of publisher, service and client creation for the locality byte. nros-c: the event dispatcher's incompatible-QoS arm transmutes the registered callback to its payload shape and calls it, as the other shapes do (one block for the transmute, one for the call, one extern fn type)."

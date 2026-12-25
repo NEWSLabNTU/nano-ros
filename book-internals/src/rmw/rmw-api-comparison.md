@@ -310,12 +310,13 @@ text-transform:uppercase;margin:0 0 .45rem;opacity:.95}
 <span class=pu>)</span></pre></td>
 <td class=c><pre><span class=ret>rmw_ret_t</span>
 <span class=pu>(*</span><span class='fn'>create_client</span><span class=pu>)</span><span class=pu>(</span>
-  <span class='ty'>const rmw_node_t *node</span><span class=pu>,</span>
-  <span class='ty add'>const rmw_service_type_support_t *type_support</span><span class=pu>,</span>
-  <span class='ty'>const char *service_name</span><span class=pu>,</span>
+  <span class='ty'>const rmw_node_t* node</span><span class=pu>,</span>
+  <span class='ty add'>const rmw_service_type_support_t* type_support</span><span class=pu>,</span>
+  <span class='ty'>const char* service_name</span><span class=pu>,</span>
   <span class='ty add'>uint32_t domain_id</span><span class=pu>,</span>
-  <span class='ty'>const rmw_qos_profile_t *qos</span><span class=pu>,</span>
-  <span class='ty add'>rmw_client_t *out</span>
+  <span class='ty'>const rmw_qos_profile_t* qos</span><span class=pu>,</span>
+  <span class='ty add'>const rmw_client_options_t* options</span><span class=pu>,</span>
+  <span class='ty add'>rmw_client_t* out</span>
 <span class=pu>)</span></pre></td>
 <td class=why><div class='st s-re-shaped'>● re-shaped</div><b>types are resolved at BUILD time</b> — As the message typesupport.</td>
 </tr>
@@ -372,12 +373,13 @@ text-transform:uppercase;margin:0 0 .45rem;opacity:.95}
 <span class=pu>)</span></pre></td>
 <td class=c><pre><span class=ret>rmw_ret_t</span>
 <span class=pu>(*</span><span class='fn'>create_service</span><span class=pu>)</span><span class=pu>(</span>
-  <span class='ty'>const rmw_node_t *node</span><span class=pu>,</span>
-  <span class='ty add'>const rmw_service_type_support_t *type_support</span><span class=pu>,</span>
-  <span class='ty'>const char *service_name</span><span class=pu>,</span>
+  <span class='ty'>const rmw_node_t* node</span><span class=pu>,</span>
+  <span class='ty add'>const rmw_service_type_support_t* type_support</span><span class=pu>,</span>
+  <span class='ty'>const char* service_name</span><span class=pu>,</span>
   <span class='ty add'>uint32_t domain_id</span><span class=pu>,</span>
-  <span class='ty'>const rmw_qos_profile_t *qos</span><span class=pu>,</span>
-  <span class='ty add'>rmw_service_t *out</span>
+  <span class='ty'>const rmw_qos_profile_t* qos</span><span class=pu>,</span>
+  <span class='ty add'>const rmw_service_options_t* options</span><span class=pu>,</span>
+  <span class='ty add'>rmw_service_t* out</span>
 <span class=pu>)</span></pre></td>
 <td class=why><div class='st s-re-shaped'>● re-shaped</div><b>types are resolved at BUILD time</b> — As the message typesupport.</td>
 </tr>

@@ -105,7 +105,8 @@ int main() {
     srv.service_name = kName;
     srv.type_name = kType;
     const rmw_service_type_support_t srv_ts{kType, ""};
-    if (g_vt->create_service(&node, &srv_ts, kName, 99, nullptr, &srv) != NROS_RMW_RET_OK) {
+    if (g_vt->create_service(&node, &srv_ts, kName, 99, nullptr, nullptr, &srv) !=
+        NROS_RMW_RET_OK) {
         (void)g_vt->destroy_session(&s);
         return 3;
     }
@@ -116,7 +117,7 @@ int main() {
         cli[c].service_name = kName;
         cli[c].type_name = kType;
         cli_ts[c] = rmw_service_type_support_t{kType, ""};
-        if (g_vt->create_client(&node, &cli_ts[c], kName, 99, nullptr, &cli[c]) !=
+        if (g_vt->create_client(&node, &cli_ts[c], kName, 99, nullptr, nullptr, &cli[c]) !=
             NROS_RMW_RET_OK) {
             std::fprintf(stderr, "create_client %d failed\n", c);
             return 4;

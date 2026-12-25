@@ -23,7 +23,8 @@ namespace nros_rmw_uorb {
 rmw_ret_t service_create(const rmw_node_t* /*node*/,
                          const rmw_service_type_support_t* /*type_support*/,
                          const char* /*service_name*/, uint32_t /*domain_id*/,
-                         const rmw_qos_profile_t* /*qos*/, rmw_service_t* /*out*/) {
+                         const rmw_qos_profile_t* /*qos*/, const rmw_service_options_t* options,
+                         rmw_service_t* /*out*/) {
     return NROS_RMW_RET_UNSUPPORTED;
 }
 
@@ -58,7 +59,8 @@ rmw_ret_t service_send_response(const rmw_service_t* /*server*/, int64_t /*seq*/
 rmw_ret_t client_create(const rmw_node_t* /*node*/,
                         const rmw_service_type_support_t* /*type_support*/,
                         const char* /*service_name*/, uint32_t /*domain_id*/,
-                        const rmw_qos_profile_t* /*qos*/, rmw_client_t* /*out*/) {
+                        const rmw_qos_profile_t* /*qos*/, const rmw_client_options_t* options,
+                        rmw_client_t* /*out*/) {
     return NROS_RMW_RET_UNSUPPORTED;
 }
 

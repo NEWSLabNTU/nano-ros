@@ -559,7 +559,8 @@ static rmw_ret_t stub_has_data(rmw_subscription_t* subscription, bool* out_has_d
 static rmw_ret_t stub_create_service(const rmw_node_t* node,
                                      const rmw_service_type_support_t* type_support,
                                      const char* service_name, uint32_t domain_id,
-                                     const rmw_qos_profile_t* qos, rmw_service_t* out) {
+                                     const rmw_qos_profile_t* qos,
+                                     const rmw_service_options_t* options, rmw_service_t* out) {
     record_entity_name(service_name);
     record_entity_session(node);
     (void)node;
@@ -627,7 +628,8 @@ static bool is_client_token(const void* p) {
 static rmw_ret_t stub_create_client(const rmw_node_t* node,
                                     const rmw_service_type_support_t* type_support,
                                     const char* service_name, uint32_t domain_id,
-                                    const rmw_qos_profile_t* qos, rmw_client_t* out) {
+                                    const rmw_qos_profile_t* qos,
+                                    const rmw_client_options_t* options, rmw_client_t* out) {
     record_entity_name(service_name);
     record_entity_session(node);
     (void)node;

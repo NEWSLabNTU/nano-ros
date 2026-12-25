@@ -11,6 +11,40 @@
 use crate::service_inbox::ServiceInboxSpec;
 use nros_core::{Deserialize, RosMessage, RosService, Serialize};
 
+/// Where an endpoint's far ends are, as far as the caller knows.
+///
+/// A backend may ignore the mark and treat every endpoint alike. It must
+/// never read [`Locality::Unknown`] as [`Locality::Local`]: hiding an
+/// endpoint a remote peer needs loses its data with no error. Crosses the C
+/// ABI as the `locality` byte of the entity option structs
+/// (`NROS_RMW_LOCALITY_*`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Locality {
+    /// Nothing is known about where the far ends are. The default.
+    #[default]
+    Unknown = 0,
+    /// Every far end is in this image, so nothing outside it needs to see
+    /// the endpoint or its data.
+    Local = 1,
+}
+
+impl Locality {
+    /// The `NROS_RMW_LOCALITY_*` byte.
+    pub const fn to_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// From an `NROS_RMW_LOCALITY_*` byte. A value this build does not know
+    /// is [`Locality::Unknown`], never [`Locality::Local`].
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Locality::Local,
+            _ => Locality::Unknown,
+        }
+    }
+}
+
 /// Topic information for pub/sub
 #[derive(Debug, Clone)]
 pub struct TopicInfo<'a> {
@@ -123,6 +157,8 @@ pub struct TopicInfo<'a> {
     /// companion frames, whose frames carry [`Self::companion_data_id`].
     // GitHub #6038.
     pub data_id: u16,
+    /// Where this endpoint's far ends are: see [`Locality`].
+    pub locality: Locality,
 }
 
 impl<'a> TopicInfo<'a> {
@@ -146,7 +182,14 @@ impl<'a> TopicInfo<'a> {
             companion_max_latency_ms: None,
             companion_plain: false,
             data_id: 0,
+            locality: Locality::Unknown,
         }
+    }
+
+    /// State where this endpoint's far ends are: see [`Locality`].
+    pub const fn with_locality(mut self, locality: Locality) -> Self {
+        self.locality = locality;
+        self
     }
 
     /// Create topic info with custom domain ID
@@ -271,6 +314,8 @@ pub struct ServiceInfo<'a> {
     /// private. Every transport ignores it: the wire name is always
     /// [`Self::name`].
     pub source_name: Option<&'a str>,
+    /// Where this service's far ends are: see [`Locality`].
+    pub locality: Locality,
 }
 
 /// The REP-2011 hash each of an action's five endpoints is keyed
@@ -411,7 +456,14 @@ impl<'a> ServiceInfo<'a> {
             namespace: "/",
             runtime_created: false,
             source_name: None,
+            locality: Locality::Unknown,
         }
+    }
+
+    /// State where this service's far ends are: see [`Locality`].
+    pub const fn with_locality(mut self, locality: Locality) -> Self {
+        self.locality = locality;
+        self
     }
 
     /// Create service info with custom domain ID

@@ -723,6 +723,8 @@ pub fn event_kind_to_c(k: nros_rmw::EventKind) -> NrosRmwEventKind {
         K::SubscriptionMatched => C::NROS_RMW_EVENT_SUBSCRIPTION_MATCHED,
         K::PublisherIncompatibleType => C::NROS_RMW_EVENT_PUBLISHER_INCOMPATIBLE_TYPE,
         K::SubscriptionIncompatibleType => C::NROS_RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE,
+        K::OfferedIncompatibleQos => C::NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS,
+        K::RequestedIncompatibleQos => C::NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS,
         // unreachable for now (#[non_exhaustive])
         _ => C::NROS_RMW_EVENT_MESSAGE_LOST,
     }
@@ -745,6 +747,8 @@ pub fn event_kind_from_c(k: NrosRmwEventKind) -> nros_rmw::EventKind {
         C::NROS_RMW_EVENT_SUBSCRIPTION_MATCHED => K::SubscriptionMatched,
         C::NROS_RMW_EVENT_PUBLISHER_INCOMPATIBLE_TYPE => K::PublisherIncompatibleType,
         C::NROS_RMW_EVENT_SUBSCRIPTION_INCOMPATIBLE_TYPE => K::SubscriptionIncompatibleType,
+        C::NROS_RMW_EVENT_OFFERED_INCOMPATIBLE_QOS => K::OfferedIncompatibleQos,
+        C::NROS_RMW_EVENT_REQUESTED_INCOMPATIBLE_QOS => K::RequestedIncompatibleQos,
         _ => K::MessageLost,
     }
 }
@@ -3320,7 +3324,9 @@ impl Session for CffiSession {
             // publishes such a publisher; without it `publish_on_demand`
             // below falls back to `publish`, which needs a held writer.
             on_demand: (topic.on_demand && self.vtable.publish_on_demand.is_some()) as u8,
-            _reserved: [0u8; 2],
+            // GitHub #7695 -- where the subscribers are; a backend may ignore it.
+            locality: topic.locality.to_u8(),
+            _reserved: 0,
             // GitHub #7382 -- a publisher that also sends companion frames must
             // reach the backend as one, as a companion subscription does.
             e2e_companion: e2e_companion_to_c(topic.companion_data_id),
@@ -3527,6 +3533,9 @@ impl Session for CffiSession {
                 },
             // GitHub #7719 -- the bound its backend judges each frame against.
             e2e_max_latency_ms: topic.companion_max_latency_ms.unwrap_or(0),
+            // GitHub #7695 -- where the publishers are; a backend may ignore it.
+            locality: topic.locality.to_u8(),
+            _reserved: [0u8; 3],
         };
 
         let mut sub_state = CffiSubscription {
@@ -3712,6 +3721,11 @@ impl Session for CffiSession {
                 svc_ptr,
                 service.domain_id,
                 &qos_struct,
+                // GitHub #7695 -- where the far ends are; a backend may ignore it.
+                &generated::rmw_service_options_t {
+                    locality: service.locality.to_u8(),
+                    _reserved: [0u8; 7],
+                },
                 &mut view,
             )
         };
@@ -3827,6 +3841,11 @@ impl Session for CffiSession {
                 svc_ptr,
                 service.domain_id,
                 &qos_struct,
+                // GitHub #7695 -- where the service is; a backend may ignore it.
+                &generated::rmw_client_options_t {
+                    locality: service.locality.to_u8(),
+                    _reserved: [0u8; 7],
+                },
                 &mut view,
             )
         };
@@ -7029,6 +7048,7 @@ mod tests {
         _: *const core::ffi::c_char,
         _: u32,
         _: *const NrosRmwQos,
+        _: *const crate::generated::rmw_service_options_t,
         out: *mut NrosRmwService,
     ) -> NrosRmwRet {
         unsafe {
@@ -7072,6 +7092,7 @@ mod tests {
         _: *const core::ffi::c_char,
         _: u32,
         _: *const NrosRmwQos,
+        _: *const crate::generated::rmw_client_options_t,
         out: *mut NrosRmwClient,
     ) -> NrosRmwRet {
         unsafe {

@@ -961,7 +961,8 @@ static rmw_ret_t xrce_client_destroy_locked(rmw_client_t* client) {
 rmw_ret_t xrce_service_create(const rmw_node_t* node,
                               const rmw_service_type_support_t* type_support,
                               const char* service_name, uint32_t domain_id,
-                              const rmw_qos_profile_t* qos, rmw_service_t* out) {
+                              const rmw_qos_profile_t* qos, const rmw_service_options_t* options,
+                              rmw_service_t* out) {
     xrce_session_state_t* st = XRCE_ST_OF_NODE(node);
     xrce_session_lock(st);
     rmw_ret_t ret =
@@ -1050,7 +1051,8 @@ rmw_ret_t xrce_service_take_response_with_info(const rmw_client_t* client,
 
 rmw_ret_t xrce_client_create(const rmw_node_t* node, const rmw_service_type_support_t* type_support,
                              const char* service_name, uint32_t domain_id,
-                             const rmw_qos_profile_t* qos, rmw_client_t* out) {
+                             const rmw_qos_profile_t* qos, const rmw_client_options_t* options,
+                             rmw_client_t* out) {
     xrce_session_state_t* st = XRCE_ST_OF_NODE(node);
     xrce_session_lock(st);
     rmw_ret_t ret =

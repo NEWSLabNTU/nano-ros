@@ -121,6 +121,7 @@ struct IdentityRecord {
     kind: &'static str,
     node_name: Option<String>,
     namespace: String,
+    locality: nros_rmw::Locality,
 }
 
 static IDENTITY_RECORDS: Mutex<Vec<IdentityRecord>> = Mutex::new(Vec::new());
@@ -159,6 +160,7 @@ impl Session for IdentitySession {
             kind: "publisher",
             node_name: topic.node_name.map(str::to_owned),
             namespace: topic.namespace.to_owned(),
+            locality: topic.locality,
         });
         Ok(NoopPublisher)
     }
@@ -172,6 +174,7 @@ impl Session for IdentitySession {
             kind: "subscriber",
             node_name: topic.node_name.map(str::to_owned),
             namespace: topic.namespace.to_owned(),
+            locality: topic.locality,
         });
         Ok(NoopSubscriber)
     }
@@ -185,6 +188,7 @@ impl Session for IdentitySession {
             kind: "service_server",
             node_name: service.node_name.map(str::to_owned),
             namespace: service.namespace.to_owned(),
+            locality: service.locality,
         });
         Ok(NoopServer)
     }
@@ -198,6 +202,7 @@ impl Session for IdentitySession {
             kind: "service_client",
             node_name: service.node_name.map(str::to_owned),
             namespace: service.namespace.to_owned(),
+            locality: service.locality,
         });
         Ok(NoopClient)
     }
@@ -772,6 +777,7 @@ fn rust_backend_adapter_preserves_session_identity() {
                 b"/add_two_ints\0".as_ptr().cast(),
                 7,
                 &NrosRmwQos::try_from(QoSProfile::services_default()).unwrap(),
+                core::ptr::null(),
                 &mut srv,
             )
         },
@@ -795,6 +801,7 @@ fn rust_backend_adapter_preserves_session_identity() {
                 b"/add_two_ints\0".as_ptr().cast(),
                 7,
                 &NrosRmwQos::try_from(QoSProfile::services_default()).unwrap(),
+                core::ptr::null(),
                 &mut cli,
             )
         },
@@ -808,21 +815,25 @@ fn rust_backend_adapter_preserves_session_identity() {
                 kind: "publisher",
                 node_name: Some("talker".to_owned()),
                 namespace: "/demo".to_owned(),
+                locality: nros_rmw::Locality::Unknown,
             },
             IdentityRecord {
                 kind: "subscriber",
                 node_name: Some("talker".to_owned()),
                 namespace: "/demo".to_owned(),
+                locality: nros_rmw::Locality::Unknown,
             },
             IdentityRecord {
                 kind: "service_server",
                 node_name: Some("talker".to_owned()),
                 namespace: "/demo".to_owned(),
+                locality: nros_rmw::Locality::Unknown,
             },
             IdentityRecord {
                 kind: "service_client",
                 node_name: Some("talker".to_owned()),
                 namespace: "/demo".to_owned(),
+                locality: nros_rmw::Locality::Unknown,
             },
         ]
     );
@@ -921,6 +932,7 @@ fn rust_backend_adapter_routes_events_and_services() {
                 b"/svc\0".as_ptr().cast(),
                 0,
                 &NrosRmwQos::try_from(QoSProfile::services_default()).unwrap(),
+                core::ptr::null(),
                 &mut srv,
             )
         },
@@ -1010,6 +1022,7 @@ fn rust_backend_adapter_routes_events_and_services() {
                 b"/svc\0".as_ptr().cast(),
                 0,
                 &NrosRmwQos::try_from(QoSProfile::services_default()).unwrap(),
+                core::ptr::null(),
                 &mut cli,
             )
         },
@@ -2085,4 +2098,132 @@ fn a_graph_query_with_introspection_off_answers_cannot_tell() {
         assert_eq!(Session::count_publishers(&mut session, "/t"), Ok(1));
         let _ = Session::close(&mut session);
     }
+}
+
+/// GitHub #7695 -- the locality byte of each entity's options reaches a Rust
+/// backend as `TopicInfo::locality` / `ServiceInfo::locality`: `LOCAL` as
+/// `Local`, and a value this build does not know as `Unknown`, never `Local`.
+#[test]
+fn rust_backend_adapter_carries_the_locality_mark() {
+    let _serial = common::serial();
+    use nros_rmw::Locality;
+    use nros_rmw_cffi::generated::{
+        rmw_client_options_t, rmw_publisher_options_t, rmw_service_options_t,
+        rmw_subscription_options_t,
+    };
+    IDENTITY_RECORDS.lock().unwrap().clear();
+
+    let vt = &RustBackendAdapter::<IdentityRmw>::VTABLE;
+    let mut sess = NrosRmwSession {
+        node_name: c"talker".as_ptr(),
+        namespace_: c"/".as_ptr(),
+        _reserved: [0u8; 8],
+        backend_data: core::ptr::null_mut(),
+    };
+    let node = NrosRmwNode {
+        name: c"talker".as_ptr(),
+        namespace_: c"/".as_ptr(),
+        session: &raw mut sess,
+        _reserved: [0u8; 8],
+        backend_data: core::ptr::null_mut(),
+    };
+    let rc = unsafe {
+        (vt.create_session.expect("vtable slot"))(
+            c"tcp/127.0.0.1:7447".as_ptr(),
+            0,
+            7,
+            c"talker".as_ptr(),
+            core::ptr::null(),
+            &mut sess,
+        )
+    };
+    assert_eq!(rc, NROS_RMW_RET_OK);
+    let qos = NrosRmwQos::try_from(QoSProfile::default()).unwrap();
+    let mts = nros_rmw_cffi::generated::rmw_message_type_support_t {
+        type_name: c"std_msgs/Int32".as_ptr(),
+        type_hash: c"".as_ptr(),
+    };
+    let sts = nros_rmw_cffi::generated::rmw_service_type_support_t {
+        type_name: c"example/AddTwoInts".as_ptr(),
+        type_hash: c"".as_ptr(),
+    };
+
+    // `[LOCAL, 7]`: the second is a value this build does not know.
+    for byte in [1u8, 7] {
+        let pub_opts = rmw_publisher_options_t {
+            tx_express: 0,
+            on_demand: 0,
+            locality: byte,
+            _reserved: 0,
+            e2e_companion: 0,
+        };
+        let sub_opts = rmw_subscription_options_t {
+            rx_buffer_hint: 0,
+            arrival_rate_mhz: 0,
+            e2e_companion: 0,
+            e2e_max_latency_ms: 0,
+            locality: byte,
+            _reserved: [0; 3],
+        };
+        let srv_opts = rmw_service_options_t {
+            locality: byte,
+            _reserved: [0; 7],
+        };
+        let cli_opts = rmw_client_options_t {
+            locality: byte,
+            _reserved: [0; 7],
+        };
+        let mut pubr: nros_rmw_cffi::NrosRmwPublisher = unsafe { core::mem::zeroed() };
+        let mut subr: nros_rmw_cffi::NrosRmwSubscription = unsafe { core::mem::zeroed() };
+        let mut srv: NrosRmwService = unsafe { core::mem::zeroed() };
+        let mut cli: NrosRmwClient = unsafe { core::mem::zeroed() };
+        unsafe {
+            let topic = c"/count".as_ptr();
+            let svc = c"/add".as_ptr();
+            assert_eq!(
+                (vt.create_publisher.unwrap())(&node, &mts, topic, 7, &qos, &pub_opts, &mut pubr),
+                NROS_RMW_RET_OK
+            );
+            assert_eq!(
+                (vt.create_subscription.unwrap())(
+                    &node, &mts, topic, 7, &qos, &sub_opts, &mut subr
+                ),
+                NROS_RMW_RET_OK
+            );
+            assert_eq!(
+                (vt.create_service.unwrap())(&node, &sts, svc, 7, &qos, &srv_opts, &mut srv),
+                NROS_RMW_RET_OK
+            );
+            assert_eq!(
+                (vt.create_client.unwrap())(&node, &sts, svc, 7, &qos, &cli_opts, &mut cli),
+                NROS_RMW_RET_OK
+            );
+            (vt.destroy_publisher.unwrap())(&mut pubr);
+            (vt.destroy_subscription.unwrap())(&mut subr);
+            (vt.destroy_service.unwrap())(&mut srv);
+            (vt.destroy_client.unwrap())(&mut cli);
+        }
+        let want = if byte == 1 {
+            Locality::Local
+        } else {
+            Locality::Unknown
+        };
+        let got: Vec<_> = IDENTITY_RECORDS
+            .lock()
+            .unwrap()
+            .drain(..)
+            .map(|r| (r.kind, r.locality))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("publisher", want),
+                ("subscriber", want),
+                ("service_server", want),
+                ("service_client", want),
+            ],
+            "locality byte {byte}"
+        );
+    }
+    let _ = unsafe { (vt.destroy_session.expect("vtable slot"))(&mut sess) };
 }

@@ -99,7 +99,7 @@ int main() {
     srv.service_name = "svc_large_request";
     srv.type_name = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_srv{srv.type_name, ""};
-    if (g_vt->create_service(&node, &ts_srv, srv.service_name, 97, nullptr, &srv) !=
+    if (g_vt->create_service(&node, &ts_srv, srv.service_name, 97, nullptr, nullptr, &srv) !=
         NROS_RMW_RET_OK) {
         return 3;
     }
@@ -107,7 +107,7 @@ int main() {
     cli.service_name = "svc_large_request";
     cli.type_name = "nros_test::srv::dds_::AddTwoInts";
     const rmw_service_type_support_t ts_cli{cli.type_name, ""};
-    if (g_vt->create_client(&node, &ts_cli, cli.service_name, 97, nullptr, &cli) !=
+    if (g_vt->create_client(&node, &ts_cli, cli.service_name, 97, nullptr, nullptr, &cli) !=
         NROS_RMW_RET_OK) {
         return 4;
     }
