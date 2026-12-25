@@ -27,6 +27,15 @@ use std::{
 const DATA_ID: u16 = 0x0101;
 const COMPANION_TYPE: &str = "std_msgs::msg::dds_::UInt8MultiArray_";
 
+/// The companion type's hash as the stock node of this build's edition states
+/// it (GitHub #7350). A companion subscription is created with Humble's
+/// placeholder, as the executor states it; the backend declares it with the
+/// edition's hash, and its data key matches any hash.
+#[cfg(any(feature = "ros-iron", feature = "ros-jazzy"))]
+const STOCK_HASH: &str = nros_rmw::companion::TYPE_HASH_RIHS01;
+#[cfg(not(any(feature = "ros-iron", feature = "ros-jazzy")))]
+const STOCK_HASH: &str = "TypeHashNotSupported";
+
 static FAULTS: Mutex<Vec<(String, FrameFault)>> = Mutex::new(Vec::new());
 
 fn record(f: &CompanionFault<'_>) {
@@ -91,7 +100,7 @@ fn a_companion_subscription_delivers_valid_frames_and_reports_the_rest_in_order(
     let mut sub = rx
         .create_subscription(&sub_topic, QoSProfile::default())
         .expect("the companion subscription");
-    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported");
+    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, STOCK_HASH);
     let publisher = tx
         .create_publisher(&pub_topic, QoSProfile::default())
         .expect("the companion publisher");
@@ -197,7 +206,7 @@ fn a_companion_subscription_through_the_c_vtable_unwraps_its_frames() {
     let mut sub = rx
         .create_subscription(&sub_topic, QoSProfile::default())
         .expect("the companion subscription");
-    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported");
+    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, STOCK_HASH);
     let publisher = tx
         .create_publisher(&pub_topic, QoSProfile::default())
         .expect("the companion publisher");
@@ -258,7 +267,7 @@ fn refused_frames_come_up_through_the_c_vtable_in_arrival_order() {
     let mut sub = rx
         .create_subscription(&sub_topic, QoSProfile::default())
         .expect("the companion subscription");
-    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported");
+    let pub_topic = TopicInfo::new(&companion, COMPANION_TYPE, STOCK_HASH);
     let publisher = tx
         .create_publisher(&pub_topic, QoSProfile::default())
         .expect("the companion publisher");
@@ -408,7 +417,7 @@ fn a_companion_publisher_sends_the_topic_and_its_frames() {
         .expect("the companion subscription");
     let mut raw = rx
         .create_subscription(
-            &TopicInfo::new(&companion, COMPANION_TYPE, "TypeHashNotSupported")
+            &TopicInfo::new(&companion, COMPANION_TYPE, STOCK_HASH)
                 .with_rx_buffer_hint(receive_bytes(64)),
             QoSProfile::default(),
         )

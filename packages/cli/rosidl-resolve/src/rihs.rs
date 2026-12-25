@@ -1245,6 +1245,77 @@ mod tests {
         );
     }
 
+    // GitHub #7350 -- the E2E companion type, `std_msgs/msg/UInt8MultiArray`
+    // (nested `MultiArrayLayout` -> `MultiArrayDimension[]`), built from its
+    // `.msg` definitions. The runtime states this hash as a constant
+    // (`nros_rmw::companion::TYPE_HASH_RIHS01`, which carries no codegen); both
+    // are pinned to the committed Jazzy edition snapshot, so the constant is
+    // the computed hash and not a second spelling of it.
+    #[test]
+    fn uint8_multi_array_matches_jazzy_snapshot() {
+        let dimension = Message {
+            fields: vec![
+                field("label", Ast::String),
+                field("size", Ast::Primitive(PrimitiveType::UInt32)),
+                field("stride", Ast::Primitive(PrimitiveType::UInt32)),
+            ],
+            constants: vec![],
+        };
+        let layout = Message {
+            fields: vec![
+                field(
+                    "dim",
+                    Ast::Sequence {
+                        element_type: Box::new(Ast::NamespacedType {
+                            package: None,
+                            name: "MultiArrayDimension".to_string(),
+                        }),
+                    },
+                ),
+                field("data_offset", Ast::Primitive(PrimitiveType::UInt32)),
+            ],
+            constants: vec![],
+        };
+        let array = Message {
+            fields: vec![
+                field(
+                    "layout",
+                    Ast::NamespacedType {
+                        package: None,
+                        name: "MultiArrayLayout".to_string(),
+                    },
+                ),
+                field(
+                    "data",
+                    Ast::Sequence {
+                        element_type: Box::new(Ast::Primitive(PrimitiveType::UInt8)),
+                    },
+                ),
+            ],
+            constants: vec![],
+        };
+        let resolve = |fqn: &str| match fqn {
+            "std_msgs/msg/MultiArrayLayout" => Some(layout.clone()),
+            "std_msgs/msg/MultiArrayDimension" => Some(dimension.clone()),
+            _ => None,
+        };
+        let desc = build_type_description("std_msgs/msg/UInt8MultiArray", &array, resolve).unwrap();
+
+        let snapshot = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../docs/reference/editions/jazzy/interfaces/std_msgs/expected.toml"
+        ))
+        .expect("the committed Jazzy std_msgs snapshot");
+        let row = format!(
+            "[type.\"msg/UInt8MultiArray\"]\nrihs01 = \"{}\"\n",
+            rihs01(&desc)
+        );
+        assert!(
+            snapshot.contains(&row),
+            "the snapshot does not state {row:?} for UInt8MultiArray"
+        );
+    }
+
     // Issue 1913 — the two standard action endpoints. Goldens are Jazzy's
     // shipped `action_msgs/{srv/CancelGoal,msg/GoalStatusArray}.json`.
     #[test]

@@ -32,7 +32,9 @@ use crate::{
 /// The prefix of a companion topic: the companion of `/a/b` is `/si/e2e/a/b`.
 pub const TOPIC_PREFIX: &str = "/si/e2e";
 
-pub use crate::companion_layout::{HEADER_LEN, RECEIVE_OVERHEAD_BYTES, UINT8_MULTI_ARRAY_PREFIX};
+pub use crate::companion_layout::{
+    HEADER_LEN, RECEIVE_OVERHEAD_BYTES, TYPE_HASH_RIHS01, TYPE_NAME, UINT8_MULTI_ARRAY_PREFIX,
+};
 
 /// The header bytes the CRC covers before the payload: all but the CRC.
 const CRC_COVERED_HEADER: usize = 15;

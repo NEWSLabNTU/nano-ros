@@ -133,6 +133,10 @@ reason = "std-only test harness code"
 class = "harness"
 reason = "the alloc arm of a crate's tests; a CORE crate's alloc split is the platform matrix's question, not a cell's"
 
+[feature.ros-jazzy]
+class = "harness"
+reason = "the Jazzy wire spelling of a backend (type hashes in keys and graph tokens), for the backend's own key tests; interop with a Jazzy peer is the edition axis's question (`ros_editions_e2e`), not a matrix cell (GitHub #7350)"
+
 [feature.env]
 class = "harness"
 reason = "the process-environment capability a hosted C/C++ test reads (`$NROS_CENSUS_OUT`, the boot rung); what `std` carried until phase-359 W10 stage C"
@@ -396,6 +400,19 @@ features = ["platform-posix", "safety-e2e", "alloc"]
 tolerant = true
 # Two sessions in one process: the sending one stands in for the stock node.
 env = { NROS_ZENOH_MAX_SESSIONS = "2" }
+targets = ["companion_frames_live"]
+
+# GitHub #7350 -- the backend on Jazzy, where a key carries the type hash: the
+# companion pair keys the companion type's Jazzy hash (`--lib`:
+# `companion_hash_tests`, plus every Jazzy-gated keyexpr test), and the live
+# frames still flow with the stock side stating it.
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-rmw-zenoh"
+features = ["platform-posix", "safety-e2e", "alloc", "ros-jazzy"]
+tolerant = true
+env = { NROS_ZENOH_MAX_SESSIONS = "2" }
+lib = true
 targets = ["companion_frames_live"]
 
 # Issue 0972 — a MODULE, not a test file: `nros-c`'s `mod node` is inside

@@ -712,16 +712,7 @@ impl ZenohSession {
                 )
             };
             ok.map_err(|_| TransportError::InvalidArgument)?;
-            let companion_topic = TopicInfo {
-                name: &name,
-                type_name: COMPANION_TYPE_NAME,
-                type_hash: COMPANION_TYPE_HASH,
-                source_name: None,
-                companion_data_id: None,
-                // Its frames carry the original topic's companion Data ID.
-                data_id: 0,
-                ..topic.clone()
-            };
+            let companion_topic = companion_publisher_topic(&name, topic);
             let inner = nros_rmw::Session::create_publisher(self, &companion_topic, _qos)?;
             _publisher.set_companion(super::publisher::CompanionTx::new(inner, _data_id));
             Ok(())
@@ -729,11 +720,52 @@ impl ZenohSession {
     }
 }
 
-/// The companion message type, as a stock ROS 2 peer names it.
+/// The companion publisher beside the publisher of `topic`: the companion
+/// type on the companion topic `name`, as a stock subscriber of this build's
+/// edition keys it, with the original's QoS-relevant fields.
 #[cfg(all(feature = "safety-e2e", feature = "alloc"))]
-const COMPANION_TYPE_NAME: &str = "std_msgs::msg::dds_::UInt8MultiArray_";
-/// Its type hash as a Humble peer states it (Humble has no type hashes).
-#[cfg(all(feature = "safety-e2e", feature = "alloc"))]
+fn companion_publisher_topic<'a>(name: &'a str, topic: &TopicInfo<'a>) -> TopicInfo<'a> {
+    TopicInfo {
+        name,
+        type_name: nros_rmw::companion::TYPE_NAME,
+        type_hash: COMPANION_TYPE_HASH,
+        source_name: None,
+        companion_data_id: None,
+        // Its frames carry the original topic's companion Data ID.
+        data_id: 0,
+        ..topic.clone()
+    }
+}
+
+/// `topic` as this backend declares it: a companion subscription keys and
+/// announces the companion type's hash for this build's edition, whatever
+/// the caller stated; any other subscription is unchanged.
+#[cfg(feature = "safety-e2e")]
+fn subscription_topic<'a>(topic: &TopicInfo<'a>) -> TopicInfo<'a> {
+    if topic.companion_data_id.is_some() {
+        TopicInfo {
+            type_hash: COMPANION_TYPE_HASH,
+            ..topic.clone()
+        }
+    } else {
+        topic.clone()
+    }
+}
+
+/// The companion type's hash as a peer of this build's ROS edition states it:
+/// the REP-2011 hash from Iron on, the placeholder on Humble (which has none).
+///
+/// A companion topic's key expression and graph token carry it, so a stock
+/// `rmw_zenoh_cpp` peer of the same edition matches the companion pair only
+/// when it is this edition's spelling.
+// GitHub #7350 -- the caller states Humble's placeholder whatever the
+// edition, because the edition is this backend's feature; on Jazzy that key
+// matched no stock publisher.
+#[cfg(feature = "safety-e2e")]
+#[cfg(any(feature = "ros-iron", feature = "ros-jazzy"))]
+const COMPANION_TYPE_HASH: &str = nros_rmw::companion::TYPE_HASH_RIHS01;
+#[cfg(feature = "safety-e2e")]
+#[cfg(not(any(feature = "ros-iron", feature = "ros-jazzy")))]
 const COMPANION_TYPE_HASH: &str = "TypeHashNotSupported";
 
 impl ZenohSession {
@@ -1697,6 +1729,10 @@ impl Session for ZenohSession {
         // phase-428 W9 — see `create_publisher`. This is the entity whose ring
         // a depth actually meets.
         let qos = super::qos::admit(super::qos::EntityKind::Subscription, topic.name, &qos)?;
+        #[cfg(feature = "safety-e2e")]
+        let declared = subscription_topic(topic);
+        #[cfg(feature = "safety-e2e")]
+        let topic = &declared;
         let mut subscriber = ZenohSubscriber::new(&self.context, topic, None, &qos)?;
         // Phase 268 W2 — ensure a per-node NN token for this subscriber's node.
         if let Some(node_name) = topic.node_name {
@@ -2405,5 +2441,56 @@ mod data_key_tests {
         let mut express = topic("/parameter_events", "alpha");
         express.tx_express = true;
         assert!(base != DataKey::of(&express, &qos));
+    }
+}
+
+// GitHub #7350 -- the companion pair as a stock peer of this build's edition
+// keys it. A companion subscription matches its data by a wildcard on the
+// hash, so a wrong hash there shows only in the graph token; the companion
+// PUBLISHER's data key is exact, and a stock Jazzy subscriber keyed on Jazzy's
+// hash received nothing from one stating Humble's placeholder.
+#[cfg(all(test, feature = "safety-e2e"))]
+mod companion_hash_tests {
+    use super::{COMPANION_TYPE_HASH, subscription_topic};
+    use nros_rmw::TopicInfo;
+
+    #[cfg(any(feature = "ros-iron", feature = "ros-jazzy"))]
+    const EDITION_HASH: &str = nros_rmw::companion::TYPE_HASH_RIHS01;
+    #[cfg(not(any(feature = "ros-iron", feature = "ros-jazzy")))]
+    const EDITION_HASH: &str = "TypeHashNotSupported";
+
+    #[test]
+    fn the_companion_hash_is_the_editions() {
+        assert_eq!(COMPANION_TYPE_HASH, EDITION_HASH);
+    }
+
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn a_companion_publisher_keys_the_editions_hash() {
+        use crate::keyexpr::TopicKeyExpr;
+        let original = TopicInfo::new("/a/b", "pkg::msg::dds_::T_", "RIHS01_original");
+        let companion = super::companion_publisher_topic("/si/e2e/a/b", &original);
+        let key: heapless::String<256> = companion.to_key();
+        let prefix = "0/si/e2e/a/b/std_msgs::msg::dds_::UInt8MultiArray_/";
+        assert_eq!(key.strip_prefix(prefix), Some(EDITION_HASH), "{key}");
+    }
+
+    #[test]
+    fn a_companion_subscription_states_the_editions_hash() {
+        // The executor states Humble's placeholder whatever the edition.
+        let stated = TopicInfo::new(
+            "/si/e2e/a/b",
+            nros_rmw::companion::TYPE_NAME,
+            "TypeHashNotSupported",
+        );
+        assert_eq!(
+            subscription_topic(&stated.clone().with_companion_data_id(0x0101)).type_hash,
+            EDITION_HASH
+        );
+        // A raw subscription on the same topic keeps what its caller stated.
+        assert_eq!(
+            subscription_topic(&stated).type_hash,
+            "TypeHashNotSupported"
+        );
     }
 }
