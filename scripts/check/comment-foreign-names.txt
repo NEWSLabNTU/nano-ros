@@ -99,8 +99,6 @@ portSIZE_OF_TASK_STACK_USE_FPU
 prvIsFreeRTOSThread
 pvPortRealloc
 pxPortInitialiseStack
-traceFREE
-traceMALLOC
 ucQueueType
 uxQueueNumber
 uxTCBNumber
@@ -111,7 +109,6 @@ vTaskGetInfo
 xBlockSize
 xEventGroupSetBits
 xHeapStructSize
-xMinimumEverFreeBytesRemaining
 xPortSetInterruptMask
 xSemaphoreBinary
 xSemaphoreHandle

@@ -255,6 +255,10 @@ pub mod sched {
 #[cfg(feature = "platform-zephyr")]
 pub mod zephyr_heap;
 
+// GitHub #7706 -- the rlsf arena behind the FreeRTOS heap API.
+#[cfg(feature = "platform-freertos")]
+pub mod freertos_heap;
+
 #[cfg(feature = "platform-zephyr")]
 pub mod zephyr {
     unsafe extern "C" {

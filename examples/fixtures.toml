@@ -5609,6 +5609,19 @@ dir = "packages/testing/nros-tests/fixtures/freertos_malloc_lock"
 bringup = "src/malloc_lock_bringup"
 image = "mps2-an385-freertos"
 
+# GitHub #7706 -- the TLSF heap probe: the kernel's heap is nano-ros's TLSF
+# arena, and the platform funnel answers a TOO SMALL and a FRAGMENTED refusal
+# with NULL and a verdict instead of halting. An owned entry that opens no
+# session. Consumed by tests/freertos_heap_tlsf.rs.
+[[workspace_fixture]]
+id = "freertos-cpp-zenoh-heap-tlsf"
+platform = "freertos"
+lang = "cpp"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/fixtures/freertos_heap_tlsf"
+bringup = "src/heap_tlsf_bringup"
+image = "mps2-an385-freertos"
+
 [[workspace_fixture]]
 id = "threadx-linux-cpp-zenoh-talker"
 platform = "threadx-linux"

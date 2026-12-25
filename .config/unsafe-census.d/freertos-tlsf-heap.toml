@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-platform"
+kind = "block"
+from = 17
+delta = 2
+reason = "the FreeRTOS kernel heap API calls into the rlsf arena (freertos_heap.rs) over two extern \"C\" exports whose contracts are raw pointers from C: nros_freertos_heap_init takes the ucHeap region, nros_freertos_heap_free_shape writes two out-parameters"
+
+[[change]]
+crate = "nros-platform"
+kind = "extern"
+from = 9
+delta = 2
+reason = "the FreeRTOS kernel heap API calls into the rlsf arena (freertos_heap.rs) over two extern \"C\" exports whose contracts are raw pointers from C: nros_freertos_heap_init takes the ucHeap region, nros_freertos_heap_free_shape writes two out-parameters"

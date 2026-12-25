@@ -1,0 +1,25 @@
+# The TLSF heap probe (GitHub 7706) on FreeRTOS mps2-an385: an owned entry,
+# the probe program `heap_tlsf`. Read by `tests/freertos_heap_tlsf.rs`.
+
+[system]
+name = "heap_tlsf"
+rmw = "zenoh"
+domain_id = 0
+
+[image.mps2-an385-freertos]
+board = "mps2-an385-freertos"
+entry = "heap_tlsf"
+# The probe opens no session; the entry still bakes a locator.
+locator = "tcp/10.0.2.2:7447"
+# RFC-0103 D10 -- this image's address on QEMU's network.
+os_config = ["board-net.toml"]
+
+[board_config."mps2-an385-freertos"]
+netstack = "lwip"
+connect_timeout_ms = 10000
+
+# No census: the probe's `main` is the test, creates no ROS entity and never
+# opens a session, so a host census run records nothing. The image builds
+# without census sizing; its pools stay at their defaults.
+[census]
+on_missing = "warn"

@@ -180,7 +180,19 @@ uint64_t nros_platform_epoch_us(void) {
 
 /* ---- Allocation ---- */
 
-#if !defined(NROS_FREERTOS_HEAP_3)
+#if defined(NROS_FREERTOS_HEAP_TLSF)
+/* GitHub #7706 -- the kernel's heap is nano-ros's TLSF arena
+ * (`heap_tlsf.c`, in place of heap_4.c), which gives the funnel three things
+ * heap_4 could not: an allocation that answers NULL without calling
+ * `vApplicationMallocFailedHook`, a realloc, and the reason a request was
+ * refused. */
+extern void *nros_freertos_heap_try_alloc(size_t size);
+extern void *nros_freertos_heap_resize(void *ptr, size_t size);
+extern int32_t nros_freertos_heap_classify_refusal(size_t size, size_t *largest, size_t *total);
+extern size_t nros_freertos_heap_capacity(void);
+extern size_t nros_freertos_heap_used(void);
+static void nros_freertos_report_refusal(size_t request);
+#elif !defined(NROS_FREERTOS_HEAP_3)
 static void nros_freertos_report_exhaustion(size_t request, size_t free_bytes);
 #else
 /* Issue 1769 -- on heap_3 the platform heap calls the C library DIRECTLY, not
@@ -225,7 +237,19 @@ void *nros_platform_alloc(size_t size) {
     if (size == 0) {
         return NULL;
     }
-#if !defined(NROS_FREERTOS_HEAP_3)
+#if defined(NROS_FREERTOS_HEAP_TLSF)
+    /* GitHub #7706 -- every refusal is answered here, with NULL and the
+     * verdict, and the caller decides (issue 1706 item (d)): the arena's
+     * allocation does not call `vApplicationMallocFailedHook`, so a request
+     * refused for FRAGMENTATION now returns too, where on heap_4 it still
+     * reached the hook and halted. The kernel's own `pvPortMalloc` calls keep
+     * the hook. */
+    void *out = nros_freertos_heap_try_alloc(size);
+    if (out == NULL) {
+        nros_freertos_report_refusal(size);
+    }
+    return out;
+#elif !defined(NROS_FREERTOS_HEAP_3)
     /* Issue 1706 -- say how much was asked for BEFORE heap_4 calls
      * `vApplicationMallocFailedHook`, which takes no arguments and halts
      * (`*** MALLOC FAILED ***`), so the request size never reached anyone.
@@ -263,7 +287,7 @@ void *nros_platform_alloc(size_t size) {
 #endif
 #if defined(NROS_FREERTOS_HEAP_3)
     return nros_freertos_host_malloc(size);
-#else
+#elif !defined(NROS_FREERTOS_HEAP_TLSF)
     return pvPortMalloc(size);
 #endif
 }
@@ -393,6 +417,14 @@ size_t nros_platform_heap_total_bytes(void) {
 size_t nros_platform_heap_used_bytes(void) { return 0u; }
 size_t nros_platform_heap_total_bytes(void) { return 0u; }
 #  endif
+#elif defined(NROS_FREERTOS_HEAP_TLSF)
+/* GitHub #7706 -- the arena's own figures. Its capacity is `ucHeap` plus the
+ * 512-byte small-block slab beside it, and `used` counts both, so the two
+ * agree with each other (a used figure taken against `configTOTAL_HEAP_SIZE`
+ * would not). */
+size_t nros_platform_heap_used_bytes(void) { return nros_freertos_heap_used(); }
+
+size_t nros_platform_heap_total_bytes(void) { return nros_freertos_heap_capacity(); }
 #else
 size_t nros_platform_heap_used_bytes(void) {
     return (size_t) (configTOTAL_HEAP_SIZE - xPortGetFreeHeapSize());
@@ -426,7 +458,24 @@ size_t nros_platform_heap_total_bytes(void) {
  *     (`portable/MemMang/heap_4.c`, V11.2.0); a header without the flag is
  *     not one heap_4 wrote, and is REFUSED with NULL (the old block untouched,
  *     as a failed `realloc` leaves it) rather than copied by a guess. */
-#if defined(NROS_FREERTOS_HEAP_3) || defined(ESP_PLATFORM)
+#if defined(NROS_FREERTOS_HEAP_TLSF)
+/* GitHub #7706 -- the arena resizes in place when it can and copies the old
+ * block's own length when it cannot, so no block header is read here. */
+void *nros_platform_realloc(void *ptr, size_t size) {
+    if (size == 0) {
+        nros_platform_dealloc(ptr);
+        return NULL;
+    }
+    if (ptr == NULL) {
+        return nros_platform_alloc(size);
+    }
+    void *out = nros_freertos_heap_resize(ptr, size);
+    if (out == NULL) {
+        nros_freertos_report_refusal(size);
+    }
+    return out;
+}
+#elif defined(NROS_FREERTOS_HEAP_3) || defined(ESP_PLATFORM)
 #include <stdlib.h>
 
 void *nros_platform_realloc(void *ptr, size_t size) {
@@ -1264,7 +1313,7 @@ void nros_platform_log_flush(void) {
     }
 }
 
-#if !defined(NROS_FREERTOS_HEAP_3)
+#if defined(NROS_FREERTOS_HEAP_TLSF) || !defined(NROS_FREERTOS_HEAP_3)
 /* Issue 1706 -- see `nros_platform_alloc`. Through the registered writer, as
  * `nros_platform_panic` does, and without a libc formatter: the line is
  * written on the way into a halt, from whichever task asked. */
@@ -1288,6 +1337,7 @@ static size_t nros_freertos_append_dec(uint8_t *buf, size_t at, size_t cap, size
     return at;
 }
 
+#if !defined(NROS_FREERTOS_HEAP_TLSF)
 static void nros_freertos_report_exhaustion(size_t request, size_t free_bytes) {
     nros_platform_log_writer_fn writer = nros_platform_freertos_log_writer;
     if (writer == NULL) {
@@ -1305,6 +1355,43 @@ static void nros_freertos_report_exhaustion(size_t request, size_t free_bytes) {
     at = nros_freertos_append_dec(msg, at, cap, (size_t) configTOTAL_HEAP_SIZE);
     // issue 1706
     at = nros_freertos_append(msg, at, cap, " bytes -- raise NROS_MEMORY_HEAP_BYTES");
+    /* Severity 4 = error, the level `nros_log` gives its own error lines. */
+    writer(4, kName, sizeof(kName) - 1, msg, at);
+}
+#endif /* !NROS_FREERTOS_HEAP_TLSF */
+#endif
+
+#if defined(NROS_FREERTOS_HEAP_TLSF)
+/* GitHub #7706 -- the refusal line, with WHICH exhaustion it is (issue
+ * 1370, as Zephyr's funnel prints it): a heap too small is fixed by raising
+ * it, fragmentation only postponed. The walk behind the verdict is
+ * O(free blocks), which is why it runs on this path and nowhere else. */
+static void nros_freertos_report_refusal(size_t request) {
+    nros_platform_log_writer_fn writer = nros_platform_freertos_log_writer;
+    if (writer == NULL) {
+        return;
+    }
+    size_t largest = 0u;
+    size_t total = 0u;
+    const int32_t fragmented = nros_freertos_heap_classify_refusal(request, &largest, &total);
+    static const uint8_t kName[] = "nros";
+    uint8_t msg[240];
+    const size_t cap = sizeof(msg);
+    size_t at = 0;
+    at = nros_freertos_append(msg, at, cap, "HEAP EXHAUSTED (");
+    at = nros_freertos_append(msg, at, cap, fragmented ? "FRAGMENTED" : "TOO SMALL");
+    at = nros_freertos_append(msg, at, cap, "): request ");
+    at = nros_freertos_append_dec(msg, at, cap, request);
+    at = nros_freertos_append(msg, at, cap, " bytes, arena ");
+    at = nros_freertos_append_dec(msg, at, cap, nros_freertos_heap_capacity());
+    at = nros_freertos_append(msg, at, cap, " bytes, free ");
+    at = nros_freertos_append_dec(msg, at, cap, total);
+    at = nros_freertos_append(msg, at, cap, " bytes, largest free block ");
+    at = nros_freertos_append_dec(msg, at, cap, largest);
+    at = nros_freertos_append(msg, at, cap,
+                              fragmented ? " bytes -- a larger NROS_MEMORY_HEAP_BYTES only "
+                                           "postpones this"
+                                         : " bytes -- raise NROS_MEMORY_HEAP_BYTES");
     /* Severity 4 = error, the level `nros_log` gives its own error lines. */
     writer(4, kName, sizeof(kName) - 1, msg, at);
 }
