@@ -169,7 +169,7 @@ use alloc::{format, string::String as StdString, vec::Vec as StdVec};
 // Version 13: GitHub #7140 (`executor.registers_wake_source`).
 // Version 14: GitHub #6820 (`executor.pass_tail`).
 // Version 15: GitHub #7437 (`service_clients[].reply_callback`).
-pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 15;
+pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 16;
 
 /// What a probe saw the code set on its executors (schema v10's `executor`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1992,6 +1992,23 @@ pub fn entity_metadata(spec: EntityMetadataSpec<'_>) -> Result<EntityMetadata, N
     })
 }
 
+// GitHub #7731 (schema v16).
+/// An endpoint row's `source`: where the code created it, as a callback row
+/// and a parameter already carry theirs. Written only when known, so an
+/// absent key is "nobody recorded where", never a location; a reader of an
+/// older sidecar sees the same absence.
+#[cfg(feature = "alloc")]
+fn write_endpoint_source(
+    out: &mut impl core::fmt::Write,
+    entity: &EntityMetadata,
+) -> core::fmt::Result {
+    if entity.source.artifact.is_empty() && entity.source.line.is_none() {
+        return Ok(());
+    }
+    out.write_char(',')?;
+    write_source_location(out, &entity.source)
+}
+
 #[cfg(feature = "alloc")]
 fn write_publisher_json(
     out: &mut impl core::fmt::Write,
@@ -2009,6 +2026,7 @@ fn write_publisher_json(
     write_interface(out, entity.type_name, "message")?;
     out.write_char(',')?;
     write_qos(out, entity.qos)?;
+    write_endpoint_source(out, entity)?;
     write_creator(out, entity)?;
     write!(out, "}}")
 }
@@ -2056,6 +2074,7 @@ fn write_subscriber_json(
         write!(out, ",\"buffered\":\"{}\"", row.as_str())?;
     }
     write_registered_group(out, entity)?;
+    write_endpoint_source(out, entity)?;
     write_creator(out, entity)?;
     write!(out, "}}")
 }
@@ -2122,6 +2141,7 @@ fn write_service_json(
     if let Some(callback_slot) = entity.callback_slot {
         write!(out, ",\"callback_slot\":{}", callback_slot.index())?;
     }
+    write_endpoint_source(out, entity)?;
     write_creator(out, entity)?;
     write!(out, "}}")
 }
@@ -2165,6 +2185,7 @@ fn write_client_json(
             write_json_field(out, "reply_callback", reply.as_str())?;
         }
     }
+    write_endpoint_source(out, entity)?;
     write_creator(out, entity)?;
     write!(out, "}}")
 }
@@ -2217,6 +2238,7 @@ fn write_action_json(
     if let Some(callback_slot) = entity.action_accepted_callback_slot {
         write!(out, ",\"accepted_callback_slot\":{}", callback_slot.index())?;
     }
+    write_endpoint_source(out, entity)?;
     write!(out, "}}")
 }
 
@@ -3267,6 +3289,11 @@ mod tests {
                     "path",
                     "nav_msgs::msg::dds_::Path_",
                 ))
+                .map(|mut publisher| {
+                    // v16: an endpoint row names where the code created it.
+                    publisher.source = at(25);
+                    publisher
+                })
                 .unwrap(),
             )
             .unwrap();
@@ -3282,6 +3309,7 @@ mod tests {
         .unwrap();
         sub.callback_id = Some(copy_str("cb_odom").unwrap());
         sub.callback_source = at(30);
+        sub.source = at(30);
         sub.callback_group = Some(copy_str("sensors").unwrap());
         recorder.push_entity(sub).unwrap();
         assert!(recorder.observe_subscription_registration(
@@ -3331,6 +3359,7 @@ mod tests {
         .unwrap();
         srv.callback_id = Some(copy_str("cb_reset").unwrap());
         srv.callback_source = at(50);
+        srv.source = at(50);
         recorder.push_entity(srv).unwrap();
 
         let mut action = entity_metadata(spec(
@@ -3342,6 +3371,7 @@ mod tests {
         .unwrap();
         action.callback_id = Some(copy_str("cb_route_goal").unwrap());
         action.callback_source = at(60);
+        action.source = at(60);
         action.action_cancel_callback_id = Some(copy_str("cb_route_cancel").unwrap());
         action.action_cancel_source = at(61);
         action.action_accepted_callback_id = Some(copy_str("cb_route_accepted").unwrap());
@@ -3379,6 +3409,7 @@ mod tests {
         ))
         .unwrap();
         async_client.callback_id = Some(copy_str("cb_sum").unwrap());
+        async_client.source = at(70);
         recorder.push_entity(async_client).unwrap();
 
         let mut declared =
