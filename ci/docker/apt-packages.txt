@@ -94,3 +94,11 @@ fish
 # stand-in for the NAS. The `fast` lane claims rsync once an image with it is
 # published.
 rsync
+# The tools the nros-rt-views unit tests check their output with: Graphviz
+# `dot` renders the timing graph, `xmllint` validates the AMALTHEA export
+# against APP4MC's XMI schema (`[prereq.graphviz]`, `[prereq.xmllint]` in
+# nros-sdk-index.toml). `just test-unit` runs in these images on hosted CI, and
+# without the tools those tests cannot check anything. Added before the tests
+# refuse to pass without them, so the images carry them first.
+graphviz
+libxml2-utils
