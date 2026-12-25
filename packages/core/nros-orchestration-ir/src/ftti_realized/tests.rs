@@ -385,8 +385,13 @@ fn the_check_waits_for_the_rest_of_the_running_pass() {
     // jobs competing with the check released before it starts and twice those
     // of its own level (rlm's `RlmProofs.Rta.order_of_passes_min`), where it was charged
     // once: the service streams are not of its level, so only two passes
-    // more, + 100. It was 5 800 under the unproved count.
-    assert_eq!(r, 5_900, "R_mon = {r}");
+    // more, + 100. It was 5 800 under the unproved count. Since GitHub
+    // #7796 each of the level's callbacks also waits for the check at the head
+    // of the pass its own release wakes, so their bounds grow by its 50 us
+    // (`/mon/g` 4 850 to 4 900, `/busy/tick` 6 100 to 6 150), and how much of
+    // a member can fall in the check's window rests on its bound
+    // (`Member::within`): one more of its 1 ms jobs, + 1 000. It was 5 900.
+    assert_eq!(r, 6_900, "R_mon = {r}");
 }
 
 /// The check itself never waits mid-run (nano-ros's own code, kept so by a

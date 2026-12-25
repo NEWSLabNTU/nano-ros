@@ -2002,6 +2002,18 @@ pub fn level_callbacks(
     )
 }
 
+// GitHub #7796.
+/// How [`check_response`] names the contract-monitor check's task. A callback
+/// name is a ROS name, which holds no space or backtick, so no callback can
+/// carry it.
+const MONITOR_CHECK_TASK: &str = "monitor check of ";
+
+/// Whether `t` is the contract-monitor check's own task ([`check_response`]):
+/// the head of its pass, never a job that waits for that head.
+fn is_monitor_check(t: &Task) -> bool {
+    t.name.starts_with(MONITOR_CHECK_TASK)
+}
+
 // RFC-0150 S8.R5r's R_mon.
 /// The response time of the contract-monitor check
 /// on `node`'s executor (named for `row`, the monitor row it judges), as one
@@ -2046,7 +2058,7 @@ pub fn check_response(
     apply_executor_facts(&mut core, records, executors);
     apply_tail_costs(&mut core, tail);
     apply_reaction_hook(&mut core, hook);
-    let name = format!("monitor check of `{row}`");
+    let name = format!("{MONITOR_CHECK_TASK}`{row}`");
     let check = overheads.monitor_check.as_ref();
     core.tasks.push(Task {
         refused: None,
@@ -3664,6 +3676,9 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
     // hold after it, so it is κ's own demand on its later jobs, never a load
     // with κ's own R as its jitter, which ratcheted each round.
     let mut own = 0u64;
+    // GitHub #7796 -- the head of the pass κ's own release wakes (the
+    // contract-monitor check) runs before each of κ's jobs: its own cost.
+    let mut head = 0u64;
     // Whether the executor does work of its own after a pass's callbacks
     // that this bound charges: rlm's `tail` premise.
     let mut tail_work = tail::one_tail(core, me.level) > 0;
@@ -3679,7 +3694,8 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                 tail_work |= !l.before.is_empty()
                     || !l.rides.is_empty()
                     || !l.preempt.is_empty()
-                    || l.own > 0;
+                    || l.own > 0
+                    || l.head > 0;
                 outside.extend(l.before.iter().cloned());
                 let base = before.len();
                 before_suspends.extend(std::iter::repeat_n(
@@ -3698,6 +3714,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                 missing.extend(l.missing);
                 tail_runs.extend(l.runs);
                 own = own.saturating_add(l.own);
+                head = head.saturating_add(l.head);
             }
             Err(r) => {
                 match r.rule {
@@ -3708,6 +3725,8 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
             }
         }
     }
+    // GitHub #7796.
+    let c = c.saturating_add(head);
 
     // GitHub #6820 -- the pass tail of a less urgent level holds the
     // executor's lock: one piece joins the run-to-completion term, a hold that
@@ -8726,6 +8745,35 @@ mod tests {
             let with_source = r_us(&c, "cb");
             c.pass_wake = None;
             assert_eq!(with_source - r_us(&c, "cb"), 5 + 7 + polls);
+        }
+
+        // GitHub #7796.
+        #[test]
+        fn the_monitor_check_at_the_head_of_a_pass_delays_the_job_that_woke_it() {
+            // The executor runs the contract-monitor check after the wait
+            // returns and before it scans for ready work (`owned_prelude`,
+            // `run_contract_monitors`), so the pass `cb`'s own release wakes
+            // runs the check before `cb`. Each parameter request's pass is a
+            // load ahead of `cb` and pays its own check too.
+            let with_check = |check: u64| {
+                let mut c = boot_only();
+                c.overheads.monitor_check = stated(check);
+                c.overheads.idle_poll = stated(0);
+                let params = super::stated::pieces(&["/n"])
+                    .into_iter()
+                    .find(|p| p.kind == PieceKind::Parameters)
+                    .unwrap();
+                let streams = params.requests.len() as u64;
+                c.tail_pieces = vec![LevelPiece {
+                    level: Some(0),
+                    piece: params,
+                    callbacks: Vec::new(),
+                }];
+                (r_us(&c, "cb"), streams)
+            };
+            let (r7, streams) = with_check(7);
+            let (r0, _) = with_check(0);
+            assert_eq!(r7 - r0, 7 * (streams + 1));
         }
 
         #[test]
