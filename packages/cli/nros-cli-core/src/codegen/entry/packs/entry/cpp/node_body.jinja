@@ -39,9 +39,13 @@
   component creates its entities in its constructor), so the table rides on
   the handle and `Node`'s handle constructor installs it as soon as the node
   opens. The 5-argument handle is written only when the node HAS overrides, so
-  an entry without any is byte-identical to before. The `rust` arm's install
-  seam carries no table, so a `rust` node with overrides is refused before
-  this renders (`emit::admit_and_lower`).
+  an entry without any is byte-identical to before.
+
+  GitHub #7789 -- the `rust` arm hands the same `static const` table to the
+  install seam (`nullptr, 0` when the node has none). The component's runtime
+  installs it on the node before `register` declares an entity, as the
+  `nros::main!` road does; the node borrows it for the image's lifetime, which
+  the `static` storage gives it.
 -#}
 {#-
   Issue 1535 — a Rust install wants the bare `Executor`, and this entry's
@@ -75,7 +79,14 @@
 {%- endfor %}
         };
 {%- endif %}
-        int32_t crc = __nros_component_{{ n.pkg | pkg_ident }}_install(nullptr, __rexec, nullptr, {% if n.params %}__nros_params_{{ idx }}, {{ n.params | length }}{% else %}nullptr, 0{% endif %}, {% if n.launch_name %}"{{ n.launch_name | c_str }}"{% else %}nullptr{% endif %}, {% if n.launch_namespace %}"{{ n.launch_namespace | c_str }}"{% else %}nullptr{% endif %}, {% if n.remaps %}__nros_remaps_{{ idx }}, {{ n.remaps | length }}{% else %}nullptr, 0{% endif %});
+{%- if n.qos_overrides %}
+        static const ::nros_cpp_qos_override_t __nros_qos_{{ idx }}[] = {
+{%- for q in n.qos_overrides %}
+            { "{{ q.topic | c_str }}", {{ q.role }}, {{ q.policy }}, {{ q.value }} },
+{%- endfor %}
+        };
+{%- endif %}
+        int32_t crc = __nros_component_{{ n.pkg | pkg_ident }}_install(nullptr, __rexec, nullptr, {% if n.params %}__nros_params_{{ idx }}, {{ n.params | length }}{% else %}nullptr, 0{% endif %}, {% if n.launch_name %}"{{ n.launch_name | c_str }}"{% else %}nullptr{% endif %}, {% if n.launch_namespace %}"{{ n.launch_namespace | c_str }}"{% else %}nullptr{% endif %}, {% if n.remaps %}__nros_remaps_{{ idx }}, {{ n.remaps | length }}{% else %}nullptr, 0{% endif %}, {% if n.qos_overrides %}__nros_qos_{{ idx }}, {{ n.qos_overrides | length }}{% else %}nullptr, 0{% endif %});
         if (crc != 0) {
             ::nros_cpp_report_setup_failure(nullptr, "{{ n.name|c_str }}", crc);
             return crc;

@@ -635,7 +635,63 @@ for name, decls_ in sorted(fn_compare([(p, read(p)) for p in FN_HEADERS]).items(
         file=sys.stderr,
     )
 
+# ---------------------------------------------------------------------------
+# Family 7 — the QoS-override row (GitHub #7789). A C or C++ entry hands a Rust
+# component's install seam a table of `nros_cpp_qos_override_t` (the C++
+# header) / `rclc_qos_override_t` (the C header), which the Rust side reads as
+# `nros_rmw::QoSOverrideRow` — a crate below both API crates, so it cannot name
+# either. Each API crate asserts the layout at compile time; this compares the
+# three declarations without a compile, so a field appended to one fails the
+# push lane.
+# ---------------------------------------------------------------------------
+
+ROW_HEADERS = [
+    ("packages/api/nros-cpp/include/rclcpp/detail/nros_cpp_ffi.h", "nros_cpp_qos_override_t"),
+    ("packages/api/nros-c/include/rclc/detail/nros_generated.h", "rclc_qos_override_t"),
+]
+ROW_RUST = ("packages/core/nros-rmw/src/traits.rs", "QoSOverrideRow")
+ROW_RUST_TYPES = {
+    "*const core::ffi::c_char": "const char *",
+    "u8": "uint8_t",
+    "u32": "uint32_t",
+}
+
+
+def rust_field_decls(path, name):
+    """`["<c type> <name>", ...]` for a `#[repr(C)]` Rust struct, types mapped."""
+    m = re.search(r"\npub struct %s \{(.*?)\n\}" % re.escape(name), read(path), re.S)
+    if not m:
+        sys.exit(f"check-ffi-struct-mirrors: 'struct {name}' not found in {path}")
+    out = []
+    for line in m.group(1).splitlines():
+        fm = re.match(r"\s*pub\s+([A-Za-z_]\w*)\s*:\s*(.+?),\s*$", line)
+        if not fm:
+            continue
+        ty = fm.group(2).strip()
+        if ty not in ROW_RUST_TYPES:
+            fail(f"QoS-override row: {path} :: {name}.{fm.group(1)} has type `{ty}`, "
+                 "which this gate does not map to C; add it to ROW_RUST_TYPES")
+        # The header side's normalization (`decls`), so `char *x` spacing agrees.
+        out.append(re.sub(r"\s*\*\s*", " *", f"{ROW_RUST_TYPES.get(ty, ty)} {fm.group(1)}"))
+    return out
+
+
+row_want = rust_field_decls(*ROW_RUST)
+if not row_want:
+    fail(f"QoS-override row: harvested no field from {ROW_RUST[0]} :: {ROW_RUST[1]}")
+for path, tag in ROW_HEADERS:
+    got = struct_fields(path, tag, {})
+    if got != row_want:
+        fail(f"QoS-override row DRIFTED: {path} :: {tag} against {ROW_RUST[0]} :: {ROW_RUST[1]}")
+        print(f"  {ROW_RUST[1]} (C types): {row_want}", file=sys.stderr)
+        print(f"  {tag}: {got}", file=sys.stderr)
+        print(
+            "  The row crosses the Rust component install seam as one layout.\n"
+            "  Append to all three together; never insert.",
+            file=sys.stderr,
+        )
+
 sys.exit(1 if failed else 0)
 PY
 
-echo "FFI struct mirrors in sync (qos.hpp + nros_native_sched_task_spec_t ×8 + the session spec ×3 + the entry templates' tables), and no C function is declared differently in two public headers."
+echo "FFI struct mirrors in sync (qos.hpp + nros_native_sched_task_spec_t ×8 + the session spec ×3 + the entry templates' tables + the QoS-override row ×3), and no C function is declared differently in two public headers."

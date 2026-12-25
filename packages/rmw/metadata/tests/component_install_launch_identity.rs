@@ -107,6 +107,8 @@ fn c_abi_install_names_and_remaps_the_node_as_the_launch_says() {
         c"/robot".as_ptr(),
         remaps.as_ptr(),
         1,
+        core::ptr::null(),
+        0,
     );
     assert_eq!(rc, 0, "the install must succeed");
 
@@ -153,6 +155,8 @@ fn c_abi_install_names_and_remaps_the_node_as_the_launch_says() {
         core::ptr::null(),
         bad.as_ptr(),
         1,
+        core::ptr::null(),
+        0,
     );
     assert_eq!(rc, -5, "a null remap target must be refused");
 }

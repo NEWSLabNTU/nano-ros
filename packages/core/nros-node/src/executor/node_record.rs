@@ -100,7 +100,11 @@ pub struct NodeRecord {
     /// Decoded at entity-create time by [`decode_qos_override`](nros_rmw::decode_qos_override).
     ///
     /// Empty by default: a system with no overrides pays nothing.
-    pub qos_overrides: &'static [QoSOverrideCode],
+    ///
+    /// A table, so the C-ABI rows a C or C++ entry hands a Rust component's
+    /// install seam ride here as they are, beside the codes.
+    // GitHub #7789.
+    pub qos_overrides: nros_rmw::QoSOverrideTable,
     /// phase-556 W13 -- this node's `/rosout` writer, which the executor owns.
     /// Created on the spin after the node is built (see
     /// `Executor::reconcile_rosout`) and dropped with the record, by
@@ -181,7 +185,7 @@ impl NodeRecord {
             default_sched: SchedContextId(0),
             session_idx: 0,
             rank: 0,
-            qos_overrides: &[],
+            qos_overrides: nros_rmw::QoSOverrideTable::EMPTY,
             #[cfg(feature = "rosout")]
             rosout: RosoutWriter::Pending,
             publish_gate: PublishGate::unmanaged(),
@@ -528,7 +532,7 @@ impl<'a, 'cfg, 's> NodeBuilder<'a, 'cfg, 's> {
             rank,
             // Installed after creation by `Executor::set_node_qos_overrides`
             // (the entry codegen's bake) — a builder never carries them.
-            qos_overrides: &[],
+            qos_overrides: nros_rmw::QoSOverrideTable::EMPTY,
             #[cfg(feature = "rosout")]
             rosout: RosoutWriter::Pending,
             publish_gate: PublishGate::unmanaged(),

@@ -435,11 +435,14 @@ fn typed_emit_rclcpp_shape_without_overrides_keeps_the_three_argument_handle() {
     assert!(!src.contains("__nros_qos_"), "{src}");
 }
 
-/// Issue 1854 -- a `rust` component's install seam carries no override table,
-/// so a C++ entry that would install one with overrides is REFUSED, naming the
-/// node, rather than rendered running the code's QoS.
+// GitHub #7789.
+/// A `rust` component's install seam carries the node's QoS override table:
+/// the C++ entry bakes the same `static const nros_cpp_qos_override_t[]` the
+/// other kinds get and passes it, so the node runs with the plan's QoS rather
+/// than the code's. Asserted on the table AND on the call: either half alone
+/// is the defect (once a refusal, before that a silent drop).
 #[test]
-fn typed_emit_refuses_a_rust_component_with_qos_overrides() {
+fn typed_emit_hands_a_rust_component_its_qos_overrides() {
     let mut plan = fixture_plan_typed(&[(
         "rust_pkg",
         "talker",
@@ -448,23 +451,51 @@ fn typed_emit_refuses_a_rust_component_with_qos_overrides() {
         "rust_pkg/Talker.hpp",
     )]);
     plan.nodes[0].lang = Some(Lang::Rust);
-    plan.nodes[0].qos_overrides = nros_orchestration_ir::qos_override::lower_all([(
-        "qos_overrides./chatter.publisher.depth",
-        "5",
-    )])
+    plan.nodes[0].qos_overrides = nros_orchestration_ir::qos_override::lower_all([
+        ("qos_overrides./hb.subscription.deadline", "250000000"),
+        ("qos_overrides./hb.subscription.depth", "1"),
+    ])
     .expect("fixture overrides lower");
-    let err = emit_typed(&plan).expect_err("a rust node with overrides must be refused");
-    assert!(err.contains("rust_pkg"), "{err}");
-    assert!(err.contains("qos_overrides"), "{err}");
+    let src = emit_typed(&plan).expect("a rust node with overrides renders");
     assert!(
-        !err.contains("issue 1854"),
-        "no tracker id in user text: {err}"
+        src.contains("static const ::nros_cpp_qos_override_t __nros_qos_0[] = {"),
+        "the override table must be baked;\n{src}"
     );
+    let codes: Vec<_> = plan.nodes[0]
+        .qos_overrides
+        .iter()
+        .map(|q| {
+            format!(
+                "{{ \"{}\", {}, {}, {} }},",
+                q.topic, q.role, q.policy, q.value
+            )
+        })
+        .collect();
+    for row in &codes {
+        assert!(src.contains(row.as_str()), "row `{row}` missing;\n{src}");
+    }
+    assert!(
+        src.contains(
+            "__nros_component_rust_pkg_install(nullptr, __rexec, nullptr, nullptr, 0, \"talker\", nullptr, nullptr, 0, __nros_qos_0, 2);"
+        ),
+        "the install must receive the table;\n{src}"
+    );
+    let table_at = src.find("__nros_qos_0[] = {").unwrap();
+    let call_at = src
+        .find("__nros_component_rust_pkg_install(nullptr")
+        .unwrap();
+    assert!(table_at < call_at, "the table must precede the install");
 
-    // The same node without overrides still renders: the refusal is about the
-    // table, not the kind.
+    // The same node without overrides passes none, and bakes no table.
     plan.nodes[0].qos_overrides.clear();
-    emit_typed(&plan).expect("a rust node without overrides renders");
+    let src = emit_typed(&plan).expect("a rust node without overrides renders");
+    assert!(!src.contains("__nros_qos_"), "{src}");
+    assert!(
+        src.contains(
+            "__nros_component_rust_pkg_install(nullptr, __rexec, nullptr, nullptr, 0, \"talker\", nullptr, nullptr, 0, nullptr, 0);"
+        ),
+        "{src}"
+    );
 }
 
 #[test]
@@ -2235,7 +2266,7 @@ fn rust_node_install_receives_the_unwrapped_executor() {
         "the global handle must be unwrapped before a Rust install;\n{src}"
     );
     assert!(
-        src.contains("__nros_component_rust_pkg_install(nullptr, __rexec, nullptr, nullptr, 0, \"rust_one\", nullptr, nullptr, 0);"),
+        src.contains("__nros_component_rust_pkg_install(nullptr, __rexec, nullptr, nullptr, 0, \"rust_one\", nullptr, nullptr, 0, nullptr, 0);"),
         "the Rust install must receive the unwrapped executor;\n{src}"
     );
     assert!(
@@ -2275,7 +2306,7 @@ fn rust_node_install_carries_its_launch_params() {
     );
     assert!(
         src.contains(
-            "__nros_component_rust_pkg_install(nullptr, __rexec, nullptr, __nros_params_0, 2, \"rust_one\", nullptr, nullptr, 0);"
+            "__nros_component_rust_pkg_install(nullptr, __rexec, nullptr, __nros_params_0, 2, \"rust_one\", nullptr, nullptr, 0, nullptr, 0);"
         ),
         "the Rust install must receive the node's launch params;\n{src}"
     );
@@ -2283,7 +2314,8 @@ fn rust_node_install_carries_its_launch_params() {
         src.contains(
             "int32_t __nros_component_rust_pkg_install(const void* node, void* executor, \
              void* self, const char* const* params, size_t n_params, const char* name, \
-             const char* ns, const char* const* remaps, size_t n_remaps);"
+             const char* ns, const char* const* remaps, size_t n_remaps, \
+             const ::nros_cpp_qos_override_t* qos_overrides, size_t n_qos_overrides);"
         ),
         "the install prototype must declare the params array;\n{src}"
     );
@@ -2315,7 +2347,7 @@ fn rust_node_install_carries_its_launch_identity_and_remaps() {
     );
     assert!(
         src.contains(
-            "__nros_component_rust_pkg_install(nullptr, __rexec, nullptr, nullptr, 0, \"driver\", \"/robot\", __nros_remaps_0, 1);"
+            "__nros_component_rust_pkg_install(nullptr, __rexec, nullptr, nullptr, 0, \"driver\", \"/robot\", __nros_remaps_0, 1, nullptr, 0);"
         ),
         "the Rust install must receive the launch name, namespace and remaps;\n{src}"
     );
@@ -2337,7 +2369,7 @@ fn rust_node_install_on_a_sched_task_receives_the_unwrapped_executor() {
         "a sched task's handle must be unwrapped before a Rust install;\n{src}"
     );
     assert!(
-        src.contains("__nros_component_telem_pkg_install(nullptr, __rexec, nullptr, nullptr, 0, \"telem\", nullptr, nullptr, 0);")
+        src.contains("__nros_component_telem_pkg_install(nullptr, __rexec, nullptr, nullptr, 0, \"telem\", nullptr, nullptr, 0, nullptr, 0);")
             && !src.contains("_install(nullptr, executor,"),
         "the Rust install must receive the unwrapped sched task executor;\n{src}"
     );

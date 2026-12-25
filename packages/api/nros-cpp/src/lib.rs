@@ -3430,6 +3430,31 @@ pub struct nros_cpp_qos_override_t {
     pub value: u32,
 }
 
+// GitHub #7789 -- this row crosses the Rust component install seam as
+// `nros_rmw::QoSOverrideRow`, which sits below this crate and cannot name it.
+// One layout: the same size, alignment, field offsets and field types.
+const _: () = {
+    use core::mem::{align_of, offset_of, size_of};
+    use nros_rmw::QoSOverrideRow as Row;
+    assert!(size_of::<nros_cpp_qos_override_t>() == size_of::<Row>());
+    assert!(align_of::<nros_cpp_qos_override_t>() == align_of::<Row>());
+    assert!(offset_of!(nros_cpp_qos_override_t, topic) == offset_of!(Row, topic));
+    assert!(offset_of!(nros_cpp_qos_override_t, role) == offset_of!(Row, role));
+    assert!(offset_of!(nros_cpp_qos_override_t, policy) == offset_of!(Row, policy));
+    assert!(offset_of!(nros_cpp_qos_override_t, value) == offset_of!(Row, value));
+};
+// The field TYPES, by construction: this compiles only while every field of
+// one row moves into the same-named field of the other unchanged.
+#[allow(dead_code)]
+const fn qos_override_row_fields_agree(r: nros_cpp_qos_override_t) -> nros_rmw::QoSOverrideRow {
+    nros_rmw::QoSOverrideRow {
+        topic: r.topic,
+        role: r.role,
+        policy: r.policy,
+        value: r.value,
+    }
+}
+
 pub(crate) const NROS_CPP_QOS_OVERRIDE_ROLE_PUBLISHER: u8 = 0;
 pub(crate) const NROS_CPP_QOS_OVERRIDE_ROLE_SUBSCRIPTION: u8 = 1;
 

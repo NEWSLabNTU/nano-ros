@@ -638,6 +638,15 @@ pub(super) fn cases() -> Vec<(&'static str, Plan, Emitter)> {
         ("speed".into(), "2.5".into()),
         ("frame_id".into(), "base_link".into()),
     ];
+    // GitHub #7789 -- and both directions of a Rust node's QoS override
+    // table: `rust_one` has none (`nullptr, 0`), `rust_two` one, baked as the
+    // `static const` table its install hands to the node.
+    rust_params.qos_overrides = vec![super::QoSOverrideSpec {
+        topic: "/si/verified/heartbeat".into(),
+        role: 1,
+        policy: 4,
+        value: 250,
+    }];
     out.push((
         "cpp_native_shapes",
         plan(

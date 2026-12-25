@@ -1,0 +1,5 @@
+{
+  "key": "rust:Executor::set_node_qos_override_table",
+  "verdict": "divergence",
+  "why": "the table form of `rust:Executor::set_node_qos_overrides`: one node's launch QoS overrides, given either as the baked Rust codes or as C rows (`QoSOverrideRow`, the layout of the C `nros_cpp_qos_override_t`) handed across a component install by a C or C++ entry. Same semantics and same rclcpp counterpart (`qos_overriding_options`) as the codes form; it exists so a Rust component installed by a non-Rust entry applies its overrides exactly as under `nros::main!`."
+}

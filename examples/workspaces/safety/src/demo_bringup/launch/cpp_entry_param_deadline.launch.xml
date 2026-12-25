@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- GitHub #7789: the launch file of demo_bringup's linux_cpp_entry_param_deadline
+     image. A C++ node and a Rust node, so a generated C++ entry installs the Rust
+     listener through its C-ABI install seam. The listener's contract
+     (cpp_entry_param_deadline.contract.yaml) takes its requested deadline on
+     /chatter from the `heartbeat_timeout_ms` parameter below; the C++ listener is
+     remapped off /chatter, and the talker is outside the image. -->
+<launch>
+  <node pkg="cpp_safety_listener_pkg" exec="cpp_safe_listener" name="safe_listener">
+    <remap from="/chatter" to="/cpp_chatter"/>
+  </node>
+  <node pkg="rust_deadline_listener_pkg" exec="deadline_listener" name="deadline_listener">
+    <param name="heartbeat_timeout_ms" value="4000"/>
+  </node>
+</launch>

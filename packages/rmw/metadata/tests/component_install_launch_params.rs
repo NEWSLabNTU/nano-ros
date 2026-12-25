@@ -75,6 +75,8 @@ fn c_abi_install_delivers_launch_params_to_ctx_param() {
         core::ptr::null(),
         core::ptr::null(),
         0,
+        core::ptr::null(),
+        0,
     );
     assert_eq!(rc, 0, "the install must succeed");
 
@@ -99,6 +101,8 @@ fn c_abi_install_delivers_launch_params_to_ctx_param() {
         1,
         core::ptr::null(),
         core::ptr::null(),
+        core::ptr::null(),
+        0,
         core::ptr::null(),
         0,
     );

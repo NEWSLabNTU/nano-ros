@@ -1,0 +1,45 @@
+# GitHub #7789: the interface of cpp_entry_param_deadline.launch.xml. /chatter
+# comes from a publisher outside this image at 1 Hz. Its Rust subscriber
+# requests the deadline its `heartbeat_timeout_ms` parameter states and reacts
+# to a missed one with `on_chatter_lost`, detected by that deadline (`mechanism:
+# qos`). The parameter-sourced deadline reaches the node as a
+# `qos_overrides.*` parameter, which the generated C++ entry hands the Rust
+# node's install seam as its QoS override table.
+nodes:
+  deadline_listener:
+    sub:
+      chatter:
+        qos: { depth: 1, deadline: $(param heartbeat_timeout_ms) ms }
+        fault_reaction:
+          on: [omission]
+          reaction: on_chatter_lost
+    paths:
+      on_chatter:
+        trigger: { input: [chatter] }
+        output: []
+      on_chatter_lost:
+        trigger: { input: [chatter] }
+        output: []
+  safe_listener:
+    paths:
+      on_chatter:
+        trigger: { input: [cpp_chatter] }
+        output: [safe_ok]
+    sub:
+      cpp_chatter: {}
+    pub:
+      safe_ok: {}
+
+topics:
+  /chatter:
+    type: std_msgs/msg/String
+    sub: [deadline_listener/chatter]
+    external: pub
+  /cpp_chatter:
+    type: std_msgs/msg/Int32
+    sub: [safe_listener/cpp_chatter]
+    external: pub
+  /safe_ok:
+    type: std_msgs/msg/Int32
+    pub: [safe_listener/safe_ok]
+    external: sub

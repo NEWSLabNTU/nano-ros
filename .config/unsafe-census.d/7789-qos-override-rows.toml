@@ -1,0 +1,37 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 3
+reason = "The QoS-override table crosses the Rust component install seam as C-ABI rows (#7789). nros-rmw: QoSOverrideRow is plain data whose topic pointer is only read through unsafe code, so it is Send + Sync (2 impls) and a producer can keep its table in a static; QoSOverrideTable::from_rows and row_topic are unsafe fns whose contract makes each topic a NUL-terminated string living as long as the image, read with CStr::from_ptr (3 blocks), plus 3 blocks in the two unit tests. nros: static_qos_override_rows borrows the entry's static table as 'static and validates it (1 fn, 2 blocks), and the install seam calls it (1 block)."
+
+[[change]]
+crate = "nros"
+kind = "fn"
+from = 36
+delta = 1
+reason = "The QoS-override table crosses the Rust component install seam as C-ABI rows (#7789). nros-rmw: QoSOverrideRow is plain data whose topic pointer is only read through unsafe code, so it is Send + Sync (2 impls) and a producer can keep its table in a static; QoSOverrideTable::from_rows and row_topic are unsafe fns whose contract makes each topic a NUL-terminated string living as long as the image, read with CStr::from_ptr (3 blocks), plus 3 blocks in the two unit tests. nros: static_qos_override_rows borrows the entry's static table as 'static and validates it (1 fn, 2 blocks), and the install seam calls it (1 block)."
+
+[[change]]
+crate = "nros-rmw"
+kind = "block"
+from = 21
+delta = 6
+reason = "The QoS-override table crosses the Rust component install seam as C-ABI rows (#7789). nros-rmw: QoSOverrideRow is plain data whose topic pointer is only read through unsafe code, so it is Send + Sync (2 impls) and a producer can keep its table in a static; QoSOverrideTable::from_rows and row_topic are unsafe fns whose contract makes each topic a NUL-terminated string living as long as the image, read with CStr::from_ptr (3 blocks), plus 3 blocks in the two unit tests. nros: static_qos_override_rows borrows the entry's static table as 'static and validates it (1 fn, 2 blocks), and the install seam calls it (1 block)."
+
+[[change]]
+crate = "nros-rmw"
+kind = "fn"
+from = 7
+delta = 2
+reason = "The QoS-override table crosses the Rust component install seam as C-ABI rows (#7789). nros-rmw: QoSOverrideRow is plain data whose topic pointer is only read through unsafe code, so it is Send + Sync (2 impls) and a producer can keep its table in a static; QoSOverrideTable::from_rows and row_topic are unsafe fns whose contract makes each topic a NUL-terminated string living as long as the image, read with CStr::from_ptr (3 blocks), plus 3 blocks in the two unit tests. nros: static_qos_override_rows borrows the entry's static table as 'static and validates it (1 fn, 2 blocks), and the install seam calls it (1 block)."
+
+[[change]]
+crate = "nros-rmw"
+kind = "impl"
+from = 11
+delta = 2
+reason = "The QoS-override table crosses the Rust component install seam as C-ABI rows (#7789). nros-rmw: QoSOverrideRow is plain data whose topic pointer is only read through unsafe code, so it is Send + Sync (2 impls) and a producer can keep its table in a static; QoSOverrideTable::from_rows and row_topic are unsafe fns whose contract makes each topic a NUL-terminated string living as long as the image, read with CStr::from_ptr (3 blocks), plus 3 blocks in the two unit tests. nros: static_qos_override_rows borrows the entry's static table as 'static and validates it (1 fn, 2 blocks), and the install seam calls it (1 block)."
