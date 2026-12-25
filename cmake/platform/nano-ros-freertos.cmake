@@ -374,6 +374,44 @@ if(TARGET freertos_platform AND TARGET nros_platform_freertos)
     target_link_libraries(freertos_platform INTERFACE nros_platform_freertos)
 endif()
 
+# GitHub #7706 -- the kernel's heap (`heap_tlsf.c`) and the platform shim call
+# BACK into the runtime archive: the TLSF arena (`nros_freertos_heap_*`) is
+# Rust, in `nros-platform`, linked into `libnros_cpp.a`. Nothing stated that
+# edge, so cmake put the runtime archive FIRST and the shim and kernel after
+# it, and a single-pass ld left the arena undefined. The edge goes on the two
+# static archives that make the calls (an edge on an INTERFACE target is not
+# one cmake orders by). Guarded, so an image whose app is itself a Rust
+# staticlib (it carries the arena) gets no second runtime archive (issue 1467).
+include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosRuntimeUmbrella.cmake")
+foreach(_nros_heap_caller IN ITEMS nros_platform_freertos ${FREERTOS_KERNEL_TARGET})
+    if(NOT TARGET ${_nros_heap_caller})
+        continue()
+    endif()
+    get_target_property(_nros_hc_type ${_nros_heap_caller} TYPE)
+    get_target_property(_nros_hc_imported ${_nros_heap_caller} IMPORTED)
+    if(_nros_hc_type STREQUAL "STATIC_LIBRARY" AND NOT _nros_hc_imported)
+        nros_link_runtime_umbrella(${_nros_heap_caller} INTERFACE)
+    endif()
+endforeach()
+# ...and the forward edge, which was only implied: the runtime archive calls
+# the shim (`nros_platform_*`) and the kernel (zenoh-pico's FreeRTOS system
+# layer). With both edges stated the three archives are one cycle, and cmake
+# repeats the cycle on the link line, so every reference meets its definition.
+# Stating only the back edge moved the runtime archive behind the kernel and
+# broke the forward references instead.
+# The edge is published as a global property as well, because the umbrella's
+# archive is not always `nros_cpp-static`: a workspace with Rust nodes swaps in
+# `nros_ws_runtime-static` (NanoRosRuntimeCrate.cmake), which applies the same
+# list when it takes the archive's place.
+if(TARGET nros_platform_freertos)
+    set_property(GLOBAL APPEND PROPERTY NROS_RUNTIME_ARCHIVE_PLATFORM_LINKS
+        nros_platform_freertos)
+    if(TARGET nros_cpp-static)
+        set_property(TARGET nros_cpp-static APPEND PROPERTY
+            INTERFACE_LINK_LIBRARIES nros_platform_freertos)
+    endif()
+endif()
+
 add_library(nros_platform_freertos_iface INTERFACE)
 if(TARGET freertos_platform)
     target_link_libraries(nros_platform_freertos_iface INTERFACE freertos_platform)
