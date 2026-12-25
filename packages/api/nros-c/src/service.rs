@@ -2870,29 +2870,6 @@ mod verification {
 
     #[kani::proof]
     #[kani::unwind(5)]
-    fn service_init_uninit_node() {
-        let svc_name = b"/add_two_ints\0";
-        let type_info = dummy_service_type();
-        let node = crate::node::rcl_get_zero_initialized_node();
-
-        // Node is UNINITIALIZED → NOT_INIT
-        let mut svc = rcl_get_zero_initialized_service();
-        assert_eq!(
-            unsafe {
-                rclc_service_init_with_qos(
-                    &mut svc,
-                    &node,
-                    &type_info,
-                    svc_name.as_ptr() as *const core::ffi::c_char,
-                    ptr::null(),
-                )
-            },
-            RCL_RET_NOT_INIT,
-        );
-    }
-
-    #[kani::proof]
-    #[kani::unwind(5)]
     fn service_zero_initialized_state() {
         let svc = rcl_get_zero_initialized_service();
         assert_eq!(

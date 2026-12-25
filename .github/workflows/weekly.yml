@@ -336,9 +336,10 @@ jobs:
 
   # ===== verify-kani (#6653, #7381, #7387) =====
   #
-  # The Kani harnesses: `just verify-kani`, the six crates it runs, including
-  # the real-time compiler's merge arithmetic (`nros-rt-ir`'s
-  # `src/merge/proofs.rs`, #6653). nros-c is excluded and tracked (#7386). Kani is not in the CI image, and
+  # The Kani harnesses: `just verify-kani`, every crate that holds one: six
+  # plain ones, including the real-time compiler's merge arithmetic
+  # (`nros-rt-ir`'s `src/merge/proofs.rs`, #6653), then nros-rmw with
+  # `safety-e2e` and nros-c with its test harness (#7386). Kani is not in the CI image, and
   # provisioning the pinned prover (`just verification kani`: a `cargo
   # install` plus `cargo kani setup`) costs more than most harness sets take,
   # so they run here rather than per pull request. Until #7381 this lane ran
