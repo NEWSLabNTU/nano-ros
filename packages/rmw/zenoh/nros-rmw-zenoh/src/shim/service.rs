@@ -297,8 +297,11 @@ pub(super) struct ServiceBuffer {
     /// SERVED by, which the reply-slot table is keyed on. A header is its own
     /// queryable's, except a node's lifecycle services, which share the node's
     /// one queryable (see [`LifecycleGroup`]); so the header index is not the
-    /// queryable handle. -1 until the queryable is declared.
-    pub(super) queryable: core::sync::atomic::AtomicI32,
+    /// queryable handle. Stored as `handle + 1`, 0 until the queryable is
+    /// declared, so an unused header is all zeroes and `SERVICE_BUFFERS` can
+    /// sit in `.bss`; read and written through [`ServiceBuffer::queryable`]
+    /// and [`ServiceBuffer::set_queryable`].
+    queryable_plus_one: core::sync::atomic::AtomicI32,
     /// phase-461 W4 -- what this queryable's inbox dropped, counted by the
     /// producer. See [`InboxDrops`].
     pub(super) drops: InboxDrops,
@@ -312,9 +315,20 @@ impl ServiceBuffer {
             tail: AtomicUsize::new(0),
             waker: super::WakeCell::new(),
             session: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),
-            queryable: core::sync::atomic::AtomicI32::new(-1),
+            queryable_plus_one: core::sync::atomic::AtomicI32::new(0),
             drops: InboxDrops::new(),
         }
+    }
+
+    /// The serving queryable's handle; negative until it is declared.
+    pub(super) fn queryable(&self, order: Ordering) -> i32 {
+        self.queryable_plus_one.load(order) - 1
+    }
+
+    /// Store the serving queryable's handle; a negative one stores none.
+    pub(super) fn set_queryable(&self, handle: i32, order: Ordering) {
+        self.queryable_plus_one
+            .store(handle.max(-1).saturating_add(1), order);
     }
 }
 
@@ -844,7 +858,7 @@ fn leave_lifecycle_group(
                 }
                 entry.members[ep].store(0, Ordering::Release);
             }
-            entry.queryable.store(-1, Ordering::Release);
+            entry.set_queryable(-1, Ordering::Release);
             entry.in_use.store(false, Ordering::Release);
             slots.release();
         } else if entry.members[endpoint].load(Ordering::Acquire) == buffer_index + 1 {
@@ -1063,7 +1077,7 @@ fn deliver(buffer_index: usize, payload: *const u8, payload_len: usize) {
     // targets, where AtomicSeqCounter is AtomicI32). Reply-slot indices are
     // small and fit. Symmetric with the `.into()` widening on load.
     let session = buffer.session.load(Ordering::Acquire);
-    let queryable = buffer.queryable.load(Ordering::Acquire);
+    let queryable = buffer.queryable(Ordering::Acquire);
     if queryable < 0 {
         // Still being declared; see `new_with_inbox`. `admit` only read the
         // tail, so returning here publishes nothing.
@@ -1133,8 +1147,11 @@ pub(super) struct LifecycleGroup {
     /// image colliding (about 1 in 4e9) is not silent: the second node's
     /// services meet the first's members and are refused as duplicates.
     node: portable_atomic::AtomicU32,
-    /// The C shim's handle of the node's queryable.
-    queryable: portable_atomic::AtomicI32,
+    /// The C shim's handle of the node's queryable, as `handle + 1` (0 =
+    /// none), so an unused group is all zeroes and the table sits in `.bss`
+    /// rather than costing flash. Read and written through
+    /// [`LifecycleGroup::queryable`] and [`LifecycleGroup::set_queryable`].
+    queryable_plus_one: portable_atomic::AtomicI32,
     /// Each endpoint's request header, as `buffer index + 1` (0 = absent).
     members: [AtomicUsize; 5],
     /// GitHub #7500 -- a member dropped while the group's queryable can still
@@ -1151,11 +1168,22 @@ impl LifecycleGroup {
         Self {
             in_use: AtomicBool::new(false),
             node: portable_atomic::AtomicU32::new(0),
-            queryable: portable_atomic::AtomicI32::new(-1),
+            queryable_plus_one: portable_atomic::AtomicI32::new(0),
             members: [const { AtomicUsize::new(0) }; 5],
             retired: [const { portable_atomic::AtomicU32::new(0) }; 5],
             drop_lock: AtomicBool::new(false),
         }
+    }
+
+    /// The queryable's handle; negative when there is none.
+    fn queryable(&self, order: Ordering) -> i32 {
+        self.queryable_plus_one.load(order) - 1
+    }
+
+    /// Store the queryable's handle; a negative one stores none.
+    fn set_queryable(&self, handle: i32, order: Ordering) {
+        self.queryable_plus_one
+            .store(handle.max(-1).saturating_add(1), order);
     }
 
     /// Run `f` holding this group's drop lock.
@@ -1269,7 +1297,7 @@ fn lifecycle_group_for(session_index: usize, node: u32) -> Option<(usize, bool)>
             .is_ok()
         {
             e.node.store(node, Ordering::Release);
-            e.queryable.store(-1, Ordering::Release);
+            e.set_queryable(-1, Ordering::Release);
             for m in &e.members {
                 m.store(0, Ordering::Release);
             }
@@ -1532,7 +1560,7 @@ impl ZenohServiceServer {
             .get()
             .session
             .store(context.handle(), Ordering::Release);
-        header.get().queryable.store(-1, Ordering::Release);
+        header.get().set_queryable(-1, Ordering::Release);
 
         let slots = ServerSlots {
             session_index,
@@ -1552,7 +1580,7 @@ impl ZenohServiceServer {
                 endpoint,
             ) {
                 Ok((queryable, handle, group)) => {
-                    header.get().queryable.store(handle, Ordering::Release);
+                    header.get().set_queryable(handle, Ordering::Release);
                     Ok(Self::assemble(
                         context,
                         queryable,
@@ -1596,7 +1624,7 @@ impl ZenohServiceServer {
             TransportError::from(e)
         })?;
         let handle = queryable.handle();
-        header.get().queryable.store(handle, Ordering::Release);
+        header.get().set_queryable(handle, Ordering::Release);
 
         Ok(Self::assemble(
             context,
@@ -1688,7 +1716,7 @@ impl ZenohServiceServer {
             ));
         }
         if !fresh {
-            let handle = entry.queryable.load(Ordering::Acquire);
+            let handle = entry.queryable(Ordering::Acquire);
             if handle < 0 {
                 entry.members[endpoint].store(0, Ordering::Release);
                 return Err(TransportError::Backend(
@@ -1730,7 +1758,7 @@ impl ZenohServiceServer {
             TransportError::from(e)
         })?;
         let handle = queryable.handle();
-        entry.queryable.store(handle, Ordering::Release);
+        entry.set_queryable(handle, Ordering::Release);
         Ok((Some(queryable), handle, group))
     }
 

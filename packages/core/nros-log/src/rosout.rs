@@ -99,7 +99,10 @@ struct Pending {
     severity: Severity,
     logger_name: heapless::String<NAME_CAP>,
     message: heapless::String<MSG_CAP>,
-    file: &'static str,
+    /// `None` until a record is written: an empty `&str` has a non-null
+    /// pointer, which would put every slot in `.data` (flash) rather than
+    /// `.bss`.
+    file: Option<&'static str>,
     line: u32,
     timestamp_ns: u64,
 }
@@ -107,10 +110,12 @@ struct Pending {
 impl Pending {
     const fn new() -> Self {
         Self {
-            severity: Severity::Info,
+            // `Trace` is 0, so an empty slot is all zeroes and SLOTS lands in
+            // `.bss`; a slot's severity is written before it is ready.
+            severity: Severity::Trace,
             logger_name: heapless::String::new(),
             message: heapless::String::new(),
-            file: "",
+            file: None,
             line: 0,
             timestamp_ns: 0,
         }
@@ -379,7 +384,7 @@ fn enqueue(record: &Record<'_>) -> bool {
         .push_str(clip(record.logger_name, NAME_CAP));
     pending.message.clear();
     let _ = pending.message.push_str(clip(record.message, MSG_CAP));
-    pending.file = record.file;
+    pending.file = Some(record.file);
     pending.line = record.line;
     pending.timestamp_ns = record.timestamp_ns;
     slot.ready.store(1, Ordering::Release);
@@ -436,7 +441,7 @@ pub fn drain(deliver: &mut dyn FnMut(&Record<'_>)) -> usize {
                 severity: pending.severity,
                 logger_name: pending.logger_name.as_str(),
                 message: pending.message.as_str(),
-                file: pending.file,
+                file: pending.file.unwrap_or(""),
                 line: pending.line,
                 timestamp_ns: pending.timestamp_ns,
             };
