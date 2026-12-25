@@ -207,7 +207,7 @@ fn a_case_decodes_as_rta_check_reads_it() {
             [json!({"id": "x", "task": 0, "answer": "bounded"})]
         );
     }
-    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":4"#))[0]["error"].is_string());
+    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":5"#))[0]["error"].is_string());
 }
 
 /// The differential: every case of `tests/data/rta_check/cases.jsonl`,
@@ -406,7 +406,7 @@ fn a_tail_cost_decodes_only_in_format_2_and_once_per_level() {
     let c = Case::parse(&case(3, r#","tail_cost":[{"level":0,"cost":1}]"#)).unwrap();
     assert_eq!(c.tail_cost.as_ref().map(|t| t.of(0)), Some(1));
     // A format this port does not know.
-    assert!(Case::parse(&case(4, "")).is_err());
+    assert!(Case::parse(&case(5, "")).is_err());
 }
 
 // ---------------------------------------------------------------------------
@@ -578,4 +578,292 @@ fn lock_facts_decode_only_in_format_3() {
         ))
         .is_err()
     );
+}
+
+// ---------------------------------------------------------------------------
+// Each task's own tail, `R` to the end of the callback (rlm #129, format 4):
+// the examples of `Check/OwnTailExample.lean` (nano-ros's d2), each proved
+// there by `decide`.
+
+/// `OwnTailExample.facts`: d2 with a tail stated.
+fn own_facts() -> CoreFacts {
+    CoreFacts {
+        tasks: vec![
+            t(0, 0, 0, 20, 100, 0),
+            t(0, 1, 0, 10, 200, 0),
+            t(1, 0, 1, 10, 400, 0),
+        ],
+        locks: Some(false),
+        tail: Some(true),
+        slot: Some(vec![0, 1, 2]),
+        lock_facts: Vec::new(),
+        nested: None,
+    }
+}
+
+/// `OwnTailExample.tc`: `/x/a`'s component ticks for 30, the others not at
+/// all.
+fn own_tc() -> TaskTail {
+    TaskTail::new(vec![30, 0, 0])
+}
+
+/// `OwnTailExample.found`: the fixed points over the charged costs.
+fn own_found() -> Vec<Found> {
+    vec![
+        fd(10, 60, &[10], &[30]),
+        fd(0, 60, &[50], &[60]),
+        fd(0, 70, &[60], &[70]),
+    ]
+}
+
+#[test]
+fn the_examples_of_answer_own_tail() {
+    let (f, tc, w) = (own_facts(), own_tc(), own_found());
+    let bound = [90, 60, 70];
+    for i in 0..3 {
+        assert_eq!(
+            answer_own_tail(&f, Some(&tc), None, i, &w[i], Nominal, bound[i]).unwrap(),
+            Bounded,
+            "task {i}"
+        );
+        assert_eq!(
+            answer_all_own_tail(&f, Some(&tc), None, &w, Nominal, &bound, i).unwrap(),
+            Bounded,
+            "task {i}, whole core"
+        );
+    }
+    // One below each least R is not shown.
+    for (i, r) in [(0, 29), (1, 59), (2, 69)] {
+        assert_eq!(
+            answer_own_tail(&f, Some(&tc), None, i, &w[i], Nominal, r).unwrap(),
+            NotShown,
+            "task {i} at {r}"
+        );
+    }
+    // To the end of the tail, `/x/a`'s own job carries its tail, and 30 is
+    // not enough.
+    assert_eq!(
+        answer_task_tail(&f, Some(&tc), None, 0, &w[0], Nominal, 30).unwrap(),
+        NotShown
+    );
+    // A task with a tail that holds a more urgent level than its own is
+    // refused.
+    let mut held = own_facts();
+    held.tasks[2].task.threshold = 0;
+    assert_eq!(
+        answer_own_tail(
+            &held,
+            Some(&TaskTail::new(vec![5; 3])),
+            None,
+            0,
+            &w[0],
+            Nominal,
+            90
+        )
+        .unwrap(),
+        Unanalysable(Why::Tail)
+    );
+    // With no tail costs, a stated tail stays refused.
+    assert_eq!(
+        answer_own_tail(&f, None, None, 0, &w[0], Nominal, 90).unwrap(),
+        Unanalysable(Why::Tail)
+    );
+}
+
+#[test]
+fn a_bound_to_the_callback_refuses_a_level_that_bursts() {
+    let w = own_found();
+    let f = with(own_facts(), |m, t| t.bursts = Some(m == 1));
+    let bound = [90, 60, 70];
+    assert_eq!(
+        answer_all_own_tail(&f, Some(&own_tc()), None, &w, Nominal, &bound, 0).unwrap(),
+        Unanalysable(Why::Burst)
+    );
+}
+
+#[test]
+fn a_task_tail_decodes_only_in_format_4_and_needs_r_ends() {
+    let case = |format: u64, extra: &str, r_ends: &str| {
+        format!(
+            r#"{{"format":{format},"id":"o","facts":{{"tasks":[{{"level":0,"rank":0,"threshold":0,"cost":1,"period":10,"jitter":0,"budgeted":false,"suspends":false,"waits":false,"bursts":false}}],"locks":false,"tail":true,"slot":[0]{extra}}}{r_ends},"origin":"nominal","check":"answer","claims":[{{"task":0,"R":1,"found":{{"blocking":0,"length":3,"starts":[0],"ends":[1]}}}}]}}"#
+        )
+    };
+    let tt = r#","tail_cost":[{"task":0,"cost":2}]"#;
+    // To the callback, 1 passes; to the tail it does not.
+    let c = Case::parse(&case(4, tt, r#","r_ends":"callback""#)).unwrap();
+    assert_eq!(c.task_tail.as_ref().map(|t| t.of(0)), Some(2));
+    assert_eq!(c.check()[0].1, Ok(Bounded));
+    let c = Case::parse(&case(4, tt, r#","r_ends":"tail""#)).unwrap();
+    assert_eq!(c.check()[0].1, Ok(NotShown));
+    // `r_ends` is required in format 4 and refused before it.
+    assert!(
+        Case::parse(&case(4, tt, ""))
+            .unwrap_err()
+            .contains("r_ends: missing")
+    );
+    assert!(Case::parse(&case(4, tt, r#","r_ends":null"#)).is_err());
+    assert!(
+        Case::parse(&case(3, "", r#","r_ends":"tail""#))
+            .unwrap_err()
+            .contains("formats 1 to 3")
+    );
+    assert!(Case::parse(&case(4, tt, r#","r_ends":"pass""#)).is_err());
+    // A level-keyed cost in format 4, a task-keyed one before it, a task
+    // past the core and a task named twice are refused.
+    let r = r#","r_ends":"tail""#;
+    let e = Case::parse(&case(4, r#","tail_cost":[{"level":0,"cost":2}]"#, r)).unwrap_err();
+    assert!(e.contains("format 4 states each task's tail"), "{e}");
+    assert!(Case::parse(&case(3, tt, "")).is_err());
+    let e = Case::parse(&case(4, r#","tail_cost":[{"task":1,"cost":2}]"#, r)).unwrap_err();
+    assert!(e.contains("1 is not < 1"), "{e}");
+    let e = Case::parse(&case(
+        4,
+        r#","tail_cost":[{"task":0,"cost":2},{"task":0,"cost":1}]"#,
+        r,
+    ))
+    .unwrap_err();
+    assert!(e.contains("already has a tail cost"), "{e}");
+}
+
+// The examples of rlm's `Check/TailLockExample.lean` (nano-ros's d5: a less
+// urgent level's tail run under the executor's lock), each proved there by
+// `decide`.
+
+/// `TailLockExample.facts`, with task 1's section on the ceiling-0 lock.
+fn tail_lock_facts(section: u64, taker: usize) -> CoreFacts {
+    CoreFacts {
+        tasks: vec![t(0, 0, 0, 10, 100, 0), t(1, 0, 1, 20, 1000, 0)],
+        locks: Some(true),
+        tail: Some(true),
+        slot: Some(vec![0, 1]),
+        lock_facts: vec![LockFacts {
+            protocol: Protocol::Ceiling,
+            ceiling: 0,
+            takers: vec![(taker, Some(section))],
+        }],
+        nested: Some(false),
+    }
+}
+
+fn tl(hold: Option<TailHold>, handoff: Option<bool>) -> TailLock {
+    TailLock {
+        lock: 0,
+        hold,
+        handoff,
+    }
+}
+
+#[test]
+fn the_examples_of_tail_lock_example() {
+    use TailHold::{PerPiece, WholeTail};
+    let f = tail_lock_facts(70, 1);
+    let tc = TaskTail::new(vec![0, 50]);
+    let whole = tl(Some(WholeTail), Some(false));
+    let w = [fd(70, 80, &[70], &[80]), fd(0, 80, &[10], &[30])];
+    let bound = [80, 30];
+    for i in 0..2 {
+        assert_eq!(
+            answer_all_own_tail(&f, Some(&tc), Some(&whole), &w, Nominal, &bound, i).unwrap(),
+            Bounded,
+            "task {i}"
+        );
+    }
+    let own = |f: &CoreFacts, l: &TailLock, w: &Found, r| {
+        answer_own_tail(f, Some(&tc), Some(l), 0, w, Nominal, r).unwrap()
+    };
+    // One below `/h/h`'s least bound is not shown: the hold is charged.
+    assert_eq!(own(&f, &whole, &w[0], 79), NotShown);
+    // To the end of its tail, `/l/l`'s job ends by 80.
+    assert_eq!(
+        answer_task_tail(
+            &f,
+            Some(&tc),
+            Some(&whole),
+            1,
+            &fd(0, 80, &[10], &[80]),
+            Nominal,
+            80
+        )
+        .unwrap(),
+        Bounded
+    );
+    // A blocking below the hold is not shown.
+    assert_eq!(own(&f, &whole, &fd(69, 79, &[69], &[79]), 80), NotShown);
+    // Held whole, a section below the callback and the whole tail is refused.
+    let f50 = tail_lock_facts(50, 1);
+    let w50 = fd(50, 60, &[50], &[60]);
+    assert_eq!(own(&f50, &whole, &w50, 60), Unanalysable(Why::Tail));
+    // Let go per piece with a handoff, the section is the hold work and one
+    // piece, 50 here, and `/h/h`'s bound is 60.
+    assert_eq!(
+        own(&f50, &tl(Some(PerPiece), Some(true)), &w50, 60),
+        Bounded
+    );
+    // Per piece with no handoff, the whole hold again.
+    assert_eq!(
+        own(&f50, &tl(Some(PerPiece), Some(false)), &w50, 60),
+        Unanalysable(Why::Tail)
+    );
+    // An unstated handoff, or hold, is a missing fact.
+    assert_eq!(
+        own(&f, &tl(Some(WholeTail), None), &w[0], 80),
+        Unanalysable(Why::Tail)
+    );
+    assert_eq!(
+        own(&f, &tl(None, Some(false)), &w[0], 80),
+        Unanalysable(Why::Tail)
+    );
+    // So is a tail whose task is no taker of the lock.
+    assert_eq!(
+        own(&tail_lock_facts(0, 0), &whole, &w[0], 80),
+        Unanalysable(Why::Tail)
+    );
+    // Without the tail lock, `/l/l`'s tail holds its own level and blocks
+    // nothing above it: the lock's section still does.
+    assert_eq!(
+        answer_own_tail(&f, Some(&tc), None, 0, &w[0], Nominal, 80).unwrap(),
+        Bounded
+    );
+}
+
+#[test]
+fn a_tail_lock_decodes_only_in_format_4_and_names_a_stated_lock() {
+    let case = |format: u64, extra: &str| {
+        format!(
+            r#"{{"format":{format},"id":"tl","facts":{{"tasks":[{{"level":0,"rank":0,"threshold":0,"cost":10,"period":100,"jitter":0,"budgeted":false,"suspends":false,"waits":false,"bursts":false}},{{"level":1,"rank":0,"threshold":1,"cost":20,"period":1000,"jitter":0,"budgeted":false,"suspends":false,"waits":false,"bursts":false}}],"locks":true,"tail":true,"slot":[0,1],"lock_facts":[{{"protocol":"ceiling","ceiling":0,"takers":[{{"task":1,"section":70}}]}}],"nested":false{extra}}},"r_ends":"callback","origin":"nominal","check":"answer","claims":[{{"task":0,"R":80,"found":{{"blocking":70,"length":80,"starts":[70],"ends":[80]}}}}]}}"#
+        )
+    };
+    let tc = r#","tail_cost":[{"task":1,"cost":50}]"#;
+    let c = Case::parse(&case(
+        4,
+        &format!(r#"{tc},"tail_lock":{{"lock":0,"hold":"whole_tail","handoff":false}}"#),
+    ))
+    .unwrap();
+    assert_eq!(
+        c.tail_lock,
+        Some(tl(Some(TailHold::WholeTail), Some(false)))
+    );
+    assert_eq!(c.check()[0].1, Ok(Bounded));
+    // Null hold and handoff are not stated.
+    let c = Case::parse(&case(
+        4,
+        &format!(r#"{tc},"tail_lock":{{"lock":0,"hold":null}}"#),
+    ))
+    .unwrap();
+    assert_eq!(c.tail_lock, Some(tl(None, None)));
+    assert_eq!(c.check()[0].1, Ok(Unanalysable(Why::Tail)));
+    // A lock past `lock_facts`, a hold nobody wrote.
+    let e = Case::parse(&case(4, &format!(r#"{tc},"tail_lock":{{"lock":1}}"#))).unwrap_err();
+    assert!(e.contains("1 is not < 1"), "{e}");
+    assert!(
+        Case::parse(&case(
+            4,
+            &format!(r#"{tc},"tail_lock":{{"lock":0,"hold":"half"}}"#)
+        ))
+        .is_err()
+    );
+    // Not before format 4 (r_ends is refused there too, so drop the tail).
+    let f3 = case(3, r#","tail_lock":{"lock":0}"#).replace(r#""r_ends":"callback","#, "");
+    let e = Case::parse(&f3).unwrap_err();
+    assert!(e.contains("facts.tail_lock: formats 1 to 3"), "{e}");
 }

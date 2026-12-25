@@ -44,20 +44,23 @@
 //! cannot compute is refused with that reason, and never reads as
 //! `not_shown`.
 
-// The port follows rlm at v0.3.68 (bc2bfdc). Lock facts came in with rlm
+// The port follows rlm at v0.3.69 (4fbc921). The own tail and the tail lock
+// (format 4) came in with rlm #129. Lock facts came in with rlm
 // #124 (ceiling protocol, then priority inheritance); `Check/Tail.lean` came
 // in at 2e920e5 (rlm #123); `CoreFacts.slot` at 2300e4f, and
 // `lake exe rta-check` at a8eb06b (rlm #115).
 
 /// The rlm revision this port follows, and that the committed Lean answers
 /// (`tests/data/rta_check/lean-answers.jsonl`) were made at.
-pub const RLM_REVISION: &str = "v0.3.68";
+pub const RLM_REVISION: &str = "v0.3.69";
 
-// Format 2 came with rlm #123, format 3 with rlm #124.
+// Format 2 came with rlm #123, format 3 with rlm #124, format 4 with rlm #129.
 /// The `rta-check` case format versions [`Case::parse`] reads. Version 2
 /// adds `facts.tail_cost`; version 3 adds `facts.lock_facts` and
-/// `facts.nested`. Any other version is refused, never read as one of these.
-pub const CASE_FORMATS: [u64; 3] = [1, 2, 3];
+/// `facts.nested`; version 4 states each task's own tail cost, the lock the
+/// tails run under (`facts.tail_lock`) and where `R` ends (`r_ends`). Any
+/// other version is refused, never read as one of these.
+pub const CASE_FORMATS: [u64; 4] = [1, 2, 3, 4];
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -401,6 +404,21 @@ impl Core<'_> {
     /// `Check.solves`: the inequalities of `Rta.SolvesShared` with the count
     /// `x`, and the bound `r`.
     fn solves(&self, i: usize, x: &[u128], w: &Found, o: Origin, r: u128) -> Calc<bool> {
+        self.solves_up_to(i, x, w, o, r, u128::from(self.t(i).cost))
+    }
+
+    /// `Check.solvesUpTo`: [`Core::solves`] with `p` in place of the task's
+    /// cost in the finish only. Every earlier job of the task still counts at
+    /// the task's cost.
+    fn solves_up_to(
+        &self,
+        i: usize,
+        x: &[u128],
+        w: &Found,
+        o: Origin,
+        r: u128,
+        p: u128,
+    ) -> Calc<bool> {
         let s = |q: usize| u128::from(w.starts.get(q).copied().unwrap_or(0));
         let f = |q: usize| u128::from(w.ends.get(q).copied().unwrap_or(0));
         let t = *self.t(i);
@@ -462,7 +480,7 @@ impl Core<'_> {
                 return Ok(false);
             }
             let end_bound = add(
-                add(sq, cost)?,
+                add(sq, p)?,
                 self.sum_over(
                     |m| self.preempts(i, m),
                     |m| {
@@ -671,6 +689,32 @@ impl CoreFacts {
     }
 }
 
+/// `Check.answerUpTo`: [`answer`] with the finish of task `i`'s job asked
+/// for `p` units of service only.
+fn answer_up_to(
+    f: &CoreFacts,
+    i: usize,
+    w: &Found,
+    o: Origin,
+    r: u64,
+    p: u64,
+) -> Result<Answer, CheckError> {
+    if let Some(why) = f.excluded(i) {
+        return Ok(Answer::Unanalysable(why));
+    }
+    let Some(c) = f.core() else {
+        return Ok(Answer::Unanalysable(Why::Invalid));
+    };
+    let x = f.behind_count(&c, i, w.length)?;
+    Ok(
+        if c.solves_up_to(i, &x, w, o, u128::from(r), u128::from(p))? {
+            Answer::Bounded
+        } else {
+            Answer::NotShown
+        },
+    )
+}
+
 /// **The check**, `Check.answer`: does `r` bound task `i`'s response from the
 /// release `o` names? A level where a callback may burst is
 /// [`Why::Burst`] here; [`answer_all`] judges it.
@@ -850,6 +894,258 @@ pub fn answer_all_tail(
 }
 
 // ---------------------------------------------------------------------------
+// Each task's own tail, and a bound to the end of the callback: rlm's
+// `Check/OwnTail.lean` (rlm #129).
+
+/// Each task's own tail cost, the `tc : Fin n → Nat` of `Check/OwnTail.lean`:
+/// the tail a job of the task causes (its component's tick plus the
+/// executor's hold work), kernel overheads included. One entry per task of
+/// the core; 0 says its jobs cause no tail.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskTail {
+    costs: Vec<u64>,
+}
+
+impl TaskTail {
+    /// The costs, one per task, in task order.
+    #[must_use]
+    pub fn new(costs: Vec<u64>) -> Self {
+        Self { costs }
+    }
+
+    /// Task `m`'s tail cost; 0 past the list.
+    #[must_use]
+    pub fn of(&self, m: usize) -> u64 {
+        self.costs.get(m).copied().unwrap_or(0)
+    }
+}
+
+/// The event a bound `R` ends at (rta-check format 4's `r_ends`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum REnds {
+    /// The end of the job's tail: [`answer_task_tail`].
+    Tail,
+    /// The end of the callback, the event nano-ros reports deadlines on:
+    /// [`answer_own_tail`].
+    Callback,
+}
+
+/// How the executor holds its lock over a tail, `Check.TailHold`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum TailHold {
+    /// The lock is let go after each piece of the tail.
+    #[serde(rename = "per_piece")]
+    PerPiece,
+    /// The lock is held over the whole tail.
+    #[serde(rename = "whole_tail")]
+    WholeTail,
+}
+
+/// The lock a core's tails run under, `Check.TailLock`: one executor's lock,
+/// shared by the levels it serves, stated as one of
+/// [`CoreFacts::lock_facts`] with its ceiling at the most urgent level that
+/// shares it and each task whose jobs cause a tail among its takers. `None`
+/// is not stated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TailLock {
+    /// Its place in [`CoreFacts::lock_facts`].
+    pub lock: usize,
+    pub hold: Option<TailHold>,
+    /// Whether letting the lock go hands it to the most urgent job that waits
+    /// for it.
+    pub handoff: Option<bool>,
+}
+
+impl CoreFacts {
+    /// `tailLockOk`: every task with a tail cost is a taker of the tail lock
+    /// with a stated section, holds its ceiling (as urgent as its threshold
+    /// or more) while it runs its tail, and that section covers its longest
+    /// hold: per piece with a handoff, the hold work plus one piece, as
+    /// stated; otherwise the callback in progress and the whole tail (task
+    /// `m`'s cost plus its tail cost). `hold` and `handoff` must be stated.
+    #[must_use]
+    pub fn tail_lock_ok(&self, tc: &TaskTail, tl: &TailLock) -> bool {
+        let (Some(k), Some(hold), Some(handoff)) =
+            (self.lock_facts.get(tl.lock), tl.hold, tl.handoff)
+        else {
+            return false;
+        };
+        self.tasks.iter().enumerate().all(|(m, t)| {
+            tc.of(m) == 0
+                || match k.takers.iter().find(|p| p.0 == m).and_then(|p| p.1) {
+                    None => false,
+                    Some(sec) => {
+                        k.ceiling <= t.task.threshold
+                            && (hold == TailHold::PerPiece && handoff
+                                || u128::from(t.task.cost) + u128::from(tc.of(m))
+                                    <= u128::from(sec))
+                    }
+                }
+        })
+    }
+
+    /// `tailsHeld`: each tail at its own task's level ([`Self::task_tails_hold`]),
+    /// or, where the tails' lock is stated, under it ([`Self::tail_lock_ok`]).
+    #[must_use]
+    pub fn tails_held(&self, tc: &TaskTail, tl: Option<&TailLock>) -> bool {
+        match tl {
+            None => self.task_tails_hold(tc),
+            Some(tl) => self.tail_lock_ok(tc, tl),
+        }
+    }
+
+    /// `CoreFacts.withTaskTail`: each task's own tail charged to its cost,
+    /// and so no tail left over. A cost past `u64` is
+    /// [`CheckError::TooLarge`].
+    pub fn with_task_tail(&self, tc: &TaskTail) -> Result<Self, CheckError> {
+        let mut f = self.clone();
+        for (m, t) in f.tasks.iter_mut().enumerate() {
+            t.task.cost = t
+                .task
+                .cost
+                .checked_add(tc.of(m))
+                .ok_or(CheckError::TooLarge)?;
+        }
+        f.tail = Some(false);
+        Ok(f)
+    }
+
+    /// `taskTailsHold`: every task with a tail cost has its threshold at its
+    /// level, so the level its tail holds is its own.
+    #[must_use]
+    pub fn task_tails_hold(&self, tc: &TaskTail) -> bool {
+        self.tasks
+            .iter()
+            .enumerate()
+            .all(|(m, t)| tc.of(m) == 0 || t.task.threshold == t.task.level)
+    }
+}
+
+/// **The check with each task's own tail, `R` to the end of the tail**,
+/// `Check.answerTaskTail`: [`answer_tail`] with the cost per task.
+pub fn answer_task_tail(
+    f: &CoreFacts,
+    tc: Option<&TaskTail>,
+    tl: Option<&TailLock>,
+    i: usize,
+    w: &Found,
+    o: Origin,
+    r: u64,
+) -> Result<Answer, CheckError> {
+    f.check_shape()?;
+    if i >= f.tasks.len() {
+        return Err(CheckError::NoTask(i, f.tasks.len()));
+    }
+    match (f.tail, tc) {
+        (Some(true), Some(t)) => {
+            if f.tails_held(t, tl) {
+                answer(&f.with_task_tail(t)?, i, w, o, r)
+            } else {
+                Ok(Answer::Unanalysable(Why::Tail))
+            }
+        }
+        _ => answer(f, i, w, o, r),
+    }
+}
+
+/// [`answer_all`] with each task's own tail, `R` to the end of the tail,
+/// `Check.answerAllTaskTail`.
+pub fn answer_all_task_tail(
+    f: &CoreFacts,
+    tc: Option<&TaskTail>,
+    tl: Option<&TailLock>,
+    w: &[Found],
+    o: Origin,
+    r: &[u64],
+    i: usize,
+) -> Result<Answer, CheckError> {
+    f.check_shape()?;
+    if i >= f.tasks.len() {
+        return Err(CheckError::NoTask(i, f.tasks.len()));
+    }
+    match (f.tail, tc) {
+        (Some(true), Some(t)) => {
+            if f.tails_held(t, tl) {
+                answer_all(&f.with_task_tail(t)?, w, o, r, i)
+            } else {
+                Ok(Answer::Unanalysable(Why::Tail))
+            }
+        }
+        _ => answer_all(f, w, o, r, i),
+    }
+}
+
+/// **The check with each task's own tail, `R` to the end of the callback**,
+/// `Check.answerOwnTail`. Every job that can delay task `i`'s carries its
+/// tail, earlier jobs of `i` included; `i`'s own finish asks only for its
+/// callback's cost. A level whose callbacks may burst is [`Why::Burst`].
+/// rlm's `answerOwnTail_sound` is what a `bounded` means, given the premises
+/// `Check/OwnTail.lean` states (`TailSplit`).
+pub fn answer_own_tail(
+    f: &CoreFacts,
+    tc: Option<&TaskTail>,
+    tl: Option<&TailLock>,
+    i: usize,
+    w: &Found,
+    o: Origin,
+    r: u64,
+) -> Result<Answer, CheckError> {
+    f.check_shape()?;
+    if i >= f.tasks.len() {
+        return Err(CheckError::NoTask(i, f.tasks.len()));
+    }
+    match (f.tail, tc) {
+        (Some(true), Some(t)) => {
+            if f.tails_held(t, tl) {
+                answer_up_to(&f.with_task_tail(t)?, i, w, o, r, f.tasks[i].task.cost)
+            } else {
+                Ok(Answer::Unanalysable(Why::Tail))
+            }
+        }
+        _ => answer(f, i, w, o, r),
+    }
+}
+
+/// [`answer_own_tail`] over the whole core, `Check.answerAllOwnTail`: with a
+/// tail charged it is [`answer_own_tail`] claim by claim (a level with a burst
+/// refused); with no tail it is [`answer_all`].
+pub fn answer_all_own_tail(
+    f: &CoreFacts,
+    tc: Option<&TaskTail>,
+    tl: Option<&TailLock>,
+    w: &[Found],
+    o: Origin,
+    r: &[u64],
+    i: usize,
+) -> Result<Answer, CheckError> {
+    f.check_shape()?;
+    let n = f.tasks.len();
+    if w.len() != n || r.len() != n {
+        return Err(CheckError::Claims(w.len(), r.len(), n));
+    }
+    if i >= n {
+        return Err(CheckError::NoTask(i, n));
+    }
+    match (f.tail, tc) {
+        (Some(true), Some(t)) => {
+            if f.tails_held(t, tl) {
+                answer_up_to(
+                    &f.with_task_tail(t)?,
+                    i,
+                    &w[i],
+                    o,
+                    r[i],
+                    f.tasks[i].task.cost,
+                )
+            } else {
+                Ok(Answer::Unanalysable(Why::Tail))
+            }
+        }
+        _ => answer_all(f, w, o, r, i),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The case format of rlm's `docs/rta-check-format.md`, versions 1 to 3.
 
 /// One task of a case: its `Task` and its stated facts.
@@ -891,6 +1187,19 @@ struct CaseFacts {
     /// Format 3: whether a section ever nests inside another.
     #[serde(default)]
     nested: Option<bool>,
+    /// Format 4: the lock the tails run under.
+    #[serde(default)]
+    tail_lock: Option<CaseTailLock>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaseTailLock {
+    lock: usize,
+    #[serde(default)]
+    hold: Option<TailHold>,
+    #[serde(default)]
+    handoff: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -912,7 +1221,12 @@ struct CaseTaker {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CaseTailCost {
-    level: u64,
+    /// Formats 2 and 3: the level the cost is of.
+    #[serde(default)]
+    level: Option<u64>,
+    /// Format 4: the task the cost is of.
+    #[serde(default)]
+    task: Option<usize>,
     cost: u64,
 }
 
@@ -944,6 +1258,9 @@ struct RawCase {
     #[allow(dead_code)]
     producer: Option<Value>,
     facts: CaseFacts,
+    /// Format 4: the event `R` ends at, `"tail"` or `"callback"`.
+    #[serde(default)]
+    r_ends: Option<String>,
     origin: Origin,
     check: Mode,
     claims: Vec<Claim>,
@@ -954,8 +1271,14 @@ struct RawCase {
 pub struct Case {
     pub id: String,
     pub facts: CoreFacts,
-    /// Each level's tail cost, when the case states one (format 2).
+    /// Each level's tail cost, when the case states one (formats 2 and 3).
     pub tail_cost: Option<TailCost>,
+    /// Each task's own tail cost, when the case states one (format 4).
+    pub task_tail: Option<TaskTail>,
+    /// The lock the tails run under, when the case names one (format 4).
+    pub tail_lock: Option<TailLock>,
+    /// Where `R` ends (format 4; `None` before it).
+    pub r_ends: Option<REnds>,
     pub origin: Origin,
     pub check: Mode,
     pub claims: Vec<Claim>,
@@ -974,19 +1297,68 @@ impl Case {
         }
         // Format 1 has no tail cost: a case that names one is refused rather
         // than read as format 2.
-        let tail_cost = match raw.facts.tail_cost {
-            None => None,
+        let n = raw.facts.tasks.len();
+        // Format 4 states each task's own tail; formats 2 and 3 each level's.
+        let (tail_cost, task_tail) = match raw.facts.tail_cost {
+            None => (None, None),
             Some(_) if raw.format < 2 => {
                 return Err(
                     "facts.tail_cost: format 1 has no tail cost; state format 2".to_string()
                 );
             }
-            Some(v) => Some(
-                TailCost::new(v.into_iter().map(|e| (e.level, e.cost)).collect())
-                    .map_err(|e| format!("facts.tail_cost: {e}"))?,
-            ),
+            Some(v) if raw.format >= 4 => {
+                let mut costs = vec![0u64; n];
+                let mut named = vec![false; n];
+                for (x, e) in v.into_iter().enumerate() {
+                    if e.level.is_some() {
+                        return Err(format!(
+                            "facts.tail_cost[{x}].level: format 4 states each task's tail, as \"task\""
+                        ));
+                    }
+                    let t = e
+                        .task
+                        .ok_or_else(|| format!("facts.tail_cost[{x}].task: missing"))?;
+                    if t >= n {
+                        return Err(format!("facts.tail_cost[{x}].task: {t} is not < {n}"));
+                    }
+                    if std::mem::replace(&mut named[t], true) {
+                        return Err(format!(
+                            "facts.tail_cost[{x}].task: task {t} already has a tail cost"
+                        ));
+                    }
+                    costs[t] = e.cost;
+                }
+                (None, Some(TaskTail::new(costs)))
+            }
+            Some(v) => {
+                let mut costs = Vec::with_capacity(v.len());
+                for (x, e) in v.into_iter().enumerate() {
+                    if e.task.is_some() {
+                        return Err(format!(
+                            "facts.tail_cost[{x}].task: formats 2 and 3 state each level's tail; state format 4"
+                        ));
+                    }
+                    let l = e
+                        .level
+                        .ok_or_else(|| format!("facts.tail_cost[{x}].level: missing"))?;
+                    costs.push((l, e.cost));
+                }
+                (
+                    Some(TailCost::new(costs).map_err(|e| format!("facts.tail_cost: {e}"))?),
+                    None,
+                )
+            }
         };
-        let n = raw.facts.tasks.len();
+        let r_ends = match (raw.r_ends.as_deref(), raw.format >= 4) {
+            (None, false) => None,
+            (None, true) => return Err("r_ends: missing".to_string()),
+            (Some(_), false) => {
+                return Err("r_ends: formats 1 to 3 have no r_ends; state format 4".to_string());
+            }
+            (Some("tail"), true) => Some(REnds::Tail),
+            (Some("callback"), true) => Some(REnds::Callback),
+            (Some(_), true) => return Err("r_ends: not \"tail\" or \"callback\"".to_string()),
+        };
         // Formats 1 and 2 have no lock facts: a case that names them is
         // refused rather than read as format 3.
         if raw.format < 3 {
@@ -1020,6 +1392,28 @@ impl Case {
                 takers,
             });
         }
+        let tail_lock = match raw.facts.tail_lock {
+            None => None,
+            Some(_) if raw.format < 4 => {
+                return Err(
+                    "facts.tail_lock: formats 1 to 3 have no tail lock; state format 4".to_string(),
+                );
+            }
+            Some(t) => {
+                if t.lock >= lock_facts.len() {
+                    return Err(format!(
+                        "facts.tail_lock.lock: {} is not < {}, the number of lock_facts",
+                        t.lock,
+                        lock_facts.len()
+                    ));
+                }
+                Some(TailLock {
+                    lock: t.lock,
+                    hold: t.hold,
+                    handoff: t.handoff,
+                })
+            }
+        };
         if let Some(s) = &raw.facts.slot
             && s.len() != n
         {
@@ -1070,6 +1464,9 @@ impl Case {
                 nested: raw.facts.nested,
             },
             tail_cost,
+            task_tail,
+            tail_lock,
+            r_ends,
             origin: raw.origin,
             check: raw.check,
             claims: raw.claims,
@@ -1083,16 +1480,15 @@ impl Case {
                 .claims
                 .iter()
                 .map(|c| {
+                    let (f, i, w, o, r) = (&self.facts, c.task, &c.found, self.origin, c.r);
+                    let (tt, tl) = (self.task_tail.as_ref(), self.tail_lock.as_ref());
                     (
-                        c.task,
-                        answer_tail(
-                            &self.facts,
-                            self.tail_cost.as_ref(),
-                            c.task,
-                            &c.found,
-                            self.origin,
-                            c.r,
-                        ),
+                        i,
+                        match self.r_ends {
+                            None => answer_tail(f, self.tail_cost.as_ref(), i, w, o, r),
+                            Some(REnds::Tail) => answer_task_tail(f, tt, tl, i, w, o, r),
+                            Some(REnds::Callback) => answer_own_tail(f, tt, tl, i, w, o, r),
+                        },
                     )
                 })
                 .collect(),
@@ -1107,16 +1503,17 @@ impl Case {
                 self.claims
                     .iter()
                     .map(|c| {
+                        let (f, i, o) = (&self.facts, c.task, self.origin);
+                        let (tt, tl) = (self.task_tail.as_ref(), self.tail_lock.as_ref());
                         (
-                            c.task,
-                            answer_all_tail(
-                                &self.facts,
-                                self.tail_cost.as_ref(),
-                                &w,
-                                self.origin,
-                                &r,
-                                c.task,
-                            ),
+                            i,
+                            match self.r_ends {
+                                None => answer_all_tail(f, self.tail_cost.as_ref(), &w, o, &r, i),
+                                Some(REnds::Tail) => answer_all_task_tail(f, tt, tl, &w, o, &r, i),
+                                Some(REnds::Callback) => {
+                                    answer_all_own_tail(f, tt, tl, &w, o, &r, i)
+                                }
+                            },
                         )
                     })
                     .collect()
