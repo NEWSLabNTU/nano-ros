@@ -174,7 +174,7 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     (E("action_core.rs"), "try_recv_goal_request", "drop"): ("chore", 1, "nano-ros's own closure releasing a taken request"),
     (E("arena.rs"), "action_client_callback_try_process", "(e.on_goal_response)"): ("callback", 1, "an action client's goal-response callback"),
     (E("arena.rs"), "action_client_callback_try_process", "(e.on_result)"): ("callback", 1, "an action client's result callback"),
-    (E("arena.rs"), "action_client_raw_try_process", "cb"): ("callback", 4, "a C action client's callbacks"),
+    (E("arena.rs"), "action_client_raw_try_process", "cb"): ("callback", 5, "a raw action client's callbacks: goal response, feedback, result, a rejected goal reported to the result callback (GitHub #7821), cancel"),
     (E("arena.rs"), "action_server_raw_try_process", "cancel_callback"): ("callback", 1, "a C action server's cancel callback"),
     (E("arena.rs"), "action_server_raw_try_process", "default_response"): ("callback", 1, "a C action server's result closure"),
     (E("arena.rs"), "action_server_raw_try_process", "goal_callback"): ("callback", 1, "a C action server's goal callback"),
