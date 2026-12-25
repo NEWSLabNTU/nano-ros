@@ -13783,8 +13783,9 @@ fn a_raw_action_client_hands_its_callbacks_header_framed_fields() {
 /// just after it arrived, and the server answered that request for a goal it
 /// never had with status UNKNOWN and the default result: the component logged
 /// an empty Fibonacci sequence for a goal that never ran. Here the early
-/// UNKNOWN reply is injected and must reach no callback, a rejected goal must
-/// ask for nothing, and an accepted one must ask exactly once.
+/// UNKNOWN reply is injected and must reach no callback; a rejected goal must
+/// ask for nothing and be reported to the result callback once, as `Unknown`
+/// with no payload; and an accepted one must ask exactly once.
 #[test]
 fn a_raw_action_client_asks_for_the_result_only_after_its_goal_is_accepted() {
     use super::{action::RawActionClientSpec, arena::ActionClientRawArenaEntry};
@@ -13792,15 +13793,20 @@ fn a_raw_action_client_asks_for_the_result_only_after_its_goal_is_accepted() {
 
     const B: usize = crate::config::DEFAULT_RX_BUF_SIZE;
     static RESULTS: AtomicUsize = AtomicUsize::new(0);
+    static REJECTIONS: AtomicUsize = AtomicUsize::new(0);
 
     unsafe extern "C" fn on_result(
         _id: *const nros_core::GoalUuid,
-        _status: nros_core::GoalStatusCode,
+        status: nros_core::GoalStatusCode,
         _data: *const u8,
-        _len: usize,
+        len: usize,
         _ctx: *mut core::ffi::c_void,
     ) {
-        RESULTS.fetch_add(1, SeqCst);
+        if status == nros_core::GoalStatusCode::Unknown && len == 0 {
+            REJECTIONS.fetch_add(1, SeqCst);
+        } else {
+            RESULTS.fetch_add(1, SeqCst);
+        }
     }
 
     let mut executor = executor_with_clock(MockSession::new());
@@ -13857,6 +13863,11 @@ fn a_raw_action_client_asks_for_the_result_only_after_its_goal_is_accepted() {
         .load_reply_for(rejected_seq, reply, 5);
     executor.spin_once(core::time::Duration::from_millis(0));
     assert_eq!(get_results_sent(), 0, "a rejected goal asks for no result");
+    assert_eq!(
+        REJECTIONS.load(SeqCst),
+        1,
+        "a rejected goal is reported to the result callback once, with no payload"
+    );
 
     // An ACCEPTED goal asks exactly once.
     core().send_goal_raw(&goal_cdr).unwrap();
@@ -13873,6 +13884,11 @@ fn a_raw_action_client_asks_for_the_result_only_after_its_goal_is_accepted() {
     );
     executor.spin_once(core::time::Duration::from_millis(0));
     assert_eq!(get_results_sent(), 1, "and asks once");
+    assert_eq!(
+        (RESULTS.load(SeqCst), REJECTIONS.load(SeqCst)),
+        (0, 1),
+        "an accepted goal is not reported as rejected, and has no result yet"
+    );
 }
 
 unsafe extern "C" fn no_op_goal_response(

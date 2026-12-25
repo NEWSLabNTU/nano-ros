@@ -3137,11 +3137,17 @@ unsafe extern "C" fn action_result_trampoline(
     result_len: usize,
     ctx: *mut core::ffi::c_void,
 ) {
-    // GitHub #7821 -- UNKNOWN is the server saying it has no such goal, and
+    // GitHub #7821 -- a server's UNKNOWN reply says it has no such goal, and
     // its result is the type's default, not one any goal produced. It is not
     // a result, so the component is not told it got one; a client that
-    // resends on silence then resends.
-    if status == GoalStatusCode::Unknown {
+    // resends on silence then resends. This also hides a result the server
+    // reclaimed before it was asked for: that goal now gets no result at all,
+    // never an empty one passed off as its answer.
+    //
+    // UNKNOWN with NO payload is not a reply but the executor reporting that
+    // the server REJECTED the goal (`request_result_on_accept`); it is
+    // delivered, with no result, so the component learns it will get none.
+    if status == GoalStatusCode::Unknown && result_len != 0 {
         return;
     }
     let actx = unsafe { &*(ctx as *const ActionClientCtx) };
