@@ -1,0 +1,5 @@
+{
+  "key": "c:e2e_set_time_base_valid",
+  "verdict": "extension",
+  "why": "GitHub #7720: mark the image's time base valid or invalid for every E2E age check, which ROS 2 and rclc have no counterpart for. While it is invalid every message age is unknown, so a subscription with a latency bound reads each message as late. The C twin of Rust's `nros_rmw::set_time_base_valid`."
+}

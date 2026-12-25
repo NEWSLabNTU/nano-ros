@@ -1,0 +1,5 @@
+{
+  "key": "rust:time_base_valid",
+  "verdict": "extension",
+  "why": "GitHub #7720: whether the image's time base is valid, as `set_time_base_valid` last set it (valid by default); no ROS 2 counterpart."
+}

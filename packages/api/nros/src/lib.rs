@@ -1149,7 +1149,7 @@ pub mod qos {
 
 // Re-export safety types when feature is enabled
 #[cfg(feature = "safety-e2e")]
-pub use nros_rmw::{IntegrityStatus, SafetyValidator, crc32};
+pub use nros_rmw::{IntegrityStatus, SafetyValidator, crc32, set_time_base_valid, time_base_valid};
 
 // Phase 248 C7 step 1 — the `nros::platform::zephyr` module (the
 // ~~`wait_for_network`~~ FFI wrapper) RELOCATED to `nros-platform`

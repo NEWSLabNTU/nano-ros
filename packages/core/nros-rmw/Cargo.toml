@@ -99,5 +99,10 @@ sha2 = "0.10"
 name = "companion_vectors"
 required-features = ["safety-e2e"]
 
+# GitHub #7720 -- an invalid time base makes every E2E age unknown.
+[[test]]
+name = "time_base"
+required-features = ["safety-e2e"]
+
 [lints]
 workspace = true

@@ -66,6 +66,15 @@ inline ::rclcpp::Result set_fault_callback(FaultCallback callback, void* context
 }
 
 } // namespace companion
+
+/// Mark this image's time base valid or invalid, for every E2E age check.
+/// While it is invalid, every message age is unknown, so a subscription with
+/// a latency bound reads each message as late: reported, never passed. Valid
+/// by default; call it with `true` once the time base is trusted.
+inline ::rclcpp::Result set_time_base_valid(bool valid) {
+    return ::rclcpp::Result(static_cast<int32_t>(rclc_e2e_set_time_base_valid(valid)));
+}
+
 } // namespace nros_e2e
 
 #endif // NROS_E2E_COMPANION_HPP

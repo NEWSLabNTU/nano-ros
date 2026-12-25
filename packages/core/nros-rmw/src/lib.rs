@@ -97,7 +97,8 @@ pub use type_descriptor::{
 #[cfg(feature = "safety-e2e")]
 pub use safety::{
     CRC_INPUT_VERSION, FRESHNESS_STAMP_FLOOR_NS, FUTURE_STAMP_TOLERANCE_MS, IntegrityStatus,
-    SafetyValidator, ValidatedTake, crc32, frame_age_ms, frame_crc, stamp_ahead_ms,
+    SafetyValidator, ValidatedTake, crc32, frame_age_ms, frame_crc, set_time_base_valid,
+    stamp_ahead_ms, time_base_valid,
 };
 
 // Re-export main types
