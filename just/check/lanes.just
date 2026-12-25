@@ -7457,3 +7457,17 @@ built-feature-sets-clippy:
     set -euo pipefail
     source scripts/build/cargo.sh
     python3 scripts/check-built-feature-sets-linted.py --run "$(nros_scoped_target_dir built-feature-sets)"
+
+# GitHub #7782 -- the parameter store's text capacities reach the C++ API's
+# per-build header, and the string read buffer is sized from them. One nros-cpp
+# build with both capacities raised to values no default spells, then a
+# `-fsyntax-only` TU over the real include chain. Its own target dir.
+[private]
+[metadata("tier", "build")]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+[metadata("topic", "compile-lanes")]
+[metadata("issue", "#7782")]
+[metadata("guideline", "none", "a store capacity reaching the C++ header; no guideline states that delivery")]
+cpp-param-capacities:
+    @NROS_CPP_PARAM_CAPACITY_FEATURES="{{C_API_SHIPPED_FEATURES}}" ./tests/cpp-param-capacity-header-tests.sh

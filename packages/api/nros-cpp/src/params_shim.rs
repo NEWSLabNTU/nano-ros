@@ -2432,18 +2432,15 @@ fn with_param_write<R>(
 }
 
 /// The stack buffer the trampoline NUL-terminates a name or a string value
-/// into.
+/// into: the store's larger text capacity plus the NUL, as this build resolved
+/// them (`[knobs.params] max_name_bytes` / `max_string_value_bytes`).
 ///
-/// The store's own bounds are `NROS_PARAMS_MAX_NAME_BYTES` (64) and
-/// `NROS_PARAMS_MAX_STRING_VALUE_BYTES` (256) and this crate cannot see either, so this
-/// is the one number that covers both. It sizes two LOCALS in one function and
-/// no member anywhere, so it cannot move a layout — the same reasoning
-/// `NROS_NODE_PARAM_STRING_BUF` carries one header over. A longer name or
-/// value reaches the hook TRUNCATED; the hook is an accept/reject vote on a
-/// VALUE the store has already type- and range-checked, and the untruncated
-/// value is one `get_parameter` away.
+/// GitHub #7782 -- this was a hand-copied 256, the store's DEFAULT string
+/// capacity. That cut a full-length value at the default to 255 bytes (the NUL
+/// takes one), and cut more on a board that raised the capacity. It sizes two
+/// LOCALS in one function and no member anywhere, so it cannot move a layout.
 #[cfg(all(feature = "param-store", feature = "rmw-cffi"))]
-const NROS_CPP_PARAM_TEXT_BUF: usize = 256;
+const NROS_CPP_PARAM_TEXT_BUF: usize = crate::executor_config::PARAM_TEXT_BUF;
 
 /// Register an accept/reject hook for writes to this node — rclcpp's
 /// `add_on_set_parameters_callback`.

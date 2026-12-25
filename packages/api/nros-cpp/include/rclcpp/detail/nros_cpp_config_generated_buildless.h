@@ -104,6 +104,12 @@
 #define NROS_CODEGEN_VERSION 24
 #define NROS_CODEGEN_VERSION_MIN 18
 
+/* The parameter store's text capacities, without the NUL. The
+ * store's defaults (`nros-params`); `node_parameters.hpp` sizes a read buffer
+ * from the string one. */
+#define NROS_CPP_PARAMS_MAX_NAME_BYTES 64
+#define NROS_CPP_PARAMS_MAX_STRING_VALUE_BYTES 256
+
 /* The generator computes
  *   NROS_CPP_EXECUTOR_STORAGE_SIZE = NROS_EXECUTOR_SIZE + CPP_CONTEXT_OVERHEAD
  * with the overhead currently 16 (`nros-build-helpers/src/cpp.rs`). A snapshot

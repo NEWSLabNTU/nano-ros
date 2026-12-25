@@ -75,13 +75,18 @@
 
 /// Stack buffer for reading a string parameter back across the FFI.
 ///
-/// The store's own bound is `NROS_PARAMS_MAX_STRING_VALUE_BYTES` (`nros-params`,
-/// default 256) and C++ cannot see it, so this is the C++ side's matching
-/// number. A stored value longer than this comes back TRUNCATED with
-/// `ErrorCode::Full` rather than silently short. It sizes a LOCAL only — no
-/// member anywhere depends on it, so overriding it cannot change a layout.
+/// The store's own bound is `NROS_CPP_PARAMS_MAX_STRING_VALUE_BYTES`, which the
+/// per-build header states as this build resolved it, and the FFI keeps the
+/// terminating NUL inside the buffer, so the buffer is one byte larger. A
+/// stored value longer than this comes back TRUNCATED with `ErrorCode::Full`
+/// rather than silently short. It sizes a LOCAL only — no member anywhere
+/// depends on it, so overriding it cannot change a layout.
+// This was once a hand-copied 256, the store's DEFAULT capacity without the
+// NUL: a full-length value at the default came back as 255 bytes,
+// and a board that raised the capacity got every longer value cut.
+#include "rclcpp/detail/nros_cpp_config_generated.h"
 #ifndef NROS_NODE_PARAM_STRING_BUF
-#define NROS_NODE_PARAM_STRING_BUF 256
+#define NROS_NODE_PARAM_STRING_BUF (NROS_CPP_PARAMS_MAX_STRING_VALUE_BYTES + 1)
 #endif
 // AFTER the `#endif`, deliberately, and not inside the block above. Both other
 // placements are broken and neither is obvious:
