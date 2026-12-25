@@ -430,10 +430,13 @@ fn assert_linux_census_placed(tag: &str, entry: &Path, label: &str) {
     // The main thread (the first, named for the binary) runs the boot level.
     // Both runners name every other level `nros-<name>`, cut at the kernel's
     // 15 bytes: the Rust one through `std::thread::Builder`, the C/C++ one
-    // through the POSIX port. zenoh-pico's tasks are unnamed, so they keep the
-    // binary's name.
+    // through the POSIX port. The zenoh transport's tasks are named by the
+    // shim (`zpico-sys/c/zpico`): `zpico_read`, `zpico_exec`, `zpico_flush`
+    // (GitHub #7647 named the executor; before it, it kept the binary's name).
     let main_thread = census[0].0.clone();
-    let ours = |name: &str| name == main_thread || name.starts_with("nros-");
+    let transport_task = |name: &str| name.starts_with("zpico_");
+    let ours =
+        |name: &str| name == main_thread || name.starts_with("nros-") || transport_task(name);
     let mut bad = Vec::new();
     for (name, prio, policy) in &census {
         if !matches!(policy.as_str(), "FIFO" | "RR") {
@@ -451,6 +454,10 @@ fn assert_linux_census_placed(tag: &str, entry: &Path, label: &str) {
         } else if in_bands.contains(&"reserved.foreign") {
             bad.push(format!(
                 "`{name}` ({policy} {prio}) sits in the foreign band"
+            ));
+        } else if transport_task(name) && !in_bands.contains(&"reserved.transport") {
+            bad.push(format!(
+                "`{name}` ({policy} {prio}) is a transport task outside the transport band"
             ));
         }
     }
