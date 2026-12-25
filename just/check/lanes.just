@@ -398,6 +398,21 @@ c: c-fmt c-link-smoke
         "$nros_c_lib" -lpthread -ldl -lm \
         -o tmp/timer_clock_source
     ./tmp/timer_clock_source
+    echo "  - GitHub #7731: a C timer keeps the file and line of its init call"
+    # Compile+link+run for the same reason as the probes beside it: a macro
+    # that stages nothing, or an init that drops the stage, compiles and links
+    # all the same. Init alone fills the handle, so no backend is linked.
+    test -f packages/api/nros-c/tests/run/timer_call_site.c || { \
+        echo "ERROR: timer_call_site.c is MISSING -- this check passes on absence." >&2; exit 1; }
+    cc -std=c11 -Wall -Wextra -Wmissing-prototypes -D_GNU_SOURCE \
+        -I"$cgen" \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        packages/api/nros-c/tests/run/timer_call_site.c \
+        "$nros_c_lib" -lpthread -ldl -lm \
+        -o tmp/timer_call_site
+    ./tmp/timer_call_site
     echo "  - phase-417 W4.d: two C nodes log under DISTINCT names, with independent levels"
     # The THIRD compile+link+run TU, same reason again: every shape of this
     # defect compiles. Three of four logger accessors used to resolve through a

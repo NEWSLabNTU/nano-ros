@@ -3063,6 +3063,17 @@ typedef struct rcl_timer_t {
    * initialised timer. APPENDED, so every field above keeps its offset.
    */
   rclc_timer_callback_with_info_t info_callback;
+  /**
+   * The file of the init call that created the timer, as `__FILE__` gave
+   * it through `<rclc/detail/call_site.h>`, or NULL when the call did not
+   * come through that macro. A census files it as the timer's `source`.
+   * APPENDED, so every field above keeps its offset.
+   */
+  const char *source_file;
+  /**
+   * The line of that call; 0 with a NULL `source_file`.
+   */
+  uint32_t source_line;
 } rcl_timer_t;
 
 /**
@@ -3952,6 +3963,16 @@ extern void nros_platform_critical_section_release(uint32_t token);
  * any init that takes an allocator.
  */
 NROS_PUBLIC struct rcl_allocator_t rcl_get_default_allocator(void);
+
+/**
+ * Stage the call site of the creating call that follows: `file` and `line`
+ * as `__FILE__` and `__LINE__` give them. The creating macros of
+ * `<rclc/detail/call_site.h>` call this; application code need not.
+ *
+ * # Safety
+ * `file` is NULL or a NUL-terminated string with static storage.
+ */
+NROS_PUBLIC void rclc_set_call_site(const char *file, int line);
 
 /**
  * Write the 4-byte CDR encapsulation header and advance the cursor: XCDR1

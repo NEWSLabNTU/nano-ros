@@ -3396,6 +3396,9 @@ unsafe fn add_timer_inner(
     let timer_ptr = timer;
     let period = nros_node::TimerDuration::from_micros(period_us);
     let mut rust_exec = get_executor(executor);
+    // GitHub #7731 -- the census files the timer under its init call's line.
+    #[cfg(feature = "metadata-mode")]
+    let _source = nros::metadata_mode::SourceScope::enter(unsafe { timer_ref.source() });
 
     // SAFETY (both closures): the C callback and timer pointer remain valid for
     // the lifetime of the executor (same guarantee as rclc). The callback gets
