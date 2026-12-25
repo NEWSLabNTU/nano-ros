@@ -2222,6 +2222,11 @@ fn first_error_line(why: &str) -> String {
     use nros_cargo_profile::diagnostic::{elide_keeping_cause, first_error_with_cause};
     const CAP: usize = 300;
     let pick = first_error_with_cause(why, |l| {
+        // GitHub #7813 -- a progress line matched the remedy rule below and
+        // hid the CMake error after it.
+        if is_setup_progress(l) {
+            return false;
+        }
         let lower = l.to_ascii_lowercase();
         lower.starts_with("error")
             || lower.contains("error:")
@@ -2313,16 +2318,30 @@ fn unprovisioned_host_input(why: &str) -> Option<&str> {
         .find_map(|remedy| remedy_target(why, remedy))
 }
 
+/// GitHub #7813 -- a progress line of `tools/setup.sh` (its `info`, prefix
+/// `[setup] `), such as `[setup] fetching <dir> via nros setup --source <name>
+/// ...`. It names the command without refusing, so it is neither a failure's
+/// cause nor a missing input. The script's errors carry `tools/setup.sh: `
+/// instead, and stay visible to both readers.
+fn is_setup_progress(line: &str) -> bool {
+    line.trim_start().starts_with("[setup] ")
+}
+
 /// The name after the first `remedy` in `why` that is followed by one.
+/// GitHub #7813 -- not on one of `tools/setup.sh`'s `[setup] ` progress lines
+/// ([`is_setup_progress`]), which mention the command without refusing.
 fn remedy_target<'a>(why: &'a str, remedy: &str) -> Option<&'a str> {
-    why.match_indices(remedy).find_map(|(at, _)| {
-        let rest = why[at + remedy.len()..].trim_start();
-        let end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
-            .unwrap_or(rest.len());
-        let name = rest[..end].trim_end_matches('.');
-        (!name.is_empty()).then_some(name)
-    })
+    why.lines()
+        .filter(|l| !is_setup_progress(l))
+        .find_map(|line| {
+            let at = line.find(remedy)?;
+            let rest = line[at + remedy.len()..].trim_start();
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+                .unwrap_or(rest.len());
+            let name = rest[..end].trim_end_matches('.');
+            (!name.is_empty()).then_some(name)
+        })
 }
 
 /// Drop the negative marker — the package probed successfully (or its sidecar
@@ -4027,6 +4046,39 @@ mod tests {
             recorded_unprobeable_reason(&sidecar).as_deref(),
             Some("/ws/src/p/src/c.c:12:5: error: implicit declaration of function 'nros_foo'"),
             "the compiler's line, not make's"
+        );
+    }
+
+    /// GitHub #7813 -- a progress line that only mentions `nros setup --source`
+    /// (the bootstrap's `[setup] fetching <dir> via nros setup --source <name>
+    /// ...`) is not the cause. It prints before CMake's own error, and keeping
+    /// it recorded a download as the reason the configure failed.
+    #[test]
+    fn a_setup_progress_line_is_never_the_recorded_error() {
+        let log = "metadata probe configure failed for `workspace` (exit 1):\n\
+            [setup] fetching packages/rmw/zenoh/zpico-sys/mbedtls via nros setup --source mbedtls ...\n\
+            -- The C compiler identification is GNU 11.4.0\n\
+            CMake Error at /usr/share/cmake-3.22/Modules/FindPackageHandleStandardArgs.cmake:230 (message):\n  \
+            Could NOT find Threads (missing: Threads_FOUND)\n\
+            \n\
+            -- Configuring incomplete, errors occurred!\n";
+        let got = first_error_line(log);
+        assert!(got.contains("Could NOT find Threads"), "{got}");
+        assert!(!got.contains("[setup]"), "{got}");
+        // Nor does it make the failure read as an unprovisioned source, which
+        // would drop the marker that holds the full text.
+        assert_eq!(unprovisioned_host_input(log), None);
+        assert_eq!(
+            unprovisioned_host_input(
+                "[setup] fetching x via nros setup --source y ...\n\
+                 Run: nros setup --source zenoh-pico\n"
+            ),
+            Some("zenoh-pico")
+        );
+        // A progress line alone still beats an empty record.
+        assert_eq!(
+            first_error_line("[setup] fetching x via nros setup --source y ...\n"),
+            "[setup] fetching x via nros setup --source y ..."
         );
     }
 
