@@ -1,7 +1,7 @@
-// The examples of rlm's `Check/Response.lean` (namespace `ResponseExample`)
-// and `Check/Tail.lean` (namespace `TailExample`), each proved there by
-// `decide`, and a differential against `lake exe rta-check` on generated
-// cases.
+// The examples of rlm's `Check/Response.lean` (namespace `ResponseExample`),
+// `Check/Tail.lean` (namespace `TailExample`) and `Check/LockExample.lean`,
+// each proved there by `decide`, and a differential against
+// `lake exe rta-check` on generated cases.
 
 use super::*;
 
@@ -35,6 +35,8 @@ fn facts() -> CoreFacts {
         locks: Some(false),
         tail: Some(false),
         slot: Some(vec![0, 1, 2]),
+        lock_facts: Vec::new(),
+        nested: None,
     }
 }
 
@@ -197,13 +199,15 @@ fn a_case_decodes_as_rta_check_reads_it() {
         r#""claims":[{"task":0,"R":2,"found":{"blocking":0,"length":2,"starts":[0],"ends":[2]}},{"task":0,"R":2,"found":{"blocking":0,"length":2,"starts":[0],"ends":[2]}}]"#,
     );
     assert!(check_lines(&twice)[0]["error"].is_string());
-    // Format 2 reads a format 1 case as it was; a format nobody wrote is
-    // refused.
-    assert_eq!(
-        check_lines(&line.replace(r#""format":1"#, r#""format":2"#)),
-        [json!({"id": "x", "task": 0, "answer": "bounded"})]
-    );
-    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":3"#))[0]["error"].is_string());
+    // Formats 2 and 3 read a format 1 case as it was; a format nobody wrote
+    // is refused.
+    for later in [r#""format":2"#, r#""format":3"#] {
+        assert_eq!(
+            check_lines(&line.replace(r#""format":1"#, later)),
+            [json!({"id": "x", "task": 0, "answer": "bounded"})]
+        );
+    }
+    assert!(check_lines(&line.replace(r#""format":1"#, r#""format":4"#))[0]["error"].is_string());
 }
 
 /// The differential: every case of `tests/data/rta_check/cases.jsonl`,
@@ -264,6 +268,32 @@ fn the_port_answers_every_generated_case_as_the_lean_checker_does() {
             tail_kinds.get(k).copied().unwrap_or(0) > 0,
             "no charged-tail case answers {k}: {tail_kinds:?}"
         );
+    }
+    // And the stated locks (format 3) must reach bounded, not shown and a
+    // refused lock, under each protocol that can be judged.
+    for protocol in [Protocol::Ceiling, Protocol::Inherit] {
+        let locked: std::collections::BTreeSet<String> = cases
+            .lines()
+            .filter_map(|l| Case::parse(l).ok())
+            .filter(|c| {
+                c.facts.locks == Some(true)
+                    && c.facts.lock_facts.iter().any(|k| k.protocol == protocol)
+            })
+            .map(|c| c.id)
+            .collect();
+        let mut lock_kinds = std::collections::BTreeMap::<String, usize>::new();
+        for l in lean
+            .iter()
+            .filter(|l| locked.contains(l["id"].as_str().unwrap_or("")))
+        {
+            *lock_kinds.entry(l["answer"].to_string()).or_default() += 1;
+        }
+        for k in ["\"bounded\"", "\"not_shown\"", r#"{"unanalysable":"lock"}"#] {
+            assert!(
+                lock_kinds.get(k).copied().unwrap_or(0) > 0,
+                "no {protocol:?} lock case answers {k}: {lock_kinds:?}"
+            );
+        }
     }
 }
 
@@ -372,6 +402,180 @@ fn a_tail_cost_decodes_only_in_format_2_and_once_per_level() {
     ))
     .unwrap_err();
     assert!(e.contains("level 0 already has a tail cost"), "{e}");
+    // Format 3 reads a tail cost as format 2 does.
+    let c = Case::parse(&case(3, r#","tail_cost":[{"level":0,"cost":1}]"#)).unwrap();
+    assert_eq!(c.tail_cost.as_ref().map(|t| t.of(0)), Some(1));
     // A format this port does not know.
-    assert!(Case::parse(&case(3, "")).is_err());
+    assert!(Case::parse(&case(4, "")).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// Lock facts (rlm #124, format 3).
+
+/// `LockExample.facts`: task 1 holds a ceiling-0 lock for at most 2; task 0
+/// takes it for no time.
+fn lock_facts() -> CoreFacts {
+    CoreFacts {
+        tasks: vec![t(0, 0, 0, 1, 4, 0), t(1, 0, 1, 3, 4, 0)],
+        locks: Some(true),
+        tail: Some(false),
+        slot: Some(vec![0, 1]),
+        lock_facts: vec![LockFacts {
+            protocol: Protocol::Ceiling,
+            ceiling: 0,
+            takers: vec![(0, Some(0)), (1, Some(2))],
+        }],
+        nested: Some(false),
+    }
+}
+
+#[test]
+fn the_examples_of_lock_example() {
+    let f = lock_facts();
+    let a = |w: &Found, r| answer(&f, 0, w, Nominal, r).unwrap();
+    let w = fd(2, 3, &[2], &[3]);
+    assert_eq!(a(&w, 3), Bounded);
+    // One less is not shown: the section is charged.
+    assert_eq!(a(&w, 2), NotShown);
+    // A blocking term below the section is not shown either.
+    assert_eq!(a(&fd(1, 3, &[2], &[3]), 3), NotShown);
+}
+
+#[test]
+fn a_lock_is_judged_only_when_every_premise_of_locks_judged_is_stated() {
+    let w = fd(2, 3, &[2], &[3]);
+    let a = |f: &CoreFacts| answer(f, 0, &w, Nominal, 3).unwrap();
+    let lock = Unanalysable(Why::Lock);
+    let mut f = lock_facts();
+    f.lock_facts[0].protocol = Protocol::Plain;
+    assert_eq!(a(&f), lock, "a plain lock");
+    let mut f = lock_facts();
+    f.lock_facts[0].takers[1].1 = None;
+    assert_eq!(a(&f), lock, "a section not stated");
+    for nested in [Some(true), None] {
+        let f = CoreFacts {
+            nested,
+            ..lock_facts()
+        };
+        assert_eq!(a(&f), lock, "nested {nested:?}");
+    }
+    let f = CoreFacts {
+        lock_facts: Vec::new(),
+        ..lock_facts()
+    };
+    assert_eq!(a(&f), lock, "locks with no lock facts");
+    let f = CoreFacts {
+        locks: None,
+        ..lock_facts()
+    };
+    assert_eq!(a(&f), lock, "locks not stated");
+    // A ceiling less urgent than a taker: task 0 takes a lock of ceiling 1.
+    let mut f = lock_facts();
+    f.lock_facts[0].ceiling = 1;
+    assert_eq!(a(&f), lock, "a ceiling below a taker");
+    // `locks = false` needs no lock facts, as before rlm #124.
+    let f = CoreFacts {
+        locks: Some(false),
+        lock_facts: Vec::new(),
+        nested: None,
+        ..lock_facts()
+    };
+    assert_eq!(a(&f), Bounded, "no lock");
+}
+
+#[test]
+fn a_section_counts_only_on_a_lock_whose_ceiling_is_the_claim_level_or_above() {
+    // Task 1's section is on a lock of ceiling 1: it never holds level 0, so
+    // task 0 is not blocked by it, and a blocking of 0 passes.
+    let mut f = lock_facts();
+    f.lock_facts[0].ceiling = 1;
+    f.lock_facts[0].takers = vec![(1, Some(2))];
+    assert_eq!(
+        answer(&f, 0, &fd(0, 1, &[0], &[1]), Nominal, 1).unwrap(),
+        Bounded
+    );
+    // On the ceiling-0 lock it is charged: blocking 0 is not shown.
+    assert_eq!(
+        answer(&lock_facts(), 0, &fd(0, 1, &[0], &[1]), Nominal, 1).unwrap(),
+        NotShown
+    );
+}
+
+#[test]
+fn priority_inheritance_charges_the_sum_of_every_task_behind() {
+    // Three levels; tasks 1 and 2 each hold an inheriting lock of ceiling 0
+    // for 2. Under a ceiling protocol only one section blocks task 0 (2);
+    // under inheritance both can, one per task (4).
+    let f = |protocol| CoreFacts {
+        tasks: vec![
+            t(0, 0, 0, 1, 40, 0),
+            t(1, 0, 1, 4, 40, 0),
+            t(2, 0, 2, 4, 40, 0),
+        ],
+        locks: Some(true),
+        tail: Some(false),
+        slot: Some(vec![0, 1, 2]),
+        lock_facts: vec![LockFacts {
+            protocol,
+            ceiling: 0,
+            takers: vec![(0, Some(1)), (1, Some(2)), (2, Some(2))],
+        }],
+        nested: Some(false),
+    };
+    let a = |p, b: u64| answer(&f(p), 0, &fd(b, b + 1, &[b], &[b + 1]), Nominal, b + 1).unwrap();
+    assert_eq!(a(Protocol::Ceiling, 2), Bounded);
+    assert_eq!(a(Protocol::Inherit, 2), NotShown);
+    assert_eq!(a(Protocol::Inherit, 4), Bounded);
+}
+
+#[test]
+fn a_taker_past_the_core_is_an_error_never_an_answer() {
+    let mut f = lock_facts();
+    f.lock_facts[0].takers.push((2, Some(1)));
+    assert_eq!(
+        answer(&f, 0, &fd(2, 3, &[2], &[3]), Nominal, 3),
+        Err(CheckError::NoTaker(2, 2))
+    );
+}
+
+#[test]
+fn lock_facts_decode_only_in_format_3() {
+    let case = |format: u64, extra: &str| {
+        format!(
+            r#"{{"format":{format},"id":"l","facts":{{"tasks":[{{"level":0,"rank":0,"threshold":0,"cost":1,"period":4,"jitter":0,"budgeted":false,"suspends":false,"waits":false,"bursts":false}},{{"level":1,"rank":0,"threshold":1,"cost":3,"period":4,"jitter":0,"budgeted":false,"suspends":false,"waits":false,"bursts":false}}],"locks":true,"tail":false,"slot":[0,1]{extra}}},"origin":"nominal","check":"answer","claims":[{{"task":0,"R":3,"found":{{"blocking":2,"length":3,"starts":[2],"ends":[3]}}}}]}}"#
+        )
+    };
+    let locks = r#","lock_facts":[{"protocol":"ceiling","ceiling":0,"takers":[{"task":0,"section":0},{"task":1,"section":2}]}],"nested":false"#;
+    let c = Case::parse(&case(3, locks)).unwrap();
+    assert_eq!(c.facts, lock_facts());
+    assert_eq!(c.check()[0].1, Ok(Bounded));
+    // Formats 1 and 2 have none to state, nor `nested`.
+    for format in [1, 2] {
+        let e = Case::parse(&case(format, locks)).unwrap_err();
+        assert!(e.contains("formats 1 and 2 have no lock facts"), "{e}");
+        let e = Case::parse(&case(format, r#","nested":false"#)).unwrap_err();
+        assert!(e.contains("facts.nested"), "{e}");
+    }
+    // A null section is not stated; a taker past the core is refused.
+    let c = Case::parse(&case(
+        3,
+        r#","lock_facts":[{"protocol":"inherit","ceiling":0,"takers":[{"task":1,"section":null}]}],"nested":false"#,
+    ))
+    .unwrap();
+    assert_eq!(c.facts.lock_facts[0].takers, [(1, None)]);
+    assert_eq!(c.check()[0].1, Ok(Unanalysable(Why::Lock)));
+    let e = Case::parse(&case(
+        3,
+        r#","lock_facts":[{"protocol":"ceiling","ceiling":0,"takers":[{"task":2,"section":1}]}]"#,
+    ))
+    .unwrap_err();
+    assert!(e.contains("takers[0].task: 2 is not < 2"), "{e}");
+    // A protocol nobody wrote.
+    assert!(
+        Case::parse(&case(
+            3,
+            r#","lock_facts":[{"protocol":"spin","ceiling":0,"takers":[]}]"#
+        ))
+        .is_err()
+    );
 }
