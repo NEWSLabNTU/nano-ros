@@ -1158,6 +1158,28 @@ struct NodeLaunch {
     exec: String,
 }
 
+impl NodeLaunch {
+    /// Every node the model's launch tree starts from a known executable.
+    /// GitHub #7699 -- ONE spelling for every road that builds rows from a
+    /// model: the contract road and the probe road (an image with no
+    /// contract) both state `launch` beside a launched row.
+    fn of_model(model: &ros_launch_manifest_model::SystemModel) -> Vec<Self> {
+        model
+            .structure
+            .nodes
+            .iter()
+            .filter_map(|(fqn, n)| {
+                Some(Self {
+                    node: fqn.rsplit('/').next().unwrap_or(fqn).to_string(),
+                    fqn: fqn.clone(),
+                    pkg: n.pkg.clone(),
+                    exec: n.exec.clone()?,
+                })
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EntityInventory {
     /// Where this inventory came from, for the provenance line. Usually the
@@ -5075,19 +5097,7 @@ impl EntityInventory {
         // this and for a shared runtime's unwired images.
         inv.apply_frame(&ImageFrame::from_model(model));
         inv.stated_by = StatedBy::Contract;
-        inv.node_launch = model
-            .structure
-            .nodes
-            .iter()
-            .filter_map(|(fqn, n)| {
-                Some(NodeLaunch {
-                    node: fqn.rsplit('/').next().unwrap_or(fqn).to_string(),
-                    fqn: fqn.clone(),
-                    pkg: n.pkg.clone(),
-                    exec: n.exec.clone()?,
-                })
-            })
-            .collect();
+        inv.node_launch = NodeLaunch::of_model(model);
         for (node_fqn, entities) in per_node {
             let component = node_fqn.rsplit('/').next().unwrap_or(&node_fqn).to_string();
             inv.insert(ComponentEntities {
@@ -5127,6 +5137,7 @@ impl EntityInventory {
         probe: &[crate::orchestration::metadata_refresh::ProbeRow],
     ) -> Self {
         let mut inv = Self::new("source-metadata");
+        inv.node_launch = NodeLaunch::of_model(model);
         // Issue 2650 -- watched only when EVERY launched node has one sidecar
         // that watched prose; the first node that breaks it names the reason.
         let mut prose = if model.structure.nodes.is_empty() {
@@ -5228,6 +5239,7 @@ impl EntityInventory {
         inv.param_prose = recorded.param_prose.clone();
         inv.recorded_params = recorded.recorded_params.clone();
         inv.recorded_params_whole = recorded.recorded_params_whole;
+        inv.node_launch = recorded.node_launch.clone();
         for c in recorded.components {
             inv.insert(c);
         }
@@ -16024,6 +16036,37 @@ structure:
         assert!(k.max_nodes >= 2, "both nodes: {k:?}");
     }
 
+    /// GitHub #7699 -- a probe-stated row names its launch node too: an image
+    /// with no contract is the common shape, and a consumer joining the
+    /// inventory to the priority plan reads `launch` on every road.
+    #[test]
+    fn a_contract_less_images_rows_state_their_launch_node() {
+        let inv = EntityInventory::from_probe("probe", &contract_less_model(), &stock_sidecars())
+            .expect("every launched node has a row");
+        let json: serde_json::Value = serde_json::from_str(&inv.to_json()).expect("json");
+        let rows = json["components"].as_array().expect("rows");
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        for (node, pkg, exec) in [
+            ("talker", "talker_pkg", "talker"),
+            ("listener", "listener_pkg", "listener"),
+        ] {
+            let row = rows
+                .iter()
+                .find(|r| r["component"] == node)
+                .unwrap_or_else(|| panic!("a row keyed {node}: {rows:?}"));
+            assert_eq!(
+                row["launch"],
+                serde_json::json!({
+                    "node": node,
+                    "fqn": format!("/{node}"),
+                    "pkg": pkg,
+                    "exec": exec,
+                }),
+                "{row}"
+            );
+        }
+    }
+
     /// A launched node with no fresh row (a stale sidecar is dropped before
     /// it reaches here) keeps the whole image unstated: all or nothing.
     #[test]
@@ -16100,8 +16143,12 @@ structure:
         // The cover is the PROBE side's alone: the same metadata row against a
         // contract that describes only the renamed node still refuses, as it
         // did before (that road is issue 1694's, unchanged here).
+        // The probe side now records its launch nodes (GitHub #7699), and a
+        // launch node pairs the rows by itself (GitHub #7629); clearing them
+        // keeps this control about the cover rule alone.
         let mut contract_side = probe.clone();
         contract_side.set_stated_by(StatedBy::Contract);
+        contract_side.node_launch.clear();
         assert!(matches!(
             metadata.merged_per_kind_max(&contract_side).derive(),
             Derivation::Refused { .. }
