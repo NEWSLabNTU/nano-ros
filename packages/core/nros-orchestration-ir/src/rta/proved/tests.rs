@@ -72,15 +72,54 @@ fn a_direct_bound_is_shown_by_rlm() {
     assert!(s.contains("fed: 3\nagree: 3\n"), "{s}");
 }
 
+// rlm #129 (ros-contract v0.3.69): with tail work the claim is format 4,
+// `R` to the end of the callback, and each task's own tail is stated.
 #[test]
-fn a_tail_piece_leaves_the_claim_unanalysable() {
+fn a_tail_piece_is_checked_with_each_tasks_own_tail() {
     let rows = analyse_proved(&ticking()).1;
-    let lo = row_of(&rows, "lo");
-    assert!(lo.bounded, "{lo:?}");
+    for name in ["/n/a", "/n/b", "lo"] {
+        let r = row_of(&rows, name);
+        assert!(r.bounded, "{r:?}");
+        assert_eq!(r.check, ProvedCheck::Answered(Answer::Bounded), "{r:?}");
+        assert_eq!(r.cause, None, "{r:?}");
+    }
+    // `/n/a`'s tick is its own tail, never in its cost.
+    let a = claim_of(&ticking(), "/n/a");
+    assert_eq!(a.own, 100);
+    assert_eq!(a.facts.tasks[0].task.cost, a.c);
+    assert_eq!(a.tc.as_ref().map(|t| t.of(0)), Some(100));
+    // `lo` meets that tick as a task whose jobs are tails alone: cost 0, its
+    // tail the tick, at `/n/a`'s release.
+    let lo = claim_of(&ticking(), "lo");
+    let tc = lo.tc.as_ref().expect("format 4");
+    let ride = (1..lo.facts.tasks.len())
+        .find(|&m| tc.of(m) == 100)
+        .expect("the tick rides `/n/a`'s release");
+    assert_eq!(lo.facts.tasks[ride].task.cost, 0);
+    assert_eq!(lo.facts.tasks[ride].task.period, 10_000);
+    // Without the tails stated, rlm cannot account for the tail work.
     assert_eq!(
-        lo.check,
-        ProvedCheck::Answered(Answer::Unanalysable(Why::Tail)),
-        "{lo:?}"
+        check_answer(&lo),
+        Ok(Answer::Unanalysable(Why::Tail)),
+        "format 1 refuses the same core"
+    );
+}
+
+// The format-4 claim's negative control: a start one earlier than the
+// analysis found is not shown.
+#[test]
+fn a_tail_claim_with_a_start_one_earlier_is_not_shown() {
+    let mut d = claim_of(&ticking(), "/n/a");
+    assert_eq!(check(&d).0, ProvedCheck::Answered(Answer::Bounded));
+    let q = d.found.starts.iter().position(|&s| s > 0).expect("a start");
+    d.found.starts[q] -= 1;
+    assert_eq!(
+        check(&d),
+        (
+            ProvedCheck::Answered(Answer::NotShown),
+            Some(ProvedCause::Arithmetic),
+            None
+        )
     );
 }
 
@@ -89,13 +128,16 @@ fn a_tail_piece_leaves_the_claim_unanalysable() {
 // that work and rlm shows it.
 //
 // Through `analyse` a positive own always comes with a charged tail (it is a
-// tick or a pass's own work), so rlm answers unanalysable(tail) first. The
-// claim's tail fact is set to false here to reach the comparison.
+// tick or a pass's own work), so the claim is format 4 and charges it where
+// the analysis does. The claim is turned back into format 1 here, own work
+// in the cost and no tail, to reach the comparison.
 #[test]
 fn own_work_on_the_finish_is_its_own_bucket() {
     let mut d = claim_of(&ticking(), "/n/a");
     assert_eq!(d.own, 100);
+    d.tc = None;
     d.facts.tail = Some(false);
+    d.facts.tasks[0].task.cost += d.own;
     let (check, cause, r_own) = check(&d);
     assert_eq!(check, ProvedCheck::Answered(Answer::NotShown));
     assert_eq!(cause, Some(ProvedCause::OwnDemand));

@@ -12,10 +12,18 @@
 //! per load its busy period charged before its start (a more urgent level
 //! when the load also preempts it, a same-level task ranked ahead when it
 //! does not), and one less urgent blocker of the charged blocking. The
-//! callback's cost is `C + overheads + own`: rlm also charges its own
-//! released work on its finish, which is stricter than the analysis. The
+//! callback's cost is `C + overheads + own` when the core has no tail work. The
 //! check reads the busy period's length and each job's start and finish as
 //! the analysis computed them.
+//!
+//! When the executor does work of its own around the callbacks (a tick, a
+//! parameter or lifecycle piece, a pass's own work), the core is rlm's format
+//! 4 with `R` ending at the callback (`Check.answerOwnTail`): the callback's
+//! own released work is its own tail, charged on every job that delays it
+//! and never on its own finish, as the analysis charges it, and each load
+//! that rides a release is a task whose jobs are tails alone. Each tail runs
+//! at its own task's level; a less urgent level's tail that blocks the
+//! callback is the blocker's cost.
 //!
 //! Nothing here changes a verdict.
 
@@ -23,7 +31,9 @@ use super::{
     Arrival, Core, Load, Outcome, Service, Suspension, Task, Verdict, finish_after, holder_level,
     response_bound,
 };
-use crate::rta_check::{Answer, CheckError, CoreFacts, Found, Origin, TaskFacts, Why, answer};
+use crate::rta_check::{
+    Answer, CheckError, CoreFacts, Found, Origin, TaskFacts, TaskTail, Why, answer, answer_own_tail,
+};
 
 /// The reason a callback on the waiting path is not checked.
 pub(super) const NOT_CHECKED_WAITING: &str = "waiting path";
@@ -127,6 +137,9 @@ pub(super) struct DirectTerms<'a> {
     pub c: u64,
     pub own: u64,
     pub before: &'a [Load],
+    /// Where in `before` the pass work riding a release starts (a tick, a
+    /// piece, a pass's own work): every load from here on is a tail.
+    pub tail_from: usize,
     pub before_suspends: &'a [Option<bool>],
     /// For each preempting load, its index in `before`.
     pub preempt_of: &'a [usize],
@@ -150,6 +163,8 @@ pub(super) struct DirectClaim {
     own: u64,
     /// The loads that preempt the callback once it runs.
     preempt: Vec<Load>,
+    /// Each task's own tail (format 4), when the executor does tail work.
+    tc: Option<TaskTail>,
 }
 
 /// Whether a callback waits mid-run, as it states; `None` unstated.
@@ -217,12 +232,19 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
         Service::Direct => false,
         Service::KernelServer { .. } | Service::ExecutorServer { .. } => true,
     };
+    // With tail work, rlm's format 4 (`r_ends` the callback): the callback's
+    // own released work is its tail, charged on every job that delays it,
+    // its own earlier jobs included, and never on its own finish, as the
+    // analysis charges it. Each load riding a release is a task whose jobs
+    // are tails alone. Without tail work, format 1, and the callback's own
+    // work (none) is in its cost.
+    let mut tc = vec![if t.tail { t.own } else { 0 }];
     let mut tasks = vec![TaskFacts {
         task: crate::rta_check::Task {
             level: OWN,
             rank: 1,
             threshold: OWN,
-            cost: t.c + t.own,
+            cost: if t.tail { t.c } else { t.c + t.own },
             period: arrival.period_us,
             jitter: arrival.jitter_us,
         },
@@ -231,14 +253,22 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
         waits: Some(false),
         bursts: Some(me.bursts),
     }];
-    for ((l, u), s) in t.before.iter().zip(&urgent).zip(t.before_suspends) {
+    for (k, ((l, u), s)) in t
+        .before
+        .iter()
+        .zip(&urgent)
+        .zip(t.before_suspends)
+        .enumerate()
+    {
         let (level, threshold) = if *u { (URGENT, URGENT) } else { (OWN, OWN) };
+        let ride = t.tail && k >= t.tail_from;
+        tc.push(if ride { l.c } else { 0 });
         tasks.push(TaskFacts {
             task: crate::rta_check::Task {
                 level,
                 rank: 0,
                 threshold,
-                cost: l.c,
+                cost: if ride { 0 } else { l.c },
                 period: l.arrival.period_us,
                 jitter: l.arrival.jitter_us,
             },
@@ -270,6 +300,9 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
         });
     }
     let slot = Some((0..tasks.len() as u64).collect());
+    // The blocker, when there is one, causes no tail: its cost is the whole
+    // blocking, a less urgent level's tail included.
+    tc.resize(tasks.len(), 0);
     Claim::Direct(Box::new(DirectClaim {
         facts: CoreFacts {
             tasks,
@@ -298,6 +331,7 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
             .filter(|(_, u)| **u)
             .map(|(l, _)| l.clone())
             .collect(),
+        tc: t.tail.then(|| TaskTail::new(tc)),
     }))
 }
 
@@ -338,6 +372,19 @@ fn with_own_on_finish(d: &DirectClaim) -> Option<(u64, Found)> {
 
 /// Check one mapped claim: the answer, why a bound was not shown, and `R'`.
 fn check(d: &DirectClaim) -> (ProvedCheck, Option<ProvedCause>, Option<u64>) {
+    if let Some(tc) = &d.tc {
+        // Format 4 charges the callback's own work only where the analysis
+        // does, so a bound it does not show is a real disagreement.
+        return match answer_own_tail(&d.facts, Some(tc), None, 0, &d.found, Origin::Nominal, d.r) {
+            Err(e) => (ProvedCheck::Error(e), None, None),
+            Ok(Answer::NotShown) => (
+                ProvedCheck::Answered(Answer::NotShown),
+                Some(ProvedCause::Arithmetic),
+                None,
+            ),
+            Ok(a) => (ProvedCheck::Answered(a), None, None),
+        };
+    }
     match answer(&d.facts, 0, &d.found, Origin::Nominal, d.r) {
         Err(e) => (ProvedCheck::Error(e), None, None),
         Ok(Answer::NotShown) => {
