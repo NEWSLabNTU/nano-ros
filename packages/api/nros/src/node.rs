@@ -2621,7 +2621,8 @@ pub struct CallbackCtx<'a> {
     deadline_missed: Option<nros_rmw::CountStatus>,
     // GitHub #6840 -- the payload is an action GetResult reply, a whole
     // `GetResult_Response`, so `message::<M>()` decodes the result from it.
-    action_result: bool,
+    // GitHub #7821 -- `Some` carries the status the server gave that result.
+    action_result: Option<nros_core::GoalStatusCode>,
     /// Why no reply came for the request this callback answers, when none
     /// did. Read with [`reply_timed_out`](Self::reply_timed_out) and
     /// [`send_failed`](Self::send_failed).
@@ -2658,7 +2659,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             deadline_missed: None,
-            action_result: false,
+            action_result: None,
             no_reply: None,
             message_info: None,
         }
@@ -2668,8 +2669,20 @@ impl<'a> CallbackCtx<'a> {
     /// Mark this context's payload as an action result reply: a serialized
     /// `GetResult_Response`, decoded by [`message`](Self::message) as one stream.
     #[cfg_attr(not(nros_actions), allow(dead_code))]
-    pub(crate) fn mark_action_result(&mut self) {
-        self.action_result = true;
+    pub(crate) fn mark_action_result(&mut self, status: nros_core::GoalStatusCode) {
+        self.action_result = Some(status);
+    }
+
+    /// The status the server gave the action result this callback carries:
+    /// `Succeeded`, `Canceled` or `Aborted`. `None` for every callback that is
+    /// not an action client's result.
+    ///
+    /// A result whose status is not `Succeeded` still decodes with
+    /// [`message`](Self::message), but holds whatever the server filled in for
+    /// a goal that did not finish, so read this before treating it as the
+    /// answer.
+    pub fn goal_status(&self) -> Option<nros_core::GoalStatusCode> {
+        self.action_result
     }
 
     /// Build a subscription context carrying E2E
@@ -2700,7 +2713,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             deadline_missed: None,
-            action_result: false,
+            action_result: None,
             no_reply: None,
             message_info: None,
         }
@@ -2728,7 +2741,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             deadline_missed: None,
-            action_result: false,
+            action_result: None,
             message_info: None,
             no_reply: None,
         }
@@ -2766,7 +2779,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             deadline_missed: None,
-            action_result: false,
+            action_result: None,
             no_reply: None,
             message_info: None,
         }
@@ -2799,7 +2812,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             deadline_missed: None,
-            action_result: false,
+            action_result: None,
             no_reply: None,
             message_info: None,
         }
@@ -2831,7 +2844,7 @@ impl<'a> CallbackCtx<'a> {
             param_node: nros_params::NodeKey::PRIMARY,
             timer_info: None,
             deadline_missed: None,
-            action_result: false,
+            action_result: None,
             no_reply: None,
             message_info: None,
         }
@@ -3123,7 +3136,7 @@ impl<'a> CallbackCtx<'a> {
         // GetResult reply, ONE stream `{int8 status; Result result}`: the
         // result's first member is aligned by its own type right after the
         // status, so it is decoded in that stream, never cut out of it.
-        if self.action_result {
+        if self.action_result.is_some() {
             return nros_core::decode_get_result_response::<M>(&mut reader)
                 .map(|(_status, result)| result)
                 .map_err(|_| NodeDeclError::Runtime);

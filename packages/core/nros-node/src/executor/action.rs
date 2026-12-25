@@ -140,6 +140,18 @@ pub struct RawActionClientSpec<'a> {
     /// replies and deliver them here. `None` leaves them for the caller's own
     /// reader. See [`RawCancelResponseCallback`].
     pub cancel_response_callback: Option<RawCancelResponseCallback>,
+    /// `true` makes the executor send this client's `get_result` request
+    /// itself, when and only when a goal's response says ACCEPTED.
+    ///
+    /// A result asked for before that can be answered for a goal the server
+    /// never saw: a server answers a `get_result` for an unknown goal at once,
+    /// with status UNKNOWN and the type's default result. On a backend that
+    /// sends blind (XRCE, whose Agent matches a writer to its reader
+    /// asynchronously) the goal can be lost while the `get_result` sent just
+    /// after it arrives, so the client was handed an empty result for a goal
+    /// that never ran. `false` leaves the request to the caller (the C and C++
+    /// clients ask after their own goal-response handling).
+    pub request_result_on_accept: bool,
     pub context: *mut core::ffi::c_void,
 }
 
@@ -2221,6 +2233,7 @@ impl<'s> Executor<'s> {
             feedback_callback,
             result_callback,
             cancel_response_callback,
+            request_result_on_accept,
             context,
         } = spec;
 
@@ -2278,6 +2291,8 @@ impl<'s> Executor<'s> {
             core::ptr::addr_of_mut!((*entry_ptr).result_callback).write(result_callback);
             core::ptr::addr_of_mut!((*entry_ptr).cancel_response_callback)
                 .write(cancel_response_callback);
+            core::ptr::addr_of_mut!((*entry_ptr).request_result_on_accept)
+                .write(request_result_on_accept);
             core::ptr::addr_of_mut!((*entry_ptr).context).write(context);
             // The entry's own fields, named with no `..`: a field added to it
             // fails here until it is written above.
@@ -2287,6 +2302,7 @@ impl<'s> Executor<'s> {
                 feedback_callback: _,
                 result_callback: _,
                 cancel_response_callback: _,
+                request_result_on_accept: _,
                 context: _,
             } = &*entry_ptr;
         }
@@ -2521,6 +2537,8 @@ impl<'s> Executor<'s> {
                     feedback_callback,
                     result_callback,
                     cancel_response_callback,
+                    // A C/C++ init's core: its caller asks for the result.
+                    request_result_on_accept: false,
                     context,
                 },
             );

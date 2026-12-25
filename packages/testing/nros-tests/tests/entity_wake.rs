@@ -1330,6 +1330,7 @@ fn an_action_server_and_client_are_armed_over_every_endpoint(zenohd_unique: Zeno
         feedback_callback: None,
         result_callback: None,
         cancel_response_callback: None,
+        request_result_on_accept: false,
         context: core::ptr::null_mut(),
     })
     .expect("action client");
