@@ -1281,6 +1281,7 @@ bool xrce_event_type_is_supported(rmw_event_type_t event_type);
  * `as_u8()`: 0 Trace, 1 Debug, 2 Info, 3 Warn, 4 Error, 5 Fatal. Spelled here
  * rather than included from `rclc/log.h`: that header belongs to `nros-c`, the
  * layer ABOVE this one, and an RMW backend must not depend upward. */
+#define XRCE_LOG_WARN 3
 #define XRCE_LOG_ERROR 4
 
 /* Report that this image was BUILT with fewer `kind` slots than it has just

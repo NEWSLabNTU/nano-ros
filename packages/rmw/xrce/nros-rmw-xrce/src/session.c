@@ -48,23 +48,38 @@
  * diagnostic is still strictly more than the nothing these paths printed
  * before. Never called from the topic/request callbacks — only from the create
  * paths and session open — so the stack cost is not on the RX path. */
-#if defined(__GNUC__)
-__attribute__((format(printf, 1, 2)))
-#endif
-static void
-xrce_log_error(const char* fmt, ...) {
+static void xrce_log_v(uint8_t severity, const char* fmt, va_list ap) {
     char msg[352];
-    va_list ap;
-    va_start(ap, fmt);
     int n = vsnprintf(msg, sizeof(msg), fmt, ap);
-    va_end(ap);
     if (n < 0) {
         return;
     }
     size_t len = ((size_t)n < sizeof(msg)) ? (size_t)n : sizeof(msg) - 1;
     static const char kLogger[] = "nros_rmw_xrce";
-    nros_platform_log_write(XRCE_LOG_ERROR, (const uint8_t*)kLogger, sizeof(kLogger) - 1,
+    nros_platform_log_write(severity, (const uint8_t*)kLogger, sizeof(kLogger) - 1,
                             (const uint8_t*)msg, (uintptr_t)len);
+}
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+static void
+xrce_log_error(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    xrce_log_v(XRCE_LOG_ERROR, fmt, ap);
+    va_end(ap);
+}
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+static void
+xrce_log_warn(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    xrce_log_v(XRCE_LOG_WARN, fmt, ap);
+    va_end(ap);
 }
 
 void xrce_report_capacity_exhausted(const char* kind, const char* name, unsigned cap,
@@ -217,6 +232,7 @@ rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const char* what,
     const uint64_t start_ms = xrce_now_ms();
     uint64_t heard_ms = st->last_rx_ms;
     unsigned silent = 0;
+    unsigned pinged = 0;
     rmw_ret_t ret = NROS_RMW_RET_TIMEOUT;
     for (;;) {
         uint16_t pending[XRCE_CONFIRM_MAX_REQUESTS];
@@ -253,6 +269,14 @@ rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const char* what,
             break;
         }
         if (answered) {
+            /* GitHub #7814 -- an answer that took longer than one slice is
+             * reported, so a slow setup says which request the time went to
+             * and how much of it was the Agent's. */
+            const uint64_t took_ms = xrce_now_ms() - start_ms;
+            if (took_ms > (uint64_t)XRCE_ENTITY_CONFIRM_SLICE_MS) {
+                xrce_log_warn("XRCE %s: the Agent answered after %u ms (%u pinged slice(s))", what,
+                              (unsigned)took_ms, pinged);
+            }
             ret = NROS_RMW_RET_OK;
             break;
         }
@@ -268,6 +292,7 @@ rmw_ret_t xrce_confirm_entities(xrce_session_state_t* st, const char* what,
 
         bool alive = st->last_rx_ms != heard_ms;
         if (!alive) {
+            ++pinged;
             if (uxr_ping_agent_session(&st->session, XRCE_ENTITY_CONFIRM_SLICE_MS, 1)) {
                 st->session.on_pong_flag = NO_PONG_STATUS;
                 alive = true;

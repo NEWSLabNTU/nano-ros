@@ -1,0 +1,1 @@
+An XRCE entity create that the Agent answers only after more than one wait slice (1 s) now logs a warning naming the request and how long it took. The serial-Agent test fixture records every transfer on its socat bridge and, when a test fails, prints the Agent's longest answer time and the last transfers.
