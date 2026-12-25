@@ -122,6 +122,9 @@ pub fn plan_system(options: PlanOptions) -> Result<PlanningOutput> {
     // fields (qos, callback wiring, declaration slots) — only topics absent from
     // the winner are added.
     merge_declared_endpoints_into_winners(&mut metadata);
+    // GitHub #7683 (design D4) -- the launch variant sidecars beside every
+    // `<component>.json` that names some, so each instance reads its own.
+    let variants = load_variant_artifacts(&metadata)?;
     preserve_metadata(&metadata, &metadata_dir)?;
 
     let manifest_paths = if options.manifest_files.is_empty() {
@@ -150,7 +153,7 @@ pub fn plan_system(options: PlanOptions) -> Result<PlanningOutput> {
     }
 
     let (instances, executables, mut diagnostics) =
-        build_instances(&record, &metadata, &record_path);
+        build_instances(&record, &metadata, &variants, &record_path);
     diagnostics.extend(check_effective_graph_node_names(&instances, &record_path));
     diagnostics.extend(check_manifest_endpoints(
         &instances,
@@ -2277,6 +2280,7 @@ fn infer_callback_groups_with_declarations(
 fn build_instances(
     record: &Value,
     metadata: &[JsonArtifact],
+    variants: &[JsonArtifact],
     record_path: &Path,
 ) -> (Vec<Value>, Vec<Value>, Vec<Value>) {
     let mut counts = HashMap::<(String, String), usize>::new();
@@ -2321,6 +2325,7 @@ fn build_instances(
             },
             &mut PlanCtx {
                 metadata,
+                variants,
                 record_path,
                 counts: &mut counts,
                 diagnostics: &mut diagnostics,
@@ -2373,6 +2378,7 @@ fn build_instances(
             },
             &mut PlanCtx {
                 metadata,
+                variants,
                 record_path,
                 counts: &mut counts,
                 diagnostics: &mut diagnostics,
@@ -2418,6 +2424,7 @@ fn build_instances(
             },
             &mut PlanCtx {
                 metadata,
+                variants,
                 record_path,
                 counts: &mut counts,
                 diagnostics: &mut diagnostics,
@@ -2488,6 +2495,8 @@ struct NodeInstanceSpec<'a> {
 /// instance indices and [`diagnostics`](Self::diagnostics)).
 struct PlanCtx<'a> {
     metadata: &'a [JsonArtifact],
+    /// GitHub #7683 -- the launch variant sidecars ([`load_variant_artifacts`]).
+    variants: &'a [JsonArtifact],
     record_path: &'a Path,
     counts: &'a mut HashMap<(String, String), usize>,
     diagnostics: &'a mut Vec<Value>,
@@ -2518,7 +2527,30 @@ fn build_node_instance(spec: NodeInstanceSpec<'_>, ctx: &mut PlanCtx<'_>) -> Val
         index
     );
     let namespace = names::normalize_namespace(namespace);
-    let source_metadata = find_source_metadata(metadata, package, executable);
+    // GitHub #7683 (design D4) -- the instance's own launch variant: what its
+    // code was probed creating under THIS instance's values (a timer period
+    // computed from a launch parameter, say). A component whose variant file
+    // is missing, or whose `<component>.json` cannot answer for one image, is
+    // refused, never planned from another variant's probe.
+    let source_metadata = match instance_variant(
+        find_source_metadata(metadata, package, executable),
+        ctx.variants,
+        params,
+    ) {
+        Ok(found) => found,
+        Err(why) => {
+            ctx.diagnostics.push(diagnostic(
+                "error",
+                "missing-launch-variant",
+                format!("{package}/{executable}: {why}"),
+                Some(package),
+                Some(&instance_id),
+                None,
+                record_path,
+            ));
+            None
+        }
+    };
     let effective_name =
         match effective_node_name(name, source_metadata.map(|artifact| &artifact.value)) {
             Ok(name) => name,
@@ -3437,6 +3469,75 @@ fn entity_type_display(entity: &Value) -> String {
         }
         _ => "?".to_string(),
     }
+}
+
+/// GitHub #7683 -- every `<component>.variants/<id>.json` beside a
+/// `<component>.json` in `metadata` that names launch variants, each with the
+/// declared endpoints its component's other artifacts add (the rule
+/// [`merge_declared_endpoints_into_winners`] applies to the top-level file).
+fn load_variant_artifacts(metadata: &[JsonArtifact]) -> Result<Vec<JsonArtifact>> {
+    let mut out = Vec::new();
+    for artifact in metadata {
+        if artifact.value.get("variants").is_none_or(Value::is_null) {
+            continue;
+        }
+        let dir = super::source_metadata::variants_dir(&artifact.path);
+        let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+            .collect();
+        paths.sort();
+        for loaded in load_json_artifacts(&paths, "launch variant source metadata")? {
+            let mut with: Vec<JsonArtifact> = vec![loaded];
+            with.extend(metadata.iter().cloned());
+            merge_declared_endpoints_into_winners(&mut with);
+            out.push(with.swap_remove(0));
+        }
+    }
+    Ok(out)
+}
+
+/// GitHub #7683 (design D4) -- the artifact one instance reads: `top` when it
+/// names no launch variants, else the variant its launch values `params`
+/// resolve to (`probe_seeds::variant_id`). Refused when that variant's file is
+/// missing.
+fn instance_variant<'a>(
+    top: Option<&'a JsonArtifact>,
+    variants: &'a [JsonArtifact],
+    params: &[(String, String)],
+) -> std::result::Result<Option<&'a JsonArtifact>, String> {
+    let Some(top) = top else {
+        return Ok(None);
+    };
+    let Some(listed) = top
+        .value
+        .get("variants")
+        .filter(|v| !v.is_null())
+        .and_then(|v| {
+            serde_json::from_value::<super::source_metadata::SidecarVariants>(v.clone()).ok()
+        })
+    else {
+        return Ok(Some(top));
+    };
+    let id = super::probe_seeds::variant_id(params);
+    let want = super::source_metadata::variant_sidecar_path(&top.path, &id);
+    variants
+        .iter()
+        .find(|v| v.path == want)
+        .map(Some)
+        .ok_or_else(|| {
+            format!(
+                "{} names {} launch variants ({}) and none is the probe of this instance's \
+                 launch values (variant `{id}`, expected at {}); re-run `nros configure` so its \
+                 probe runs",
+                top.path.display(),
+                listed.ids.len(),
+                listed.ids.join(", "),
+                want.display()
+            )
+        })
 }
 
 fn find_source_metadata<'a>(
@@ -4528,6 +4629,122 @@ mod tests {
             serde_json::Value::Bool(true),
             "system.toml [safety] must land in plan.safety; got {plan:?}"
         );
+    }
+
+    /// GitHub #7683 -- the reduction of the case that measured it: two images
+    /// launch one controller with `ctrl_period` 0.03 and 0.25, and its probe
+    /// computed its timer period from that value. Each image's plan carries
+    /// the period of ITS OWN launch variant (30 ms, 250 ms), not the one
+    /// `<component>.json` copies; an instance whose variant sidecar is missing
+    /// is refused, naming the component's file and the variant id.
+    #[test]
+    fn each_image_plans_the_timer_period_of_its_own_launch_variant() {
+        let root = temp_workspace("nros-plan-launch-variants");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("package.xml"),
+            r#"<package format="3"><name>system_pkg</name><version>0.1.0</version></package>"#,
+        )
+        .unwrap();
+        let launch = root.join("system.launch.xml");
+        fs::write(&launch, "<launch />").unwrap();
+        let sidecar = |period: u64, variants: &str| {
+            format!(
+                r#"{{
+  "version": 1, "package": "ctl_pkg", "component": "controller", "language": "cpp",
+  "executable": "controller", "exported_symbol": null,
+  "nodes": [{{
+    "id": "node", "unresolved_name": {{"value": "controller", "kind": "relative"}},
+    "namespace": null, "publishers": [], "subscribers": [],
+    "timers": [{{"id": "timer.ctrl", "period_ms": {period}, "callback": "cb.ctrl"}}],
+    "services": [], "actions": []
+  }}],
+  "callbacks": [{{"id": "cb.ctrl", "kind": "timer", "group": null, "effects": [],
+                  "source": {{"artifact": "src/c.cpp", "line": null, "column": null}}}}],
+  "parameters": [],
+  "trace": {{"generator": "test", "package_manifest": "package.xml", "source_artifacts": []}}{variants}
+}}"#
+            )
+        };
+        let id = |v: &str| {
+            crate::orchestration::probe_seeds::variant_id(&[(
+                "ctrl_period".to_string(),
+                v.to_string(),
+            )])
+        };
+        let (fast, slow) = (id("0.03"), id("0.25"));
+        let md = root.join("src/ctl_pkg/metadata");
+        let top = md.join("controller.json");
+        let vdir = crate::orchestration::source_metadata::variants_dir(&top);
+        fs::create_dir_all(&vdir).unwrap();
+        let mut ids = [fast.clone(), slow.clone()];
+        ids.sort();
+        fs::write(
+            &top,
+            sidecar(
+                30,
+                &format!(
+                    r#", "variants": {{"ids": ["{}", "{}"], "copy_of": "{fast}", "dominates": true}}"#,
+                    ids[0], ids[1]
+                ),
+            ),
+        )
+        .unwrap();
+        fs::write(vdir.join(format!("{fast}.json")), sidecar(30, "")).unwrap();
+        fs::write(vdir.join(format!("{slow}.json")), sidecar(250, "")).unwrap();
+
+        let plan_for = |image: &str, period: &str| {
+            let record = root.join(format!("record-{image}.json"));
+            fs::write(
+                &record,
+                format!(
+                    r#"{{ "node": [ {{ "package": "ctl_pkg", "executable": "controller",
+                        "name": "controller", "namespace": "/control",
+                        "params": [["ctrl_period", "{period}"],
+                                   ["qos_overrides./x.publisher.depth", "5"]] }} ] }}"#
+                ),
+            )
+            .unwrap();
+            plan_system(PlanOptions {
+                nano_ros_path: None,
+                system_pkg: "system_pkg".to_string(),
+                workspace_root: root.clone(),
+                launch_file: launch.clone(),
+                record_file: Some(record),
+                out_root: root.join(format!("build/{image}/nros")),
+                metadata_files: vec![top.clone()],
+                manifest_files: vec![],
+                launch_args: vec![],
+                rmw: None,
+                image: None,
+            })
+        };
+        let period_of = |image: &str, period: &str| -> u64 {
+            let out = plan_for(image, period).unwrap();
+            let plan: Value =
+                serde_json::from_str(&fs::read_to_string(out.plan_path).unwrap()).unwrap();
+            let entities = plan["instances"][0]["nodes"][0]["entities"]
+                .as_array()
+                .unwrap_or_else(|| panic!("no entities in {plan}"));
+            let timer = entities
+                .iter()
+                .find(|e| e["role"] == "timer")
+                .unwrap_or_else(|| panic!("no timer in {plan}"));
+            timer["period_ms"]
+                .as_u64()
+                .unwrap_or_else(|| panic!("{timer}"))
+        };
+        assert_eq!(period_of("a", "0.03"), 30);
+        assert_eq!(period_of("s32z2", "0.25"), 250);
+
+        let err = format!("{:#}", plan_for("c", "0.10").unwrap_err());
+        assert!(
+            err.contains("missing-launch-variant")
+                || (err.contains(&id("0.10")) && err.contains("controller.json")),
+            "{err}"
+        );
+        assert!(err.contains(&id("0.10")), "{err}");
     }
 
     /// Phase 256 Wave 1 — `[lifecycle]` declared in the bringup `system.toml` (the

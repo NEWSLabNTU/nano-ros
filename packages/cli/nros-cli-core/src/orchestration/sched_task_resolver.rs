@@ -96,7 +96,13 @@ pub fn collect_callback_groups(
 /// skips it for the slot count.
 pub fn sidecar_callback_groups(ws_root: &Path) -> BTreeMap<(String, String), Vec<String>> {
     let mut out: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-    for doc in super::model_ingest::load_workspace_metadata(ws_root) {
+    // GitHub #7683 -- every launch variant of a component whose variants
+    // differ, unioned; one that cannot be read is said, not dropped quietly.
+    let (docs, errors) = super::model_ingest::workspace_metadata_documents(ws_root);
+    for why in errors {
+        eprintln!("warning: callback groups not read: {why}");
+    }
+    for doc in docs {
         if let Some((key, ids)) = nros_orchestration_ir::entry_groups::groups_of_component(&doc) {
             union_groups(out.entry(key).or_default(), Some(&ids));
         }

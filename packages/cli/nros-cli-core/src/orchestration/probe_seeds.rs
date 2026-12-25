@@ -15,12 +15,13 @@
 //!   one projection: a seed and a baked value cannot disagree.
 //! - **D2, which instance.** No instance: no seeds, the probe runs as before.
 //!   One instance, or several resolving to EQUAL values: those values. Several
-//!   that differ on some keys (absent in one counts): every key they AGREE on
-//!   is seeded, and only the disagreeing keys run on their declaration
-//!   defaults (issue 2901). The probe's outcome then decides -- kept with a
-//!   note, or refused naming only the disagreeing keys.
+//!   that differ (absent in one counts): GitHub #7683 -- every distinct value
+//!   set is a launch VARIANT, probed fully seeded with its own values into
+//!   `<component>.variants/<id>.json`, and `<component>.json` is composed from
+//!   them. No probe runs a launch-set key on its declaration default (issue
+//!   2901's agreed-subset rule is retired).
 //! - **D4, freshness.** The seed set's `sha256` digest is a field of the
-//!   component's probe key, so editing a parameter file re-probes, and a reader
+//!   component's probe key (a variant's sidecar: that variant's own), so editing a parameter file re-probes, and a reader
 //!   that recomputes the key (the sizing join) skips a sidecar probed under
 //!   other values.
 //!
@@ -30,10 +31,7 @@
 //! The Rust cargo harness takes the same seeds (phase-566 W4): one rule for
 //! every probe, whichever language built the component.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
@@ -70,39 +68,60 @@ pub struct SeedModels {
     instances: Vec<Instance>,
 }
 
-/// One instance of a disagreeing set: its FQN, the model it came from, and
-/// the launch values it resolves to.
-pub type DisagreeingInstance = (String, String, Vec<(String, String)>);
+/// One model instance a launch variant serves: the model it is launched in
+/// and its fully-qualified node name. Provenance only: never part of a key.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServedInstance {
+    pub model: String,
+    pub instance: String,
+}
 
-/// What the probe of one component is seeded with (D2).
+/// GitHub #7683 (design D1) -- one distinct set of launch values among a
+/// component's instances, across every model the sync resolved. Each variant
+/// is probed fully seeded with its own values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variant {
+    /// The first 12 hex digits of [`Self::digest`] ([`variant_id`]).
+    pub id: String,
+    /// The values, `qos_overrides.*` removed, in the projection's order.
+    pub params: Vec<(String, String)>,
+    /// `sha256:<hex>` over this one value set: the probe key's seed field.
+    pub digest: String,
+    /// The FQNs of the instances that resolve to these values, sorted.
+    pub instances: Vec<String>,
+    /// The models those instances come from.
+    pub sources: Vec<SeedSource>,
+    /// Which instance of which model this variant serves, sorted.
+    pub serves: Vec<ServedInstance>,
+}
+
+/// What the probe of one component is seeded with (D1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seeding {
     /// No launch instance names the component.
     None,
-    /// Every instance resolves to these values.
+    /// Launch instances name the component, resolving to `variants` (one or
+    /// more distinct value sets, sorted by id).
     Seeded {
+        /// Every instance's FQN, sorted.
         instances: Vec<String>,
-        params: Vec<(String, String)>,
+        /// Every model an instance comes from.
         sources: Vec<SeedSource>,
+        /// `sha256:<hex>` over EVERY distinct value set: the seed field of
+        /// the key `<component>.json` is stamped with. With one variant it is
+        /// that variant's own digest.
         digest: String,
-    },
-    /// The instances resolve to different values on some keys.
-    Disagree {
-        /// `(fqn, model path, values)` per instance.
-        instances: Vec<DisagreeingInstance>,
-        /// The keys on which they differ: these run on their declaration
-        /// defaults.
-        keys: Vec<String>,
-        /// Issue 2901 -- every key all instances set to the same value, sorted
-        /// by name: these are seeded.
-        agreed: Vec<(String, String)>,
-        sources: Vec<SeedSource>,
-        digest: String,
+        variants: Vec<Variant>,
     },
 }
 
-/// The `probe` object a sidecar records (D4): what the probe was seeded with,
-/// or why it ran unseeded although the component has launch instances.
+/// The `probe` object a sidecar records (D4): what the probe was seeded with.
+///
+/// `unseeded` and `partial_seeds` are the records of issue 2901's agreed-subset
+/// rule, which GitHub #7683 retired: never written, still READ, so a sidecar
+/// committed before the change parses (and reads as stale by its key) rather
+/// than failing every reader.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum ProbeSeedRecord {
@@ -110,7 +129,16 @@ pub enum ProbeSeedRecord {
         instances: Vec<String>,
         sources: Vec<SeedSource>,
         digest: String,
+        /// GitHub #7683 -- the launch variant this sidecar is the probe of,
+        /// when the component has two or more (`<component>.variants/<id>.json`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        variant: Option<String>,
+        /// GitHub #7683 -- which model instances the variant serves.
+        /// Provenance only: a variant is found by its id, never by this list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        serves: Vec<ServedInstance>,
     },
+    /// Retired (issue 2901 / GitHub #7683): read only.
     Unseeded {
         reason: String,
         instances: Vec<String>,
@@ -118,9 +146,7 @@ pub enum ProbeSeedRecord {
         sources: Vec<SeedSource>,
         digest: String,
     },
-    /// Issue 2901 -- the instances disagree on `defaulted`, which ran on their
-    /// declaration defaults; every other key, `seeded`, took the value they
-    /// share.
+    /// Retired (issue 2901 / GitHub #7683): read only.
     PartialSeeds {
         instances: Vec<String>,
         seeded: Vec<String>,
@@ -233,7 +259,7 @@ impl SeedModels {
         }
     }
 
-    /// D2 for the component `package` registers as `executable` (class
+    /// D1 for the component `package` registers as `executable` (class
     /// `class`). An instance names it by `(pkg, exec)`, the key every sidecar
     /// consumer matches on, or by its composable `plugin` naming the class.
     pub fn seeding(&self, package: &str, executable: &str, class: Option<&str>) -> Seeding {
@@ -249,99 +275,88 @@ impl SeedModels {
         if mine.is_empty() {
             return Seeding::None;
         }
-        let mut src_idx: Vec<usize> = mine.iter().map(|i| i.source).collect();
-        src_idx.sort_unstable();
-        src_idx.dedup();
-        let sources: Vec<SeedSource> = src_idx.iter().map(|&i| self.sources[i].clone()).collect();
+        let sources_of = |of: &[&Instance]| -> Vec<SeedSource> {
+            let mut idx: Vec<usize> = of.iter().map(|i| i.source).collect();
+            idx.sort_unstable();
+            idx.dedup();
+            idx.iter().map(|&i| self.sources[i].clone()).collect()
+        };
+        let fqns_of = |of: &[&Instance]| -> Vec<String> {
+            let mut v: Vec<String> = of.iter().map(|i| i.fqn.clone()).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
         let mut distinct: Vec<&Vec<(String, String)>> = mine.iter().map(|i| &i.params).collect();
         distinct.sort();
         distinct.dedup();
         let digest = seed_set_digest(&distinct);
-        let mut instances: Vec<String> = mine.iter().map(|i| i.fqn.clone()).collect();
-        instances.sort();
-        instances.dedup();
-        if let [one] = distinct.as_slice() {
-            return Seeding::Seeded {
-                instances,
-                params: (*one).clone(),
-                sources,
-                digest,
-            };
-        }
-        // Keys on which any two instances differ: a key absent in one is the
-        // declaration's default there, which is a value too.
-        let maps: Vec<BTreeMap<&str, &str>> = mine
+        let mut variants: Vec<Variant> = distinct
             .iter()
-            .map(|i| {
-                i.params
+            .map(|params| {
+                let of: Vec<&Instance> = mine
                     .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_str()))
-                    .collect()
+                    .copied()
+                    .filter(|i| &i.params == *params)
+                    .collect();
+                let digest = seed_set_digest(&[*params]);
+                let mut serves: Vec<ServedInstance> = of
+                    .iter()
+                    .map(|i| ServedInstance {
+                        model: self.sources[i.source].path.clone(),
+                        instance: i.fqn.clone(),
+                    })
+                    .collect();
+                serves.sort();
+                serves.dedup();
+                Variant {
+                    id: id_of_digest(&digest),
+                    params: (*params).clone(),
+                    digest,
+                    instances: fqns_of(&of),
+                    sources: sources_of(&of),
+                    serves,
+                }
             })
             .collect();
-        let mut keys: Vec<String> = maps
-            .iter()
-            .flat_map(|m| m.keys().copied())
-            .filter(|k| {
-                let first = maps[0].get(k);
-                maps.iter().any(|m| m.get(k) != first)
-            })
-            .map(str::to_string)
-            .collect();
-        keys.sort();
-        keys.dedup();
-        // Issue 2901 -- what every instance sets to the same value. A key one
-        // instance omits is not agreed: there it takes its declaration
-        // default, a value too, and that is already counted in `keys`.
-        let agreed: Vec<(String, String)> = mine[0]
-            .params
-            .iter()
-            .filter(|(k, _)| keys.binary_search(k).is_err())
-            .cloned()
-            .collect();
-        let mut rows: Vec<DisagreeingInstance> = mine
-            .iter()
-            .map(|i| {
-                (
-                    i.fqn.clone(),
-                    self.sources[i.source].path.clone(),
-                    i.params.clone(),
-                )
-            })
-            .collect();
-        rows.sort();
-        Seeding::Disagree {
-            instances: rows,
-            keys,
-            agreed,
-            sources,
+        variants.sort_by(|a, b| a.id.cmp(&b.id));
+        Seeding::Seeded {
+            instances: fqns_of(&mine),
+            sources: sources_of(&mine),
             digest,
+            variants,
         }
     }
 }
 
 impl Seeding {
-    /// The probe key's seed field (D4): the seed set's digest, or `None` when
-    /// no instance names the component -- the key is then what it was before
-    /// seeds existed, so a component nothing launches never re-probes for it.
+    /// The seed field of the key `<component>.json` is stamped with (D4):
+    /// the digest over every distinct value set, or `None` when no instance
+    /// names the component -- the key is then what it was before seeds
+    /// existed, so a component nothing launches never re-probes for it.
     pub fn digest(&self) -> Option<&str> {
         match self {
             Seeding::None => None,
-            Seeding::Seeded { digest, .. } | Seeding::Disagree { digest, .. } => Some(digest),
+            Seeding::Seeded { digest, .. } => Some(digest),
         }
     }
 
-    /// The values the probe seeds the node with: every instance's values when
-    /// they all agree, else the keys they agree on (issue 2901).
-    pub fn params(&self) -> &[(String, String)] {
+    /// The component's launch variants; empty when nothing launches it.
+    pub fn variants(&self) -> &[Variant] {
         match self {
-            Seeding::Seeded { params, .. } => params,
-            Seeding::Disagree { agreed, .. } => agreed,
             Seeding::None => &[],
+            Seeding::Seeded { variants, .. } => variants,
         }
     }
 
-    /// The sidecar's `probe` object for a probe that SUCCEEDED this way.
+    /// GitHub #7683 (D2) -- two or more variants: each is probed into
+    /// `<component>.variants/<id>.json`, and `<component>.json` is composed
+    /// from them.
+    pub fn is_split(&self) -> bool {
+        self.variants().len() > 1
+    }
+
+    /// The `probe` object of `<component>.json`.
     pub fn record(&self) -> Option<ProbeSeedRecord> {
         match self {
             Seeding::None => None,
@@ -354,101 +369,101 @@ impl Seeding {
                 instances: instances.clone(),
                 sources: sources.clone(),
                 digest: digest.clone(),
-            }),
-            Seeding::Disagree {
-                instances,
-                keys,
-                agreed,
-                sources,
-                digest,
-            } if !agreed.is_empty() => Some(ProbeSeedRecord::PartialSeeds {
-                instances: instances.iter().map(|(f, _, _)| f.clone()).collect(),
-                seeded: agreed.iter().map(|(k, _)| k.clone()).collect(),
-                defaulted: keys.clone(),
-                sources: sources.clone(),
-                digest: digest.clone(),
-            }),
-            Seeding::Disagree {
-                instances,
-                keys,
-                sources,
-                digest,
-                ..
-            } => Some(ProbeSeedRecord::Unseeded {
-                reason: "instances disagree".into(),
-                instances: instances.iter().map(|(f, _, _)| f.clone()).collect(),
-                keys: keys.clone(),
-                sources: sources.clone(),
-                digest: digest.clone(),
+                variant: None,
+                serves: Vec::new(),
             }),
         }
-    }
-
-    /// For [`Seeding::Disagree`]: `<fqn> (<model>) has <k> = <v>, ...` per
-    /// instance, over the keys they differ on.
-    fn disagreement(&self) -> Option<String> {
-        let Seeding::Disagree {
-            instances, keys, ..
-        } = self
-        else {
-            return None;
-        };
-        let rows: Vec<String> = instances
-            .iter()
-            .map(|(fqn, src, params)| {
-                let vals: Vec<String> = keys
-                    .iter()
-                    .map(|k| {
-                        let v = params
-                            .iter()
-                            .find(|(n, _)| n == k)
-                            .map_or("its default", |(_, v)| v.as_str());
-                        format!("{k} = {v}")
-                    })
-                    .collect();
-                format!("{fqn} ({src}) has {}", vals.join(", "))
-            })
-            .collect();
-        Some(rows.join("; "))
-    }
-
-    /// The note for a component whose instances disagree and whose unseeded
-    /// probe succeeded.
-    pub fn unseeded_note(&self, node: &str) -> Option<String> {
-        let rows = self.disagreement()?;
-        Some(format!(
-            "metadata probe for {node} ran {}on its declaration defaults for the keys its launch \
-             instances disagree on ({rows})",
-            self.seeded_clause()
-        ))
-    }
-
-    /// "with the N values its launch instances agree on, and " when some were
-    /// seeded, else nothing.
-    fn seeded_clause(&self) -> String {
-        match self.params().len() {
-            0 => String::new(),
-            1 => "with the 1 value its launch instances agree on, and ".into(),
-            n => format!("with the {n} values its launch instances agree on, and "),
-        }
-    }
-
-    /// The refusal for a component whose instances disagree and whose unseeded
-    /// probe failed with `error`.
-    pub fn refusal(&self, node: &str, error: &str) -> Option<String> {
-        let rows = self.disagreement()?;
-        Some(format!(
-            "metadata probe for {node}: the node cannot be constructed {}on its declaration \
-             defaults for the keys its launch instances disagree on ({error}): {rows}. Give \
-             each of those keys a declaration default, or make the instances agree on it.",
-            self.seeded_clause()
-        ))
     }
 }
 
+impl Variant {
+    /// The `probe` object of this variant's own sidecar
+    /// (`<component>.variants/<id>.json`): its values' digest, and the model
+    /// instances it serves (GitHub #7683 ruling 2), which are no part of any
+    /// key.
+    pub fn record(&self) -> ProbeSeedRecord {
+        ProbeSeedRecord::Seeds {
+            instances: self.instances.clone(),
+            sources: self.sources.clone(),
+            digest: self.digest.clone(),
+            variant: Some(self.id.clone()),
+            serves: self.serves.clone(),
+        }
+    }
+
+    /// `<fqn> (<model>)` per instance served, for a diagnostic.
+    pub fn served_text(&self) -> String {
+        self.serves
+            .iter()
+            .map(|s| format!("{} ({})", s.instance, s.model))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// GitHub #7683 (D4) -- the launch values of every instance of the component
+/// `package` registers as `executable` (class `class`) in ONE model, by the
+/// matching rule and projection [`SeedModels::seeding`] applies, keyed by
+/// FQN: what a per-image reader picks each instance's variant by.
+pub fn model_instance_params(
+    model: &ros_launch_manifest_model::SystemModel,
+    package: &str,
+    executable: &str,
+    class: Option<&str>,
+) -> Vec<(String, Vec<(String, String)>)> {
+    model
+        .structure
+        .nodes
+        .iter()
+        .filter(|(_, inst)| {
+            inst.pkg.as_deref() == Some(package)
+                && (nros_orchestration_ir::launch_param_text::instance_executable(inst).as_deref()
+                    == Some(executable)
+                    || (class.is_some() && inst.plugin.as_deref() == class))
+        })
+        .map(|(fqn, inst)| {
+            let params = nros_orchestration_ir::launch_param_text::baked_params(inst, fqn)
+                .into_iter()
+                .filter(|(k, _)| !nros_orchestration_ir::qos_override::is_qos_override(k))
+                .collect();
+            (fqn.clone(), params)
+        })
+        .collect()
+}
+
+/// GitHub #7683 (D1) -- the id of the launch variant an instance with these
+/// launch values belongs to: the first 12 hex digits of the `sha256` over its
+/// `key=value` lines, `qos_overrides.*` removed (the projection
+/// [`SeedModels::load`] reads). `params` is in the projection's order
+/// (`launch_param_text::baked_params`, the plan record's `params`).
+pub fn variant_id(params: &[(String, String)]) -> String {
+    id_of_digest(&variant_digest(params))
+}
+
+/// The `sha256:<hex>` seed digest of the launch variant an instance with
+/// these values belongs to: the seed field of its sidecar's key
+/// (`metadata_refresh::variant_probe_key`). [`variant_id`] is its first 12
+/// hex digits.
+pub fn variant_digest(params: &[(String, String)]) -> String {
+    let kept: Vec<(String, String)> = params
+        .iter()
+        .filter(|(k, _)| !nros_orchestration_ir::qos_override::is_qos_override(k))
+        .cloned()
+        .collect();
+    seed_set_digest(&[&kept])
+}
+
+/// The 12-hex id of a `sha256:<hex>` digest.
+fn id_of_digest(digest: &str) -> String {
+    let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+    hex[..hex.len().min(12)].to_string()
+}
+
 /// `sha256` over the canonical text of the DISTINCT value maps: each map its
-/// sorted `key=text` lines, the maps sorted. A change to any instance's values
-/// moves it, including one that makes disagreeing instances agree.
+/// `key=text` lines, the maps sorted. A change to any instance's values moves
+/// it, including one that makes differing instances agree. Over ONE map it is
+/// that variant's digest, so a one-variant component keeps the key it had
+/// before variants existed.
 fn seed_set_digest(distinct: &[&Vec<(String, String)>]) -> String {
     let mut h = sha2::Sha256::new();
     for map in distinct {
@@ -511,7 +526,10 @@ mod tests {
             inst("/b/controller", "controller", &[("ctrl_period", "0.03")], 1),
         ]);
         let s = m.seeding("ctrl_pkg", "controller", None);
-        assert_eq!(s.params(), &[("ctrl_period".into(), "0.03".into())]);
+        assert_eq!(
+            s.variants()[0].params,
+            [("ctrl_period".to_string(), "0.03".to_string())]
+        );
         let Seeding::Seeded {
             instances, sources, ..
         } = &s
@@ -523,74 +541,117 @@ mod tests {
         assert!(s.digest().unwrap().starts_with("sha256:"));
     }
 
-    // Issue 2901.
-    /// Instances that differ on some keys seed every key they agree on; only
-    /// the disagreeing keys (one absent in an instance counts) are left on
-    /// their declaration defaults, and only those are named.
+    /// GitHub #7683 (D1) -- instances that differ are not reduced to the keys
+    /// they share: each distinct value set is a variant of its own, fully
+    /// seeded, naming the instances and models it serves. The component-wide
+    /// digest still covers every set.
     #[test]
-    fn disagreeing_instances_seed_what_they_agree_on() {
+    fn differing_instances_become_one_fully_seeded_variant_each() {
         let m = models(vec![
             inst(
                 "/control/controller",
                 "controller",
-                &[
-                    ("ctrl_period", "0.03"),
-                    ("gain", "1"),
-                    ("wheel_base", "2.74"),
-                ],
+                &[("ctrl_period", "0.03"), ("gain", "1")],
                 0,
             ),
             inst(
-                "/carla/controller",
+                "/control/controller",
                 "controller",
-                &[("ctrl_period", "0.03"), ("wheel_base", "3.005")],
+                &[("ctrl_period", "0.25"), ("gain", "1")],
                 1,
             ),
         ]);
         let s = m.seeding("ctrl_pkg", "controller", None);
-        assert_eq!(s.params(), &[("ctrl_period".into(), "0.03".into())]);
-        let Seeding::Disagree { keys, .. } = &s else {
-            panic!("{s:?}")
-        };
-        // `gain` is absent in one instance: its default there, a difference.
-        assert_eq!(keys, &["gain", "wheel_base"]);
-        let msg = s.refusal("ctrl_pkg::controller", "boom").unwrap();
-        assert!(
-            msg.contains("/carla/controller (build/nros/models/b/system_model.yaml) has gain = its default, wheel_base = 3.005"),
-            "{msg}"
+        assert!(s.is_split(), "{s:?}");
+        let v = s.variants();
+        assert_eq!(v.len(), 2);
+        for variant in v {
+            assert_eq!(variant.params.len(), 2, "fully seeded: {variant:?}");
+            assert_eq!(variant.id.len(), 12);
+            assert!(
+                variant
+                    .digest
+                    .starts_with(&format!("sha256:{}", variant.id)),
+                "{variant:?}"
+            );
+            assert_eq!(variant.serves.len(), 1);
+            let Some(ProbeSeedRecord::Seeds {
+                variant: Some(id),
+                serves,
+                ..
+            }) = Some(variant.record())
+            else {
+                panic!("{:?}", variant.record())
+            };
+            assert_eq!(id, variant.id);
+            assert_eq!(serves, variant.serves);
+        }
+        let slow = v
+            .iter()
+            .find(|x| x.params.contains(&("ctrl_period".into(), "0.25".into())))
+            .expect("the 0.25 variant");
+        assert_eq!(
+            slow.serves,
+            [ServedInstance {
+                model: "build/nros/models/b/system_model.yaml".into(),
+                instance: "/control/controller".into(),
+            }]
         );
-        assert!(
-            !msg.contains("ctrl_period"),
-            "an agreed key is not named: {msg}"
-        );
-        assert!(
-            msg.contains("with the 1 value its launch instances agree on"),
-            "{msg}"
-        );
-        let note = s.unseeded_note("ctrl_pkg::controller").unwrap();
-        assert!(note.contains("with the 1 value"), "{note}");
-        let Some(ProbeSeedRecord::PartialSeeds {
-            seeded, defaulted, ..
-        }) = s.record()
-        else {
-            panic!("{:?}", s.record())
-        };
-        assert_eq!(seeded, ["ctrl_period"]);
-        assert_eq!(defaulted, ["gain", "wheel_base"]);
+        assert_eq!(slow.id, variant_id(&slow.params));
+        assert_ne!(s.digest(), Some(v[0].digest.as_str()));
     }
 
-    /// Instances that agree on nothing seed nothing, and say so as before.
+    /// One variant: its digest IS the component-wide one, so the key and the
+    /// sidecar of a component launched with agreeing values are what they
+    /// were before variants existed.
     #[test]
-    fn instances_that_agree_on_no_key_seed_nothing() {
+    fn one_variant_keeps_the_component_digest() {
         let m = models(vec![
             inst("/a/controller", "controller", &[("ctrl_period", "0.03")], 0),
-            inst("/b/controller", "controller", &[("ctrl_period", "0.05")], 1),
+            inst("/b/controller", "controller", &[("ctrl_period", "0.03")], 1),
         ]);
         let s = m.seeding("ctrl_pkg", "controller", None);
-        assert!(s.params().is_empty());
-        let msg = s.refusal("ctrl_pkg::controller", "boom").unwrap();
-        assert!(!msg.contains("agree on, and"), "{msg}");
-        assert!(matches!(s.record(), Some(ProbeSeedRecord::Unseeded { .. })));
+        assert!(!s.is_split());
+        assert_eq!(s.digest(), Some(s.variants()[0].digest.as_str()));
+        let Some(ProbeSeedRecord::Seeds {
+            variant, serves, ..
+        }) = s.record()
+        else {
+            panic!()
+        };
+        assert!(variant.is_none() && serves.is_empty());
+        let json = serde_json::to_string(&s.record().unwrap()).unwrap();
+        assert!(
+            !json.contains("variant") && !json.contains("serves"),
+            "{json}"
+        );
+    }
+
+    /// The id a reader computes from an instance's launch values ignores
+    /// `qos_overrides.*`, as the seed projection does.
+    #[test]
+    fn a_variant_id_ignores_qos_overrides() {
+        let plain = vec![("ctrl_period".to_string(), "0.25".to_string())];
+        let mut with_qos = plain.clone();
+        with_qos.push((
+            "qos_overrides./x.publisher.depth".to_string(),
+            "5".to_string(),
+        ));
+        assert_eq!(variant_id(&plain), variant_id(&with_qos));
+        assert_ne!(
+            variant_id(&plain),
+            variant_id(&[("ctrl_period".to_string(), "0.03".to_string())])
+        );
+    }
+
+    /// A sidecar written under issue 2901's retired records still parses.
+    #[test]
+    fn a_retired_partial_seeds_record_still_parses() {
+        let raw = r#"{"partial_seeds":{"instances":["/a"],"seeded":["x"],"defaulted":["y"],"sources":[],"digest":"sha256:00"}}"#;
+        assert!(matches!(
+            serde_json::from_str::<ProbeSeedRecord>(raw),
+            Ok(ProbeSeedRecord::PartialSeeds { .. })
+        ));
     }
 
     #[test]

@@ -1407,10 +1407,13 @@ pub fn observe_workspace_registrations(
     // Ruling R45: the root sync stamped the sidecars against.
     let nano_ros =
         crate::orchestration::metadata_refresh::probe_nano_ros_root(ws_root, nano_ros_path);
-    let (probe, read, mut notes) = crate::orchestration::metadata_refresh::fresh_probe_inventory(
-        ws_root,
-        nano_ros.as_deref(),
-    )?;
+    // GitHub #7683 -- each component's launch variant for THIS image.
+    let (probe, read, mut notes) =
+        crate::orchestration::metadata_refresh::fresh_probe_inventory_for(
+            ws_root,
+            nano_ros.as_deref(),
+            Some(&model.model),
+        )?;
     let observed = observe_registrations_waived(target, &probe, model, waivers);
     notes.push(format!(
         "registration observed for {} of {} subscription row(s), from {} fresh probe sidecar(s)",

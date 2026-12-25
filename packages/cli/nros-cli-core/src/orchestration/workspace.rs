@@ -2227,11 +2227,23 @@ fn collect_files(root: &Path, dirs: &[&str], suffixes: &[&str]) -> Result<Vec<Pa
     Ok(out)
 }
 
+/// GitHub #7683 -- a `<component>.variants/` directory holds the launch
+/// variant sidecars of the `<component>.json` beside it. This walk RECURSES,
+/// so without the skip every variant would be listed as if it were a second
+/// component; a per-image reader reaches a variant through
+/// `source_metadata::sidecar_for_instance`, never through a listing.
 fn collect_matching(dir: &Path, suffixes: &[&str], out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
         if path.is_dir() {
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".variants"))
+            {
+                continue;
+            }
             collect_matching(&path, suffixes, out)?;
         } else if suffixes.iter().any(|suffix| {
             path.file_name()
@@ -2581,6 +2593,32 @@ mod probe_target_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub #7683 -- the sidecar listing every glob reader takes
+    /// (`source_metadata_files`, through this walk) sees `<component>.json`
+    /// and none of the launch variant sidecars beside it, though the walk
+    /// recurses.
+    #[test]
+    fn the_sidecar_listing_sees_no_launch_variant() {
+        let dir = tempfile::tempdir().unwrap();
+        let md = dir.path().join("metadata");
+        std::fs::create_dir_all(md.join("controller.variants")).unwrap();
+        std::fs::create_dir_all(md.join("nested")).unwrap();
+        for f in [
+            "controller.json",
+            "controller.variants/0123456789ab.json",
+            "controller.variants/ba9876543210.json",
+            "nested/other.json",
+        ] {
+            std::fs::write(md.join(f), "{}").unwrap();
+        }
+        let found = collect_files(dir.path(), &["metadata"], &["json"]).unwrap();
+        assert_eq!(
+            found,
+            vec![md.join("controller.json"), md.join("nested/other.json")],
+            "a variant is listed as if it were a component"
+        );
+    }
 
     /// issue 0318 — `[deploy.<target>]` marks a package deploy-bound just as
     /// `[entry]` does. Keying only on `entry` let 27 standalone examples

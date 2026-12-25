@@ -48,6 +48,11 @@ pub struct Sidecars {
     /// keyword (`entry_groups::groups_of_component`).
     pub groups: BTreeMap<(String, String), Vec<String>>,
     pub paths: Vec<PathBuf>,
+    // GitHub #7683.
+    /// Sidecars whose launch variants could not all be read:
+    /// the component's count would be one variant's, possibly below another
+    /// image's, so the caller refuses rather than sizing from the copy.
+    pub errors: Vec<String>,
 }
 
 /// Collect every sidecar reachable from an Entry package directory.
@@ -64,35 +69,56 @@ pub fn collect(entry_manifest_dir: &Path) -> Sidecars {
         let Ok(files) = std::fs::read_dir(&dir) else {
             continue;
         };
-        for file in files.flatten() {
-            let path = file.path();
+        let mut files: Vec<PathBuf> = files.flatten().map(|f| f.path()).collect();
+        files.sort();
+        for path in files {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
             let Some(value) = read_value(&path) else {
                 continue;
             };
-            if let Some((key, slots)) =
-                nros_orchestration_ir::sidecar_slots::slots_of_component(&value)
-            {
-                let cell = out.slots.entry(key).or_insert(0);
-                *cell = (*cell).max(slots);
-                out.paths.push(path);
-            }
-            // Union across sidecars for one component, in first-seen order.
-            if let Some((key, ids)) =
-                nros_orchestration_ir::entry_groups::groups_of_component(&value)
-            {
-                let cell = out.groups.entry(key).or_default();
-                for id in ids {
-                    if !cell.contains(&id) {
-                        cell.push(id);
+            // GitHub #7683 -- a component file that does not stand for every
+            // launch variant is read as ALL of them, through the rule the CLI
+            // bake reads them by; each folds below by its own per-kind rule.
+            let docs =
+                match nros_orchestration_ir::sidecar_variants::component_documents(&path, value) {
+                    Ok(docs) => docs,
+                    Err(why) => {
+                        out.paths.push(path);
+                        out.errors.push(why);
+                        continue;
                     }
-                }
+                };
+            for (doc_path, value) in docs {
+                fold(&mut out, &doc_path, &value);
+            }
+            out.paths.push(path);
+        }
+    }
+    out.paths.sort();
+    out.paths.dedup();
+    out
+}
+
+/// Fold one sidecar document: its slots by max (the slots ONE image's node
+/// consumes are one variant's, so the max over variants covers every image),
+/// its groups by union.
+fn fold(out: &mut Sidecars, path: &Path, value: &serde_json::Value) {
+    if let Some((key, slots)) = nros_orchestration_ir::sidecar_slots::slots_of_component(value) {
+        let cell = out.slots.entry(key).or_insert(0);
+        *cell = (*cell).max(slots);
+        out.paths.push(path.to_path_buf());
+    }
+    // Union across sidecars for one component, in first-seen order.
+    if let Some((key, ids)) = nros_orchestration_ir::entry_groups::groups_of_component(value) {
+        let cell = out.groups.entry(key).or_default();
+        for id in ids {
+            if !cell.contains(&id) {
+                cell.push(id);
             }
         }
     }
-    out
 }
 
 /// The packages whose sidecars an entry reads: every package of its
@@ -174,6 +200,52 @@ mod tests {
                 .copied(),
             Some(6),
             "1 sub + 5 timers = 6 slots; the 2 publishers take none"
+        );
+    }
+
+    /// GitHub #7683 -- a component whose launch variants differ in structure
+    /// (A: more timers, B: more subscriptions, each a callback group of its
+    /// own) and whose component file copies A without dominating: the entry
+    /// is sized from the variant needing the most slots, and sees both
+    /// groups, never the copy alone. A listed variant that is missing is an
+    /// error, never the copy.
+    #[test]
+    fn a_split_component_is_sized_from_every_launch_variant() {
+        let dir = ws("variants");
+        let md = dir.join("src/talker_pkg/metadata");
+        let with_group = |body: String, group: &str| {
+            let mut v: serde_json::Value = serde_json::from_str(&body).unwrap();
+            v["callbacks"] = serde_json::json!([{"id": "cb", "group": group}]);
+            v
+        };
+        let a = with_group(sidecar("talker_pkg", "talker", 1, 5), "a_group");
+        let b = with_group(sidecar("talker_pkg", "talker", 7, 0), "b_group");
+        let mut top = a.clone();
+        top["variants"] = serde_json::json!({"ids": ["aaaaaaaaaaaa", "bbbbbbbbbbbb"], "copy_of": "aaaaaaaaaaaa", "dominates": false});
+        std::fs::write(md.join("talker.json"), top.to_string()).unwrap();
+        std::fs::create_dir_all(md.join("talker.variants")).unwrap();
+        std::fs::write(md.join("talker.variants/aaaaaaaaaaaa.json"), a.to_string()).unwrap();
+        let found = collect(&dir.join("src/linux_entry"));
+        assert!(
+            found.errors.iter().any(|e| e.contains("bbbbbbbbbbbb")),
+            "a missing variant is refused: {:?}",
+            found.errors
+        );
+
+        std::fs::write(md.join("talker.variants/bbbbbbbbbbbb.json"), b.to_string()).unwrap();
+        let found = collect(&dir.join("src/linux_entry"));
+        assert!(found.errors.is_empty(), "{:?}", found.errors);
+        let key = ("talker_pkg".to_string(), "talker".to_string());
+        assert_eq!(
+            found.slots.get(&key).copied(),
+            Some(7),
+            "B needs 7 slots; the copy (A) states 6"
+        );
+        assert_eq!(found.groups[&key], ["a_group", "b_group"]);
+        assert!(
+            found
+                .paths
+                .contains(&md.join("talker.variants/bbbbbbbbbbbb.json"))
         );
     }
 

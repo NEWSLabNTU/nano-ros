@@ -335,12 +335,28 @@ pub fn executor_pass(
 
 /// [`executor_facts`] over the fresh sidecars of the workspace at `ws_root`.
 /// `None` when they cannot be read at all.
+///
+/// GitHub #7683 -- workspace scope: a component whose launch variants differ
+/// in structure yields one row per variant, and [`executor_facts`] attributes
+/// none of them (absent states nothing), so no variant's settings stand for
+/// another's. An image's own road uses [`executor_facts_for`].
 pub fn executor_facts_in(
     ws_root: &std::path::Path,
     nano_ros: Option<&std::path::Path>,
 ) -> Option<std::collections::BTreeMap<String, nros_orchestration_ir::rta::ExecutorPass>> {
-    let (rows, _, _) =
-        crate::orchestration::metadata_refresh::fresh_probe_rows(ws_root, nano_ros).ok()?;
+    executor_facts_for(ws_root, nano_ros, None)
+}
+
+/// GitHub #7683 -- [`executor_facts_in`] for the image `model` resolves: each
+/// component read from the launch variant its instances in `model` resolve to.
+pub fn executor_facts_for(
+    ws_root: &std::path::Path,
+    nano_ros: Option<&std::path::Path>,
+    model: Option<&ros_launch_manifest_model::SystemModel>,
+) -> Option<std::collections::BTreeMap<String, nros_orchestration_ir::rta::ExecutorPass>> {
+    let (rows, _, _, _) =
+        crate::orchestration::metadata_refresh::probe_rows_and_stale_for(ws_root, nano_ros, model)
+            .ok()?;
     Some(executor_facts(&rows))
 }
 

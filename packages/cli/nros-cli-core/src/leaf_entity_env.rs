@@ -781,17 +781,41 @@ pub fn inventory_for_leaf(leaf: &Path) -> Result<(EntityInventory, Vec<String>)>
         }
         let text = std::fs::read_to_string(&path)
             .wrap_err_with(|| format!("reading {}", path.display()))?;
-        let (pkg, component, declaration) = declaration_from_probe(&text)
-            .wrap_err_with(|| format!("parsing {}", path.display()))?;
-        let seen = description_prose(&text, name);
-        prose = Some(prose.map_or(seen.clone(), |p| p.fold(&seen)));
-        probed_rows.push((component.clone(), declaration.entities().to_vec()));
-        inv.insert(ComponentEntities {
-            pkg,
-            component: component.clone(),
-            class: component,
-            declaration,
-        });
+        // GitHub #7683 -- a component file that does not stand for every
+        // launch variant is read as ALL of them, through the rule the macro
+        // and every workspace reader share, and folded PER KIND below, so no
+        // kind is below any variant's count. A listed variant that cannot be
+        // read refuses the leaf: the copy alone may be short.
+        let value: serde_json::Value =
+            serde_json::from_str(&text).wrap_err_with(|| format!("parsing {}", path.display()))?;
+        let docs = nros_orchestration_ir::sidecar_variants::component_documents(&path, value)
+            .map_err(|why| eyre::eyre!(why))?;
+        let mut folded: Option<EntityInventory> = None;
+        for (doc_path, doc) in &docs {
+            let doc_text = doc.to_string();
+            let (pkg, component, declaration) = declaration_from_probe(&doc_text)
+                .wrap_err_with(|| format!("parsing {}", doc_path.display()))?;
+            let seen = description_prose(&doc_text, name);
+            prose = Some(prose.map_or(seen.clone(), |p| p.fold(&seen)));
+            let mut one = EntityInventory::new(doc_path.display().to_string());
+            one.insert(ComponentEntities {
+                pkg,
+                component: component.clone(),
+                class: component,
+                declaration,
+            });
+            folded = Some(match folded {
+                None => one,
+                Some(acc) => acc.merged_per_kind_max(&one),
+            });
+        }
+        let rows: Vec<ComponentEntities> = folded
+            .map(|f| f.components().into_iter().cloned().collect())
+            .unwrap_or_default();
+        for row in rows {
+            probed_rows.push((row.component.clone(), row.declaration.entities().to_vec()));
+            inv.insert(row);
+        }
     }
     // Issue 1061 — reconcile, or stand in.
     match (&declared, inv.is_empty()) {
@@ -868,7 +892,7 @@ pub fn recorded_params_for_leaf(
             .into_iter()
             .map(|p| p.join("metadata")),
     );
-    let mut docs: Vec<SourceMetadata> = Vec::new();
+    let mut docs: Vec<(std::path::PathBuf, SourceMetadata)> = Vec::new();
     for d in &dirs {
         let Ok(rd) = std::fs::read_dir(d) else {
             continue;
@@ -882,7 +906,7 @@ pub fn recorded_params_for_leaf(
             let doc = std::fs::read_to_string(&p)
                 .ok()
                 .and_then(|t| serde_json::from_str::<SourceMetadata>(&t).ok())?;
-            docs.push(doc);
+            docs.push((p, doc));
         }
     }
     let declared = |doc: &SourceMetadata| -> Vec<(String, ros_launch_manifest_model::ParamType)> {
@@ -891,30 +915,49 @@ pub fn recorded_params_for_leaf(
             .filter_map(|p| p.declared_type().map(|t| (p.name.clone(), t)))
             .collect()
     };
+    // GitHub #7683 -- a node reads the launch variant its own values resolve
+    // to; one whose variant sidecar is missing makes the record `None` (all or
+    // nothing), never the component file's copy.
+    let for_instance = |path: &Path,
+                        doc: &SourceMetadata,
+                        fqn: &str,
+                        node: &ros_launch_manifest_model::NodeInstance|
+     -> Option<Vec<(String, ros_launch_manifest_model::ParamType)>> {
+        if doc.variants.is_none() {
+            return Some(declared(doc));
+        }
+        let params = nros_orchestration_ir::launch_param_text::baked_params(node, fqn);
+        let picked =
+            crate::orchestration::source_metadata::sidecar_for_instance_at(path, &params).ok()?;
+        let variant = std::fs::read_to_string(&picked)
+            .ok()
+            .and_then(|t| serde_json::from_str::<SourceMetadata>(&t).ok())?;
+        Some(declared(&variant))
+    };
     if model.structure.nodes.is_empty() || docs.is_empty() {
         return None;
     }
     let mut out = crate::entity_inventory::RecordedParams::new();
-    if let ([(fqn, _)], [doc]) = (
+    if let ([(fqn, node)], [(path, doc)]) = (
         model.structure.nodes.iter().collect::<Vec<_>>().as_slice(),
         docs.as_slice(),
     ) {
-        out.insert((*fqn).clone(), declared(doc));
+        out.insert((*fqn).clone(), for_instance(path, doc, fqn, node)?);
         return Some(out);
     }
     for (fqn, node) in &model.structure.nodes {
-        let found: Vec<&SourceMetadata> = docs
+        let found: Vec<&(std::path::PathBuf, SourceMetadata)> = docs
             .iter()
-            .filter(|d| {
+            .filter(|(_, d)| {
                 node.pkg.as_deref() == Some(d.package.as_str())
                     && node.exec.is_some()
                     && node.exec == d.executable
             })
             .collect();
-        let [one] = found.as_slice() else {
+        let [(path, one)] = found.as_slice() else {
             return None;
         };
-        out.insert(fqn.clone(), declared(one));
+        out.insert(fqn.clone(), for_instance(path, one, fqn, node)?);
     }
     Some(out)
 }
@@ -1611,6 +1654,54 @@ fn system_reports_backend_knob(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub #7683 -- a leaf whose component's launch variants differ in
+    /// structure (A: more timers, B: more publishers; the component file
+    /// copies A without dominating) is sized PER KIND from both: three timers
+    /// AND four publishers. A missing variant refuses the leaf.
+    #[test]
+    fn a_leaf_folds_every_launch_variant_per_kind() {
+        let td = tempfile::tempdir().unwrap();
+        let md = td.path().join("metadata");
+        std::fs::create_dir_all(md.join("controller.variants")).unwrap();
+        let doc = |timers: usize, pubs: usize| {
+            let arr = |p: &str, n: usize| {
+                (0..n)
+                    .map(|i| format!(r#"{{"id":"{p}{i}"}}"#))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            format!(
+                r#"{{"package":"ctl_pkg","component":"controller","nodes":[{{
+                    "publishers":[{}],"subscribers":[],"timers":[{}]}}]}}"#,
+                arr("p", pubs),
+                arr("t", timers)
+            )
+        };
+        let (a, b) = (doc(3, 0), doc(1, 4));
+        let mut top: serde_json::Value = serde_json::from_str(&a).unwrap();
+        top["variants"] = serde_json::json!({"ids": ["aaaaaaaaaaaa", "bbbbbbbbbbbb"],
+            "copy_of": "aaaaaaaaaaaa", "dominates": false});
+        std::fs::write(md.join("controller.json"), top.to_string()).unwrap();
+        std::fs::write(md.join("controller.variants/aaaaaaaaaaaa.json"), &a).unwrap();
+        let err = format!("{:#}", inventory_for_leaf(td.path()).unwrap_err());
+        assert!(err.contains("bbbbbbbbbbbb"), "{err}");
+
+        std::fs::write(md.join("controller.variants/bbbbbbbbbbbb.json"), &b).unwrap();
+        let (inv, _) = inventory_for_leaf(td.path()).unwrap();
+        let rows = inv.components();
+        assert_eq!(rows.len(), 1, "one component, not one per variant");
+        let count = |k: EntityKind| {
+            rows[0]
+                .declaration
+                .entities()
+                .iter()
+                .filter(|e| e.kind == k)
+                .count()
+        };
+        assert_eq!(count(EntityKind::Timer), 3, "A's timers");
+        assert_eq!(count(EntityKind::Publisher), 4, "B's publishers");
+    }
 
     /// #6614 -- the C/C++ recorder's shape for one action: its five
     /// runtime-created parts under `<base>/_action/`, as the probe wrote them

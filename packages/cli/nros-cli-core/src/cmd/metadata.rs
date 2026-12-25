@@ -191,7 +191,60 @@ pub fn run(args: Args) -> Result<()> {
         inputs.len(),
         metadata_dir.display()
     );
+    // GitHub #7683 (design D4) -- one line per launch variant beside it.
+    for path in &inputs {
+        for line in variant_lines(path) {
+            eprintln!("nros dev metadata: {line}");
+        }
+    }
     Ok(())
+}
+
+/// GitHub #7683 -- for a `<component>.json` naming launch variants, one line
+/// per variant: its id, and the model instances its sidecar says it serves
+/// (or that the sidecar is missing). Empty for a component with one variant.
+fn variant_lines(top: &Path) -> Vec<String> {
+    use crate::orchestration::{
+        probe_seeds::ProbeSeedRecord,
+        source_metadata::{SourceMetadata, read_variants, variant_sidecar_path},
+    };
+    let Some(v) = read_variants(top) else {
+        return Vec::new();
+    };
+    v.ids
+        .iter()
+        .map(|id| {
+            let path = variant_sidecar_path(top, id);
+            let serves = fs::read_to_string(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<SourceMetadata>(&raw).ok())
+                .map(|m| match m.probe {
+                    Some(ProbeSeedRecord::Seeds { serves, .. }) => serves
+                        .iter()
+                        .map(|s| format!("{} ({})", s.instance, s.model))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    _ => String::new(),
+                });
+            let copy = if *id == v.copy_of {
+                if v.dominates {
+                    " [copied to the component file: the per-kind maximum]"
+                } else {
+                    " [copied to the component file, which no image may read: no variant dominates]"
+                }
+            } else {
+                ""
+            };
+            match serves {
+                Some(s) => format!("{}: launch variant {id} serves {s}{copy}", top.display()),
+                None => format!(
+                    "{}: launch variant {id}: {} is missing or unreadable{copy}",
+                    top.display(),
+                    path.display()
+                ),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

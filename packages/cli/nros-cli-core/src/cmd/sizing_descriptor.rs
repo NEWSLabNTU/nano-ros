@@ -703,13 +703,17 @@ fn write_runtime_from_models(args: &SizingDescriptorArgs) -> Result<()> {
     let mut observation_inputs = Vec::new();
     if let Some(ws) = &args.workspace {
         let nano_ros = crate::orchestration::nano_ros_root::resolve(None, ws);
-        match crate::orchestration::metadata_refresh::fresh_probe_inventory(ws, nano_ros.as_deref())
-        {
-            Ok((probe, read, notes)) => {
-                for n in notes {
-                    eprintln!("nros dev image sizing-descriptor: {n}");
-                }
-                for (path, model) in &models {
+        // GitHub #7683 -- per model: each reads its own launch variants.
+        for (path, model) in &models {
+            match crate::orchestration::metadata_refresh::fresh_probe_inventory_for(
+                ws,
+                nano_ros.as_deref(),
+                Some(&model.model),
+            ) {
+                Ok((probe, read, notes)) => {
+                    for n in notes {
+                        eprintln!("nros dev image sizing-descriptor: {n}");
+                    }
                     // #6615 -- each model's own bringup waivers.
                     let waivers = crate::cmd::entity_census::census_waivers(
                         crate::model_gate::infer_bringup_dir(path)
@@ -720,14 +724,18 @@ fn write_runtime_from_models(args: &SizingDescriptorArgs) -> Result<()> {
                         &inventory, &probe, model, &waivers,
                     )
                     .inventory;
+                    for r in read {
+                        if !observation_inputs.contains(&r) {
+                            observation_inputs.push(r);
+                        }
+                    }
                 }
-                observation_inputs = read;
+                Err(e) => eprintln!(
+                    "nros dev image sizing-descriptor: no registration observation joined from `{}` ({e}); \
+                     every subscription keeps its receive region",
+                    ws.display()
+                ),
             }
-            Err(e) => eprintln!(
-                "nros dev image sizing-descriptor: no registration observation joined from `{}` ({e}); \
-                 every subscription keeps its receive region",
-                ws.display()
-            ),
         }
     }
 

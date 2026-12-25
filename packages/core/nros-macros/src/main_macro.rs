@@ -1385,6 +1385,14 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         // makes the sidecars dependable; absence just falls back to the bound.
         let recorded = crate::source_metadata_sidecars::collect(&manifest_dir);
         tracked.extend(recorded.paths.iter().cloned());
+        // GitHub #7683 -- a launch variant that cannot be read would size this
+        // executor from another variant's count.
+        if let Some(why) = recorded.errors.first() {
+            return Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                format!("nros::main!: {why}"),
+            ));
+        }
         // Callback groups → sched task, over the SAME `keep` set as the walk
         // above: the groups the node's CODE states (the sidecar `nros sync`
         // wrote, `callbacks[].group` — the Rust spelling of the cmake
