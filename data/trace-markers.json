@@ -245,6 +245,7 @@
     {"endpoint": "subscription", "meaning": "the contract key of the subscription endpoint the rule watches, `<node FQN>/<endpoint>`"},
     {"endpoint": "hazard", "meaning": "the hazard's key"},
     {"endpoint": "mode-reaction", "meaning": "the key of the reaction path of the mode being entered; empty when the mode names none"},
+    {"endpoint": "callback", "meaning": "the ref of the callback the rule watches, as the model names it"},
     {"endpoint": "stand-in", "meaning": "no endpoint: the fixed string in `stand_in` is the endpoint ref, and its `fqn_hash` is what the trace carries"}
   ],
   "rules": [
@@ -391,6 +392,22 @@
       "stand_in": null,
       "measured": {"unit": "ms", "meaning": "how long the subscription has been silent: the missed periods times the deadline"},
       "declared": {"unit": "ms", "meaning": "the subscription's requested deadline"}
+    },
+    {
+      "id": "miss-window-runtime",
+      "code": 19,
+      "endpoint": "callback",
+      "stand_in": null,
+      "measured": {"unit": "count", "meaning": "the jobs among the callback's last K that missed its deadline"},
+      "declared": {"unit": "count", "meaning": "the misses its contract tolerates in any K consecutive jobs (miss: { max: m, in: K })"}
+    },
+    {
+      "id": "miss-consecutive-runtime",
+      "code": 20,
+      "endpoint": "callback",
+      "stand_in": null,
+      "measured": {"unit": "count", "meaning": "the callback's current run of consecutive missed jobs"},
+      "declared": {"unit": "count", "meaning": "the consecutive misses its contract tolerates (miss: { max_consecutive: c })"}
     }
   ]
 }

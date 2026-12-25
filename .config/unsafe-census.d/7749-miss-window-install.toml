@@ -1,0 +1,30 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 1
+reason = "install_contract_miss_windows mirrors install_contract_monitors: the generated entry hands the executor pointer it owns; the macro bake dereferences that same pointer per sched task, and one executor test reads a mock subscriber from the arena as its siblings do"
+
+[[change]]
+crate = "nros"
+kind = "fn"
+from = 36
+delta = 1
+reason = "install_contract_miss_windows mirrors install_contract_monitors: the generated entry hands the executor pointer it owns; the macro bake dereferences that same pointer per sched task, and one executor test reads a mock subscriber from the arena as its siblings do"
+
+[[change]]
+crate = "nros-macros"
+kind = "block"
+from = 25
+delta = 2
+reason = "install_contract_miss_windows mirrors install_contract_monitors: the generated entry hands the executor pointer it owns; the macro bake dereferences that same pointer per sched task, and one executor test reads a mock subscriber from the arena as its siblings do"
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "install_contract_miss_windows mirrors install_contract_monitors: the generated entry hands the executor pointer it owns; the macro bake dereferences that same pointer per sched task, and one executor test reads a mock subscriber from the arena as its siblings do"

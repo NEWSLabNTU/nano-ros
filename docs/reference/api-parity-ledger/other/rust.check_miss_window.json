@@ -1,0 +1,5 @@
+{
+  "key": "rust:check_miss_window",
+  "verdict": "extension",
+  "why": "#7749 -- the check `Executor::set_miss_window_table` makes of every row before installing any. See `rust:MissWindowRefused`."
+}

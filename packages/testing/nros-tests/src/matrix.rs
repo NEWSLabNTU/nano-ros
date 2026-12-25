@@ -1590,6 +1590,12 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     ("logging", NonCell::Static),
     ("macro_one_dep_resolves", NonCell::CompileCheck),
     ("matrix_fixture_coverage", NonCell::Static),
+    (
+        "miss_window_e2e",
+        NonCell::Probe(
+            "a contract's weakly-hard miss tolerance reaches a generated Rust image and its miss window reports the planted misses (#7749)",
+        ),
+    ),
     ("mode_variants", NonCell::Static),
     (
         "multi_node",

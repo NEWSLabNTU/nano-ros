@@ -66,6 +66,8 @@ pub mod runtime_interface_types;
 pub mod contract_monitors;
 // GitHub #7573.
 pub mod qos_deadline;
+// GitHub #7749 -- the weakly-hard callbacks' miss windows.
+pub mod miss_window;
 // GitHub #7325 -- a model's E2E protection lowered to companion rows.
 pub mod e2e_companion;
 // phase-446 W6 -- the parameters each node's contract declares, in the one

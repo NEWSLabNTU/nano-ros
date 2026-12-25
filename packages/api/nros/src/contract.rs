@@ -271,6 +271,38 @@ pub unsafe fn install_contract_hazards(
     }
 }
 
+/// Install a contracted Rust image's miss windows on one executor: the
+/// weakly-hard callbacks of the nodes it builds, each counted over its window
+/// (`miss-window-runtime`, `miss-consecutive-runtime`; report only).
+/// `nros::main!` emits this, before any node exists, only for a model that
+/// states a callback's misses.
+///
+/// # Errors
+///
+/// A row the executor cannot judge, which the bake already leaves out, so
+/// this is a corrupted image; a NULL or non-executor handle, as
+/// [`install_contract_monitors`] reports it.
+///
+/// # Safety
+/// As for [`install_contract_monitors`].
+pub unsafe fn install_contract_miss_windows(
+    executor: *mut c_void,
+    table: &'static [nros_node::executor::monitor::MissWindowSpec],
+) -> Result<(), &'static str> {
+    let executor = unsafe {
+        crate::executor_handle::executor_from_handle(executor, "install_contract_miss_windows")
+    }
+    .map_err(|_| "install_contract_miss_windows: not an executor handle")?;
+    executor.set_miss_window_table(table).map_err(|refused| {
+        nros_log::log_error!(
+            nros_log::get_logger("nros.contract"),
+            "install_contract_miss_windows: {}",
+            refused
+        );
+        "a baked miss window cannot be judged by this executor (re-run the bake)"
+    })
+}
+
 /// Install a contracted Rust image's MODE variants of the two
 /// monitor tables on one executor, after [`install_contract_monitors`] (entry
 /// 0 of `modes` is that call's base tables). `nros::main!` emits this only

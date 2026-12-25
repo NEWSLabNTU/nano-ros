@@ -1,0 +1,5 @@
+{
+  "key": "rust:MissWindowRefused",
+  "verdict": "extension",
+  "why": "#7749 -- the refusal of a miss-window row the executor cannot judge (no deadline, no rule, a window outside 1 to 64 jobs); its Display names the callback and the reason. See `rust:check_miss_window`."
+}

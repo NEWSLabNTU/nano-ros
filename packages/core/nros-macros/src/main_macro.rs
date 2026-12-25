@@ -965,6 +965,8 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     // GitHub #7573 -- the deadline-released reactions of the nodes deployed here.
     let mut qos_deadline_rows: Vec<nros_orchestration_ir::qos_deadline::QosDeadlineRuntimeRow> =
         Vec::new();
+    // GitHub #7749 -- the miss windows of the weakly-hard callbacks deployed here.
+    let mut miss_window_rows: Vec<nros_orchestration_ir::miss_window::MissWindowRow> = Vec::new();
     // phase-462 W4c -- each mode's derived sched task deadlines and switch budget.
     let mut mode_sched_task =
         nros_orchestration_ir::mode_variants::ModeSchedTaskDeadlines::default();
@@ -1337,6 +1339,17 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // node has no executor to run in; it is said, never dropped.
             qos_deadline_rows =
                 nros_orchestration_ir::qos_deadline::runtime_rows(&model, |n| kept.contains(n));
+            // GitHub #7749 -- a weakly-hard callback the executor cannot watch
+            // is said, never refused: the analysis admitted it either way.
+            let miss =
+                nros_orchestration_ir::miss_window::miss_window_rows(&model, |n| kept.contains(n));
+            for (callback, why) in &miss.unwatched {
+                eprintln!(
+                    "nros::main!: callback '{callback}' tolerates deadline misses, but its miss \
+                     window is not monitored on this image: {why}"
+                );
+            }
+            miss_window_rows = miss.rows;
             for (sub, reaction) in nros_orchestration_ir::ftti_budget::qos_deadline_unwired(&model)
                 .into_iter()
                 .filter(|(sub, _)| {
@@ -2498,6 +2511,15 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         (
             quote! { #contract_items_ts #items },
             quote! { #call #contract_monitors_call },
+        )
+    };
+    // GitHub #7749 -- the miss windows, on the executors their callbacks run on.
+    let (contract_items_ts, contract_monitors_call) = {
+        let (items, call) =
+            miss_window_tokens(&miss_window_rows, multi_sched_task, &node_namespaces)?;
+        (
+            quote! { #contract_items_ts #items },
+            quote! { #contract_monitors_call #call },
         )
     };
     let (contract_items_ts, contract_monitors_call) = {
@@ -5686,6 +5708,134 @@ fn qos_deadline_tokens(
     ))
 }
 
+/// A sched task's `(node, namespace, group)` members, sorted, and the FQNs of
+/// their nodes: what slices a per-executor contract table to the executor
+/// whose nodes it watches, and what its install selects that executor by
+/// (`Executor::group_active` on the first member).
+fn sched_task_members(
+    t: &nros_orchestration_ir::ResolvedSchedTask,
+    node_namespaces: &BTreeMap<String, String>,
+) -> (Vec<(String, String, String)>, BTreeSet<String>) {
+    let mut members: Vec<(String, String, String)> = t
+        .members
+        .iter()
+        .map(|(node, g)| {
+            let ns = node_namespaces
+                .get(node.as_str())
+                .cloned()
+                .unwrap_or_else(|| "/".to_string());
+            (node.clone(), ns, g.clone())
+        })
+        .collect();
+    members.sort();
+    members.dedup();
+    let fqns = members
+        .iter()
+        .map(|(n, ns, _)| match ns.as_str() {
+            "/" => format!("/{n}"),
+            ns => format!("{}/{n}", ns.trim_end_matches('/')),
+        })
+        .collect();
+    (members, fqns)
+}
+
+// GitHub #7749.
+/// The miss-window table a Rust entry bakes, and the call that installs it,
+/// before any node exists, on the executor whose nodes register its
+/// callbacks: one table for a single executor; on a sched-task entry one per
+/// sched task holding the rows of THAT task's nodes, selected at run time as
+/// [`contract_monitor_tokens`] selects its tables. Both streams are empty
+/// when there are no rows.
+fn miss_window_tokens(
+    rows: &[nros_orchestration_ir::miss_window::MissWindowRow],
+    multi_sched_task: Option<&ResolvedSchedTaskTable>,
+    node_namespaces: &BTreeMap<String, String>,
+) -> syn::Result<(proc_macro2::TokenStream, proc_macro2::TokenStream)> {
+    use nros_orchestration_ir::{
+        contract_monitors::RenderPaths, miss_window::render_miss_window_rs,
+    };
+    if rows.is_empty() {
+        return Ok((quote! {}, quote! {}));
+    }
+    type Member = Option<(String, String, String)>;
+    let tables: Vec<(Member, Vec<_>)> = match multi_sched_task {
+        None => vec![(None, rows.to_vec())],
+        Some(table) => table
+            .sched_tasks
+            .iter()
+            .filter_map(|t| {
+                let (members, fqns) = sched_task_members(t, node_namespaces);
+                let t_rows: Vec<_> = rows
+                    .iter()
+                    .filter(|r| fqns.contains(&r.node_fqn))
+                    .cloned()
+                    .collect();
+                (!t_rows.is_empty()).then(|| (members.into_iter().next(), t_rows))
+            })
+            .collect(),
+    };
+    let mut items = Vec::new();
+    let mut installs = Vec::new();
+    for (k, (member, t_rows)) in tables.iter().enumerate() {
+        let module = Ident::new(&format!("__nros_miss_windows_{k}"), Span::call_site());
+        let body: proc_macro2::TokenStream = render_miss_window_rs(t_rows, RenderPaths::NROS)
+            .parse()
+            .map_err(|e| {
+                syn::Error::new(
+                    Span::call_site(),
+                    format!("nros::main!: internal error rendering the miss windows: {e}"),
+                )
+            })?;
+        items.push(quote! {
+            #[doc(hidden)]
+            #[allow(dead_code, non_upper_case_globals)]
+            mod #module { #body }
+        });
+        installs.push((
+            member.clone(),
+            quote! {
+                unsafe {
+                    ::nros::contract::install_contract_miss_windows(
+                        __nros_exec,
+                        &#module::NROS_MISS_WINDOWS,
+                    )
+                }
+            },
+        ));
+    }
+    let dispatch = match multi_sched_task {
+        None => installs[0].1.clone(),
+        Some(_) => {
+            let arms = installs.iter().map(|(member, install)| {
+                let (n, ns, g) = member.clone().unwrap_or_default();
+                quote! {
+                    if unsafe { &*(__nros_exec as *const ::nros::Executor<'static>) }
+                        .group_active(#n, #ns, #g)
+                    {
+                        #install
+                    } else
+                }
+            });
+            quote! { #( #arms )* { ::core::result::Result::Ok(()) } }
+        }
+    };
+    Ok((
+        quote! { #( #items )* },
+        quote! {
+            {
+                let __nros_exec = runtime.runtime.executor_handle();
+                let __nros_installed: ::core::result::Result<(), &'static str> = #dispatch;
+                __nros_installed.map_err(|reason| {
+                    ::nros::__macro_support::nros_platform::RuntimeError::Capability {
+                        name: "contract_miss_windows",
+                        reason,
+                    }
+                })?;
+            }
+        },
+    ))
+}
+
 /// Issue 1676 — the contract-monitor tables a Rust entry bakes, and the call
 /// that installs them on the executor a register body runs against.
 ///
@@ -5755,26 +5905,7 @@ fn contract_monitor_tokens(
         }
         Some(table) => {
             for t in &table.sched_tasks {
-                let mut members: Vec<(String, String, String)> = t
-                    .members
-                    .iter()
-                    .map(|(node, g)| {
-                        let ns = node_namespaces
-                            .get(node.as_str())
-                            .cloned()
-                            .unwrap_or_else(|| "/".to_string());
-                        (node.clone(), ns, g.clone())
-                    })
-                    .collect();
-                members.sort();
-                members.dedup();
-                let fqns: BTreeSet<String> = members
-                    .iter()
-                    .map(|(n, ns, _)| match ns.as_str() {
-                        "/" => format!("/{n}"),
-                        ns => format!("{}/{n}", ns.trim_end_matches('/')),
-                    })
-                    .collect();
+                let (members, fqns) = sched_task_members(t, node_namespaces);
                 let t_mons: Vec<_> = mons
                     .iter()
                     .filter(|r| fqns.contains(row_node_fqn(&r.fqn)))
@@ -8552,6 +8683,58 @@ mod contract_monitor_tests {
             "{call}"
         );
         let (none, none_call) = companion_tokens(&[]).expect("tokens");
+        assert!(none.is_empty() && none_call.is_empty());
+    }
+
+    // GitHub #7749.
+    /// A contract-declared miss tolerance reaches the expansion: the table is
+    /// baked, the install call names it, and a sched-task entry installs each
+    /// task's rows on the executor of that task's nodes; no weakly-hard
+    /// callback bakes nothing.
+    #[test]
+    fn a_weakly_hard_callback_bakes_its_miss_window_and_install_call() {
+        let yaml = "meta:\n  version: 1\nstructure:\n  nodes:\n    /wh:\n      scope: /\n    \
+                    /hard:\n      scope: /\n  topics: {}\ncontracts:\n  node_paths:\n    \
+                    /wh/on_step:\n      output: []\n      \
+                    trigger: { kind: timer, value: { rate_hz: 20.0 } }\n      \
+                    max_latency_ms: 10.0\n      miss: { tolerate_n: 1, tolerate_w: 4 }\n    \
+                    /hard/tick:\n      output: []\n      \
+                    trigger: { kind: timer, value: { rate_hz: 10.0 } }\n      \
+                    max_latency_ms: 10.0\n";
+        let model = ros_launch_manifest_model::SystemModel::from_yaml_str(yaml).expect("parses");
+        let rows = nros_orchestration_ir::miss_window::miss_window_rows(&model, |_| true).rows;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+
+        let (items, call) = miss_window_tokens(&rows, None, &BTreeMap::new()).expect("tokens");
+        let items = items.to_string();
+        assert!(items.contains("\"/wh/on_step\""), "{items}");
+        assert!(items.contains("TimerPeriodUs (50000)"), "{items}");
+        assert!(items.contains("in_window : Some ((1 , 4))"), "{items}");
+        let call = call.to_string();
+        assert!(
+            call.contains("install_contract_miss_windows (__nros_exec , & __nros_miss_windows_0 :: NROS_MISS_WINDOWS ,)"),
+            "{call}"
+        );
+
+        // Two sched tasks: only the one holding `/wh` gets a table, and its
+        // install is selected by that task's member.
+        let table = ResolvedSchedTaskTable {
+            sched_tasks: vec![
+                sched_task("a", &[("hard", "g")]),
+                sched_task("b", &[("wh", "g")]),
+            ],
+        };
+        let (items, call) =
+            miss_window_tokens(&rows, Some(&table), &BTreeMap::new()).expect("tokens");
+        assert!(items.to_string().contains("__nros_miss_windows_0"));
+        assert!(!items.to_string().contains("__nros_miss_windows_1"));
+        assert!(
+            call.to_string()
+                .contains("group_active (\"wh\" , \"/\" , \"g\")"),
+            "{call}"
+        );
+
+        let (none, none_call) = miss_window_tokens(&[], None, &BTreeMap::new()).expect("tokens");
         assert!(none.is_empty() && none_call.is_empty());
     }
 

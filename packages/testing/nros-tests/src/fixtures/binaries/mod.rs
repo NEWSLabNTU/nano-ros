@@ -236,6 +236,7 @@ static NATIVE_WORKSPACE_RUST_SERVICE_INPROCESS_ENTRY_BINARY: OnceCell<PathBuf> =
 
 /// GitHub #7614 — cached path to the lone-peer-session loopback entry.
 static NATIVE_WORKSPACE_RUST_PEER_LOOPBACK_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_RUST_MISS_WINDOW_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// phase-263 A4 (Track D) — cached paths to the cross-process Fibonacci action entries.
 static NATIVE_WORKSPACE_RUST_ACTION_SERVER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -3430,6 +3431,22 @@ pub fn build_local_rmw_image() -> TestResult<&'static Path> {
         .and_then(|row| resolve_workspace_row_entry(&row, None))
     })
     .map(|p| p.as_path())
+}
+
+// GitHub #7749.
+/// The weakly-hard timer image (cached): `wh`, whose contract tolerates one
+/// missed deadline in four jobs, with the miss window `nros::main!` bakes from
+/// the model. `miss_window_e2e` asserts its report.
+pub fn build_native_workspace_rust_miss_window_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_RUST_MISS_WINDOW_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_rust_entry(
+                "workspace-rust-native-miss-window",
+                "rust",
+                "linux_miss_window_entry",
+            )
+        })
+        .map(|p| p.as_path())
 }
 
 /// phase-263 A4 (Track D) — the server half of the cross-process Fibonacci action

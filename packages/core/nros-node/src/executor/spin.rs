@@ -3071,6 +3071,8 @@ pub struct Executor<'s> {
     /// RFC-0052 W3b.4 — baked contract-monitor table (empty = uncontracted
     /// image; every monitor path below folds away).
     pub(crate) monitor_table: &'static [super::monitor::MonitorSpec],
+    // GitHub #7749 -- the weakly-hard callbacks' miss windows (empty = none).
+    pub(crate) miss_table: &'static [super::monitor::MissWindowSpec],
     pub(crate) monitor_states: [super::monitor::MonitorState; super::monitor::MAX_MONITORS],
     /// Alive supervision, one record per SchedContext: dispatches are counted
     /// in the dispatch path where the SC index is already resolved, and read
@@ -3435,6 +3437,7 @@ impl<'s> Executor<'s> {
             epoch_us_fn: super::types::default_epoch_us_fn(),
             component_frame: None,
             monitor_table: &[],
+            miss_table: &[],
             monitor_states: [super::monitor::MonitorState::default(); super::monitor::MAX_MONITORS],
             age_table: &[],
             age_states: [super::monitor::AgeState::default(); super::monitor::MAX_AGE_MONITORS],
@@ -4694,6 +4697,31 @@ impl<'s> Executor<'s> {
     #[must_use]
     pub fn monitor_table(&self) -> &'static [super::monitor::MonitorSpec] {
         self.monitor_table
+    }
+
+    /// Install the miss windows of the image's weakly-hard callbacks
+    /// ([`MissWindowSpec`](super::monitor::MissWindowSpec)). Call BEFORE
+    /// entity creation: each row binds to the first registration its
+    /// [`MissTrigger`](super::monitor::MissTrigger) matches.
+    ///
+    /// The executor judges every job of a bound callback and reports
+    /// `miss-window-runtime` / `miss-consecutive-runtime` on the monitor
+    /// drain. Report only: no reaction is started.
+    ///
+    /// # Errors
+    ///
+    /// [`MissWindowRefused`](super::monitor::MissWindowRefused) for the first
+    /// row the executor cannot judge ([`super::monitor::check_miss_window`]);
+    /// nothing is installed.
+    pub fn set_miss_window_table(
+        &mut self,
+        table: &'static [super::monitor::MissWindowSpec],
+    ) -> Result<(), super::monitor::MissWindowRefused> {
+        for spec in table {
+            super::monitor::check_miss_window(spec)?;
+        }
+        self.miss_table = table;
+        Ok(())
     }
 
     /// Issue 1676 — the counter cell a publisher on `topic_name` bumps, by
@@ -6850,6 +6878,10 @@ impl<'s> Executor<'s> {
         }
         // phase10-B3 -- a take waiting since start-up is not a route of RUN's.
         super::monitor::route_reset(self.monitor_table);
+        // GitHub #7749 -- nor is a miss from start-up one of the run's windows.
+        super::monitor::miss_window_reset(self.miss_table);
+        // A row that watches nothing says so, once, rather than read as quiet.
+        super::monitor::log_unwatched_miss_windows(self.miss_table);
         for spec in self.age_table.iter() {
             spec.cell
                 .max_latency_ms
@@ -10372,6 +10404,8 @@ impl<'s> Executor<'s> {
             super::monitor::route_unbind(self.monitor_table, index);
             super::monitor::deadline_unbind(self.age_table, index);
         }
+        // GitHub #7749.
+        super::monitor::miss_window_unbind(self.miss_table, index);
         if let Some(len) = meta.arena_len.get() {
             self.arena_release(meta.offset, len);
         }
@@ -10511,6 +10545,13 @@ impl<'s> Executor<'s> {
         }
         if let Some(c) = self.callback_counters.get_mut(i) {
             c.record(did_work, span, missed);
+        }
+        // GitHub #7749 -- the same response, judged against each weakly-hard
+        // row's own deadline and counted over its window.
+        if did_work {
+            super::monitor::miss_window_judge(self.miss_table, i, response, |v| {
+                let _ = misses.push(v);
+            });
         }
         // GitHub #7589 -- a subscription with more queued after this job: the
         // next message was waiting while this one ran, so its readiness is
@@ -10954,6 +10995,22 @@ impl<'s> Executor<'s> {
         // route's trigger. The table is installed before any node exists.
         if let (EntryKind::Subscription, TraceName::Text(topic)) = (meta.kind, &name) {
             super::monitor::route_bind(self.monitor_table, topic, slot);
+        }
+        // GitHub #7749 -- a weakly-hard row binds its subscription or timer.
+        match (meta.kind, &name) {
+            (EntryKind::Subscription, TraceName::Text(topic)) => super::monitor::miss_window_bind(
+                self.miss_table,
+                super::monitor::MissRegistration::Topic(topic),
+                slot,
+            ),
+            (EntryKind::Timer, TraceName::TimerPeriod(period_us)) => {
+                super::monitor::miss_window_bind(
+                    self.miss_table,
+                    super::monitor::MissRegistration::Timer(*period_us),
+                    slot,
+                )
+            }
+            _ => {}
         }
         // phase-463 W7 — the slot's identity for the host profile, keyed on the
         // arena base the dispatch sees (stable for the executor's life).

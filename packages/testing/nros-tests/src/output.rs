@@ -1432,6 +1432,20 @@ pub const RULE_MAX_LATENCY_RUNTIME: &str = "max-latency-runtime";
 /// Input-triggered route latency violation rule id (phase10-B3).
 pub const RULE_ROUTE_LATENCY_RUNTIME: &str = "route-latency-runtime";
 
+// GitHub #7749.
+/// A weakly-hard callback's misses in its last `K` jobs exceeded its
+/// contract's `m` (`miss: { max: m, in: K }`).
+pub const RULE_MISS_WINDOW_RUNTIME: &str = "miss-window-runtime";
+
+/// The log floor's line for one verdict, printed at detection by every image:
+/// `contract violation: <rule> <fqn> <measured name>=.. <declared name>=..`.
+/// MIRRORS `log_violation` in `nros-node/src/executor/monitor.rs`.
+pub const CONTRACT_VIOLATION_LOG_PREFIX: &str = "contract violation: ";
+
+/// The weakly-hard example node's line for each job it overruns on purpose
+/// (`examples/workspaces/rust`, `miss_window_bringup`).
+pub const WEAKLY_HARD_OVERRUN_PREFIX: &str = "WH_OVERRUN ";
+
 /// The drain-and-report hook's line for one stored verdict, printed when the
 /// image is built with `CONFIG_NROS_VIOLATION_DRAIN_REPORT`:
 /// `contract violation #<seq>: <rule> <fqn> measured=.. declared=..`.

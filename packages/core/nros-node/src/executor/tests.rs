@@ -28758,3 +28758,74 @@ fn a_service_call_deadline_needs_a_clock() {
     let (_, source) = executor.next_wake_bound_attributed_us(1_000_000, None);
     assert_ne!(source, super::spin::WakeSourceId::CallDeadline);
 }
+
+private_test_clock!(miss_window_clock);
+
+// GitHub #7749 -- the miss window end to end: installed on the executor,
+// bound by the subscription's registration, fed by every dispatch's response.
+/// A weakly-hard subscription callback under `miss: { max: 1, in: 3 }` reports
+/// `miss-window-runtime` on the job that makes the second miss inside three
+/// jobs, and a callback whose misses stay apart reports nothing.
+#[test]
+fn a_weakly_hard_callback_reports_its_window_on_the_job_that_exceeds_it() {
+    use crate::executor::monitor::{
+        MissBinding, MissTrigger, MissWindowCell, MissWindowSpec, check_miss_window,
+    };
+    miss_window_clock::claim_at_us(1_000_000);
+    static CELL: MissWindowCell = MissWindowCell::new();
+    static TABLE: [MissWindowSpec; 1] = [MissWindowSpec {
+        callback: "/wh/on_scan",
+        trigger: MissTrigger::Topic("/scan"),
+        deadline_us: 10_000,
+        in_window: Some((1, 3)),
+        consecutive: None,
+        cell: &CELL,
+    }];
+    static COST_MS: portable_atomic::AtomicU64 = portable_atomic::AtomicU64::new(0);
+    assert_eq!(check_miss_window(&TABLE[0]), Ok(()));
+
+    let mut executor: Executor =
+        executor_with_clock_fn(MockSession::new(), miss_window_clock::now_us);
+    executor.set_miss_window_table(&TABLE).unwrap();
+    let nid = executor.node_builder("wh").build().unwrap();
+    let h = executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/scan", |_msg: &TestMsg| {
+            miss_window_clock::advance_ms(COST_MS.load(portable_atomic::Ordering::SeqCst));
+        })
+        .unwrap();
+    assert_eq!(CELL.binding(), MissBinding::Slot(h.slot()));
+
+    let off = executor.entries[h.slot()].as_ref().unwrap().offset;
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    // One message per spin; a missed job costs 20 ms against a 10 ms deadline.
+    let job = |executor: &mut Executor, missed: bool| {
+        COST_MS.store(
+            if missed { 20 } else { 1 },
+            portable_atomic::Ordering::SeqCst,
+        );
+        let (d, n) = encode_test_msg(1);
+        // SAFETY: a typed subscription's entry starts with its backend
+        // handle, `MockSubscriber` under `MockSession`.
+        unsafe { &*(arena_ptr.add(off) as *const MockSubscriber) }.load(d, n);
+        let _ = executor.spin_once(core::time::Duration::from_millis(0));
+        let mut got = alloc::vec::Vec::new();
+        executor.drain_violations(|v| {
+            if v.rule == "miss-window-runtime" {
+                got.push((v.fqn, v.measured, v.declared));
+            }
+        });
+        got
+    };
+
+    // Misses three jobs apart never share a window of three.
+    for missed in [true, false, false, true, false, false] {
+        assert!(job(&mut executor, missed).is_empty());
+    }
+    // The second miss inside three jobs is reported on its own job.
+    assert!(job(&mut executor, true).is_empty());
+    assert!(job(&mut executor, false).is_empty());
+    assert_eq!(job(&mut executor, true), [("/wh/on_scan", 2, 1)]);
+    let c = executor.callback_counters()[h.slot()];
+    assert_eq!(c.jobs, 9, "{c:?}");
+}

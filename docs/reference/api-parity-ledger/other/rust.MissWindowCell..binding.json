@@ -1,0 +1,5 @@
+{
+  "key": "rust:MissWindowCell::binding",
+  "verdict": "extension",
+  "why": "#7749 -- read where the row stands with the executor's registrations (`rust:MissBinding`)."
+}

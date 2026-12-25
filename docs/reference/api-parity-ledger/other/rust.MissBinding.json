@@ -1,0 +1,5 @@
+{
+  "key": "rust:MissBinding",
+  "verdict": "extension",
+  "why": "#7749 -- where a miss-window row stands with the executor's registrations: unbound, bound to a slot, or ambiguous (two registrations matched; never judged). See `rust:Executor::set_miss_window_table`."
+}
