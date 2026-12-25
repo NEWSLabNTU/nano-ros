@@ -75,6 +75,18 @@ fn main() {
     // (RFC-0109 D8), as the static table `zephyr_component_main!` installs.
     bake_session_properties(&out_dir);
 
+    // GitHub #7708 -- the action runtime is linked only into an image that
+    // can use it. Its two declaration arms in `ExecutorSink::create_entity`
+    // are reached through a dyn vtable, so LTO keeps every action server and
+    // client path (about 16 KiB of flash on thumbv7m) in an image that
+    // declares none. Off only when the sizing descriptor STATES zero action
+    // servers and zero action clients; no descriptor, or a refused count,
+    // keeps actions, as the pools are sized.
+    println!("cargo:rustc-check-cfg=cfg(nros_actions)");
+    if actions_built() {
+        println!("cargo:rustc-cfg=nros_actions");
+    }
+
     // phase-400 W6 — the `[knobs.runtime]` platform/board rungs, resolved once.
     // `None` when no lane named a platform, and the builtins below then stand.
     //
@@ -179,6 +191,18 @@ fn main() {
          pub const MAX_CELL_ENTITIES: usize = {max_cell_entities};\n"
     );
     std::fs::write(Path::new(&out_dir).join("nros_runtime_config.rs"), contents).unwrap();
+}
+
+/// Whether this image links the action runtime: `false` only when the sizing
+/// descriptor states both action counts, and both are 0.
+fn actions_built() -> bool {
+    let Some(desc) = nros_sizing_descriptor::from_build_env().unwrap_or_else(|e| panic!("{e}"))
+    else {
+        return true;
+    };
+    let servers = desc.image.action_server_entities().stated().copied();
+    let clients = desc.image.action_client_entities().stated().copied();
+    !matches!((servers, clients), (Some(0), Some(0)))
 }
 
 // Issue 3025.
