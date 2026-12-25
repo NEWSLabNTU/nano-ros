@@ -1751,17 +1751,46 @@ mod verification {
 
     // ---- Alignment arithmetic correctness ----
 
+    /// `CdrWriter::align` (XCDR1) moves the position to the next multiple of
+    /// the alignment, by less than one alignment, and writes zeros there.
     #[kani::proof]
+    #[kani::unwind(9)]
     fn cdr_alignment_no_overflow() {
         let offset: usize = kani::any();
         let alignment: usize = kani::any();
         kani::assume(alignment > 0 && alignment <= 8);
-        kani::assume(offset <= 1024); // Realistic buffer size
-        let padding = (alignment - (offset % alignment)) % alignment;
-        let aligned = offset + padding;
+        kani::assume(offset <= 16);
+        let mut buf = [0xffu8; 32];
+        let mut writer = CdrWriter::new_at(&mut buf, offset).unwrap();
+        writer.align(alignment).unwrap();
+        let aligned = writer.position();
         assert!(aligned % alignment == 0);
         assert!(aligned >= offset);
         assert!(aligned < offset + alignment);
+        assert!(buf[offset..aligned].iter().all(|b| *b == 0));
+    }
+
+    /// A write that does not fit returns an error having written no payload:
+    /// an unaligned write leaves the position where it was, and an aligned
+    /// one moves it at most to the alignment boundary (`align` runs before
+    /// the size check, so its zero padding stays).
+    #[kani::proof]
+    #[kani::unwind(9)]
+    fn cdr_write_failure_writes_no_payload() {
+        let used: usize = kani::any();
+        kani::assume(used <= 8);
+        let mut buf = [0xffu8; 8];
+        let mut writer = CdrWriter::new_at(&mut buf, used).unwrap();
+        let before = writer.position();
+        if writer.write_u8(kani::any()).is_err() {
+            assert_eq!(writer.position(), before);
+        }
+        let before = writer.position();
+        if writer.write_u64(kani::any()).is_err() {
+            let after = writer.position();
+            assert!(after == before || (after % 8 == 0 && after - before < 8));
+            assert!(buf[after..].iter().all(|b| *b == 0xff));
+        }
     }
 
     // ---- Position tracking consistency ----

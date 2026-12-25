@@ -323,6 +323,13 @@ provisioned-root-guard-reach:
 # RAW publisher. A typed one refuses a sample past its type's bound (#7303), so
 # four bench programs typed `Int32` published nothing, and only the nightly runs
 # them. Buildless: reads tracked source, self-testing.
+#
+# Rule `vacuous-proofs`:
+# GitHub #7800 -- a Kani harness or Verus proof that cannot fail is not
+# evidence: `ensures true`, nothing stated, an `ensures` that restates its
+# `requires`, `x == x`, or a Kani harness that calls no code. Exemptions name
+# their reason in `scripts/check/vacuous-proofs-allow.txt`. Buildless: reads
+# tracked source, self-testing.
 [group("ci")]
 [group('units')]
 [metadata("topic", "test-source")]

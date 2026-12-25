@@ -3414,26 +3414,6 @@ mod verification {
     // These verify the boolean expressions used in spin_once().
 
     #[kani::proof]
-    fn trigger_any_fires_iff_nonzero() {
-        let readiness: u64 = kani::any();
-        // Trigger::Any fires when readiness_bits != 0
-        let fires = readiness != 0;
-        assert_eq!(fires, readiness != 0);
-    }
-
-    #[kani::proof]
-    fn trigger_one_fires_iff_bit_set() {
-        let readiness: u64 = kani::any();
-        let idx: usize = kani::any();
-        kani::assume(idx < 64);
-        let id = HandleId(idx);
-        // Trigger::One(id) fires when readiness & (1 << id.0) != 0
-        let fires = readiness & (1u64 << id.0) != 0;
-        // This is equivalent to checking the specific bit
-        assert_eq!(fires, readiness & (1u64 << idx) != 0);
-    }
-
-    #[kani::proof]
     fn trigger_allof_fires_iff_all_set() {
         let readiness: u64 = kani::any();
         let set_bits: u64 = kani::any();
@@ -3468,11 +3448,15 @@ mod verification {
         let readiness: u64 = kani::any();
         let set_bits: u64 = kani::any();
         kani::assume(set_bits != 0); // Non-empty set
-        let allof_fires = readiness & set_bits == set_bits;
-        let anyof_fires = readiness & set_bits != 0;
-        // If AllOf fires, then AnyOf must also fire
-        if allof_fires {
-            assert!(anyof_fires);
+        let snap = ReadinessSnapshot {
+            bits: SlotMask::from_word0(readiness),
+            count: 64,
+        };
+        let set = HandleSet(SlotMask::from_word0(set_bits));
+        // If AllOf fires for a non-empty set, AnyOf fires for it too: the
+        // snapshot methods `Trigger::AllOf` / `Trigger::AnyOf` evaluate with.
+        if snap.all_ready(set) {
+            assert!(snap.any_ready(set));
         }
     }
 

@@ -12,8 +12,7 @@
 //!
 //! - **Publish path proofs** (31.7): Error propagation and sequence monotonicity.
 //!
-//! - **Executor delivery proofs** (31.7): Trigger gating, timer non-starvation,
-//!   and progress guarantees.
+//! - **Executor delivery proofs** (31.7): progress under `Trigger::Any`.
 //!
 //! - **Post-fix correctness proofs** (31.8): Prove the 31.6 fixes are correct —
 //!   subscriptions recover from errors and oversized messages produce explicit errors.
@@ -334,36 +333,6 @@ proof fn all_trigger_starvation(ready: Seq<bool>, k: int)
 {
     // Counterexample to ∀i. ready[i]: ready[k] == false
     assert(!(forall|i: int| 0 <= i < ready.len() ==> ready[i]));
-}
-
-/// **Proof 7: `timer_non_starvation`**
-///
-/// In the modelled executor, every `spin_once()` call invoked its timer step,
-/// ~~`process_timers(delta_ms)`~~, whether the trigger evaluated to true or
-/// false. Both execution paths invoked it (line numbers are that executor's):
-/// - Path A (trigger false): ~~`process_timers`~~ at executor.rs:1205
-/// - Path B (trigger true): ~~`process_timers`~~ at executor.rs:1225
-///
-/// Real-time relevance: Timer-driven control loops (PID, watchdog) fire
-/// on schedule. Timers are never starved by trigger gating.
-proof fn timer_non_starvation(trigger_result: bool, timers_path_a: usize, timers_path_b: usize)
-    ensures
-        // Regardless of trigger result, a timers value exists
-        ({
-            let timers = if !trigger_result { timers_path_a } else { timers_path_b };
-            // In both paths, spin_once returns a result with timers_fired set
-            let g = SpinOnceGhost {
-                trigger_result,
-                subs_processed: if !trigger_result { 0 } else { 0 },  // arbitrary for subs
-                services_handled: if !trigger_result { 0 } else { 0 },  // arbitrary for services
-                timers_fired: timers,
-            };
-            // The invariant holds — timers are always set
-            spin_once_invariant(g)
-            // And the timers value equals what the chosen path produced
-            && g.timers_fired == timers
-        }),
-{
 }
 
 /// **Proof 8: `executor_progress_under_any`**

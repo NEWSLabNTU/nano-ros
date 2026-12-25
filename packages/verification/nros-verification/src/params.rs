@@ -184,33 +184,6 @@ proof fn float_range_contains_boundary(range: FloatRangeGhost)
 {
 }
 
-/// **Proof: `parameter_value_roundtrip`**
-///
-/// Scalar values (i64, bool) survive the ParameterValue wrapping:
-/// - `Integer(v)` extracts to `v` for all i64
-/// - `Bool(v)` extracts to `v` for all bool
-///
-/// This is trivially true by construction (pattern matching), but the formal
-/// proof establishes the property for the ghost model and documents the
-/// correspondence with the production type.
-///
-/// Real-time relevance: Parameter values stored via declare() and retrieved
-/// via get() return the exact original value.
-proof fn parameter_value_roundtrip(v_i64: i64, v_bool: bool)
-    ensures
-        // Integer roundtrip
-        match ParameterValueGhost::Integer(v_i64) {
-            ParameterValueGhost::Integer(x) => x == v_i64,
-            _ => false,
-        },
-        // Bool roundtrip
-        match ParameterValueGhost::Bool(v_bool) {
-            ParameterValueGhost::Bool(x) => x == v_bool,
-            _ => false,
-        },
-{
-}
-
 /// **Proof: `parameter_value_type_tag`**
 ///
 /// Each ParameterValueGhost variant maps to the correct ParameterType
