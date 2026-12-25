@@ -1832,11 +1832,30 @@ pub fn write_shared(
         )
         .map_err(|e| eyre!("`{}`: {e}", img.image_id))?,
         build_hint: Some(hint),
+        // GitHub #7712 -- the image's declared optimisation level.
+        opt_level: leaf_opt_level(&img.decl)?,
     };
     cargo_config::write(&spec, &img.config_path)
         .map_err(|e| eyre!("writing the settings for `{}`: {e}", img.image_id))?;
     wire_settings_into_leaf_config(leaf, &img.image_id, who)?;
     Ok(Some((img, shared)))
+}
+
+/// A leaf's `[image.<id>] opt_level`, checked against what cargo accepts. The
+/// leaf reader keeps it as written; this is where every leaf road asks the one
+/// table (`nros_cargo_profile::OptLevel`) whether it is a level.
+pub fn leaf_opt_level(decl: &LeafSystem) -> Result<Option<nros_cargo_profile::OptLevel>> {
+    decl.opt_level
+        .as_deref()
+        .map(nros_cargo_profile::OptLevel::parse)
+        .transpose()
+        .map_err(|e| {
+            eyre!(
+                "{}: `[image.{}]` {e}",
+                decl.origin_path().display(),
+                decl.image.as_deref().unwrap_or("<id>")
+            )
+        })
 }
 
 /// The `include` a leaf's own `.cargo/config.toml` carries so that a plain
@@ -2037,6 +2056,7 @@ mod tests {
             framework: None,
             entry_shape: None,
             profile: None,
+            opt_level: None,
             link: None,
             build_cmake_args: Vec::new(),
             rmw: None,

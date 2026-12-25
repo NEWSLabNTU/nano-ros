@@ -112,6 +112,10 @@ pub struct CargoConfigSpec {
     /// "build the `Cargo.toml` beside this file" (a single-package example's
     /// manifest is the package's own, not one under `build/`).
     pub build_hint: Option<String>,
+    // GitHub #7712.
+    /// The image's declared `opt_level`, put over every profile it may build
+    /// at ([`nros_cargo_profile::profile_overrides`]). `None` writes nothing.
+    pub opt_level: Option<nros_cargo_profile::OptLevel>,
 }
 
 /// Issue 2692 — the image's `[arch.*]` profile as `CFLAGS_<triple>` /
@@ -539,6 +543,24 @@ pub fn render(spec: &CargoConfigSpec, config_path: &Path) -> Result<String, Stri
         profile.set_implicit(true);
         profile.insert(preset.name, Item::Table(t));
     }
+    // The image's declared optimisation level, over every profile it may
+    // build at (`dev` and `release` too, written only when it states one, so
+    // an image that states none keeps a byte-identical file). The cmake and
+    // west roads write the same rows from the same function into their
+    // image-env file (`cmd::leaf_system::image_env_config`).
+    for (name, s) in nros_cargo_profile::profile_overrides(spec.opt_level) {
+        let v: Value = nros_cargo_profile::toml_value(&s)
+            .parse()
+            .map_err(|e| format!("[profile.{name}] {}: {e}", s.key))?;
+        let profile = table(&mut doc, "profile");
+        profile.set_implicit(true);
+        let t = profile
+            .entry(name)
+            .or_insert_with(|| Item::Table(Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| format!("[profile.{name}] is not a table"))?;
+        t.insert(s.key, Item::Value(v));
+    }
 
     // ---- [patch.crates-io] ---------------------------------------------------
     if !patches.is_empty() {
@@ -917,6 +939,7 @@ build-std = ["core", "alloc"]
             runner: None,
             build_hint: None,
             forced_env: BTreeMap::new(),
+            opt_level: None,
         }
     }
 
@@ -1013,6 +1036,52 @@ build-std = ["core", "alloc"]
             v["profile"]["nros-minsizerel"]["opt-level"].as_str(),
             Some("s")
         );
+    }
+
+    /// The cargo road carries an image's declared `opt_level` over every
+    /// preset (and `dev`/`release`); without one each preset keeps its own
+    /// level and no `dev`/`release` table is written.
+    #[test]
+    fn a_declared_opt_level_overrides_every_profile_on_the_cargo_road() {
+        let mut s = spec();
+        s.opt_level = Some(nros_cargo_profile::OptLevel::Z);
+        let v = parsed(&render(&s, &cfg_path()).unwrap());
+        for name in nros_cargo_profile::overridable_profiles() {
+            assert_eq!(
+                v["profile"][name]["opt-level"].as_str(),
+                Some("z"),
+                "[profile.{name}]"
+            );
+        }
+        assert_eq!(
+            v["profile"]["nros-minsizerel"]["lto"].as_str(),
+            Some("fat"),
+            "the rest of the preset stays"
+        );
+        s.opt_level = Some(nros_cargo_profile::OptLevel::O1);
+        let v = parsed(&render(&s, &cfg_path()).unwrap());
+        assert_eq!(
+            v["profile"]["nros-minsizerel"]["opt-level"].as_integer(),
+            Some(1)
+        );
+
+        let v = parsed(&render(&spec(), &cfg_path()).unwrap());
+        for preset in nros_cargo_profile::PRESETS {
+            let want = preset
+                .settings
+                .iter()
+                .find(|s| s.key == "opt-level")
+                .map(nros_cargo_profile::toml_value)
+                .expect("every preset states opt-level");
+            assert_eq!(
+                v["profile"][preset.name]["opt-level"].to_string(),
+                want,
+                "[profile.{}]",
+                preset.name
+            );
+        }
+        assert!(v["profile"].get("dev").is_none());
+        assert!(v["profile"].get("release").is_none());
     }
 
     /// Issue 2692, the cargo road: the arch C-flag rows are written `force`d,

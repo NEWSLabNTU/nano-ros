@@ -2256,6 +2256,8 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                             "nros build",
                         )
                         .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?,
+                        // GitHub #7712 -- the image's declared optimisation level.
+                        opt_level: image.opt_level,
                         ..Default::default()
                     },
                     &config_path,
@@ -2640,6 +2642,8 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     &manifest_dir.join(crate::builder::cmake_root::IMAGE_ENV_FILE),
                     &image_rows,
                     &arch_rows,
+                    // GitHub #7712 -- the image's declared optimisation level.
+                    image.opt_level,
                 )?
                 .is_some();
                 // RFC-0071 D19 — a configure whose images all build OWNED
@@ -4895,6 +4899,13 @@ pub(crate) fn workspace_generated_missing(root: &std::path::Path) -> Vec<String>
 
 pub fn run(args: Args) -> Result<()> {
     let args = args.resolve_cmake_args()?;
+    // GitHub #7715 -- a `CARGO_PROFILE_*_OPT_LEVEL` variable for a nano-ros
+    // preset is outranked by the `--config` file this build passes (and by
+    // the definition the cmake road hands Corrosion), so it would reach no
+    // rustc. Refused before anything builds, from the caller's own
+    // environment; a raw cmake or west configure refuses the same way at
+    // `nros dev profile env`. Other preset keys wait for #7722.
+    crate::cmd::profile::refuse_outranked_profile_env(crate::cmd::profile::caller_env())?;
     crate::sizing_descriptor::set_explain_sizing(args.explain_sizing);
     crate::build_notes::enter_driver(args.verbose);
     // phase-429 W2 — the codegen version guard, BEFORE planning. `nros build`

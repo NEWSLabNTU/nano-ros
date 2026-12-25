@@ -26,10 +26,19 @@
 //! [`diagnostic`] reads cargo's error output back: the first error and the
 //! root cause of its `Caused by:` chain (issue 1898), for every excerpt that
 //! folds a cargo failure into one line.
+//!
+//! [`profile_overrides`] puts an image's declared `opt_level` over every profile
+//! it may build at, for both carriers that write profiles; [`refuse_outranked`]
+//! stops a build whose environment sets a preset key cargo would ignore.
 
 #![forbid(unsafe_code)]
 
 pub mod diagnostic;
+mod opt_level;
+mod outranked;
+
+pub use opt_level::{InvalidOptLevel, OptLevel, overridable_profiles, profile_overrides};
+pub use outranked::{Outranked, OutrankedProfileEnv, refuse_outranked};
 
 /// A cargo profile setting, as it appears both in `[profile.<name>]` TOML and
 /// in a `CARGO_PROFILE_<NAME>_<KEY>` environment variable.
@@ -488,12 +497,18 @@ pub fn env(profile: &str) -> Vec<(String, String)> {
 /// `Cargo.toml` against this table rather than maintaining a second copy by
 /// hand.
 pub fn toml_value(setting: &Setting) -> String {
-    let numeric = setting.value.parse::<i64>().is_ok();
-    let boolean = matches!(setting.value, "true" | "false");
+    toml_literal(setting.value)
+}
+
+/// A profile value as a TOML literal: integers and booleans bare, anything
+/// else quoted.
+fn toml_literal(value: &str) -> String {
+    let numeric = value.parse::<i64>().is_ok();
+    let boolean = matches!(value, "true" | "false");
     if numeric || boolean {
-        setting.value.to_string()
+        value.to_string()
     } else {
-        format!("\"{}\"", setting.value)
+        format!("{value:?}")
     }
 }
 
