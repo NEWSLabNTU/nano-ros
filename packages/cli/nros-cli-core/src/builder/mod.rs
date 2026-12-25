@@ -38,6 +38,7 @@ pub mod knob_roads;
 pub mod link_explain;
 pub mod materialize;
 pub mod owned_defines;
+pub mod path_maps;
 pub mod paths;
 pub mod plan;
 pub mod preflight;

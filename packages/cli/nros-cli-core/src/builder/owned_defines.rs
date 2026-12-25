@@ -121,6 +121,11 @@ pub const OWNED: &[OwnedDefine] = &[
         "NROS_OWNED_ENTRY",
         "an owned west entry sized by its census",
     ),
+    // GitHub #7713.
+    exact(
+        "NROS_PATH_MAPS",
+        "the image's host-path prefix maps (`builder::path_maps`)",
+    ),
     exact(
         "NROS_RECORD_OUT",
         "where the recording configure writes a package's declared interface list",

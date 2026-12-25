@@ -1007,6 +1007,21 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
     };
     // GitHub #7712 -- the image's declared optimisation level, checked.
     let opt_level = crate::cmd::leaf_settings::leaf_opt_level(&leaf)?;
+    // GitHub #7713 -- a forced arch row outranks the `CFLAGS` /
+    // `CFLAGS_<triple>` the configure's cargo environment carries the C path
+    // maps in, so the maps join the row here, by the same rule
+    // (`builder::path_maps`). Only an image with arch rows changes: Zephyr's
+    // platform states no arch profile, and its cc-rs rows stay the module's
+    // own (`NanoRosStackFloor.cmake`).
+    let mut arch_rows = arch_rows;
+    if !arch_rows.is_empty() {
+        let ws =
+            crate::cmd::new_workspace::enclosing_workspace(&dir).unwrap_or_else(|| dir.clone());
+        crate::builder::path_maps::merge_into_forced_cc_rows(
+            &crate::builder::path_maps::PathMaps::for_build(root.as_deref(), Some(&ws)),
+            &mut arch_rows,
+        );
+    }
     let image_env = match &args.image_env_out {
         Some(out) => write_image_env(out, &env_rows, &arch_rows, opt_level)?,
         None => None,
@@ -1432,6 +1447,13 @@ mod tests {
                 .contains("-mcpu=cortex-r52"),
             "{doc}"
         );
+        // GitHub #7713 -- the C path maps join the forced row, after the
+        // arch flags, or the row would shadow them.
+        let v = doc["env"][key]["value"].as_str().unwrap();
+        let map = v
+            .find("-fmacro-prefix-map=")
+            .expect("the row carries the path maps");
+        assert!(v.find("-mcpu=cortex-r52").unwrap() < map, "{v}");
         assert!(
             doc["env"]["CXXFLAGS_armv8r_none_eabihf"].is_table(),
             "{doc}"

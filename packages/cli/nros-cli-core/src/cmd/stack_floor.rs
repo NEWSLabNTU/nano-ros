@@ -30,7 +30,10 @@ use std::{
 use eyre::{Result, WrapErr};
 
 use crate::{
-    builder::{handoff::Handoff, plan::Driver},
+    builder::{
+        handoff::{Handoff, forced_config_env},
+        plan::Driver,
+    },
     cmd::{build::ResolvedBuild, build_next::BuildOutput},
 };
 
@@ -208,41 +211,6 @@ fn joined(existing: Option<OsString>, extra: &str) -> OsString {
     }
 }
 
-/// Add `extra` to `key` in `hand`'s environment: after a value the handoff
-/// already sets, else after the one this process has, so neither is replaced.
-/// The value of a FORCED `[env]` row for `key` in the settings files the
-/// cargo command names with `--config <file>` (the last one that sets it,
-/// as cargo merges them). `None` when no file forces it.
-fn forced_config_env(hand: &Handoff, key: &str) -> Option<String> {
-    let mut found = None;
-    for pair in hand.args.windows(2) {
-        if pair[0] != "--config" {
-            continue;
-        }
-        let mut path = PathBuf::from(&pair[1]);
-        if path.is_relative()
-            && let Some(cwd) = &hand.cwd
-        {
-            path = cwd.join(path);
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
-            continue;
-        };
-        let Some(row) = doc.get("env").and_then(|e| e.get(key)) else {
-            continue;
-        };
-        if row.get("force").and_then(|f| f.as_bool()) == Some(true)
-            && let Some(v) = row.get("value").and_then(|v| v.as_str())
-        {
-            found = Some(v.to_string());
-        }
-    }
-    found
-}
-
 /// The linker the image's `--config` files name for `triple`
 /// (`[target.<triple>] linker`; the last file that states one wins, as cargo
 /// merges them), or `None` when they state none.
@@ -313,6 +281,8 @@ fn link_arg(linker: Option<&str>, flag: &str) -> String {
     }
 }
 
+/// Add `extra` to `key` in `hand`'s environment: after a value the handoff
+/// already sets, else after the one this process has, so neither is replaced.
 fn merge_env(hand: &mut Handoff, key: &str, extra: &str, inherited: Option<OsString>) {
     if let Some(slot) = hand.env.iter_mut().find(|(k, _)| k == key) {
         slot.1 = joined(Some(std::mem::take(&mut slot.1)), extra);
@@ -494,7 +464,9 @@ fn plan_one(
     // environment, so the merge above alone never reached cc-rs: the walk
     // found no C frame and refused the role. Restate the row with the walk's
     // flags after it, as a later `--config`, which cargo merges over the
-    // file's value (measured). The profile flags stay first.
+    // file's value (measured). The profile flags stay first, and so do the
+    // path maps (GitHub #7713), which restate the row on the command line
+    // before this runs.
     if let Some(row) = forced_config_env(hand, &cf) {
         let merged = joined(Some(row.into()), "-fstack-usage -fcallgraph-info=su");
         let value = toml_edit::Value::from(merged.to_string_lossy().into_owned());
