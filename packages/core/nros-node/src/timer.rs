@@ -105,10 +105,16 @@ impl TimerDuration {
     }
 }
 
+/// A negative duration (a period computed as a difference that came out
+/// below zero) becomes zero, the nearest period a timer can have, instead of
+/// wrapping to a period of half a million years.
+// GitHub #7801 -- the `as u64` used to wrap a negative total.
 impl From<nros_core::Duration> for TimerDuration {
     fn from(d: nros_core::Duration) -> Self {
-        let micros = (d.sec as i64 * 1_000_000 + d.nanosec as i64 / 1_000) as u64;
-        Self { micros }
+        let micros = d.sec as i64 * 1_000_000 + d.nanosec as i64 / 1_000;
+        Self {
+            micros: micros.max(0) as u64,
+        }
     }
 }
 
@@ -564,6 +570,22 @@ mod tests {
         let back: nros_core::Duration = timer_dur.into();
         assert_eq!(back.sec, 1);
         assert_eq!(back.nanosec, 500_000_000);
+    }
+
+    /// A negative span, which `Time - Time` gives in the floor form
+    /// (`sec = -2, nanosec = 5e8` for -1.5 s), becomes a zero period rather
+    /// than wrapping.
+    #[test]
+    fn a_negative_duration_becomes_a_zero_timer_period() {
+        let start = nros_core::Time::from_nanos(2_500_000_000);
+        let finish = nros_core::Time::from_nanos(1_000_000_000);
+        let span = finish - start;
+        assert_eq!((span.sec, span.nanosec), (-2, 500_000_000));
+        let timer_dur: TimerDuration = span.into();
+        assert_eq!(timer_dur.as_micros(), 0);
+        // Sub-millisecond negatives too: (-1, 999_999_999) is -1 ns.
+        let tiny: TimerDuration = nros_core::Duration::from_nanos(-1).into();
+        assert_eq!(tiny.as_micros(), 0);
     }
 
     fn test_callback() {
