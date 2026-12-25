@@ -715,7 +715,11 @@ differed in every mangled name and in its codegen-unit split (measured:
   directory and a build script's `$OUT_DIR`) is remapped with
   `--remap-path-prefix=<ws>=.`, passed as a command-line `--config` under
   `target.'cfg(all())'.rustflags`, never written into `nros-cargo.toml`:
-  a generated file carries no absolute path.
+  a generated file carries no absolute path. Since GitHub #7713 the same
+  value carries every host prefix an image compiles from (the nano-ros tree,
+  the store's sources, cargo's registry and git checkouts), and the C maps
+  ride the cc-rs rows as command-line `--config env.CFLAGS_<triple>` rows;
+  the one rule is `builder::path_maps`.
 - D9 itself is unchanged: there is still no root build file in the
   workspace. The link lives in `build/`.
 - **Only a workspace whose paths stay inside it is routed (issue 2385,

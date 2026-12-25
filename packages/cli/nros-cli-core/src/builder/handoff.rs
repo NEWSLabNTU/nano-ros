@@ -213,6 +213,57 @@ impl Handoff {
     }
 }
 
+/// The `[env]` row cargo would see for `key` across the `--config` arguments
+/// of `hand`, merged as cargo merges them (a later source replaces each field
+/// an earlier one set): `(value, forced)`. An argument is a settings FILE
+/// (relative to the command's directory) or an inline `KEY=VALUE` (the
+/// restatements `builder::path_maps::arm_cargo_cc` and the stack-floor step
+/// push). `None` when nothing states a value for `key`.
+pub fn config_env_row(hand: &Handoff, key: &str) -> Option<(String, bool)> {
+    let mut value: Option<String> = None;
+    let mut force = false;
+    for pair in hand.args.windows(2) {
+        if pair[0] != "--config" {
+            continue;
+        }
+        let mut path = PathBuf::from(&pair[1]);
+        if path.is_relative()
+            && let Some(cwd) = &hand.cwd
+        {
+            path = cwd.join(path);
+        }
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(_) => pair[1].to_string_lossy().into_owned(),
+        };
+        let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
+            continue;
+        };
+        let Some(row) = doc.get("env").and_then(|e| e.get(key)) else {
+            continue;
+        };
+        if let Some(v) = row.as_str() {
+            value = Some(v.to_string());
+            force = false;
+            continue;
+        }
+        if let Some(v) = row.get("value").and_then(|v| v.as_str()) {
+            value = Some(v.to_string());
+        }
+        if let Some(f) = row.get("force").and_then(|f| f.as_bool()) {
+            force = f;
+        }
+    }
+    value.map(|v| (v, force))
+}
+
+/// The value of a FORCED `[env]` row for `key` in the `--config` arguments of
+/// `hand` ([`config_env_row`]). `None` when no source forces it: the process
+/// environment then already wins over an unforced row.
+pub fn forced_config_env(hand: &Handoff, key: &str) -> Option<String> {
+    config_env_row(hand, key).and_then(|(v, forced)| forced.then_some(v))
+}
+
 /// `program` as a `Command` with the caller's repository-local git
 /// environment removed (`nros_clear_inherited_git_env`, issue 1659's helper)
 /// — the spelling for every build tool `nros` spawns, issue 3164.

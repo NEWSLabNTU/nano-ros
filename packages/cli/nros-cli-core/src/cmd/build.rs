@@ -2182,11 +2182,18 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // Issue 2840 — one remap flag for every in-repo leaf of a
                 // lane-wide class root, and the flag is keyed: it is a
                 // rustflag, so leaves that differ in it must not share units.
-                let remap_config = remap_workspace_config(
-                    &crate::builder::shared_target::remap_prefix(&root, nros_root, &|k| {
-                        std::env::var(k).ok()
-                    }),
-                );
+                // GitHub #7713 — and every other host prefix the image compiles
+                // from (the nano-ros tree, the store's sources, cargo's
+                // registry), by the one rule (`builder::path_maps`).
+                let remap_config = crate::builder::path_maps::PathMaps::for_build(
+                    Some(nros_root),
+                    Some(&crate::builder::shared_target::remap_prefix(
+                        &root,
+                        nros_root,
+                        &|k| std::env::var(k).ok(),
+                    )),
+                )
+                .cargo_rustflags_config();
                 let shared_class = {
                     let getenv = |k: &str| std::env::var(k).ok();
                     match crate::builder::shared_target::caller_target_dir(
@@ -3901,6 +3908,18 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     Some(digest) => h.with_env(crate::resolve::ENTITY_RECORD_ENV, digest),
                     None => h,
                 };
+                // GitHub #7713 -- the image's prefix maps, for the module's
+                // C compiles and both cargo lanes (`_nros_stack_floor_path_map`).
+                // Before the digest, so a moved checkout or store reconfigures.
+                let mut h = h;
+                crate::builder::path_maps::push_west_define(
+                    &mut h,
+                    crate::builder::path_maps::PathMaps::for_build(
+                        nano_ros_root.as_deref(),
+                        Some(&root),
+                    )
+                    .cmake_define(),
+                );
                 // Issue 2281 -- last, so the digest covers the whole command,
                 // the record digest above included.
                 Some(crate::builder::zephyr::configure_once(
@@ -4402,6 +4421,23 @@ fn plan_leaf_image(
     eprintln!("nros build:   settings → {}", img.config_path.display());
 
     let (cwd, mut a) = crate::cmd::leaf_settings::build_command(&img);
+    // GitHub #7713 — no host path in the image: the leaf, the nano-ros tree,
+    // the store's sources and cargo's registry become stable names
+    // (`builder::path_maps`), as on the workspace road. Under a lane-wide class
+    // root an in-repo leaf maps the whole checkout, so every leaf of the class
+    // passes the same flags (issue 2840).
+    a.push("--config".to_string());
+    a.push(
+        crate::builder::path_maps::PathMaps::for_build(
+            Some(&nros_root),
+            Some(&crate::builder::shared_target::remap_prefix(
+                &img.leaf,
+                &nros_root,
+                &|k| std::env::var(k).ok(),
+            )),
+        )
+        .cargo_rustflags_config(),
+    );
     // phase-550 W3b — NuttX's CPU flags, from the kernel export.
     if let Some(cpu) = nuttx_cpu_config_for(descriptor, &nros_root) {
         a.push("--config".to_string());
@@ -4968,6 +5004,13 @@ pub fn run(args: Args) -> Result<()> {
     }
     if let Some(tool) = args.check {
         retarget_to_check(&mut plans, tool)?;
+        // GitHub #7713 — the prefix maps too, so a check and a build of one
+        // image keep one cmake cache and one cc-rs environment.
+        let nros_root =
+            crate::orchestration::nano_ros_root::resolve(args.nano_ros_path.clone(), &root);
+        arm_path_maps(&mut plans, nros_root.as_deref(), &root, &|k| {
+            std::env::var(k).ok()
+        });
         // Issue 2400 W2b / issue 2461 — the image's stack-floor key and raise
         // opt-in reach every cmake configure, freshly each time.
         crate::cmd::stack_floor_raise::arm_cmake(&mut plans);
@@ -5798,10 +5841,67 @@ pub(crate) fn arm_for_real_build(
     nros_root: Option<&std::path::Path>,
     workspace_root: &std::path::Path,
 ) {
+    // Before the stack walk: it reads the cc-rs row this restates and adds its
+    // own flags after it.
+    arm_path_maps(plans, nros_root, workspace_root, &|k| std::env::var(k).ok());
     crate::cmd::stack_floor::arm(plans, nros_root, Some(workspace_root), &|k| {
         std::env::var_os(k)
     });
     crate::cmd::stack_floor_raise::arm_cmake(plans);
+}
+
+/// GitHub #7713 -- the image's prefix maps (`builder::path_maps`) on the two
+/// carriers that are added to a planned command rather than written into it:
+///
+/// - a cmake configure gets them as `-DNROS_PATH_MAPS=<from>=<to>;...`, on
+///   every configure, so the cache never keeps a stale list
+///   (`cmake/NanoRosStackFloor.cmake` turns each into its flags);
+/// - a cargo command for a cross triple gets the C maps in the cc-rs rows
+///   `CFLAGS_<triple>` / `CXXFLAGS_<triple>` (`path_maps::arm_cargo_cc`),
+///   unless a kernel step writes its cc-rs flags first (NuttX, below).
+///
+/// The cargo road's Rust maps are planned with the command (they key its
+/// shared build class), and a west configure's before its digest
+/// (`zephyr::configure_once`), so neither is added here.
+pub(crate) fn arm_path_maps(
+    plans: &mut [ResolvedBuild],
+    nros_root: Option<&std::path::Path>,
+    workspace_root: &std::path::Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) {
+    let ws = match nros_root {
+        Some(r) => crate::builder::shared_target::remap_prefix(workspace_root, r, env),
+        None => workspace_root.to_path_buf(),
+    };
+    let maps = crate::builder::path_maps::PathMaps::new(
+        &crate::builder::path_maps::PathMapRoots::for_build(nros_root, Some(&ws), env),
+    );
+    if maps.is_empty() {
+        return;
+    }
+    for p in plans.iter_mut() {
+        match p.driver {
+            Driver::CMake => {
+                if let Some(cfg) = p.configure.as_mut() {
+                    cfg.args.push(maps.cmake_define().into());
+                }
+            }
+            // Not behind a kernel step (NuttX): it writes the `--config` file
+            // that states the image's cc-rs flags (`TARGET_CFLAGS`, the
+            // kernel's CPU flags) only when it runs, so the value a restated
+            // `CFLAGS_<triple>` must keep is unknown here, and a row that
+            // left it out would shadow it (cc-rs reads `CFLAGS_<triple>`
+            // first).
+            Driver::Cargo if p.kernel.is_some() => {}
+            Driver::Cargo => {
+                if let (Some(hand), Some(t)) = (p.handoff.as_mut(), p.target.as_deref()) {
+                    let triple = crate::orchestration::board_descriptor::triple_of_build_target(t);
+                    crate::builder::path_maps::arm_cargo_cc(hand, triple, &maps, env);
+                }
+            }
+            Driver::West => {}
+        }
+    }
 }
 
 pub(crate) fn build_host_image(p: &ResolvedBuild, env: &[(&str, &str)]) -> Result<()> {
@@ -11051,25 +11151,6 @@ fn rmw_user_config_file(bringup_dir: &Path, rmw: Option<&str>) -> Option<PathBuf
 /// the book) and an image id is what a user names. The defect was that
 /// nothing stopped two bringups from both generating `[image.zephyr]` into it:
 /// see [`generated_output_collisions`].
-/// Issue 2322 — the cargo `--config` value that remaps the workspace's
-/// absolute path out of the image (`--remap-path-prefix=<ws>=.`).
-///
-/// With the entry's `_ws` link (`builder::paths::WS_LINK`) the crate hashes no
-/// longer depend on where the workspace sits; what is left is rustc's own
-/// record of it: the debug info's compile directory (the entry root) and any
-/// `include!` of a build script's `$OUT_DIR`, both under `<ws>`. On the command
-/// line, not in `nros-cargo.toml`, because a generated file carries no
-/// absolute path (`builder::paths`). Under `target.'cfg(all())'`, which cargo
-/// JOINS with a board's `target.<triple>.rustflags`; `build.rustflags` would be
-/// ignored beside those.
-pub(crate) fn remap_workspace_config(ws: &Path) -> String {
-    let flag = format!("--remap-path-prefix={}=.", ws.display());
-    format!(
-        "target.'cfg(all())'.rustflags=[{}]",
-        toml::Value::String(flag)
-    )
-}
-
 /// phase-569 W3 — what [`sizing_descriptor_at`] needs to name an image's
 /// descriptor.
 struct SizingAt<'a> {
@@ -19059,28 +19140,6 @@ mod not_derived_verdict_tests {
     }
 }
 
-#[cfg(test)]
-mod remap_workspace_tests {
-    use super::remap_workspace_config;
-    use std::path::Path;
-
-    /// Issue 2322 — the remap rides as one cargo `--config` value, a TOML
-    /// array under `target.'cfg(all())'` (joined with a board's
-    /// `target.<triple>.rustflags`), with the path quoted as a TOML string.
-    #[test]
-    fn the_remap_is_a_joined_target_rustflags_value() {
-        let v = remap_workspace_config(Path::new("/w/a b/sensor_ws"));
-        assert_eq!(
-            v,
-            "target.'cfg(all())'.rustflags=[\"--remap-path-prefix=/w/a b/sensor_ws=.\"]"
-        );
-        let (key, value) = v.split_once('=').unwrap();
-        assert_eq!(key, "target.'cfg(all())'.rustflags");
-        let parsed: toml::Value = toml::from_str(&format!("x = {value}")).unwrap();
-        assert_eq!(parsed["x"].as_array().map(Vec::len), Some(1));
-    }
-}
-
 /// phase-583 W3 (RFC-0071 D20) -- an owned-entry bringup's launch file only
 /// chooses which program runs.
 #[cfg(test)]
@@ -19162,5 +19221,119 @@ mod owned_entry_launch_tests {
         );
         let img = crate::orchestration::image::ImageBlock::default();
         assert_eq!(launch_exec_for(&b, &img, "two_programs"), None);
+    }
+}
+
+#[cfg(test)]
+mod path_map_arm_tests {
+    use super::{Driver, ResolvedBuild, arm_path_maps};
+    use crate::{builder::handoff::Handoff, cmd::build_next::BuildOutput};
+
+    fn plan(driver: Driver, handoff: Option<Handoff>, configure: Option<Handoff>) -> ResolvedBuild {
+        ResolvedBuild {
+            launch_exec: None,
+            qualified: "demo:b".into(),
+            board: "b".into(),
+            platform: "freertos".into(),
+            driver,
+            handoff,
+            rmw: None,
+            entry_package: None,
+            target: Some("thumbv7m-none-eabi".into()),
+            profile: None,
+            cmake_build_dir: None,
+            capabilities: Vec::new(),
+            stack_floor_image: None,
+            stack_floor: None,
+            link: None,
+            sysroot: None,
+            stack_floor_raise: false,
+            kernel: None,
+            entry_root: None,
+            configure,
+            record: Default::default(),
+            output: Some(BuildOutput::Cargo {
+                target_dir: "/t".into(),
+                triple: Some("thumbv7m-none-eabi".into()),
+                profile_dir: "release".into(),
+                bin: Some("e".into()),
+            }),
+            descriptor: None,
+            run_tables: Default::default(),
+            sizing_descriptor: None,
+            package_depends: None,
+        }
+    }
+
+    fn args(h: &Handoff) -> Vec<String> {
+        h.args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// GitHub #7713 -- a cmake configure gets the maps as one `-D`; a cargo
+    /// command gets the C maps in its cc-rs row, and the stack walk armed
+    /// after it adds its flags AFTER the maps instead of replacing them.
+    #[test]
+    fn each_carrier_gets_the_maps_and_the_walk_keeps_them() {
+        let root = crate::test_support::scratch_dir("path-map-arm");
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(root.join("scripts/nros-stack-floor.py"), "").unwrap();
+        std::fs::write(root.join("config/stack-floors.json"), "{}").unwrap();
+        let ws = root.join("examples/ws");
+        let mut plans = vec![
+            plan(Driver::Cargo, Some(Handoff::new("cargo", ["build"])), None),
+            plan(
+                Driver::CMake,
+                Some(Handoff::new("cmake", ["--build", "b"])),
+                Some(Handoff::new("cmake", ["-S", "s", "-B", "b"])),
+            ),
+        ];
+        arm_path_maps(&mut plans, Some(&root), &ws, &|_| None);
+        crate::cmd::stack_floor::arm(&mut plans[..1], Some(&root), Some(&ws), &|_| None);
+
+        let tree = format!("-fmacro-prefix-map={}=/nano-ros", root.display());
+        let ws_map = format!("-fmacro-prefix-map={}=.", ws.display());
+        let cargo = args(plans[0].handoff.as_ref().unwrap());
+        let key = "env.CFLAGS_thumbv7m_none_eabi.value=";
+        let rows: Vec<&String> = cargo.iter().filter(|a| a.starts_with(key)).collect();
+        let last = rows.last().expect("the cc-rs row is restated");
+        let (t, w, s) = (
+            last.find(&tree).expect("the tree's map"),
+            last.find(&ws_map).expect("the workspace's map"),
+            last.find("-fstack-usage").expect("the walk's flags"),
+        );
+        assert!(t < w && w < s, "{last}");
+        assert!(cargo.contains(&"env.CFLAGS_thumbv7m_none_eabi.force=true".to_string()));
+        assert!(cargo.contains(&"env.CXXFLAGS_thumbv7m_none_eabi.force=true".to_string()));
+
+        let configure = args(plans[1].configure.as_ref().unwrap());
+        let def = configure
+            .iter()
+            .find(|a| a.starts_with("-DNROS_PATH_MAPS="))
+            .expect("the configure names the maps");
+        let tree_pair = format!("{}=/nano-ros", root.display());
+        let ws_pair = format!("{}=.", ws.display());
+        assert!(
+            def.find(&tree_pair).unwrap() < def.find(&ws_pair).unwrap(),
+            "{def}"
+        );
+        // The build step of a cmake image is not a configure: nothing added.
+        assert_eq!(args(plans[1].handoff.as_ref().unwrap()), ["--build", "b"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A kernel step (NuttX) writes the config that states the image's cc-rs
+    /// flags only when it runs, so its cargo command gets no C row that could
+    /// shadow them.
+    #[test]
+    fn a_cargo_command_behind_a_kernel_step_gets_no_cc_row() {
+        let mut p = plan(Driver::Cargo, Some(Handoff::new("cargo", ["build"])), None);
+        p.kernel = Some(Handoff::new("bash", ["build-nuttx.sh"]));
+        let root = std::path::Path::new("/no/such/nano-ros");
+        arm_path_maps(std::slice::from_mut(&mut p), Some(root), root, &|_| None);
+        assert_eq!(args(p.handoff.as_ref().unwrap()), ["build"]);
     }
 }
