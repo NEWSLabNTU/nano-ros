@@ -61,6 +61,8 @@ use core::{
     mem::MaybeUninit,
     time::Duration,
 };
+// GitHub #7708 -- only the action arms call these.
+#[cfg_attr(not(nros_actions), allow(unused_imports))]
 use nros_node::executor::ffi::{
     ActionClientCoreFfi as _, ActionClientRawHandleFfi as _, ActionServerRawHandleFfi as _,
 };
@@ -594,7 +596,9 @@ trait CellView {
     /// which the caller reports loudly (never a silent drop).
     fn push_publisher(&self, id: IdStr, handle: EmbeddedRawPublisher) -> Result<(), ()>;
     fn push_service_client(&self, slot: ServiceClientSlot) -> Result<(), ()>;
+    #[cfg_attr(not(nros_actions), allow(dead_code))]
     fn push_action_client(&self, id: IdStr, entry_index: usize) -> Result<(), ()>;
+    #[cfg_attr(not(nros_actions), allow(dead_code))]
     fn push_action_server(
         &self,
         id: IdStr,
@@ -606,7 +610,9 @@ trait CellView {
     /// `register()` creates). The entry lives — and is dropped — with the cell.
     fn place_service_ctx(&self, ctx: ServiceServerCtx) -> Result<*mut core::ffi::c_void, ()>;
     fn place_service_client_ctx(&self, ctx: ServiceClientCtx) -> Result<*mut ServiceClientCtx, ()>;
+    #[cfg_attr(not(nros_actions), allow(dead_code))]
     fn place_action_server_ctx(&self, ctx: ActionServerCtx) -> Result<*mut core::ffi::c_void, ()>;
+    #[cfg_attr(not(nros_actions), allow(dead_code))]
     fn place_action_client_ctx(&self, ctx: ActionClientCtx) -> Result<*mut core::ffi::c_void, ()>;
     /// Issue 2075 — file a declared timer's handle under its id's key.
     /// `Ok(true)` = filed; `Ok(false)` = the table is full, so the timer runs
@@ -2470,6 +2476,11 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                     .map_err(|_| cell_full("service clients"))?;
                 Ok(())
             }),
+            // GitHub #7708 -- both action arms exist only where the image can
+            // declare an action (`cfg(nros_actions)`, from the sizing
+            // descriptor): this match is reached through a dyn vtable, so an
+            // arm here keeps the whole action runtime linked.
+            #[cfg(nros_actions)]
             EntityKind::ActionServer => out_of_line(|| {
                 let goal_cb = metadata
                     .callback_id
@@ -2520,6 +2531,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                     .map_err(|_| cell_full("action servers"))?;
                 Ok(())
             }),
+            #[cfg(nros_actions)]
             EntityKind::ActionClient => out_of_line(|| {
                 // A bound `callback_id` (set by
                 // `create_action_client_with_callbacks_for_name`) delivers the
@@ -2572,6 +2584,10 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                     .map_err(|_| cell_full("action clients"))?;
                 Ok(())
             }),
+            #[cfg(not(nros_actions))]
+            EntityKind::ActionServer | EntityKind::ActionClient => {
+                Err(NodeDeclError::ActionsNotBuilt)
+            }
             EntityKind::Parameter => out_of_line(|| {
                 // Issue 2360 -- ONE value, filled in place. A `ParameterValue`
                 // is as large as its largest variant (~8 KiB at the default
@@ -3007,6 +3023,7 @@ impl ServiceClientCtx {
 
 /// Leaked context for an action-server arena callback (goal + cancel + the
 /// optional accepted hook all share one).
+#[cfg_attr(not(nros_actions), allow(dead_code))]
 struct ActionServerCtx {
     cell: CellHandle,
     goal_callback_id: IdStr,
@@ -3015,6 +3032,7 @@ struct ActionServerCtx {
 }
 
 /// Leaked context for an action-CLIENT result + feedback callbacks.
+#[cfg_attr(not(nros_actions), allow(dead_code))]
 struct ActionClientCtx {
     cell: CellHandle,
     result_callback_id: IdStr,
@@ -3107,6 +3125,7 @@ fn expire_calls(
 /// Action-client result callback: the executor's spin auto-drives the goal to
 /// completion and hands the terminal result CDR here; route it into the
 /// component's `on_callback` (read with `CallbackCtx::message`).
+#[cfg_attr(not(nros_actions), allow(dead_code))]
 unsafe extern "C" fn action_result_trampoline(
     _goal_id: *const GoalUuid,
     _status: GoalStatusCode,
@@ -3130,6 +3149,7 @@ unsafe extern "C" fn action_result_trampoline(
 
 /// Action-client feedback callback: route each feedback CDR into the
 /// component's `on_callback` under the bound feedback callback id.
+#[cfg_attr(not(nros_actions), allow(dead_code))]
 unsafe extern "C" fn action_feedback_trampoline(
     _goal_id: *const GoalUuid,
     feedback_data: *const u8,
@@ -3171,6 +3191,7 @@ unsafe extern "C" fn service_server_trampoline(
 }
 
 /// Action-server goal callback → component `on_callback` with a goal decision.
+#[cfg_attr(not(nros_actions), allow(dead_code))]
 unsafe extern "C" fn action_goal_trampoline(
     _goal_id: *const GoalUuid,
     goal_data: *const u8,
@@ -3192,6 +3213,7 @@ unsafe extern "C" fn action_goal_trampoline(
 
 /// Action-server cancel callback → component `on_callback` with a cancel
 /// decision. The cancel callback has no goal payload.
+#[cfg_attr(not(nros_actions), allow(dead_code))]
 unsafe extern "C" fn action_cancel_trampoline(
     _goal_id: *const GoalUuid,
     _status: GoalStatusCode,
@@ -3211,6 +3233,7 @@ unsafe extern "C" fn action_cancel_trampoline(
 
 /// Action-server accepted hook → component `on_callback` (no decision, no
 /// payload). No-op when the component didn't declare an accepted callback.
+#[cfg_attr(not(nros_actions), allow(dead_code))]
 unsafe extern "C" fn action_accepted_trampoline(
     _goal_id: *const GoalUuid,
     ctx: *mut core::ffi::c_void,
@@ -3370,6 +3393,7 @@ impl crate::node::GraphQuery for RuntimeGraph {
 struct RuntimeClientDispatch<'a> {
     executor: *mut Executor<'static>,
     services: &'a [ServiceClientSlot],
+    #[cfg_attr(not(nros_actions), allow(dead_code))]
     actions: &'a [(IdStr, usize)],
 }
 
@@ -3448,6 +3472,7 @@ impl<'a> RuntimeClientDispatch<'a> {
         }
     }
 
+    #[cfg_attr(not(nros_actions), allow(dead_code))]
     fn action_entry(&self, entity: &str) -> NodeResult<usize> {
         self.actions
             .iter()
@@ -3606,6 +3631,12 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
             .map_err(|_| NodeDeclError::Runtime)
     }
 
+    #[cfg(not(nros_actions))]
+    fn action_server_is_ready(&self, _action_entity: &str) -> NodeResult<bool> {
+        Err(NodeDeclError::ActionsNotBuilt)
+    }
+
+    #[cfg(nros_actions)]
     fn action_server_is_ready(&self, action_entity: &str) -> NodeResult<bool> {
         let entry_index = self.action_entry(action_entity)?;
         let executor = unsafe { &mut *self.executor };
@@ -3616,6 +3647,12 @@ impl ClientDispatch for RuntimeClientDispatch<'_> {
         core.server_readiness().map_err(|_| NodeDeclError::Runtime)
     }
 
+    #[cfg(not(nros_actions))]
+    fn send_goal_raw(&mut self, _action_entity: &str, _goal_cdr: &[u8]) -> NodeResult<GoalUuid> {
+        Err(NodeDeclError::ActionsNotBuilt)
+    }
+
+    #[cfg(nros_actions)]
     fn send_goal_raw(&mut self, action_entity: &str, goal_cdr: &[u8]) -> NodeResult<GoalUuid> {
         let entry_index = self.action_entry(action_entity)?;
         let executor = unsafe { &mut *self.executor };
@@ -3642,6 +3679,7 @@ struct RuntimeActions<'a> {
 }
 
 impl RuntimeActions<'_> {
+    #[cfg_attr(not(nros_actions), allow(dead_code))]
     fn handle(&self, entity: &str) -> NodeResult<crate::internals::ActionServerRawHandle> {
         self.handles
             .iter()
@@ -3651,6 +3689,7 @@ impl RuntimeActions<'_> {
     }
 }
 
+#[cfg(nros_actions)]
 impl ActionExecutor for RuntimeActions<'_> {
     fn complete_goal_raw(
         &mut self,
@@ -3690,6 +3729,39 @@ impl ActionExecutor for RuntimeActions<'_> {
             let executor = unsafe { &*self.executor };
             handle.for_each_active_goal(executor, |g| visit(&g.goal_id, g.status));
         }
+    }
+}
+
+// GitHub #7708 -- with no action runtime linked, no action server is ever
+// registered, so every lookup would fail anyway; answering here keeps the
+// action server paths out of the image.
+#[cfg(not(nros_actions))]
+impl ActionExecutor for RuntimeActions<'_> {
+    fn complete_goal_raw(
+        &mut self,
+        _action_entity: &str,
+        _goal_id: &GoalUuid,
+        _status: GoalStatusCode,
+        _result: &[u8],
+    ) -> NodeResult<()> {
+        let _ = (self.executor, self.handles);
+        Err(NodeDeclError::ActionsNotBuilt)
+    }
+
+    fn publish_feedback_raw(
+        &mut self,
+        _action_entity: &str,
+        _goal_id: &GoalUuid,
+        _feedback: &[u8],
+    ) -> NodeResult<()> {
+        Err(NodeDeclError::ActionsNotBuilt)
+    }
+
+    fn for_each_active_goal(
+        &self,
+        _action_entity: &str,
+        _visit: &mut dyn FnMut(&GoalUuid, GoalStatusCode),
+    ) {
     }
 }
 

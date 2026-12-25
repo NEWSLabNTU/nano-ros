@@ -166,6 +166,12 @@ pub enum NodeDeclError {
     /// whose request type can be larger is refused at registration, so this
     /// answers only a request type with no stated bound.
     RequestTooLarge,
+    /// An action server or client was declared in an image built without the
+    /// action runtime: its sizing descriptor states 0 action servers and 0
+    /// action clients, so the runtime is not linked. The image's declared
+    /// inventory missed this action; re-run `nros configure` so the metadata probe
+    /// sees it.
+    ActionsNotBuilt,
 }
 
 impl NodeDeclError {
@@ -203,6 +209,11 @@ impl NodeDeclError {
             Self::NoReplyCallback => {
                 "the service client has no reply callback, so its reply would reach nobody; \
                  declare it with create_service_client_with_callback_for_name"
+            }
+            Self::ActionsNotBuilt => {
+                "an action was declared in an image built without actions: its sizing \
+                 descriptor states 0 action servers and 0 action clients; re-run \
+                 `nros configure` so the declared inventory counts this action"
             }
             Self::RequestTooLarge => {
                 "the request is larger than the buffer the service client holds for a request \
@@ -2656,6 +2667,7 @@ impl<'a> CallbackCtx<'a> {
     // GitHub #6840.
     /// Mark this context's payload as an action result reply: a serialized
     /// `GetResult_Response`, decoded by [`message`](Self::message) as one stream.
+    #[cfg_attr(not(nros_actions), allow(dead_code))]
     pub(crate) fn mark_action_result(&mut self) {
         self.action_result = true;
     }
