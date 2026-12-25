@@ -8,7 +8,7 @@
 //!
 //! - **Bug existence proofs** (31.7): Formally document bugs F3 (silent truncation)
 //!   and F4 (stuck subscription) that existed before the 31.6 fixes. These prove
-//!   that the pre-fix behavior was incorrect — same pattern as `time_from_nanos_bug`.
+//!   that the pre-fix behavior was incorrect — same pattern as the retired ~~`time_from_nanos_bug`~~.
 //!
 //! - **Publish path proofs** (31.7): Error propagation and sequence monotonicity.
 //!

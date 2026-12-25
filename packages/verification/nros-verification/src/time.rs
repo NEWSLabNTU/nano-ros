@@ -8,13 +8,16 @@
 //! **Formally linked** (via `assume_specification` + `external_type_specification`):
 //! - `Duration` — transparent type, pub fields (sec: i32, nanosec: u32).
 //! - `Time` — transparent type, pub fields (sec: i32, nanosec: u32).
-//! - `Duration::from_nanos` — linked to postconditions about field decomposition.
+//! - `Duration::from_nanos`, `Time::from_nanos` — linked to postconditions
+//!   about field decomposition (both go through one Euclidean split).
 //! - `Duration::to_nanos` — linked to postconditions about recomposition.
 //!
 //! **Pure math** (no link to production code):
 //! - Round-trip identity, ordering consistency, add/sub inverse.
-//! - `time_from_nanos_bug` — proves failure domain for Time::from_nanos
-//!   (which omits `.unsigned_abs()` on the remainder for negative inputs).
+//! - `euclid_split_roundtrip` — the split production now uses is exact for
+//!   negative inputs too. (It replaces ~~`time_from_nanos_bug`~~, which proved the
+//!   negative-input bug that split fixed.)
+// GitHub #7801 -- the fix that retired ~~`time_from_nanos_bug`~~.
 use nros_core::time::{Duration, Time};
 use vstd::prelude::*;
 
@@ -40,23 +43,39 @@ pub struct ExTime(nros_core::time::Time);
 
 /// Trusted contract: `Duration::from_nanos` decomposes nanoseconds into sec + nanosec.
 ///
-/// Source (time.rs:174-178):
+/// Source (`nros-core/src/time.rs`, `split_nanos`):
 /// ```ignore
-/// pub const fn from_nanos(nanos: i64) -> Self {
-///     let sec = (nanos / NANOS_PER_SEC) as i32;
-///     let nanosec = (nanos % NANOS_PER_SEC).unsigned_abs() as u32;
-///     Self { sec, nanosec }
-/// }
+/// let sec = nanos.div_euclid(NANOS_PER_SEC);
+/// if sec < i32::MIN as i64 { return (i32::MIN, 0); }
+/// if sec > i32::MAX as i64 { return (i32::MAX, 999_999_999); }
+/// (sec as i32, nanos.rem_euclid(NANOS_PER_SEC) as u32)
 /// ```
 ///
-/// The nanosec component is always in [0, 1_000_000_000).
-/// For non-negative nanos, nanosec equals nanos % 1e9 exactly.
+/// Verus's `/` and `%` are Euclidean, the same as `div_euclid` /
+/// `rem_euclid`, so in the `i32` seconds range the fields are exactly
+/// `nanos / 1e9` and `nanos % 1e9`, negative inputs included. Outside it
+/// they saturate. The nanosec component is always in [0, 1_000_000_000).
 pub assume_specification[ Duration::from_nanos ](nanos: i64) -> (d: Duration)
     ensures
         0 <= d.nanosec < 1_000_000_000,
-        d.sec == ((nanos / 1_000_000_000) as i32),
-        // For non-negative nanos, unsigned_abs() is identity, so nanosec == nanos % 1e9
-        nanos >= 0 ==> d.nanosec as int == nanos % 1_000_000_000;
+        (i32::MIN as int <= nanos as int / 1_000_000_000 <= i32::MAX as int) ==> (
+            d.sec as int == nanos as int / 1_000_000_000
+            && d.nanosec as int == nanos as int % 1_000_000_000),
+        nanos as int / 1_000_000_000 < i32::MIN as int ==> (d.sec == i32::MIN && d.nanosec == 0),
+        nanos as int / 1_000_000_000 > i32::MAX as int
+            ==> (d.sec == i32::MAX && d.nanosec == 999_999_999);
+
+/// Trusted contract: `Time::from_nanos` is the same split as
+/// [`Duration::from_nanos`] (one shared `split_nanos`).
+pub assume_specification[ Time::from_nanos ](nanos: i64) -> (t: Time)
+    ensures
+        0 <= t.nanosec < 1_000_000_000,
+        (i32::MIN as int <= nanos as int / 1_000_000_000 <= i32::MAX as int) ==> (
+            t.sec as int == nanos as int / 1_000_000_000
+            && t.nanosec as int == nanos as int % 1_000_000_000),
+        nanos as int / 1_000_000_000 < i32::MIN as int ==> (t.sec == i32::MIN && t.nanosec == 0),
+        nanos as int / 1_000_000_000 > i32::MAX as int
+            ==> (t.sec == i32::MAX && t.nanosec == 999_999_999);
 
 /// Trusted contract: `Duration::to_nanos` recomposes to total nanoseconds.
 ///
@@ -222,38 +241,24 @@ proof fn time_ordering_consistent(
     }
 }
 
-/// **Proof: `time_from_nanos_bug`**
+/// **Proof: `euclid_split_roundtrip`**
 ///
-/// Demonstrates the bug in `Time::from_nanos` for negative nanoseconds.
-/// `Time::from_nanos` does `(nanos % 1e9) as u32` WITHOUT `.unsigned_abs()`,
-/// unlike `Duration::from_nanos` which correctly uses `.unsigned_abs()`.
+/// The Euclidean split `from_nanos` uses recomposes exactly, for negative
+/// inputs too, with a nanosec component in [0, 1e9): `sec * 1e9 + nanosec`
+/// is the input, and `-1.5 s` splits as `(-2, 500_000_000)`.
 ///
-/// For negative remainders, the `as u32` cast produces a value via two's
-/// complement wrapping: `r as u32 = r + 2^32` for -2^32 < r < 0.
-/// When -1e9 < r < 0, this gives `r + 2^32 > 3.29e9 >> 999_999_999`,
-/// violating the nanosec < 1e9 invariant.
+/// Combined with the `from_nanos` and `to_nanos` contracts, this gives
+/// `to_nanos(from_nanos(n)) == n` for every `n` whose seconds fit in `i32`.
 ///
-/// Source (time.rs:39-43):
-/// ```ignore
-/// pub const fn from_nanos(nanos: i64) -> Self {
-///     let sec = (nanos / NANOS_PER_SEC) as i32;
-///     let nanosec = (nanos % NANOS_PER_SEC) as u32;  // BUG: no .unsigned_abs()
-///     Self { sec, nanosec }
-/// }
-/// ```
-///
-/// Real-time relevance: Negative Time values (before epoch) produce invalid
-/// nanosec fields. Duration::from_nanos is correct; Time::from_nanos is not.
-proof fn time_from_nanos_bug(r: int)
-    requires
-        // r models `nanos % 1_000_000_000` for negative nanos with non-zero remainder
-        -1_000_000_000 < r,
-        r < 0,
+/// Real-time relevance: a time before the epoch, or a negative duration,
+/// round-trips through `Time` / `Duration` without losing or wrapping.
+proof fn euclid_split_roundtrip(nanos: int)
     ensures
-        // The u32 representation (r + 2^32, since -2^32 < r < 0) exceeds valid nanosec range
-        r + 4_294_967_296 > 999_999_999,
+        (nanos / 1_000_000_000) * 1_000_000_000 + nanos % 1_000_000_000 == nanos,
+        0 <= nanos % 1_000_000_000 < 1_000_000_000,
+        nanos == -1_500_000_000 ==> (
+            nanos / 1_000_000_000 == -2 && nanos % 1_000_000_000 == 500_000_000),
 {
-    // r > -1e9, so r + 2^32 > 2^32 - 1e9 = 3,294,967,296 > 999,999,999
 }
 
 } // verus!
