@@ -151,6 +151,12 @@ pub struct RawActionClientSpec<'a> {
     /// after it arrives, so the client was handed an empty result for a goal
     /// that never ran. `false` leaves the request to the caller (the C and C++
     /// clients ask after their own goal-response handling).
+    ///
+    /// With this set, a REJECTED goal is reported to
+    /// [`result_callback`](Self::result_callback) once, with status
+    /// `Unknown` and no payload (a reply from a server always carries at
+    /// least its CDR header), so a client that registered no goal-response
+    /// callback still learns that its goal will never have a result.
     pub request_result_on_accept: bool,
     pub context: *mut core::ffi::c_void,
 }

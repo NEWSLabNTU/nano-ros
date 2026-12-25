@@ -2673,9 +2673,14 @@ impl<'a> CallbackCtx<'a> {
         self.action_result = Some(status);
     }
 
-    /// The status the server gave the action result this callback carries:
-    /// `Succeeded`, `Canceled` or `Aborted`. `None` for every callback that is
-    /// not an action client's result.
+    /// How the goal behind this action client result callback ended:
+    /// `Succeeded`, `Canceled` or `Aborted`, as the server reported it, or
+    /// `Unknown` when the server REJECTED the goal, in which case there is no
+    /// result and [`message`](Self::message) fails. That `Unknown` is this
+    /// runtime's report of a rejection, not a status read off the wire: ROS
+    /// has no rejected status, and a server's own UNKNOWN reply is never
+    /// delivered here. `None` for every callback that is not an action
+    /// client's result.
     ///
     /// A result whose status is not `Succeeded` still decodes with
     /// [`message`](Self::message), but holds whatever the server filled in for

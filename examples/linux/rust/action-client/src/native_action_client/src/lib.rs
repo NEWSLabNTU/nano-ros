@@ -94,6 +94,10 @@ impl ExecutableNode for FibonacciClient {
                             log::info!("Result received: {:?}", r.sequence);
                         }
                     }
+                    Some(GoalStatusCode::Unknown) => {
+                        state.done = true;
+                        log::info!("Goal rejected");
+                    }
                     Some(status) => {
                         state.done = true;
                         log::info!("Goal ended without a result: {:?}", status);

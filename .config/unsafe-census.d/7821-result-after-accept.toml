@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 3
+reason = "The #7821 fix reports a rejected goal to the raw result callback, one more call through that FFI callback (the same shape as the result dispatch beside it). The rest is test only: the regression test registers a raw action client, so it needs an extern \"C\" result callback and two unsafe blocks to reach the arena entry, like the neighbouring raw-client tests."
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 1
+reason = "The #7821 fix reports a rejected goal to the raw result callback, one more call through that FFI callback (the same shape as the result dispatch beside it). The rest is test only: the regression test registers a raw action client, so it needs an extern \"C\" result callback and two unsafe blocks to reach the arena entry, like the neighbouring raw-client tests."

@@ -3840,10 +3840,31 @@ pub(crate) unsafe fn action_client_raw_try_process<
         // Reply CDR: header (4) + accepted (u8) + stamp
         let accepted = crate::action_frame::goal_accepted(&core.result_buffer[..total_len]);
         // GitHub #7821 -- the result is asked for only once the server has
-        // the goal. A failed send is not retried here: no result comes, which
-        // a caller that resends on silence already handles.
-        if accepted && *request_result_on_accept {
-            let _ = core.send_get_result_request(&goal_id);
+        // the goal, and a rejection is the answer that no result will come.
+        // A failed send is not retried or reported here: that goal gets no
+        // result, which only a caller that resends on silence recovers from.
+        if *request_result_on_accept {
+            if accepted {
+                let _ = core.send_get_result_request(&goal_id);
+            } else if let Some(cb) = result_callback {
+                // No payload, but a valid pointer: a callee may build an empty
+                // slice from it, and a null one is not allowed even at length 0.
+                let empty = core.result_buffer.as_ptr();
+                trace_cb_start(desc_idx);
+                // SAFETY: the callback and `context` were registered together
+                // for this entry, as for the result dispatch below; `empty` is
+                // a live pointer into this entry's buffer, read for 0 bytes.
+                unsafe {
+                    cb(
+                        &goal_id,
+                        nros_core::GoalStatusCode::Unknown,
+                        empty,
+                        0,
+                        *context,
+                    )
+                };
+                trace_cb_end(desc_idx);
+            }
         }
         if let Some(cb) = goal_response_callback {
             // Phase 8 — hooked at the invocation, inside both the
