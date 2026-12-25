@@ -8843,6 +8843,7 @@ mod tests {
                 msg_type: "std_msgs/msg/Int32".to_string(),
                 publishers: vec!["/talker/chatter".to_string()],
                 subscribers: vec![],
+                ..Default::default()
             },
         );
         let mut contracted = plain.clone();
@@ -8891,6 +8892,7 @@ mod tests {
                     msg_type: "std_msgs/msg/Int32".to_string(),
                     publishers: vec![ep.clone()],
                     subscribers: vec![],
+                    ..Default::default()
                 },
             );
             m.contracts.pub_endpoints.insert(
@@ -8941,6 +8943,7 @@ mod tests {
                     msg_type: "std_msgs/msg/String".to_string(),
                     publishers: vec![ep.clone()],
                     subscribers: vec![],
+                    ..Default::default()
                 },
             );
             m.contracts.pub_endpoints.insert(

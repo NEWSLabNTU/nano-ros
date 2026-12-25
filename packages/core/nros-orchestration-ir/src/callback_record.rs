@@ -802,6 +802,21 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
                 );
                 carries.insert((key.clone(), key.clone()));
             }
+            EffectiveTrigger::Event { .. } => {
+                // A QoS-event path (rlm K54) is released at most once per
+                // detection time, but S1 has no release rule for it yet, so
+                // it degrades as S1.R10 does: unanalysable, carried by itself.
+                built.insert(
+                    key.clone(),
+                    Built {
+                        kind: CallbackKind::External,
+                        rule: Rule::S1R10,
+                        release: Release::unanalysable(None, "a QoS event trigger".to_string()),
+                        inherited_from: Vec::new(),
+                    },
+                );
+                carries.insert((key.clone(), key.clone()));
+            }
         }
     }
 
@@ -1527,6 +1542,7 @@ mod tests {
                 srv_type: s("std_srvs/srv/Trigger"),
                 server: vec![s("/n/serve")],
                 client: vec![s("/n/ask")],
+                ..Default::default()
             },
         );
         let c: &mut Contracts = &mut m.contracts;
@@ -2127,6 +2143,7 @@ mod tests {
                     .map(|(p, _)| format!("/src/{p}_out"))
                     .collect(),
                 subscribers: vec![s("/r/x")],
+                ..Default::default()
             },
         );
         let c = &mut m.contracts;

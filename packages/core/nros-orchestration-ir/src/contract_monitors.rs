@@ -1853,6 +1853,7 @@ mod sub_row_tests {
                 msg_type: "sensor_msgs/msg/LaserScan".to_string(),
                 publishers: vec![],
                 subscribers: vec!["/det/scan".to_string()],
+                ..Default::default()
             },
         );
         m.contracts

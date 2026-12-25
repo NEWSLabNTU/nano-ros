@@ -232,6 +232,7 @@ mod tests {
                 msg_type: "std_msgs/msg/String".into(),
                 publishers: vec!["/talker/chatter".into()],
                 subscribers: vec!["/listener/chatter".into(), "/logger/chatter".into()],
+                ..Default::default()
             },
         );
         m.structure.services.insert(
@@ -240,6 +241,7 @@ mod tests {
                 srv_type: "example_interfaces/srv/AddTwoInts".into(),
                 server: vec!["/adder/add".into()],
                 client: vec!["/listener/add".into()],
+                ..Default::default()
             },
         );
         m.structure.actions.insert(
@@ -248,6 +250,7 @@ mod tests {
                 srv_type: "example_interfaces/action/Fibonacci".into(),
                 server: vec!["/adder/fib".into()],
                 client: vec!["/talker/fib".into()],
+                ..Default::default()
             },
         );
         m

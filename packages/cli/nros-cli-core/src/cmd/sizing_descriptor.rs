@@ -1923,6 +1923,7 @@ mod tests {
                 msg_type: "std_msgs/msg/String".to_string(),
                 publishers: vec!["/talker/pub_out".to_string()],
                 subscribers: vec![],
+                ..Default::default()
             },
         );
         m

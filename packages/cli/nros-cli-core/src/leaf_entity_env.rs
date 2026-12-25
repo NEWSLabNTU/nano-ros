@@ -1882,6 +1882,7 @@ mod tests {
                 msg_type: "std_msgs/msg/Int32".into(),
                 publishers: vec![ep.clone()],
                 subscribers: vec![],
+                ..Default::default()
             },
         );
         m.contracts.pub_endpoints.insert(

@@ -358,6 +358,7 @@ mod tests {
                     srv_type: "std_srvs/srv/Trigger".into(),
                     server: vec![ep_ref.clone()],
                     client: vec![],
+                    ..Default::default()
                 },
             );
             m.contracts.srv_endpoints.insert(
@@ -511,6 +512,7 @@ mod tests {
                 srv_type: "std_srvs/srv/Trigger".into(),
                 server: vec![],
                 client: vec!["/d/ask".into()],
+                ..Default::default()
             },
         );
         // The fast path of `/c` cannot issue on `/d`'s client; `/d/slow` does.
@@ -545,6 +547,7 @@ mod tests {
                 srv_type: "std_srvs/srv/Trigger".into(),
                 server: vec![],
                 client: vec!["/d/ask".into()],
+                ..Default::default()
             },
         );
         m.contracts
