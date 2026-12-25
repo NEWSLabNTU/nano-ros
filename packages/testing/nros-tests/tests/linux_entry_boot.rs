@@ -71,3 +71,77 @@ fn entry_poc_boots_through_board_entry_run() -> nros_tests::TestResult<()> {
     );
     Ok(())
 }
+
+// GitHub #7659 -- a component's `on_shutdown` runs in a GENERATED host image.
+// Every such image is built with the board's `census` feature (it is its own
+// census producer, issue 1419), which turns on `nros/metadata-mode`, and the
+// hook used to be skipped under that feature, so no generated image ever ran
+// it. The entry-poc component logs `ENTRY_POC_SHUTDOWN_MARKER` from its
+// `on_shutdown`; both ways a hosted run ends cleanly must print it.
+#[rstest::rstest]
+#[case::on_sigint(true)]
+#[case::at_a_bounded_runs_end(false)]
+fn entry_poc_runs_on_shutdown_at_a_clean_stop(#[case] signal: bool) -> nros_tests::TestResult<()> {
+    use std::{
+        io::Read as _,
+        time::{Duration, Instant},
+    };
+
+    nros_tests::fixtures::require_zenohd();
+    let bin = nros_tests::fixtures::build_entry_poc()?;
+    let domain = nros_tests::unique_ros_domain_id();
+    let port = 17_600u16 + u16::from(domain);
+    let router = nros_tests::fixtures::or_unmet(nros_tests::fixtures::ZenohRouter::start(port));
+
+    let mut cmd = Command::new(bin);
+    cmd.env("NROS_LOCATOR", router.locator())
+        .env("ROS_DOMAIN_ID", domain.to_string())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if !signal {
+        cmd.env("NROS_ENTRY_SPIN_MS", "300");
+    }
+    let mut child = cmd.spawn().expect("spawn entry-poc binary");
+    if signal {
+        // The termination guard is installed before the session opens, so the
+        // signal ends the spin whenever it lands after boot starts.
+        std::thread::sleep(Duration::from_millis(1500));
+        // SAFETY: SIGINT to the child this test started.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) };
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(s) = child.try_wait().expect("wait on entry-poc") {
+            break s;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("entry-poc did not exit within 10 s of its stop");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut combined = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut combined)
+        .unwrap();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut combined)
+        .unwrap();
+
+    assert!(
+        combined.contains(nros_tests::output::ENTRY_COMPLETE_MARKER),
+        "entry-poc did not run to a clean stop ({status}), so the shutdown path was never \
+         reached.\noutput:\n{combined}"
+    );
+    assert!(
+        combined.contains(nros_tests::output::ENTRY_POC_SHUTDOWN_MARKER),
+        "entry-poc stopped cleanly but its component's on_shutdown never ran.\noutput:\n{combined}"
+    );
+    Ok(())
+}

@@ -548,7 +548,11 @@ fn close_session<B: BoardPrint>(crt: Option<::nros::node_runtime::ExecutorNodeRu
             "nros: termination signal received; closing the RMW session"
         ));
     }
-    if let Err(e) = crt.executor_mut().close() {
+    // GitHub #7659 -- the runtime's own `close`, not the executor's: it runs
+    // every owned component's `on_shutdown` first, while the session is still
+    // open, so a final publish from it goes out. The executor's `close` alone
+    // left them to the drop below, after the session had closed.
+    if let Err(e) = crt.close() {
         B::println(format_args!("nros: closing the RMW session failed: {e:?}"));
     }
     drop(crt);

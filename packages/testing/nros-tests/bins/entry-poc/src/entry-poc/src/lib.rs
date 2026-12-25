@@ -15,7 +15,12 @@
 
 #![no_std]
 
-use nros::{Callback, CallbackCtx, Component, ExecutableNode, NodeContext, NodeResult};
+use nros::{
+    Callback, CallbackCtx, Component, ExecutableNode, Logger, NodeContext, NodeResult, TickCtx,
+    log_info,
+};
+
+static LOGGER: Logger = Logger::new("entry_poc");
 
 pub struct EntryPoc;
 
@@ -40,6 +45,13 @@ impl ExecutableNode for EntryPoc {
     const HAS_TICK: bool = false;
     fn init() -> Self::State {}
     fn on_callback(_state: &mut Self::State, _cb: Callback<'_>, _ctx: &mut CallbackCtx<'_>) {}
+
+    // GitHub #7659 -- a generated host image runs this at a clean stop (a
+    // termination signal), census feature and all; the test watches for the
+    // line (`nros_tests::output::ENTRY_POC_SHUTDOWN_MARKER`).
+    fn on_shutdown(_state: &mut Self::State, _ctx: &mut TickCtx<'_>) {
+        log_info!(&LOGGER, "entry_poc on_shutdown ran");
+    }
 }
 
 nros::node!(EntryPoc);
