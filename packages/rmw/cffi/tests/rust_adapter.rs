@@ -1885,3 +1885,204 @@ fn a_rust_backend_on_the_wake_default_states_no_readiness_through_the_adapter() 
         Err(TransportError::Unsupported)
     ));
 }
+
+// ----------------------------------------------------------------------------
+// Graph introspection (`[image.<id>.knobs.rmw] graph_introspection`).
+// ----------------------------------------------------------------------------
+
+/// A backend whose session HAS a graph: it reports one node and one
+/// publisher, so "the slot answered" and "the slot was empty" differ.
+#[derive(Default)]
+struct GraphRmw;
+
+struct GraphSession;
+
+impl Rmw for GraphRmw {
+    type Session = GraphSession;
+    type Error = TransportError;
+    fn open(self, _config: &RmwConfig) -> Result<Self::Session, Self::Error> {
+        Ok(GraphSession)
+    }
+}
+
+impl Session for GraphSession {
+    type Error = TransportError;
+    type PublisherHandle = NoopPublisher;
+    type SubscriptionHandle = NoopSubscriber;
+    type ServiceHandle = NoopServer;
+    type ClientHandle = NoopClient;
+
+    fn create_publisher(
+        &mut self,
+        _topic: &TopicInfo,
+        _qos: QoSProfile,
+    ) -> Result<Self::PublisherHandle, Self::Error> {
+        Ok(NoopPublisher)
+    }
+    fn create_subscription(
+        &mut self,
+        _topic: &TopicInfo,
+        _qos: QoSProfile,
+    ) -> Result<Self::SubscriptionHandle, Self::Error> {
+        Ok(NoopSubscriber)
+    }
+    fn create_service(
+        &mut self,
+        _service: &ServiceInfo,
+        _qos: QoSProfile,
+    ) -> Result<Self::ServiceHandle, Self::Error> {
+        Ok(NoopServer)
+    }
+    fn create_client(
+        &mut self,
+        _service: &ServiceInfo,
+        _qos: QoSProfile,
+    ) -> Result<Self::ClientHandle, Self::Error> {
+        Ok(NoopClient)
+    }
+    fn close(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn drive_io(&mut self, _timeout_ms: i32) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn readiness_source(&self) -> nros_rmw::ReadinessSource {
+        nros_rmw::ReadinessSource::Notify
+    }
+    fn get_node_names(
+        &mut self,
+        visit: &mut dyn FnMut(&str, &str, Option<&str>) -> bool,
+    ) -> Result<(), Self::Error> {
+        visit("peer", "/", None);
+        Ok(())
+    }
+    fn count_publishers(&mut self, _topic_name: &str) -> Result<usize, Self::Error> {
+        Ok(1)
+    }
+}
+
+fn graph_config() -> RmwConfig<'static> {
+    RmwConfig {
+        locator: "tcp/127.0.0.1:7447",
+        mode: nros_rmw::SessionMode::Client,
+        domain_id: 0,
+        node_name: "graph_probe",
+        namespace: "",
+        properties: &[],
+    }
+}
+
+/// The twelve graph slots are filled exactly when the image keeps graph
+/// introspection (the default), and empty when it states
+/// `graph_introspection = false`.
+#[test]
+fn the_graph_slots_follow_the_graph_introspection_knob() {
+    let _serial = common::serial();
+    let vt = RustBackendAdapter::<GraphRmw>::VTABLE;
+    let on = cfg!(nros_graph_introspection);
+    let slots = [
+        ("get_node_names", vt.get_node_names.is_some()),
+        ("count_publishers", vt.count_publishers.is_some()),
+        ("count_subscribers", vt.count_subscribers.is_some()),
+        (
+            "get_topic_names_and_types",
+            vt.get_topic_names_and_types.is_some(),
+        ),
+        (
+            "get_service_names_and_types",
+            vt.get_service_names_and_types.is_some(),
+        ),
+        (
+            "get_publisher_names_and_types_by_node",
+            vt.get_publisher_names_and_types_by_node.is_some(),
+        ),
+        (
+            "get_subscriber_names_and_types_by_node",
+            vt.get_subscriber_names_and_types_by_node.is_some(),
+        ),
+        (
+            "get_service_names_and_types_by_node",
+            vt.get_service_names_and_types_by_node.is_some(),
+        ),
+        (
+            "get_client_names_and_types_by_node",
+            vt.get_client_names_and_types_by_node.is_some(),
+        ),
+        (
+            "get_publishers_info_by_topic",
+            vt.get_publishers_info_by_topic.is_some(),
+        ),
+        (
+            "get_subscriptions_info_by_topic",
+            vt.get_subscriptions_info_by_topic.is_some(),
+        ),
+        (
+            "node_get_graph_guard_condition",
+            vt.node_get_graph_guard_condition.is_some(),
+        ),
+    ];
+    for (name, filled) in slots {
+        assert_eq!(filled, on, "graph slot `{name}`");
+    }
+}
+
+/// With graph introspection off, a graph query answers "cannot tell"
+/// (`Unsupported`), never an empty answer that would read as "no peers" --
+/// even though the backend underneath has a graph to report.
+#[test]
+fn a_graph_query_with_introspection_off_answers_cannot_tell() {
+    let _serial = common::serial();
+    // The vtable an image with `graph_introspection = false` registers: the
+    // adapter's, with every graph slot empty.
+    static OFF: nros_rmw_cffi::NrosRmwVtable = nros_rmw_cffi::NrosRmwVtable {
+        get_node_names: None,
+        count_publishers: None,
+        count_subscribers: None,
+        get_topic_names_and_types: None,
+        get_service_names_and_types: None,
+        get_publisher_names_and_types_by_node: None,
+        get_subscriber_names_and_types_by_node: None,
+        get_service_names_and_types_by_node: None,
+        get_client_names_and_types_by_node: None,
+        get_publishers_info_by_topic: None,
+        get_subscriptions_info_by_topic: None,
+        node_get_graph_guard_condition: None,
+        ..RustBackendAdapter::<GraphRmw>::VTABLE
+    };
+    let rc = unsafe { nros_rmw_cffi::nros_rmw_cffi_register_named(c"graph-off".as_ptr(), &OFF) };
+    assert_eq!(rc, NROS_RMW_RET_OK, "register_named");
+    let mut session = CffiRmw::open_with_rmw("graph-off", &graph_config()).expect("open");
+    let mut seen = 0;
+    assert_eq!(
+        Session::get_node_names(&mut session, &mut |_, _, _| {
+            seen += 1;
+            true
+        }),
+        Err(TransportError::Unsupported)
+    );
+    assert_eq!(seen, 0, "no node may be reported");
+    assert_eq!(
+        Session::count_publishers(&mut session, "/t"),
+        Err(TransportError::Unsupported)
+    );
+    let _ = Session::close(&mut session);
+
+    // The same backend with its slots installed does answer, so the refusal
+    // above is the empty slot's, not the backend's.
+    if cfg!(nros_graph_introspection) {
+        let rc = unsafe { RustBackendAdapter::<GraphRmw>::register_named(c"graph-on".as_ptr()) };
+        assert_eq!(rc, NROS_RMW_RET_OK, "register_named");
+        let mut session = CffiRmw::open_with_rmw("graph-on", &graph_config()).expect("open");
+        let mut names = Vec::new();
+        assert_eq!(
+            Session::get_node_names(&mut session, &mut |n, _, _| {
+                names.push(n.to_owned());
+                true
+            }),
+            Ok(())
+        );
+        assert_eq!(names, ["peer"]);
+        assert_eq!(Session::count_publishers(&mut session, "/t"), Ok(1));
+        let _ = Session::close(&mut session);
+    }
+}

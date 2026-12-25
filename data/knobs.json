@@ -2912,6 +2912,36 @@
       "prompt": "QoS history depth the arena budgets per subscription"
     },
     {
+      "id": "RMW_GRAPH_INTROSPECTION",
+      "name": "rmw.graph_introspection",
+      "table": "rmw",
+      "field": "graph_introspection",
+      "surface": "[image.<id>.knobs.rmw] graph_introspection",
+      "env": "NROS_RMW_GRAPH_INTROSPECTION",
+      "kconfig": "CONFIG_NROS_RMW_GRAPH_INTROSPECTION",
+      "cmake_override": "NROS_OVERRIDE_RMW_GRAPH_INTROSPECTION",
+      "board_key": null,
+      "type": "bool",
+      "range": null,
+      "unit": null,
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "y",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Let the image's own code query the ROS graph"
+    },
+    {
       "id": "RMW_LOCAL_QUERYABLE",
       "name": "rmw.local_queryable",
       "table": "rmw",

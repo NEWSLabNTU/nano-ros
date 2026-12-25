@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-196 knobs in 30 groups.
+197 knobs in 30 groups.
 
 ## `action`
 
@@ -2134,6 +2134,7 @@ Knobs for the RMW layer, backend-independent.
 
 | Knob | Scope | Default | What it is |
 | --- | --- | --- | --- |
+| [`rmw.graph_introspection`](#rmwgraph_introspection) | image | `true` | Let the image's own code query the ROS graph |
 | [`rmw.local_queryable`](#rmwlocal_queryable) | image | `-1` | Same-session query delivery (-1 = derive, 0 = off, 1 = on) |
 | [`rmw.matched_only_wire`](#rmwmatched_only_wire) | image | `false` | Publish on the wire only while a remote subscriber is matched |
 | [`rmw.max_backends`](#rmwmax_backends) | image | per platform | (no description yet) |
@@ -2141,6 +2142,31 @@ Knobs for the RMW layer, backend-independent.
 | [`rmw.message_info_slots`](#rmwmessage_info_slots) | image | per platform | (no description yet) |
 | [`rmw.subscriber_slot_bytes`](#rmwsubscriber_slot_bytes) | image | per platform | (no description yet) |
 | [`rmw.subscriber_slots`](#rmwsubscriber_slots) | image | `-1` | Static subscription-handle slots (no_std targets) (-1 = derive) |
+
+### `rmw.graph_introspection`
+
+Let the image's own code query the ROS graph
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.rmw] graph_introspection`
+- **Scope:** image
+- **Values:** true or false
+- **Default:** `true`
+
+Whether the image's OWN code can enumerate the ROS graph: node names,
+topic and service names and types, endpoint counts and info, and the
+graph-change guard condition, from the Rust TickCtx, the C rcl graph
+API or C++. On by default.
+
+Off, the RMW adapter's twelve graph slots are empty, so every such query
+answers "cannot tell" (Unsupported, RMW_RET_UNSUPPORTED from C), the
+same answer a backend with no graph (XRCE) gives -- never an empty list,
+which would read as "no peers". About 5 KiB of flash on a Cortex-M3
+zenoh image that never queries the graph.
+
+It turns off the image's own queries only. The image's endpoints stay
+visible to outside tools (ros2 node list, ros2 topic info) through their
+liveliness tokens, and a service client's readiness check keeps working
+through the backend's discovery.
 
 ### `rmw.local_queryable`
 

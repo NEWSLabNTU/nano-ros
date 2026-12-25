@@ -61,7 +61,25 @@ fn main() {
     emit_subscriber_slots(sizing.as_ref());
     emit_subscriber_slot_bytes(&rungs);
     emit_message_info_slots(&rungs);
+    emit_graph_introspection();
     maybe_build_c_stub();
+}
+
+// GitHub #7709.
+/// `[image.<id>.knobs.rmw] graph_introspection` (on unless
+/// the image states it off). Off, the Rust adapter's twelve graph slots are
+/// `None`, so the image's own graph queries answer `Unsupported` and the
+/// backend's graph enumeration code and its visitor trampolines leave the
+/// image. Stated, never derived: nothing observes whether an image queries
+/// the graph.
+fn emit_graph_introspection() {
+    println!("cargo:rustc-check-cfg=cfg(nros_graph_introspection)");
+    let on = nros_zephyr_build::knob("NROS_RMW_GRAPH_INTROSPECTION")
+        .stated()
+        .is_none_or(|v| v != 0);
+    if on {
+        println!("cargo:rustc-cfg=nros_graph_introspection");
+    }
 }
 
 /// The descriptor this build was pointed at, or `None`.

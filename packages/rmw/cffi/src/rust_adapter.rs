@@ -557,6 +557,21 @@ unsafe extern "C" fn supported_qos_policies_trampoline<R: RustBackend>(
 /// [`NrosRmwVtable`] C ABI. See module docs.
 pub struct RustBackendAdapter<R>(PhantomData<R>);
 
+// GitHub #7709.
+/// A graph slot, or `None` when the image states
+/// `[image.<id>.knobs.rmw] graph_introspection = false` (no
+/// `cfg(nros_graph_introspection)`). A macro rather than a `const fn` so the
+/// slot's function is not even named in the vtable's value when it is off.
+macro_rules! graph_slot {
+    ($slot:expr) => {
+        if cfg!(nros_graph_introspection) {
+            $slot
+        } else {
+            None
+        }
+    };
+}
+
 impl<R: RustBackend> RustBackendAdapter<R> {
     /// RFC-0088 D4 — `R`'s serialization format, NUL-terminated, in per-`R`
     /// static storage so the `get_serialization_format` slot can hand out a
@@ -643,38 +658,48 @@ impl<R: RustBackend> RustBackendAdapter<R> {
         // phase-381 W3 — graph enumeration. The trait default is
         // `Unsupported`, so a backend with no graph (XRCE) answers that rather
         // than an empty one: "cannot tell you" and "nothing is there" are
-        // different answers and W6 keeps them distinguishable.
-        get_node_names: Some(get_node_names_trampoline::<R>),
-        count_publishers: Some(count_publishers_trampoline::<R>),
-        count_subscribers: Some(count_subscribers_trampoline::<R>),
-        get_topic_names_and_types: Some(get_topic_names_and_types_trampoline::<R>),
-        get_service_names_and_types: Some(get_service_names_and_types_trampoline::<R>),
+        // different answers and W6 keeps them distinguishable. GitHub #7709 --
+        // all twelve graph slots go through `graph_slot!`: an image that
+        // states `graph_introspection = false` gets `None`, which the runtime
+        // answers with the same `Unsupported`.
+        get_node_names: graph_slot!(Some(get_node_names_trampoline::<R>)),
+        count_publishers: graph_slot!(Some(count_publishers_trampoline::<R>)),
+        count_subscribers: graph_slot!(Some(count_subscribers_trampoline::<R>)),
+        get_topic_names_and_types: graph_slot!(Some(get_topic_names_and_types_trampoline::<R>)),
+        get_service_names_and_types: graph_slot!(Some(get_service_names_and_types_trampoline::<R>)),
         // phase-381 W3 — the last six. The trait defaults are `Unsupported`, so
         // a backend with no graph still answers "cannot tell you" rather than
         // an empty graph.
-        get_publisher_names_and_types_by_node: Some(
-            get_publisher_names_and_types_by_node_trampoline::<R>,
-        ),
-        get_subscriber_names_and_types_by_node: Some(
-            get_subscriber_names_and_types_by_node_trampoline::<R>,
-        ),
-        get_service_names_and_types_by_node: Some(
-            get_service_names_and_types_by_node_trampoline::<R>,
-        ),
-        get_client_names_and_types_by_node: Some(
-            get_client_names_and_types_by_node_trampoline::<R>,
-        ),
-        get_publishers_info_by_topic: Some(get_publishers_info_by_topic_trampoline::<R>),
-        get_subscriptions_info_by_topic: Some(get_subscriptions_info_by_topic_trampoline::<R>),
+        get_publisher_names_and_types_by_node: graph_slot!(Some(
+            get_publisher_names_and_types_by_node_trampoline::<R>
+        )),
+        get_subscriber_names_and_types_by_node: graph_slot!(Some(
+            get_subscriber_names_and_types_by_node_trampoline::<R>
+        )),
+        get_service_names_and_types_by_node: graph_slot!(Some(
+            get_service_names_and_types_by_node_trampoline::<R>
+        )),
+        get_client_names_and_types_by_node: graph_slot!(Some(
+            get_client_names_and_types_by_node_trampoline::<R>
+        )),
+        get_publishers_info_by_topic: graph_slot!(Some(
+            get_publishers_info_by_topic_trampoline::<R>
+        )),
+        get_subscriptions_info_by_topic: graph_slot!(Some(
+            get_subscriptions_info_by_topic_trampoline::<R>
+        )),
         // phase-467 Row 8 — the graph-CHANGE edge, the twelfth graph slot and
-        // the last one that was empty. Unconditional for every
-        // `R: RustBackend`, like the eleven above and for the same reason: the
-        // trait default is `Unsupported`, so a backend with no graph answers
-        // "cannot tell you" rather than accepting a callback nothing will
-        // fire. That default is ALSO the capability probe the runtime makes
-        // before it consumes an executor handle slot, so this row being
-        // unconditional is what keeps the refusal reachable.
-        node_get_graph_guard_condition: Some(node_get_graph_guard_condition_trampoline::<R>),
+        // the last one that was empty. Installed for every `R: RustBackend`
+        // (unless the image turns graph introspection off), like the eleven
+        // above and for the same reason: the trait default is `Unsupported`,
+        // so a backend with no graph answers "cannot tell you" rather than
+        // accepting a callback nothing will fire. That default is ALSO the
+        // capability probe the runtime makes before it consumes an executor
+        // handle slot; an empty slot answers the same `Unsupported`, so the
+        // refusal stays reachable either way.
+        node_get_graph_guard_condition: graph_slot!(Some(
+            node_get_graph_guard_condition_trampoline::<R>
+        )),
         // RFC-0088 D4 / phase-421 W2 — every Rust backend answers with its own
         // `Session::SERIALIZATION_FORMAT`, so a bridge image can ask each
         // session rather than trusting one image-wide constant. The trait

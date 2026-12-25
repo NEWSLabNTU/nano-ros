@@ -2391,6 +2391,33 @@ spin -- so raise it, or state the depths, rather than trimming it to fit.
 '''
 
 [[knob]]
+key = "rmw.graph_introspection"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Let the image's own code query the ROS graph"
+kconfig_attrs = [
+    "default y",
+]
+help = '''
+Whether the image's OWN code can enumerate the ROS graph: node names,
+topic and service names and types, endpoint counts and info, and the
+graph-change guard condition, from the Rust TickCtx, the C rcl graph
+API or C++. On by default.
+
+Off, the RMW adapter's twelve graph slots are empty, so every such query
+answers "cannot tell" (Unsupported, RMW_RET_UNSUPPORTED from C), the
+same answer a backend with no graph (XRCE) gives -- never an empty list,
+which would read as "no peers". About 5 KiB of flash on a Cortex-M3
+zenoh image that never queries the graph.
+
+It turns off the image's own queries only. The image's endpoints stay
+visible to outside tools (ros2 node list, ros2 topic info) through their
+liveliness tokens, and a service client's readiness check keeps working
+through the backend's discovery.
+'''
+
+[[knob]]
 key = "rmw.local_queryable"
 scope = "image"
 class = "public"
