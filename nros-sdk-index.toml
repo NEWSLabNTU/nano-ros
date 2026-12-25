@@ -2250,6 +2250,19 @@ pacman = ["graphviz"]
 brew = ["graphviz"]
 check = { cmd = "dot" }
 
+# The AMALTHEA export's tests (`nros-rt-views`) validate the emitted model
+# against APP4MC's XMI schema with `xmllint`. Without it on a runner those tests
+# cannot check anything, so the tool is declared here and baked into the CI
+# runner image like every other system package.
+[prereq.xmllint]
+role = "workspace"
+why = "validating the AMALTHEA export against APP4MC's XMI schema in the nros-rt-views tests"
+apt = ["libxml2-utils"]
+dnf = ["libxml2"]
+pacman = ["libxml2"]
+brew = ["libxml2"]
+check = { cmd = "xmllint" }
+
 [prereq.gcc-arm-none-eabi]
 role = "infra"
 why = "ARM bare-metal cross gcc via the apt path (the [tool.arm-none-eabi-gcc] dist is the store alternative)"
