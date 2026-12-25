@@ -783,6 +783,18 @@ jobs:
           # point of shipping it.
           "$installed" toolchain manifest | tee "$RUNNER_TEMP/read-back.toml"
           grep -qx "codegen = $("$installed" --codegen-version)" "$RUNNER_TEMP/read-back.toml"
+          # GitHub #7793 — the installed binary names the nano-ros commit it was
+          # built from, and it is the commit this release ships. A binary built
+          # from any other commit (a cache, a stale artifact) stops the release
+          # here. Asked from $RUNNER_TEMP, where no nros-toolchain.toml can
+          # redirect the run to another version.
+          want="$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+          "$installed" version | tee "$RUNNER_TEMP/version.txt"
+          named="$(sed -n 's/^nano-ros //p' "$RUNNER_TEMP/version.txt")"
+          if [ "$named" != "$want" ]; then
+              echo "::error::the installed nros names commit '${named:-none}', not $want"
+              exit 1
+          fi
           echo "the asset installs, fronts, finds its own index, and declares its components"
 
       - uses: actions/upload-artifact@v4
