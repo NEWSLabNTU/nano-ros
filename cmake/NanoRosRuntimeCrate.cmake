@@ -458,6 +458,16 @@ nros_stack_floor_cargo_env(nros_ws_runtime-static)
         else()
             target_link_libraries(nros-cpp-headers INTERFACE nros_ws_runtime-static)
         endif()
+        # GitHub #7706 -- the platform archives that call back into the
+        # runtime (the FreeRTOS TLSF heap) stated their edge on the archive
+        # this one replaces (cmake/platform/nano-ros-freertos.cmake); without
+        # it here cmake orders this archive behind the kernel it calls.
+        get_property(_nros_rt_platform_links GLOBAL PROPERTY
+            NROS_RUNTIME_ARCHIVE_PLATFORM_LINKS)
+        if(_nros_rt_platform_links)
+            set_property(TARGET nros_ws_runtime-static APPEND PROPERTY
+                INTERFACE_LINK_LIBRARIES ${_nros_rt_platform_links})
+        endif()
         message(STATUS
             "nano-ros: workspace has Rust node(s) — umbrella archive => "
             "nros_ws_runtime (nros-cpp + ${_rust_dirs}).")
