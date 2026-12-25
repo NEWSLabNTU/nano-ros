@@ -238,6 +238,7 @@ KNOB_CLASS = {
     "NROS_SIZES_PROBE_BUILD": ("infra", "marks the sizes probe's own build"),
     "NROS_SIZING_DESCRIPTOR": ("infra", "the sizing descriptor's path; an input to derivation"),
     "NROS_SKIP_VERSION_CHECK": ("infra", "policy flag on the codegen ABI guard"),
+    "NROS_BUILD_COMMIT": ("infra", "GitHub #7793: the commit a release CLI names in `nros version`; set only by release-nros.yml"),
     "NROS_TEST_1659_ROOT": ("infra", "test hook (issue 1659)"),
     "NROS_TEST_1659_WANT": ("infra", "test hook (issue 1659)"),
     "NROS_TEST_PROBE_ENV_DIR": ("infra", "test hook for the setup probe"),

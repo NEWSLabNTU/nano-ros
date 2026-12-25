@@ -23,8 +23,9 @@ pub use nros_extension;
 /// from the tool that judged it — the island ran three copies of play_launch
 /// at once (gap 2.3).
 pub const BUILD_INFO: &str = concat!(
-    // GitHub #7793 — and the nano-ros commit the binary was built from, which
-    // the release smoke check compares with the tag it ships under.
+    // GitHub #7793 — and the nano-ros commit a release binary was built from,
+    // which the release smoke check compares with the tag it ships under
+    // (`dev` for any other build; see build.rs).
     "nano-ros ",
     env!("NROS_CLI_COMMIT"),
     "\nplay_launch ",

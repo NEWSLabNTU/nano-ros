@@ -484,6 +484,9 @@ jobs:
 
       - name: Build the CLI from source
         run: |
+          # GitHub #7793 — the commit `nros version` names, set here and only
+          # here, so a local build never rebuilds per commit.
+          export NROS_BUILD_COMMIT="$(git rev-parse HEAD)"
           git submodule update --init --depth 1 packages/cli/third-party/play_launch
           cargo build --release --manifest-path packages/cli/Cargo.toml --bin nros
           # phase-447 A1 — the launch resolver, the SECOND artifact a build
