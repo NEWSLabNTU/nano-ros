@@ -1,0 +1,5 @@
+{
+  "key": "c:set_call_site",
+  "verdict": "extension",
+  "why": "stages the caller's `__FILE__` and `__LINE__` for the creating call that follows, so a census can name the line that created a C entity, as Rust's `#[track_caller]` names a Rust one. rclc has no entity census and so no such call. The creating macros of `<rclc/detail/call_site.h>` call it; application code does not need to."
+}
