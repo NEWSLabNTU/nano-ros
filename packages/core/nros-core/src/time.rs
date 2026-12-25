@@ -555,6 +555,24 @@ mod tests {
         assert_eq!(Duration::from_millis(-1_500).to_nanos(), -1_500_000_000);
     }
 
+    /// The arithmetic that produces negative values (an earlier time minus a
+    /// later one, a time minus a longer duration) gives the floor form, and
+    /// adding the span back recovers the original exactly.
+    #[test]
+    fn a_negative_difference_is_in_the_floor_form_and_inverts() {
+        let start = Time::new(2, 500_000_000);
+        let finish = Time::new(1, 0);
+        let span = finish - start;
+        assert_eq!((span.sec, span.nanosec), (-2, 500_000_000));
+        assert_eq!(span.to_nanos(), -1_500_000_000);
+        assert_eq!(start + span, finish);
+        let before_epoch = Time::new(0, 250_000_000) - Duration::from_millis(1_000);
+        assert_eq!((before_epoch.sec, before_epoch.nanosec), (-1, 250_000_000));
+        assert_eq!(before_epoch.to_nanos(), -750_000_000);
+        let d = Duration::from_millis(500) - Duration::from_millis(750);
+        assert_eq!((d.sec, d.nanosec), (-1, 750_000_000));
+    }
+
     /// Seconds outside `i32` saturate instead of wrapping.
     #[test]
     fn a_count_beyond_the_seconds_range_saturates() {
