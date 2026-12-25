@@ -3909,14 +3909,16 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     None => h,
                 };
                 // GitHub #7713 -- the image's prefix maps, for the module's
-                // C compiles and both cargo lanes (`_nros_stack_floor_path_map`).
+                // C compiles and both cargo lanes (`_nros_stack_floor_path_map`),
+                // the west workspace's modules (zephyr-lang-rust) included.
                 // Before the digest, so a moved checkout or store reconfigures.
                 let mut h = h;
                 crate::builder::path_maps::push_west_define(
                     &mut h,
-                    crate::builder::path_maps::PathMaps::for_build(
+                    crate::builder::path_maps::PathMaps::for_west_build(
                         nano_ros_root.as_deref(),
                         Some(&root),
+                        zbase.as_deref(),
                     )
                     .cmake_define(),
                 );

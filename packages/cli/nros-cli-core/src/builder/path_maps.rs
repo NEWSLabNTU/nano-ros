@@ -16,6 +16,7 @@
 //! | `$CARGO_HOME/git/checkouts` | [`CARGO_GIT`] |
 //! | the store's `sources/` | [`STORE_SOURCES`] |
 //! | the nano-ros source tree | [`NANO_ROS`] (the name `cmake/NanoRosStackFloor.cmake` already used) |
+//! | the west workspace a Zephyr image builds against | [`ZEPHYR_WORKSPACE`] |
 //! | the user's workspace | [`WORKSPACE`] (what the cargo road's issue 2322 remap already did) |
 //!
 //! Rust takes `--remap-path-prefix=<p>=<name>`. C takes
@@ -47,6 +48,10 @@ pub const STORE_SOURCES: &str = "/nros-sources";
 pub const CARGO_REGISTRY: &str = "/cargo/registry/src";
 /// The stable name of cargo's git checkouts.
 pub const CARGO_GIT: &str = "/cargo/git/checkouts";
+/// The stable name of the west workspace a Zephyr image builds against (the
+/// directory holding `zephyr/` and `modules/`): zephyr-lang-rust's crates
+/// are compiled from its `modules/lang/rust/`.
+pub const ZEPHYR_WORKSPACE: &str = "/zephyr-workspace";
 
 /// One prefix map: a host path and the stable name it becomes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +87,9 @@ pub struct PathMapRoots {
     pub store_sources: Option<PathBuf>,
     /// `$CARGO_HOME`.
     pub cargo_home: Option<PathBuf>,
+    /// The west workspace of a Zephyr image (the parent of `ZEPHYR_BASE`);
+    /// `None` on every other road.
+    pub zephyr_workspace: Option<PathBuf>,
 }
 
 impl PathMapRoots {
@@ -97,6 +105,7 @@ impl PathMapRoots {
             workspace: workspace.map(Path::to_path_buf),
             store_sources: Some(crate::orchestration::store::root().join("sources")),
             cargo_home: cargo_home(env),
+            zephyr_workspace: None,
         }
     }
 }
@@ -122,7 +131,7 @@ impl PathMaps {
         // Lowest role first: on a tie (two roots naming one directory) the
         // later role replaces the earlier.
         let cargo = roots.cargo_home.as_deref();
-        let roles: [(Option<PathBuf>, &'static str); 5] = [
+        let roles: [(Option<PathBuf>, &'static str); 6] = [
             (
                 // Cargo's own tree of extracted registry crates, not a root.
                 // source-root: build-output
@@ -131,6 +140,9 @@ impl PathMaps {
             ),
             (cargo.map(|c| c.join("git").join("checkouts")), CARGO_GIT),
             (roots.store_sources.clone(), STORE_SOURCES),
+            // Below the tree and the workspace: a west workspace that IS one
+            // of them (a project's own) keeps that role.
+            (roots.zephyr_workspace.clone(), ZEPHYR_WORKSPACE),
             (roots.nano_ros.clone(), NANO_ROS),
             (roots.workspace.clone(), WORKSPACE),
         ];
@@ -163,6 +175,19 @@ impl PathMaps {
         Self::new(&PathMapRoots::for_build(nano_ros, workspace, &|k| {
             std::env::var(k).ok()
         }))
+    }
+
+    /// [`PathMaps::for_build`] for a west image built against `zephyr_base`:
+    /// its parent, the west workspace, is mapped too.
+    #[must_use]
+    pub fn for_west_build(
+        nano_ros: Option<&Path>,
+        workspace: Option<&Path>,
+        zephyr_base: Option<&Path>,
+    ) -> Self {
+        let mut roots = PathMapRoots::for_build(nano_ros, workspace, &|k| std::env::var(k).ok());
+        roots.zephyr_workspace = zephyr_base.and_then(zephyr_workspace_of);
+        Self::new(&roots)
     }
 
     #[must_use]
@@ -253,6 +278,16 @@ impl PathMaps {
             })
             .collect()
     }
+}
+
+/// The west workspace a resolved `ZEPHYR_BASE` sits in: its parent, the
+/// directory holding `zephyr/` beside `modules/`.
+#[must_use]
+pub fn zephyr_workspace_of(zephyr_base: &Path) -> Option<PathBuf> {
+    zephyr_base
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
 }
 
 /// cc-rs's target-scoped variable for `kind` (`CFLAGS`, `CXXFLAGS`).
@@ -360,7 +395,42 @@ mod tests {
             workspace: Some(ws.into()),
             store_sources: Some("/hosts/u/.nros/sources".into()),
             cargo_home: Some("/hosts/u/.cargo".into()),
+            zephyr_workspace: None,
         }
+    }
+
+    /// A west image maps its Zephyr workspace, where zephyr-lang-rust's
+    /// crates live; a CI workspace inside the nano-ros tree still wins for
+    /// its own files, and one that IS the user's workspace stays `.`.
+    #[test]
+    fn a_west_image_maps_its_zephyr_workspace() {
+        assert_eq!(
+            zephyr_workspace_of(Path::new("/hosts/u/.nros/workspaces/zephyr/3.7/zephyr")),
+            Some(PathBuf::from("/hosts/u/.nros/workspaces/zephyr/3.7"))
+        );
+        let mut r = roots("/no/such/repo", "/no/such/ws");
+        r.zephyr_workspace = Some("/hosts/u/.nros/workspaces/zephyr/3.7".into());
+        let p = pairs(&PathMaps::new(&r));
+        assert!(
+            p.contains(&"/hosts/u/.nros/workspaces/zephyr/3.7=/zephyr-workspace".into()),
+            "{p:?}"
+        );
+        let mut r = roots("/no/such/repo", "/no/such/ws");
+        r.zephyr_workspace = Some("/no/such/repo/zephyr-workspace".into());
+        let p = pairs(&PathMaps::new(&r));
+        assert_eq!(
+            p.last().map(String::as_str),
+            Some("/no/such/repo/zephyr-workspace=/zephyr-workspace"),
+            "{p:?}"
+        );
+        let mut r = roots("/no/such/repo", "/no/such/ws");
+        r.zephyr_workspace = Some("/no/such/ws".into());
+        let p = pairs(&PathMaps::new(&r));
+        assert!(p.contains(&"/no/such/ws=.".into()), "{p:?}");
+        assert!(
+            !p.iter().any(|x| x.ends_with("=/zephyr-workspace")),
+            "{p:?}"
+        );
     }
 
     fn pairs(m: &PathMaps) -> Vec<String> {
