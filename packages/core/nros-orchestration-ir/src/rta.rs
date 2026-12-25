@@ -413,6 +413,14 @@ pub struct Overheads {
     /// blocking; unstated there, a missing fact.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pass_chores: Option<Term>,
+    // GitHub #7802.
+    /// How [`Self::pass_chores`] grows with the executor it runs on: it is
+    /// then that executor's base, and each pass also costs this line over
+    /// the executor's entries and capacity ([`pass_chores_us`]). A profile
+    /// always states one; `None` is a flat cost, for a core built without a
+    /// profile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pass_chores_shape: Option<ChoresShape>,
     /// One idle poll of a service server under the executor's lock at the end
     /// of a pass, charged once per server the level polls in each hold.
     /// Unstated where the hold is charged, a missing fact.
@@ -459,6 +467,7 @@ impl Overheads {
             crpd: z(),
             monitor_check: z(),
             pass_chores: z(),
+            pass_chores_shape: None,
             idle_poll: z(),
             interrupts: None,
         }
@@ -551,6 +560,75 @@ fn us(t: &Option<Term>) -> u64 {
     t.as_ref().map_or(0, |t| t.us)
 }
 
+// GitHub #7802.
+/// How an executor's per-pass chores grow with its shape, as the timing
+/// profile measured them: each coefficient bounds every sample from above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ChoresShape {
+    /// Per registered entry (a callback slot in use), ns.
+    pub per_entry_ns: u64,
+    /// Per slot of capacity (`executor.max_cbs`), used or not, ns.
+    pub per_slot_ns: u64,
+    /// The largest entry count the measurement ran.
+    pub measured_entries: u64,
+    /// The largest capacity the measurement ran.
+    pub measured_capacity: u64,
+}
+
+// GitHub #7802.
+/// The executor's chores in one pass of `core`'s executor, µs:
+/// [`Overheads::pass_chores`] plus its [`ChoresShape`] line over the
+/// executor's entries and capacity, rounded up. `Err` with the gap when the
+/// executor is larger than the shape the profile was measured at (a line
+/// is never extrapolated) and `Ok(None)` when no chores are stated.
+pub(crate) fn pass_chores_us(core: &Core) -> Result<Option<u64>, Gap> {
+    let Some(base) = &core.overheads.pass_chores else {
+        return Ok(None);
+    };
+    let Some(shape) = core.overheads.pass_chores_shape else {
+        return Ok(Some(base.us));
+    };
+    let entries = executor_entries(core);
+    let capacity = core
+        .executor_capacity
+        .unwrap_or(DERIVED_CAPACITY_FLOOR)
+        .max(entries);
+    if entries > shape.measured_entries || capacity > shape.measured_capacity {
+        return Err(gap(
+            "pass-chores-shape",
+            &format!(
+                "the executor has {entries} entries (capacity {capacity}), and the timing \
+                 profile's `pass_chores` was measured up to {} entries (capacity {}); re-run the \
+                 timing suite with a larger executor, or state a profile measured at this shape",
+                shape.measured_entries, shape.measured_capacity
+            ),
+        ));
+    }
+    let ns = u128::from(shape.per_entry_ns) * u128::from(entries)
+        + u128::from(shape.per_slot_ns) * u128::from(capacity);
+    let line = u64::try_from(ns.div_ceil(1_000)).unwrap_or(u64::MAX);
+    Ok(Some(base.us.saturating_add(line)))
+}
+
+// GitHub #7802.
+/// The capacity an image that derives `executor.max_cbs` is built with when
+/// its inventory states fewer slots: nros-node's build default.
+const DERIVED_CAPACITY_FLOOR: u64 = 4;
+
+// GitHub #7802.
+/// The entries `core`'s executor registers: its callbacks, without the
+/// analysis's own tasks (the session drain and reconnect, the monitor
+/// check), which are not slots.
+fn executor_entries(core: &Core) -> u64 {
+    core.tasks
+        .iter()
+        .filter(|t| {
+            // `check_response` names the monitor check's task this way.
+            t.name != DRAIN && t.name != RECONNECT && !is_monitor_check(t)
+        })
+        .count() as u64
+}
+
 /// One core's work, resolved.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Core {
@@ -607,6 +685,13 @@ pub struct Core {
     /// executor states: a tail that can block is refused, never bounded.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pass_tail_measured: bool,
+    // GitHub #7802.
+    /// The executor's capacity (`executor.max_cbs`) when the image states
+    /// one; `None` when it derives it from what it registers, so the
+    /// capacity is the entry count, and at least nros-node's build default
+    /// ([`pass_chores_us`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor_capacity: Option<u64>,
     /// The pieces each level's pass runs after its callbacks under the
     /// executor's lock ([`tail_pieces`]); a piece nobody observed absent is
     /// listed.
@@ -1224,6 +1309,7 @@ pub mod test_support {
             interrupts: Some(vec![]),
             pass_tail: None,
             pass_tail_measured: false,
+            executor_capacity: None,
             tail_pieces: Vec::new(),
             boot_level: None,
             drain_link: None,
@@ -1733,6 +1819,7 @@ pub(crate) fn core_from_levels(
         interrupts: overheads_interrupts,
         pass_tail: None,
         pass_tail_measured: false,
+        executor_capacity: None,
         // GitHub #6820 -- every member's pieces, present until observed
         // absent (R4), their costs from `apply_tail_costs`.
         tail_pieces: tail::plan_pieces(plan, m1),
@@ -8360,6 +8447,7 @@ mod tests {
                 pass_tail: None,
                 pass_wake: None,
                 measure_whole_tail: false,
+                executor_capacity: None,
             };
             let narrow = ExecutorPass {
                 logical_execution_time: true,
@@ -8369,6 +8457,7 @@ mod tests {
                 pass_tail: None,
                 pass_wake: None,
                 measure_whole_tail: false,
+                executor_capacity: None,
             };
             // Every node states the defaults: no gap, and no extra pass.
             let all: ExecutorFacts = BTreeMap::from([
@@ -8674,6 +8763,58 @@ mod tests {
                 Some(10_000),
             )]);
             assert_eq!(analyse(&c), analyse(&d));
+        }
+
+        // GitHub #7802.
+        fn shaped(per_entry_ns: u64, per_slot_ns: u64, entries: u64, capacity: u64) -> Core {
+            let mut c = boot_only();
+            c.overheads.pass_chores_shape = Some(super::ChoresShape {
+                per_entry_ns,
+                per_slot_ns,
+                measured_entries: entries,
+                measured_capacity: capacity,
+            });
+            c.pass_wake = stating(vec![source(
+                "grace",
+                WakeLevel::Every,
+                WakeEffect::Turn,
+                Some(100),
+            )]);
+            c
+        }
+
+        // GitHub #7802.
+        #[test]
+        fn a_pass_costs_its_chores_line_over_the_executors_shape() {
+            // One entry; an image that derives its capacity is built with
+            // at least nros-node's default of 4 slots: 5 + ⌈(2 000 · 1 +
+            // 1 000 · 4) / 1 000⌉ = 11 per pass, once in R = 10 + 11.
+            assert_eq!(r_us(&shaped(2_000, 1_000, 8, 8), "cb"), 21);
+            // A stated capacity of 8 charges 8 slots.
+            let mut c = shaped(2_000, 1_000, 8, 8);
+            c.executor_capacity = Some(8);
+            assert_eq!(r_us(&c, "cb"), 10 + 5 + 2 + 8);
+            // A line is rounded up, never down: 1 ns is a whole µs.
+            assert_eq!(r_us(&shaped(1, 0, 8, 8), "cb"), 10 + 5 + 1);
+        }
+
+        // GitHub #7802.
+        #[test]
+        fn an_executor_larger_than_the_measured_shape_has_no_bound() {
+            let gaps = missing(&shaped(2_000, 1_000, 0, 8), "cb");
+            assert!(
+                gaps.iter()
+                    .any(|g| g.dim == "pass-chores-shape" && g.reason.contains("1 entries")),
+                "{gaps:?}"
+            );
+            let mut c = shaped(2_000, 1_000, 8, 8);
+            c.executor_capacity = Some(16);
+            let gaps = missing(&c, "cb");
+            assert!(
+                gaps.iter()
+                    .any(|g| g.dim == "pass-chores-shape" && g.reason.contains("capacity 16")),
+                "{gaps:?}"
+            );
         }
 
         #[test]

@@ -330,6 +330,7 @@ pub fn executor_pass(
         pass_wake: seen.wake.as_ref().map(|w| w.pass_wake()),
         // GitHub #6820 -- an image fact the road sets, never the probe's.
         measure_whole_tail: false,
+        executor_capacity: None,
     }
 }
 
@@ -471,6 +472,45 @@ pub fn measure_whole_tail_on(
     };
     let env = |e: &str| nros_zephyr_build::knob(e).stated_str();
     knob_value("executor.measure_whole_tail", rows.as_ref(), &env).is_some_and(|v| v != 0.0)
+}
+
+// GitHub #7802.
+/// The executor capacity `image_id` states with the knob `executor.max_cbs`,
+/// read as [`measure_whole_tail_on`] reads its knob. `None` when it derives
+/// the capacity (`-1`, the default) or the value is not a positive count.
+pub fn executor_capacity_on(
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+) -> Option<u64> {
+    let rows = match image_id.filter(|id| sys.image.contains_key(*id)) {
+        Some(id) => image_knob_rows(sys, id, bringup_dir, nano_ros_root, Some(catalog)),
+        None => Some(Default::default()),
+    };
+    let env = |e: &str| nros_zephyr_build::knob(e).stated_str();
+    let v = knob_value("executor.max_cbs", rows.as_ref(), &env)?;
+    (v >= 1.0 && v.fract() == 0.0).then_some(v as u64)
+}
+
+// GitHub #7802.
+/// [`executor_capacity_on`] for a road that holds no board catalog, loaded as
+/// [`measure_whole_tail_for_image`] loads it.
+pub fn executor_capacity_for_image(
+    sys: &SystemToml,
+    image_id: Option<&str>,
+    bringup_dir: &std::path::Path,
+    nano_ros_root: Option<&std::path::Path>,
+) -> Option<u64> {
+    use crate::orchestration::{board_descriptor::BoardCatalog, sched_task_resolver};
+    let catalog = match sched_task_resolver::target_board_id(sys, image_id) {
+        None => BoardCatalog::default(),
+        Some(_) => nano_ros_root
+            .and_then(|r| crate::cmd::board::catalog_for_dir(r, bringup_dir).ok())
+            .unwrap_or_default(),
+    };
+    executor_capacity_on(sys, image_id, bringup_dir, nano_ros_root, &catalog)
 }
 
 // GitHub #6820.
@@ -1066,6 +1106,7 @@ pub fn image_facts_with(
         // GitHub #6820: each road sets it ([`measure_whole_tail_on`]), with
         // the image's knobs this constructor is not handed.
         measure_whole_tail: false,
+        executor_capacity: None,
         // GitHub #6307: each road sets it ([`board_cores_on`]), with the
         // image's board this constructor is not handed.
         board_cores: None,
@@ -1209,6 +1250,7 @@ mod tests {
                         pass_tail: None,
                         pass_wake: None,
                         measure_whole_tail: false,
+                        executor_capacity: None,
                     }
                 ),
                 (

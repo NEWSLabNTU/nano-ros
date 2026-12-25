@@ -2378,6 +2378,7 @@ mod tests {
                     session_drive: None,
                     rmw_write: None,
                     measure_whole_tail: false,
+                    executor_capacity: None,
                     board_cores: None,
                 },
             )

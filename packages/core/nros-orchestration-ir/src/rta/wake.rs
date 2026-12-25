@@ -296,12 +296,17 @@ pub(super) fn pass_wake_loads(
             .map(|p| p.piece.kind.servers())
             .sum();
         let mut c = 0;
-        match &ov.pass_chores {
-            Some(t) => {
+        // GitHub #7802 -- the chores of this core's executor, at its shape.
+        match super::pass_chores_us(core) {
+            Ok(Some(us)) => {
                 charged.push(&ov.pass_chores);
-                c += t.us;
+                c += us;
             }
-            None => out.missing.push(gap(
+            Err(g) => {
+                charged.push(&ov.pass_chores);
+                out.missing.push(g);
+            }
+            Ok(None) => out.missing.push(gap(
                 "kernel-overhead",
                 "the board's timing profile states no `pass_chores_us`, the executor's chores \
                  in a pass a wake source runs",

@@ -864,6 +864,11 @@ pub fn lower(
                 pass.measure_whole_tail = true;
             }
         }
+        // GitHub #7802: the image's executor capacity, which the probe, a
+        // host build, does not report.
+        for pass in by_node.values_mut() {
+            pass.executor_capacity = facts.executor_capacity;
+        }
         by_node
     }))
     .with_clock_offsets(stamped_topics_offsets(model, &ir_hazards, facts))

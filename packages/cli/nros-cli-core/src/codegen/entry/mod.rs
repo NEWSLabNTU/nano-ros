@@ -1137,6 +1137,8 @@ fn derive_entry_sched_tasks(
     // entry installs no table and refuses a contract that states one.)
     // GitHub #6820 -- an image built for measurement is refused.
     facts.measure_whole_tail = rt.measure_whole_tail;
+    // GitHub #7802 -- the executor capacity the image states.
+    facts.executor_capacity = rt.executor_capacity;
     // GitHub #6307 -- the board's core count.
     facts.board_cores = rt.board_cores;
     // GitHub #6713 -- this road generates the entry, so what each node's
@@ -1406,6 +1408,9 @@ pub struct RtRequest {
     /// The image is built for measurement (`executor.measure_whole_tail`),
     /// which the analysis refuses to bound.
     pub measure_whole_tail: bool,
+    // GitHub #7802.
+    /// The image's executor capacity (`executor.max_cbs`) when it states one.
+    pub executor_capacity: Option<u64>,
     // GitHub #6307.
     /// How many cores the image's board says its kernel schedules
     /// (`[board.sched] cores`); `None` when nothing states it.

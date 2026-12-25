@@ -37,10 +37,18 @@ context_switch_us = 3
 tick_handler_us = 2
 interrupt_us = 1
 crpd_us = 5
-pass_chores_us = 6
 idle_poll_us = 2
 monitor_check_us = 3
 interrupts = []
+
+# The executor's chores per pass, as a line over its shape (GitHub #7802):
+# a flat 6 us here, at any shape up to 64 entries and 64 slots.
+[timing.profiles.linux-1khz.pass_chores]
+base_ns = 6000
+per_entry_ns = 0
+per_slot_ns = 0
+measured_entries = 64
+measured_capacity = 64
 
 [timing.select]
 stub = "linux-1khz"
