@@ -4,7 +4,7 @@ title: "The real-time compiler: layered IRs from launch and contract to RTOS, an
 status: Accepted
 area: build-toolchain-codegen
 since: 2026-12
-last-reviewed: 2026-12-16
+last-reviewed: 2026-12-25
 tracked-by: ["#6300"]
 amends: [0129]
 supersedes: []
@@ -532,6 +532,34 @@ produce the file, and writing the observed maxima into the RFC-0078 profile as e
 `nros rt why` is the inspection counterpart of `nros explain`: for one number it prints the terms that made
 it (every interfering callback with its count and C, the blocking callback, each hop stage), with each term's
 origin (D5), the way `rustc --explain` and a borrow checker's notes walk a user to the cause.
+
+*Amended 2026-12-25 (#7732, Q6): the live design viewer.* Beside the static files, a local read-only viewer
+shows the system being built while its sources are edited, without running it. It serves a page on the
+user's own machine and draws:
+
+- the graph: nodes, topics, services and actions, each wire marked as declared by a contract or inferred from
+  a remap;
+- the launch tree: includes, scopes and nodes, each with its file and line;
+- the tasks and timing views of this section, read from the same level JSON the static report reads;
+- every unstated or refused fact as such, as the static report prints it.
+
+Each element links to the file and line that produced it (D5's origins), and a click opens it in the
+user's editor. When a source file is saved, the viewer reruns `nros configure` and the driver (D6). Both do
+nothing when their inputs have not changed (RFC-0120's input stamp). It then pushes the new result to the
+page. R11 holds unchanged: the viewer renders pass results and computes nothing of its own. A view it needs
+that no pass computes is a pass to add first.
+
+It is a nano-ros viewer, not a mode of play_launch's web UI. play_launch's UI monitors a running Linux launch,
+and the design facts it would show here are nano-ros's (D12). It reuses that UI's vendored stack (Preact,
+htm and signals with no build step; cytoscape with ELK layout), so both look and work alike. A frontend
+shared by both projects is left until both viewers exist and the duplication is real.
+
+Out of scope: editing the system from the viewer, talking to a board, and replacing the static report.
+A runtime viewer comes later and attaches to the same node identities, so a live board's numbers land on the
+same nodes and wires. Its links depend on origins that are still being added: the launch file and line of
+each node (#7730), the source line of each C and C++ entity (#7731), project-relative paths (#7713), and
+contract origins (Q4). Until each lands, the viewer shows that link as unstated. The command name and the
+crate are left to the implementation. The work is tracked by #7733.
 
 ### D11 — The editor sees the same diagnostics
 
@@ -1240,7 +1268,9 @@ relayed them. All follow the recommendation, except Q8, which the user widened.
 - **Q5: the target fact record.** (b) A separate per-board timing profile beside the WCET profile (2026-12-12):
   the interrupt, cache, core-sharing and clock facts are measured and versioned like execution times.
 - **Q6: the visualisation surface.** (a) Static files only (2026-12-12): the HTML report, Perfetto, DOT,
-  AMALTHEA and JSON.
+  AMALTHEA and JSON. **Amended 2026-12-25 (the user, #7732):** a local, read-only live viewer is also allowed,
+  built as a new nano-ros viewer that reuses play_launch's vendored web stack (D10, "The live design
+  viewer"). The static files stay the artifact a pull request carries.
 - **Q7: which resource protocols the executor implements, and when.** (a) All five are modelled now (2026-12-12).
   `Ceiling` and `MrsP` are implemented in the executor only when a worked example needs one.
 - **Q8: the level of the analysable profile, and what a safety image denies.** (a) `deny` on safety images,
@@ -1291,7 +1321,10 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
 - **Q6 — The visualisation surface.** (a) Static files only: the HTML report, Perfetto, DOT, AMALTHEA, JSON.
   (b) Also a local interactive viewer (`nros rt serve`). Recommended: (a). Every view is a file a reviewer can
   attach to a pull request, Perfetto already gives an interactive timeline, and a server is one more thing to
-  keep working; (b) can follow if the HTML report proves too static. **Ruled 2026-12-12: (a).**
+  keep working; (b) can follow if the HTML report proves too static. **Ruled 2026-12-12: (a).** **Amended
+  2026-12-25 (#7732): (a) plus a local read-only live viewer**, which the user asked for to see the system
+  while editing it. Of three places for it (a design mode in play_launch's web UI, a new nano-ros viewer
+  reusing play_launch's vendored stack, a frontend both share), the user chose the new nano-ros viewer.
 - **Q7 — Which resource protocols the executor implements, and when** (D13). (a) Model all five now and implement
   `Ceiling` and `MrsP` in the executor only when a worked example needs one. (b) Implement `Ceiling` (Option A)
   now. Recommended: (a). `SameLevel` and `Inheritance` cover today's images, and `None` makes the rest visible.
@@ -1352,6 +1385,10 @@ All ruled; see [Rulings](#rulings). Kept as asked, with each ruling beside it.
   Functional Safety Measures" (R24-11).
 
 ## Changelog
+
+- 2026-12-25: Q6 amended on the user's ruling (#7732): a local read-only live design viewer is allowed beside
+  the static files, built as a new nano-ros viewer reusing play_launch's vendored web stack. D10 gains "The
+  live design viewer". Work tracked by #7733.
 
 - 2026-12-24: D7 amended: the tir level records the sha256 of the model it was derived from (#7587).
 - 2026-12-24: `nros rt compare` reads a row's `excluded_jobs` (above 0, that row's maxima are lower bounds only)
