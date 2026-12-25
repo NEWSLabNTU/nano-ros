@@ -11,7 +11,11 @@
 # without the NUL, so a full-length value came back cut by one byte, and a
 # raised capacity never reached C++ at all.
 #
-# One build, with BOTH capacities raised to values no default spells (300, 80),
+# The three element bounds (array, string array, byte array) ride the same
+# channel, for the inline value a `Parameter` holds.
+#
+# One build, with ALL five capacities raised to values no default spells
+# (300, 80, 40, 12, 500),
 # so finding them in the header proves delivery: a header that kept a default,
 # or a hand-copied number, fails. Then one C++ TU checks the buffer the header
 # derives (`NROS_NODE_PARAM_STRING_BUF == 301`) through the real include chain.
@@ -33,6 +37,8 @@ fail() {
 }
 
 NROS_PARAMS_MAX_STRING_VALUE_BYTES=300 NROS_PARAMS_MAX_NAME_BYTES=80 \
+    NROS_PARAMS_MAX_ARRAY_LEN=40 NROS_PARAMS_MAX_STRING_ARRAY_LEN=12 \
+    NROS_PARAMS_MAX_BYTE_ARRAY_BYTES=500 \
     nros_cargo_placed "$placed" nros-cpp nros-c -- \
     build -p nros-c -p nros-cpp --no-default-features --features "$features" --quiet
 
@@ -50,6 +56,9 @@ want() {
 }
 want NROS_CPP_PARAMS_MAX_STRING_VALUE_BYTES 300
 want NROS_CPP_PARAMS_MAX_NAME_BYTES 80
+want NROS_CPP_PARAMS_MAX_ARRAY_LEN 40
+want NROS_CPP_PARAMS_MAX_STRING_ARRAY_LEN 12
+want NROS_CPP_PARAMS_MAX_BYTE_ARRAY_BYTES 500
 
 probe="$gen/param-capacity-probe.cpp"
 printf '%s\n' \

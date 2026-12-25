@@ -293,14 +293,18 @@ fn main() {
         )
     };
     println!("cargo:store_shape={store_shape}");
-    // GitHub #7782 -- the two text capacities, for the C++ API, which reads a
-    // name or a string value back across the FFI into a buffer of its own.
+    // GitHub #7782 -- the store's capacities, for the C++ API: the two text
+    // capacities size the buffers it reads a name or a string value back into
+    // across the FFI, and all five size the inline value a `Parameter` holds.
     // Always published, carved store or not: `store_shape` is `0` when the
     // executor carves nothing, yet the C++ side still reads parameters then.
     // `nros-node` forwards them; `nros-cpp` writes them into its per-build
     // header. This script stays their one reader.
     println!("cargo:max_name_bytes={max_param_name_len}");
     println!("cargo:max_string_value_bytes={max_string_value_len}");
+    println!("cargo:max_array_len={max_array_len}");
+    println!("cargo:max_string_array_len={max_string_array_len}");
+    println!("cargo:max_byte_array_bytes={max_byte_array_len}");
 }
 
 /// phase-382 W3' -- is the parameter store IMPLIED by what this build was told?

@@ -253,6 +253,10 @@ fn generate_config(
     let param_name_bytes = dep_usize("DEP_NROS_NODE_PARAM_MAX_NAME_BYTES");
     let param_string_bytes = dep_usize("DEP_NROS_NODE_PARAM_MAX_STRING_VALUE_BYTES");
     let param_text_buf = param_name_bytes.max(param_string_bytes) + 1;
+    // The store's element bounds, for the inline value a `Parameter` holds.
+    let param_array_len = dep_usize("DEP_NROS_NODE_PARAM_MAX_ARRAY_LEN");
+    let param_string_array_len = dep_usize("DEP_NROS_NODE_PARAM_MAX_STRING_ARRAY_LEN");
+    let param_byte_array_bytes = dep_usize("DEP_NROS_NODE_PARAM_MAX_BYTE_ARRAY_BYTES");
 
     // GitHub #7782.
     let contents = format!(
@@ -442,12 +446,16 @@ static const unsigned char *const nros__cpp_config_variant_anchor =
 #define NROS_CODEGEN_VERSION {codegen_version}
 #define NROS_CODEGEN_VERSION_MIN {codegen_version_min}
 
-/* GitHub #7782 -- the parameter store's text capacities, in bytes, without the
- * terminating NUL (`[knobs.params] max_name_bytes` / `max_string_value_bytes`,
- * as `nros-params` resolved them for this build). A buffer that reads one back
- * across the FFI holds the value AND its NUL, so it is one byte larger. */
+/* The parameter store's capacities, as `nros-params` resolved them for this
+ * build (`[knobs.params]`). The two text capacities are in bytes, without the
+ * terminating NUL: a buffer that reads one back across the FFI holds the value
+ * AND its NUL, so it is one byte larger. The three element bounds are the
+ * longest bool/integer/double array, string array and byte array a slot holds. */
 #define NROS_CPP_PARAMS_MAX_NAME_BYTES {param_name_bytes}
 #define NROS_CPP_PARAMS_MAX_STRING_VALUE_BYTES {param_string_bytes}
+#define NROS_CPP_PARAMS_MAX_ARRAY_LEN {param_array_len}
+#define NROS_CPP_PARAMS_MAX_STRING_ARRAY_LEN {param_string_array_len}
+#define NROS_CPP_PARAMS_MAX_BYTE_ARRAY_BYTES {param_byte_array_bytes}
 
 #endif /* NROS_CPP_CONFIG_GENERATED_H */
 ",
