@@ -1,0 +1,1 @@
+nano-ros now builds with play_launch 5d6968de, on ros-contract v0.3.68. The launch resolver counts a subscriber's QoS deadline as the detector for a hazard that guards against a silent topic, so such a hazard is no longer refused as unguarded when a system is resolved.
