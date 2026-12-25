@@ -1638,6 +1638,27 @@ fn main() {
             )
         })
     );
+    println!("cargo:rerun-if-env-changed=DEP_NROS_PARAMS_MAX_ARRAY_LEN");
+    println!(
+        "cargo:param_max_array_len={}",
+        env::var("DEP_NROS_PARAMS_MAX_ARRAY_LEN").unwrap_or_else(|_| {
+            panic!("DEP_NROS_PARAMS_MAX_ARRAY_LEN not set -- is nros-params' `links` configured?")
+        })
+    );
+    println!("cargo:rerun-if-env-changed=DEP_NROS_PARAMS_MAX_STRING_ARRAY_LEN");
+    println!(
+        "cargo:param_max_string_array_len={}",
+        env::var("DEP_NROS_PARAMS_MAX_STRING_ARRAY_LEN").unwrap_or_else(|_| {
+            panic!("DEP_NROS_PARAMS_MAX_STRING_ARRAY_LEN not set -- is nros-params' `links` configured?")
+        })
+    );
+    println!("cargo:rerun-if-env-changed=DEP_NROS_PARAMS_MAX_BYTE_ARRAY_BYTES");
+    println!(
+        "cargo:param_max_byte_array_bytes={}",
+        env::var("DEP_NROS_PARAMS_MAX_BYTE_ARRAY_BYTES").unwrap_or_else(|_| {
+            panic!("DEP_NROS_PARAMS_MAX_BYTE_ARRAY_BYTES not set -- is nros-params' `links` configured?")
+        })
+    );
 }
 
 /// phase-392 W6 — emit the ONE item that has to be generated for
