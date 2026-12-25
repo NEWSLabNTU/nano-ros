@@ -1619,6 +1619,25 @@ fn main() {
             panic!("DEP_NROS_PARAMS_STORE_SHAPE not set -- is nros-params' `links` configured?")
         })
     );
+    // GitHub #7782 -- the parameter store's two text capacities, forwarded
+    // verbatim for the C++ API's per-build header (`nros-params` resolves
+    // them; nothing here re-derives one).
+    println!("cargo:rerun-if-env-changed=DEP_NROS_PARAMS_MAX_NAME_BYTES");
+    println!(
+        "cargo:param_max_name_bytes={}",
+        env::var("DEP_NROS_PARAMS_MAX_NAME_BYTES").unwrap_or_else(|_| {
+            panic!("DEP_NROS_PARAMS_MAX_NAME_BYTES not set -- is nros-params' `links` configured?")
+        })
+    );
+    println!("cargo:rerun-if-env-changed=DEP_NROS_PARAMS_MAX_STRING_VALUE_BYTES");
+    println!(
+        "cargo:param_max_string_value_bytes={}",
+        env::var("DEP_NROS_PARAMS_MAX_STRING_VALUE_BYTES").unwrap_or_else(|_| {
+            panic!(
+                "DEP_NROS_PARAMS_MAX_STRING_VALUE_BYTES not set -- is nros-params' `links` configured?"
+            )
+        })
+    );
 }
 
 /// phase-392 W6 — emit the ONE item that has to be generated for

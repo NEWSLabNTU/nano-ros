@@ -244,8 +244,25 @@ fn generate_config(
     // Phase 87.6: GuardCondition is thin — storage sized to
     // `size_of::<GuardCondition>()` via `NROS_GUARD_CONDITION_SIZE`.
 
+    // GitHub #7782 -- the parameter store's text capacities, resolved by
+    // `nros-params` and forwarded by `nros-node`. The C++ API reads a name or
+    // a string value back across the FFI into a buffer of its own, and the
+    // FFI keeps the terminating NUL inside that buffer, so a buffer holds
+    // `capacity + 1` bytes. A capacity may be derived to 0 (no string
+    // parameter declared); the `+ 1` is then the floor a C array needs.
+    let param_name_bytes = dep_usize("DEP_NROS_NODE_PARAM_MAX_NAME_BYTES");
+    let param_string_bytes = dep_usize("DEP_NROS_NODE_PARAM_MAX_STRING_VALUE_BYTES");
+    let param_text_buf = param_name_bytes.max(param_string_bytes) + 1;
+
+    // GitHub #7782.
     let contents = format!(
-        "/// Inline opaque storage for `CppContext` (in u64 units).\n\
+        "/// A buffer that holds any parameter name or string\n\
+         /// value the store can hold, plus its NUL: the store's larger text\n\
+         /// capacity + 1. Read only by the `param-store` set hook.\n\
+         #[allow(dead_code)]\n\
+         pub const PARAM_TEXT_BUF: usize = {param_text_buf};\n\
+         \n\
+         /// Inline opaque storage for `CppContext` (in u64 units).\n\
          /// Upper bound derived from nros-node's MAX_CBS and ARENA_SIZE.\n\
          /// Validated at compile time by `size_of::<CppContext>()` assertion.\n\
          pub const CPP_EXECUTOR_OPAQUE_U64S: usize = {opaque_u64s};\n\
@@ -424,6 +441,13 @@ static const unsigned char *const nros__cpp_config_variant_anchor =
  * naming both numbers. Emitted from `nros_core::codegen_version`. */
 #define NROS_CODEGEN_VERSION {codegen_version}
 #define NROS_CODEGEN_VERSION_MIN {codegen_version_min}
+
+/* GitHub #7782 -- the parameter store's text capacities, in bytes, without the
+ * terminating NUL (`[knobs.params] max_name_bytes` / `max_string_value_bytes`,
+ * as `nros-params` resolved them for this build). A buffer that reads one back
+ * across the FFI holds the value AND its NUL, so it is one byte larger. */
+#define NROS_CPP_PARAMS_MAX_NAME_BYTES {param_name_bytes}
+#define NROS_CPP_PARAMS_MAX_STRING_VALUE_BYTES {param_string_bytes}
 
 #endif /* NROS_CPP_CONFIG_GENERATED_H */
 ",

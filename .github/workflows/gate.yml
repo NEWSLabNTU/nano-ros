@@ -3919,6 +3919,13 @@ jobs:
           source ./activate.sh
           just check c-link-smoke
 
+      # GitHub #7782 -- the parameter store's text capacities reach the C++
+      # per-build header. Same crates as the link smoke, its own target dir.
+      - name: just check cpp-param-capacities
+        run: |
+          source ./activate.sh
+          just check cpp-param-capacities
+
       - name: sccache stats
         if: ${{ always() }}
         run: |
