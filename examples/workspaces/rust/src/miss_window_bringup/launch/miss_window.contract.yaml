@@ -6,6 +6,14 @@ nodes:
     paths:
       on_step:
         trigger: { timer: { rate: 20Hz } }
-        output: []
+        output: [step]
         max_latency: 10ms
         miss: { max: 1, in: 4 }
+    pub:
+      step: {}
+
+topics:
+  /step:
+    type: std_msgs/msg/UInt32
+    pub: [wh/step]
+    external: sub  # nothing in this image subscribes

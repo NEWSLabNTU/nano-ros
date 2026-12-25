@@ -5,6 +5,7 @@
   <description>Node pkg -- a 20 Hz timer whose deadline tolerates one miss in four jobs, and which overruns it on a fixed pattern.</description>
   <maintainer email="dev@example.com">Developer</maintainer>
   <license>Apache-2.0</license>
+  <depend>std_msgs</depend>
   <export>
     <build_type>nros_cargo</build_type>
   </export>

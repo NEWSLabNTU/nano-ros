@@ -17,4 +17,5 @@ name = "wh"
 nros = { version = "*", default-features = false, features = [
     "alloc",
     "rmw-cffi", "macros"] }
+std_msgs = { path = "../../generated/std_msgs", default-features = false }  # nros-managed
 log = { version = "0.4", default-features = false }
