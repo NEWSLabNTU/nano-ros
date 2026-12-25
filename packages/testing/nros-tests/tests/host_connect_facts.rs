@@ -169,7 +169,7 @@ fn expected(domain: u32, locator: Option<&str>, env: Option<(u32, &str)>) -> Boo
     let (l, l_src) = match (env, locator) {
         (Some((_, e)), _) => (e.to_string(), "env"),
         (None, Some(s)) => (s.to_string(), "baked"),
-        (None, None) => ("(backend default)".to_string(), "default"),
+        (None, None) => ("(from the backend's session config)".to_string(), "default"),
     };
     let domain_warning = env
         .filter(|(e, _)| *e != domain)
