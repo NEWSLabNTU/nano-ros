@@ -2471,7 +2471,7 @@ mod nuttx_make_rmw_tests {
                 && e.contains("`cyclonedds`")
                 && e.contains("CONFIG_NROS_RMW_CYCLONEDDS=y")
                 && e.contains("/k/.config")
-                && e.contains("RMWs this road builds: xrce, zenoh"),
+                && e.contains("RMWs this road builds: local, xrce, zenoh"),
             "{e}"
         );
     }
@@ -2479,7 +2479,10 @@ mod nuttx_make_rmw_tests {
     #[test]
     fn buildable_set_is_the_bundled_backends() {
         let index = rmw_index::for_sdk_root_path(&root()).unwrap();
-        assert_eq!(nuttx_make_buildable_rmws(&index), ["xrce", "zenoh"]);
+        assert_eq!(
+            nuttx_make_buildable_rmws(&index),
+            ["local", "xrce", "zenoh"]
+        );
     }
 
     #[test]
@@ -2515,7 +2518,7 @@ mod nuttx_make_rmw_tests {
         let index = rmw_index::for_sdk_root_path(&root()).unwrap();
         let e = check_nuttx_make_rmw(&index, "nosuch", Path::new("/k/.config")).unwrap_err();
         assert!(
-            e.contains("CONFIG_NROS_RMW_NOSUCH=y") && e.contains("builds: xrce, zenoh"),
+            e.contains("CONFIG_NROS_RMW_NOSUCH=y") && e.contains("builds: local, xrce, zenoh"),
             "{e}"
         );
     }

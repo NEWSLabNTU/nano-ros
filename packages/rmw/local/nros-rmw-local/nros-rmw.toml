@@ -1,0 +1,18 @@
+# The local-only backend's descriptor (RFC-0071 D1/D7): no wire, no peer.
+[rmw]
+cpp_define = "NROS_RMW_LOCAL"
+
+[rmw.host]
+# Nothing to start beside the image: every endpoint is in it.
+peer = "none"
+
+[rmw.provides.cargo]
+crate = "nros-rmw-local"
+register = "register"
+
+[rmw.link]
+rlib_dep = "nros-rmw-local"
+needs_cxx_linker = false
+
+[rmw.facts]
+services = true

@@ -25,12 +25,13 @@
       "roads": [],
       "last_run": null,
       "stale_from": null,
-      "breadth": "witness \u2014 Runtime: Pubsub, ExecutorBoundNode, CustomLink, Service, Action, Port, PortSmoke, PortMonitor, PortWorkspace, Params, Qos, CustomMsg, Safety, Logging, EntryPubsub, AdvertisedState, Lifecycle, Remap, BeforeBoot, ChainMerges, RealtimeSchedTasks, Multihost in Rust, C, C++, Mixed over zenoh, cyclonedds, XRCE-DDS",
+      "breadth": "witness \u2014 Runtime: Pubsub, ExecutorBoundNode, CustomLink, Service, Action, Port, PortSmoke, PortMonitor, PortWorkspace, Params, Qos, CustomMsg, Safety, Logging, EntryPubsub, AdvertisedState, Lifecycle, Remap, BeforeBoot, ChainMerges, RealtimeSchedTasks, Multihost in Rust, C, C++, Mixed over zenoh, cyclonedds, XRCE-DDS, local",
       "rmws": {
         "runtime": [
           "zenoh",
           "cyclonedds",
-          "xrce"
+          "xrce",
+          "local"
         ],
         "build_only": []
       },

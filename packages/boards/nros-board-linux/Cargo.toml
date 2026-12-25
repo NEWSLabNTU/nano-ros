@@ -103,6 +103,8 @@ libc = "0.2"
 nros-rmw-zenoh = { path = "../../rmw/zenoh/nros-rmw-zenoh", features = ["platform-posix", "std"], optional = true }
 nros-rmw-xrce-cffi = { path = "../../rmw/xrce/nros-rmw-xrce-cffi", default-features = false, features = ["std"], optional = true }
 nros-rmw-cyclonedds-sys = { path = "../../rmw/cyclonedds/nros-rmw-cyclonedds-sys", features = ["platform-posix", "std"], optional = true }
+# GitHub #7695 -- the local-only backend: every endpoint in this process.
+nros-rmw-local = { path = "../../rmw/local/nros-rmw-local", optional = true }
 # Issue 1419 — the recording backend, behind `census`.
 nros-rmw-metadata = { path = "../../rmw/metadata", optional = true }
 
@@ -128,6 +130,7 @@ default = ["rmw-zenoh"]
 rmw-zenoh = ["dep:nros-rmw-zenoh"]
 rmw-xrce = ["dep:nros-rmw-xrce-cffi"]
 rmw-cyclonedds = ["dep:nros-rmw-cyclonedds-sys"]
+rmw-local = ["dep:nros-rmw-local"]
 # Phase 252 (issue 0072) — forward a declared [safety] axis to the zenoh
 # backend's safety-e2e (CRC attach/validate); `?` keeps it inert without
 # rmw-zenoh. This host board validates the forwarding pattern the embedded

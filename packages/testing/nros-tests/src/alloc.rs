@@ -355,6 +355,7 @@ const fn manifest_rmw_token(rmw: Rmw) -> &'static str {
         Rmw::Cyclonedds => "cyclonedds",
         Rmw::Xrce => "xrce",
         Rmw::Uorb => "uorb",
+        Rmw::Local => "local",
     }
 }
 

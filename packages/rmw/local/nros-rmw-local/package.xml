@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>nros_rmw_local</name>
+  <version>0.0.0</version>
+  <description>
+    The local-only RMW backend for nano-ros: every endpoint lives in the image,
+    so it has no wire and links no network stack, and it keeps ROS QoS
+    semantics. An image whose endpoints are all local selects it with
+    `rmw = "local"`.
+
+    This file makes the backend discoverable; what it lowers to is declared in
+    the sibling `nros-rmw.toml` descriptor (RFC-0071).
+  </description>
+  <maintainer email="dev@example.com">Developer</maintainer>
+  <license>Apache-2.0</license>
+  <export>
+    <build_type>nros_cargo</build_type>
+    <nano_ros_provides kind="rmw" name="local"/>
+  </export>
+</package>

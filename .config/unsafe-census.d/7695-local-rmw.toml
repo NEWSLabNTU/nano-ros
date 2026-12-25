@@ -1,0 +1,30 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-local"
+kind = "block"
+from = 0
+delta = 5
+reason = "GitHub #7695, the new local-only backend: the platform clock call; the slices `held` hands out over pool slots a caller holds a reference to (a slot is only rewritten while free); the wake and event callbacks the executor registered, called with their own contexts"
+
+[[change]]
+crate = "nros-rmw-local"
+kind = "extern"
+from = 0
+delta = 3
+reason = "GitHub #7695, the new local-only backend: the platform layer's `nros_platform_clock_ns`, declared in the backend"
+
+[[change]]
+crate = "nros-rmw-local"
+kind = "fn"
+from = 0
+delta = 3
+reason = "GitHub #7695, the new local-only backend: the Session/Publisher/Subscription trait methods that take raw callback pointers (`set_wake_callback`, `register_event_callback`) are unsafe by the trait's contract"
+
+[[change]]
+crate = "nros-rmw-local"
+kind = "impl"
+from = 0
+delta = 1
+reason = "GitHub #7695, the new local-only backend: `State` is Send: its raw pointers are callback contexts only handed back to the callbacks they were registered with, and all access is under the platform mutex"

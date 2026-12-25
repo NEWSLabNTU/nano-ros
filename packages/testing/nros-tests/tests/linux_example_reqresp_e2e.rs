@@ -122,6 +122,7 @@ fn rmw_str(r: MR) -> &'static str {
         MR::Cyclonedds => "cyclone",
         MR::Xrce => "xrce",
         MR::Uorb => "uorb",
+        MR::Local => "local",
     }
 }
 fn wl_str(w: MW) -> &'static str {
@@ -302,6 +303,7 @@ fn run_cell(cell: &MCell) {
             _agent = Some(agent);
         }
         MR::Uorb => nros_tests::unmet!("uorb has no native example req/resp cell"),
+        MR::Local => nros_tests::unmet!("local has no native example req/resp cell"),
     }
 
     // Server first; wait its ready marker so the client's request finds it.

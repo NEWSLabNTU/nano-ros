@@ -37,11 +37,11 @@
 //!
 //! | lane | selection | cells | coords | cost |
 //! | --- | --- | --- | --- | --- |
-//! | [`CiLane::Tier1`] | host-exec, 1-wise p,w,k,config + pairwise l × r | 34 | 12 | 21 % |
-//! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel and pass-tail-handoff cells | 23 | 16 | 28 % |
-//! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 57 | 42 | 72 % |
-//! | [`CiLane::Merge`] | every zenoh Example cell, Rust/C/C++, on each host witness board (not a cover) | 54 | 9 | 16 % |
-//! | tier 3 | everything | 315 | 58 | 100 % |
+//! | [`CiLane::Tier1`] | host-exec, 1-wise p,w,k,config + pairwise l × r | 35 | 13 | 22 % |
+//! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel and pass-tail-handoff cells | 24 | 17 | 29 % |
+//! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 58 | 43 | 73 % |
+//! | [`CiLane::Merge`] | every zenoh Example cell, Rust/C/C++, on each host witness board (not a cover) | 54 | 9 | 15 % |
+//! | tier 3 | everything | 316 | 59 | 100 % |
 //!
 //! Added 2026-11-12 (phase-535 W8, RFC-0122 D8): the merge lane. It is not
 //! a rung of the ladder below: it is the set a per-merge cadence on the host
@@ -83,6 +83,12 @@
 //! Re-measured 2026-12-22 (GitHub #7437): the FreeRTOS async service client
 //! cell joined at an existing coordinate (freertos, Rust, zenoh). The lane
 //! rows are unchanged; tier 3 went 314 -> 315 cells over the same 58.
+//!
+//! GitHub #7695 added the `local` RMW value and its one runtime cell (the
+//! `local-rmw-image` bin): one coordinate more, so tier 3 went 315 -> 316 cells
+//! over 59 coordinates, and each 1-wise cover took the new value once (tier 1
+//! 34 -> 35 cells / 12 -> 13 coords; tier 2 23 -> 24 / 16 -> 17; nightly
+//! 57 -> 58 / 42 -> 43).
 //!
 //! Re-measured 2026-12-19 (GitHub #7143): the mps3-an536 zenoh burst-under-load
 //! interop cell joined at an existing coordinate (freertos, Rust, zenoh). The
@@ -1541,9 +1547,9 @@ _tier-build:
 
         // (lane, cells, coords) exactly as the module docs above state them.
         let documented = [
-            (CiLane::Tier1, 34, 12),
-            (CiLane::Tier2, 23, 16),
-            (CiLane::Tier2Nightly, 57, 42),
+            (CiLane::Tier1, 35, 13),
+            (CiLane::Tier2, 24, 17),
+            (CiLane::Tier2Nightly, 58, 43),
             (CiLane::Merge, 54, 9),
         ];
         for (lane, want_cells, want_coords) in documented {
@@ -1566,12 +1572,12 @@ _tier-build:
         // tier-3 row was only ever checked for its coordinates.
         let total_cells = all_runtime_cells().count();
         assert_eq!(
-            total_cells, 315,
-            "the table's tier-3 cell count (315) is stale; recomputed {total_cells}"
+            total_cells, 316,
+            "the table's tier-3 cell count (316) is stale; recomputed {total_cells}"
         );
         assert_eq!(
-            total_coords, 58,
-            "the table's tier-3 denominator (58 coordinates) is stale; recomputed \
+            total_coords, 59,
+            "the table's tier-3 denominator (59 coordinates) is stale; recomputed \
              {total_coords}"
         );
     }

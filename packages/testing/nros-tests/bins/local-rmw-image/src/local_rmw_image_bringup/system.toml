@@ -1,0 +1,23 @@
+# GitHub #7695 -- one image on the local-only backend. Its endpoints are all
+# in this image, so it links no network stack and opens no socket; the
+# backend sizes its storage from system.contract.yaml beside this file.
+# `tests/local_rmw_image_e2e.rs` runs it.
+
+[system]
+name = "local_rmw_image"
+rmw = "local"
+domain_id = 0
+
+[[component]]
+pkg = "local_rmw_image"
+class = "local_rmw_image::LocalLoopback"
+name = "loopback"
+
+[[component]]
+pkg = "local_rmw_caller"
+class = "local_rmw_caller::Caller"
+name = "caller"
+
+[image.linux]
+board = "linux"
+producers = false

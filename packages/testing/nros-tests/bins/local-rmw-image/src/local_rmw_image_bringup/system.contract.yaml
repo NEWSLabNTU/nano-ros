@@ -1,0 +1,31 @@
+# GitHub #7695 -- what the local-only backend sizes its storage from: one ring
+# per subscription at its stated depth, one slot per publisher, server and
+# client, and a slot as large as the largest message (Int32 and AddTwoInts are
+# both bounded).
+nodes:
+  loopback:
+    pub:
+      count_out: { qos: { durability: volatile } }
+    sub:
+      # The node hears its own publisher: feedback, so the input is sampled.
+      count_in:
+        sampled: true
+        qos: { history: keep_last, depth: 10 }
+    srv:
+      add_two_ints: {}
+
+  caller:
+    cli:
+      add_two_ints: {}
+
+topics:
+  /count:
+    type: std_msgs/msg/Int32
+    pub: [loopback/count_out]
+    sub: [loopback/count_in]
+
+services:
+  /add_two_ints:
+    type: example_interfaces/srv/AddTwoInts
+    server: [loopback/add_two_ints]
+    client: [caller/add_two_ints]

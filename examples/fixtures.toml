@@ -241,6 +241,20 @@ bringup = "src/demo_bringup"
 image = "linux_peer_loopback"
 target_dir = "target-fixtures/linux-peer-loopback"
 
+# GitHub #7695 -- one image on the local-only backend (`rmw = "local"`): a
+# publisher and subscription on one topic and a service server and client,
+# all in one node, delivered inside the image with no socket at all.
+# Consumed by tests/local_rmw_image_e2e.rs.
+[[workspace_fixture]]
+id = "local-rmw-image"
+platform = "linux"
+lang = "rust"
+rmw = "local"
+dir = "packages/testing/nros-tests/bins/local-rmw-image"
+bringup = "src/local_rmw_image_bringup"
+image = "linux"
+target_dir = "target"
+
 # phase-263 A4 (Track D) — the cross-process Fibonacci action round-trip. The combined
 # showcase wires fibonacci_server + fibonacci_client into one entry, but in-process
 # node-to-node delivery does not happen (issue 0096), so the runtime round-trip runs the

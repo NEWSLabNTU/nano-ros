@@ -191,6 +191,10 @@ pub fn register_linked_rmw() {
     {
         let _ = nros_rmw_cyclonedds_sys::register();
     }
+    #[cfg(feature = "rmw-local")]
+    {
+        let _ = nros_rmw_local::register();
+    }
 }
 
 /// phase-463 W2 -- `$NROS_CENSUS_OUT`, the census switch, as this funnel sees

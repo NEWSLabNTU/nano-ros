@@ -83,6 +83,7 @@ fn rmw_str(r: MR) -> &'static str {
         MR::Cyclonedds => "cyclone",
         MR::Xrce => "xrce",
         MR::Uorb => "uorb",
+        MR::Local => "local",
     }
 }
 
@@ -93,6 +94,10 @@ fn is_pubsub_cell(c: &MCell) -> bool {
         && matches!(c.kind, MK::Example)
         && matches!(c.workload, MW::Pubsub)
         && matches!(c.tier, MT::Runtime)
+        // GitHub #7695 -- a cell another test answers (the local backend's
+        // one-image cell) is not a pair this file runs.
+        && nros_tests::matrix::consumer_of(c)
+            == Some(nros_tests::matrix::Consumer::LinuxExamplePubsub)
 }
 
 /// The `(lang, rmw)` pairs the `#[case]`s below declare. The tripwire asserts
@@ -254,6 +259,7 @@ fn run_cell(cell: &MCell) {
             (1, true)
         }
         MR::Uorb => nros_tests::unmet!("uorb has no native pubsub example cell"),
+        MR::Local => nros_tests::unmet!("local has no native pubsub example cell"),
     };
 
     // Listener first, so its subscription is live before the talker publishes.

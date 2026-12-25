@@ -54,6 +54,7 @@ RMW backend has at least one measured row.
 | xrce | zephyr | expected: no stamp, as on linux | unknown | not measured: no Zephyr XRCE image has a stamp observer |
 | xrce | freertos | expected: no stamp, as on linux | unknown | not measured: no FreeRTOS XRCE image has a stamp observer |
 | uorb | px4 | expected: none: the backend has no take-with-info entry, so no `MessageInfo` reaches a subscriber | unknown | not measured: the backend runs only inside PX4, and no PX4 SITL cell reads a subscriber's `MessageInfo` |
+| local | linux | expected: none: the backend has no take-with-info entry, so no `MessageInfo` reaches a subscriber (its own publish time is kept only for lifespan) | unknown | not measured: no `MessageInfo` reaches a subscriber to read a stamp from |
 <!-- source-timestamp-table:end -->
 
 ## What the measurements found

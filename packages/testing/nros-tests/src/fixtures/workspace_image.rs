@@ -159,6 +159,9 @@ const fn rmw_suffix(rmw: Rmw) -> Option<&'static str> {
         Rmw::Xrce => Some("_xrce"),
         Rmw::Cyclonedds => Some("_cyclonedds"),
         Rmw::Uorb => None,
+        // GitHub #7695 -- no language workspace has a local-backend image;
+        // its cell is the `local-rmw-image` bin.
+        Rmw::Local => None,
     }
 }
 
@@ -174,7 +177,9 @@ const fn workspace_of(lang: Lang) -> Option<&'static str> {
 
 /// A pair cell is an `Example` cell whose workload has two roles.
 pub fn is_pair_cell(cell: &Cell) -> bool {
-    cell.kind == Kind::Example && PairRole::of(cell.workload).is_some()
+    // GitHub #7695 -- a local-backend cell is ONE image that talks to itself,
+    // so it has no talker and listener images to pair.
+    cell.kind == Kind::Example && PairRole::of(cell.workload).is_some() && cell.rmw != Rmw::Local
 }
 
 /// Where one role of a pair cell lives.
@@ -485,6 +490,12 @@ fn resolve_zephyr(cell: &Cell, img: &WorkspaceImage) -> TestResult<PathBuf> {
         Rmw::Uorb => {
             return Err(TestError::BuildFailed(format!(
                 "{} is a uORB cell; zephyr has no uORB images",
+                img.qualified()
+            )));
+        }
+        Rmw::Local => {
+            return Err(TestError::BuildFailed(format!(
+                "{} is a local-backend cell; no zephyr image selects it yet",
                 img.qualified()
             )));
         }
