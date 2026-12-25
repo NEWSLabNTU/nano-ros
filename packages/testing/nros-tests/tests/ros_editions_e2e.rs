@@ -25,7 +25,7 @@
 
 use std::{path::PathBuf, process::Command, time::Duration};
 
-use nros_tests::ros_env::{self, DockerRosEnv, Rmw, RosPeer};
+use nros_tests::ros_env::{self, DockerRosEnv, Rmw, RosEnv as _, RosPeer};
 use rstest::rstest;
 
 #[derive(Copy, Clone, Debug)]
@@ -277,4 +277,89 @@ fn ros_edition_interop(#[case] rmw: Rmw, #[case] workload: Workload, #[case] dir
             );
         }
     }
+}
+
+/// The `Topic type hash` each node states for `topic`, from
+/// `ros2 topic info -v`: `(node, hash)` per endpoint.
+fn endpoint_hashes(info: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut node = None;
+    for line in info.lines().map(str::trim) {
+        if let Some(n) = line.strip_prefix("Node name: ") {
+            node = Some(n.to_string());
+        } else if let Some(h) = line.strip_prefix("Topic type hash: ") {
+            if let Some(n) = node.take() {
+                out.push((n, h.to_string()));
+            }
+        }
+    }
+    out
+}
+
+// GitHub #7703 -- the endpoints the RUNTIME declares (rosout, parameter
+// events, the parameter services) state the type hash a stock peer of the
+// edition computes, so stock tools see and reach them. On Jazzy they stated
+// Humble's placeholder: a stock subscriber's exact key never met the
+// publisher, and `ros2 param` never reached a service.
+//
+// Compared against what the stock CLI node itself states for the same topic,
+// so the test holds on every edition without spelling a hash.
+#[test]
+fn zenoh_runtime_endpoints_answer_stock_tools() {
+    let lane = Lane::setup(Zenoh, "talker");
+    let _talker =
+        ros_env::spawn_process(lane.nano_cmd(&[]), "nano-talker").expect("spawn nano talker");
+    // The talker is up once a stock node lists it.
+    let nodes = (0..20)
+        .find_map(|_| {
+            let out = lane
+                .env
+                .run_text(&nros_tests::ros2::ros2_query_cmd("true", 10, "node list"))
+                .unwrap_or_default();
+            if out.lines().any(|l| l.trim() == "/talker") {
+                Some(out)
+            } else {
+                std::thread::sleep(Duration::from_millis(500));
+                None
+            }
+        })
+        .expect("a stock `ros2 node list` lists /talker");
+    assert!(nodes.contains("/talker"));
+
+    for topic in ["/rosout", "/parameter_events"] {
+        let info = lane
+            .env
+            .run_text(&nros_tests::ros2::ros2_query_cmd(
+                "true",
+                15,
+                &format!("topic info -v {topic}"),
+            ))
+            .expect("ros2 topic info");
+        let hashes = endpoint_hashes(&info);
+        let ours = hashes
+            .iter()
+            .find(|(n, _)| n == "talker")
+            .unwrap_or_else(|| panic!("no /talker endpoint on {topic}:\n{info}"));
+        let stock = hashes
+            .iter()
+            .find(|(n, _)| n != "talker")
+            .unwrap_or_else(|| panic!("no stock endpoint on {topic}:\n{info}"));
+        assert_eq!(
+            ours.1, stock.1,
+            "the nano-ros node states another type hash on {topic} than the stock node:\n{info}"
+        );
+    }
+
+    let params = lane
+        .env
+        .run_text(&nros_tests::ros2::ros2_query_cmd(
+            "true",
+            20,
+            "param list /talker",
+        ))
+        .expect("ros2 param list");
+    assert!(
+        params.contains("use_sim_time"),
+        "a stock `ros2 param list` did not reach the nano-ros parameter services:\n{params}"
+    );
 }

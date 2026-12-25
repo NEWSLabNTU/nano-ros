@@ -26,6 +26,27 @@ pub trait TopicKeyExpr {
     fn to_key_wildcard<const N: usize>(&self) -> heapless::String<N>;
 }
 
+/// The type hash this build's ROS edition keys `type_name` with, where a
+/// caller stated `stated`.
+///
+/// From Iron on, `stated`, except that Humble's placeholder on a type the
+/// runtime itself declares (rosout, parameters, lifecycle, the clock,
+/// diagnostics, the E2E companion) becomes that type's REP-2011 hash: those
+/// endpoints use the runtime's committed Humble messages. On Humble, `stated`.
+// GitHub #7703 -- every key and graph token this backend writes takes its
+// hash from here, so no endpoint states the placeholder to a Jazzy peer.
+pub(crate) fn wire_type_hash<'a>(type_name: &str, stated: &'a str) -> &'a str {
+    #[cfg(any(feature = "ros-iron", feature = "ros-jazzy"))]
+    {
+        nros_rmw::type_hash::edition_hash(type_name, stated)
+    }
+    #[cfg(not(any(feature = "ros-iron", feature = "ros-jazzy")))]
+    {
+        let _ = type_name;
+        stated
+    }
+}
+
 /// Issue 2694 -- write `t`'s full topic key into `key`, reporting overflow.
 fn write_topic_key<const N: usize>(
     t: &TopicInfo<'_>,
@@ -50,7 +71,7 @@ fn write_topic_key<const N: usize>(
             t.domain_id,
             topic_stripped,
             DdsTypeName(t.type_name),
-            t.type_hash
+            wire_type_hash(t.type_name, t.type_hash)
         ),
     );
     r
@@ -167,7 +188,7 @@ impl ServiceKeyExpr for ServiceInfo<'_> {
                 self.domain_id,
                 service_stripped,
                 DdsTypeName(self.type_name),
-                self.type_hash
+                wire_type_hash(self.type_name, self.type_hash)
             ),
         );
         key

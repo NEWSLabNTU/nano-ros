@@ -62,6 +62,8 @@ pub mod companion;
 // GitHub #7556 -- the companion message's byte layout, ungated: the build's
 // sizing reads it without the runtime.
 pub mod companion_layout;
+// GitHub #7703 -- the hash a type is keyed with for the backend's ROS edition.
+pub mod type_hash;
 
 // Phase 108 — status-event surface.
 pub use event::{

@@ -171,6 +171,18 @@ rmw-slot-producers:
 rmw-slot-table:
     @python3 scripts/gen-rmw-slot-table.py --check
 
+# GitHub #7703 -- the type hashes the runtime states for its OWN endpoints
+# (rosout, parameters, lifecycle, clock, diagnostics, the E2E companion) on
+# Iron and later are a table GENERATED from the committed Jazzy edition
+# snapshot. A regenerated snapshot that moves a hash fails here until the
+# table is regenerated. Buildless.
+[private]
+[metadata("topic", "abi-mirrors")]
+[metadata("family", "abi-mirrors")]
+[metadata("guideline", "none", "a generated table's staleness (GitHub #7703); no guideline states it")]
+runtime-type-hashes:
+    @python3 scripts/gen-runtime-type-hashes.py --check
+
 # Phase 247 W1 (issue 0050) — image-level weak-symbol gate: assert each
 # override-default weak symbol is STRONG-overridden in the final linked images
 # (firmware ELFs / executables), not silently left weak. Needs prebuilt
