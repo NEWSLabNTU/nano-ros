@@ -10,6 +10,28 @@ use nros_serdes::{CdrReader, CdrWriter, DeserError, Deserialize, SerError, Seria
 /// Nanoseconds per second
 const NANOS_PER_SEC: i64 = 1_000_000_000;
 
+/// Split a signed nanosecond count into the ROS `(sec, nanosec)` form:
+/// `sec` is the FLOOR of the seconds and `nanosec` is in `[0, 1e9)`, as
+/// `builtin_interfaces` normalises, so `-1.5 s` is `(-2, 500_000_000)` and
+/// `sec * 1e9 + nanosec` gives the count back.
+///
+/// A count whose seconds fall outside `i32` saturates to the nearest
+/// representable value (`i32::MIN` s + 0 ns, or `i32::MAX` s + 999_999_999 ns)
+/// instead of wrapping.
+// GitHub #7801 -- `Time::from_nanos` used `%` (a negative remainder cast to
+// u32 wrapped past 1e9), and `Duration::from_nanos` took its absolute value
+// (-1.5 s came back as -0.5 s). Every signed conversion goes through here.
+const fn split_nanos(nanos: i64) -> (i32, u32) {
+    let sec = nanos.div_euclid(NANOS_PER_SEC);
+    if sec < i32::MIN as i64 {
+        return (i32::MIN, 0);
+    }
+    if sec > i32::MAX as i64 {
+        return (i32::MAX, (NANOS_PER_SEC - 1) as u32);
+    }
+    (sec as i32, nanos.rem_euclid(NANOS_PER_SEC) as u32)
+}
+
 /// Split a float seconds value into (sec, nanosec) without using `f64::floor()`/`f64::abs()`
 /// which require `std`. Uses integer truncation with correction for negative values.
 fn split_secs_f64(secs: f64) -> (i32, u32) {
@@ -87,9 +109,11 @@ impl Time {
     }
 
     /// Create a Time from nanoseconds since epoch
+    ///
+    /// A negative count is before the epoch: `sec` is the floor and
+    /// `nanosec` stays in `[0, 1e9)`. Seconds outside `i32` saturate.
     pub const fn from_nanos(nanos: i64) -> Self {
-        let sec = (nanos / NANOS_PER_SEC) as i32;
-        let nanosec = (nanos % NANOS_PER_SEC) as u32;
+        let (sec, nanosec) = split_nanos(nanos);
         Self { sec, nanosec }
     }
 
@@ -232,16 +256,20 @@ impl Duration {
     }
 
     /// Create a Duration from milliseconds
+    ///
+    /// Normalised as [`Duration::from_nanos`]; seconds outside `i32` saturate.
     pub const fn from_millis(millis: i64) -> Self {
-        let sec = (millis / 1000) as i32;
-        let nanosec = ((millis % 1000) * 1_000_000) as u32;
+        let (sec, nanosec) = split_nanos(millis.saturating_mul(1_000_000));
         Self { sec, nanosec }
     }
 
     /// Create a Duration from nanoseconds
+    ///
+    /// A negative duration keeps `nanosec` in `[0, 1e9)` with `sec` the
+    /// floor, as ROS normalises: `-1.5 s` is `sec = -2, nanosec = 500_000_000`.
+    /// Seconds outside `i32` saturate.
     pub const fn from_nanos(nanos: i64) -> Self {
-        let sec = (nanos / NANOS_PER_SEC) as i32;
-        let nanosec = (nanos % NANOS_PER_SEC).unsigned_abs() as u32;
+        let (sec, nanosec) = split_nanos(nanos);
         Self { sec, nanosec }
     }
 
@@ -493,6 +521,59 @@ mod tests {
         let secs = duration.to_secs_f64();
         assert!((secs - 2.25).abs() < 0.000001);
     }
+
+    /// A negative count splits as ROS normalises it: `sec` the floor,
+    /// `nanosec` in `[0, 1e9)`, and the count comes back unchanged.
+    #[test]
+    fn a_negative_count_splits_with_the_floor_and_round_trips() {
+        for n in [
+            -1i64,
+            -999_999_999,
+            -1_000_000_000,
+            -1_000_000_001,
+            -1_500_000_000,
+            1_500_000_000,
+            i32::MIN as i64 * 1_000_000_000,
+            i32::MAX as i64 * 1_000_000_000 + 999_999_999,
+        ] {
+            let t = Time::from_nanos(n);
+            let d = Duration::from_nanos(n);
+            assert!(t.nanosec < 1_000_000_000, "{n}: {t:?}");
+            assert_eq!((t.sec, t.nanosec), (d.sec, d.nanosec), "{n}");
+            assert_eq!(t.to_nanos(), n, "{n}");
+            assert_eq!(d.to_nanos(), n, "{n}");
+        }
+        assert_eq!(Time::from_nanos(-1), Time::new(-1, 999_999_999));
+        assert_eq!(
+            Duration::from_nanos(-1_500_000_000),
+            Duration::new(-2, 500_000_000)
+        );
+        assert_eq!(
+            Duration::from_millis(-1_500),
+            Duration::new(-2, 500_000_000)
+        );
+        assert_eq!(Duration::from_millis(-1_500).to_nanos(), -1_500_000_000);
+    }
+
+    /// Seconds outside `i32` saturate instead of wrapping.
+    #[test]
+    fn a_count_beyond_the_seconds_range_saturates() {
+        let min = (i32::MIN, 0);
+        let max = (i32::MAX, 999_999_999);
+        for (n, want) in [
+            (i64::MIN, min),
+            (i32::MIN as i64 * 1_000_000_000 - 1, min),
+            (i64::MAX, max),
+            ((i32::MAX as i64 + 1) * 1_000_000_000, max),
+        ] {
+            let t = Time::from_nanos(n);
+            assert_eq!((t.sec, t.nanosec), want, "{n}");
+            let d = Duration::from_nanos(n);
+            assert_eq!((d.sec, d.nanosec), want, "{n}");
+        }
+        let d = Duration::from_millis(i64::MIN);
+        assert_eq!((d.sec, d.nanosec), min);
+    }
 }
 
 // =============================================================================
@@ -520,9 +601,41 @@ mod verification {
         let nanos: i64 = kani::any();
         // Constrain to tractable range for CBMC (i64 div/mod is expensive)
         // Still covers multi-second values to exercise the div/mod logic
-        kani::assume(nanos >= 0 && nanos <= 10_000_000_000);
+        kani::assume(nanos >= -10_000_000_000 && nanos <= 10_000_000_000);
         let dur = Duration::from_nanos(nanos);
         assert_eq!(dur.to_nanos(), nanos);
+    }
+
+    #[kani::proof]
+    fn duration_from_millis_is_normalised() {
+        let millis: i64 = kani::any();
+        kani::assume(millis >= -10_000_000 && millis <= 10_000_000);
+        let dur = Duration::from_millis(millis);
+        assert!(dur.nanosec < NANOS_PER_SEC as u32);
+        assert_eq!(dur.to_nanos(), millis * 1_000_000);
+    }
+
+    /// Outside the `i32` seconds range the split saturates, and `nanosec`
+    /// stays in range.
+    #[kani::proof]
+    fn from_nanos_saturates_outside_the_seconds_range() {
+        let nanos: i64 = kani::any();
+        // A window either side of each edge of the i32 seconds range keeps
+        // CBMC's i64 div/mod tractable while crossing both edges.
+        let low = i32::MIN as i64 * NANOS_PER_SEC;
+        let high = (i32::MAX as i64 + 1) * NANOS_PER_SEC;
+        kani::assume(
+            (nanos >= low - 10_000_000_000 && nanos <= low + 10_000_000_000)
+                || (nanos >= high - 10_000_000_000 && nanos <= high + 10_000_000_000),
+        );
+        let (sec, nanosec) = split_nanos(nanos);
+        assert!(nanosec < NANOS_PER_SEC as u32);
+        if nanos < low {
+            assert_eq!((sec, nanosec), (i32::MIN, 0));
+        }
+        if nanos >= high {
+            assert_eq!((sec, nanosec), (i32::MAX, (NANOS_PER_SEC - 1) as u32));
+        }
     }
 
     #[kani::proof]
@@ -566,9 +679,8 @@ mod verification {
     fn time_from_nanos_no_panic() {
         let nanos: i64 = kani::any();
         // Constrain to tractable range for CBMC (i64 div/mod is expensive)
-        // NOTE: Negative nanos cause nanosec wrapping (known bug — Time::from_nanos
-        // lacks .unsigned_abs() unlike Duration::from_nanos). Constrain to >= 0.
-        kani::assume(nanos >= 0 && nanos <= 10_000_000_000);
+        // Negative counts included: before the epoch (GitHub #7801).
+        kani::assume(nanos >= -10_000_000_000 && nanos <= 10_000_000_000);
         let time = Time::from_nanos(nanos);
         // nanosec must always be in valid range
         assert!(time.nanosec < NANOS_PER_SEC as u32);
@@ -578,7 +690,7 @@ mod verification {
     fn time_roundtrip_nanos() {
         let nanos: i64 = kani::any();
         // Constrain to tractable range for CBMC (i64 div/mod is expensive)
-        kani::assume(nanos >= 0 && nanos <= 10_000_000_000);
+        kani::assume(nanos >= -10_000_000_000 && nanos <= 10_000_000_000);
         let time = Time::from_nanos(nanos);
         assert_eq!(time.to_nanos(), nanos);
     }
