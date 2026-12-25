@@ -269,6 +269,31 @@ pub unsafe extern "C" fn rclc_e2e_companion_set_fault_callback(
     }
 }
 
+/// Mark this image's time base valid or invalid, for every E2E age check.
+///
+/// A clock that reads a plausible date can still be wrong: not yet
+/// synchronised, or just stepped. While the time base is invalid, every
+/// message age is unknown, so a subscription with a latency bound reads each
+/// message as late: reported, never passed. That covers companion frames and
+/// nano-ros's own frames. Call it again with `true` once the time base is
+/// trusted. Valid by default.
+///
+/// Returns `RCL_RET_UNSUPPORTED` without the `safety-e2e` capability.
+// GitHub #7720.
+#[unsafe(no_mangle)]
+pub extern "C" fn rclc_e2e_set_time_base_valid(valid: bool) -> rcl_ret_t {
+    #[cfg(feature = "safety-e2e")]
+    {
+        nros_rmw::set_time_base_valid(valid);
+        RCL_RET_OK
+    }
+    #[cfg(not(feature = "safety-e2e"))]
+    {
+        let _ = valid;
+        RCL_RET_UNSUPPORTED
+    }
+}
+
 #[cfg(all(test, feature = "safety-e2e"))]
 mod tests {
     extern crate std;
@@ -279,6 +304,17 @@ mod tests {
         vec,
         vec::Vec,
     };
+
+    // GitHub #7720.
+    #[test]
+    fn the_time_base_setter_reaches_the_age_check() {
+        assert_eq!(rclc_e2e_set_time_base_valid(false), RCL_RET_OK);
+        assert!(!nros_rmw::time_base_valid());
+        let now = nros_rmw::FRESHNESS_STAMP_FLOOR_NS + 86_400_000_000_000;
+        assert_eq!(nros_rmw::frame_age_ms(now - 5_000_000, now), None);
+        assert_eq!(rclc_e2e_set_time_base_valid(true), RCL_RET_OK);
+        assert_eq!(nros_rmw::frame_age_ms(now - 5_000_000, now), Some(5));
+    }
 
     #[test]
     fn the_table_is_checked_installed_and_cleared() {

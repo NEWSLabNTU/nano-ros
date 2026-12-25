@@ -5925,6 +5925,20 @@ rcl_ret_t rclc_e2e_companion_set_fault_callback(rclc_e2e_companion_fault_callbac
                                                 void *context);
 
 /**
+ * Mark this image's time base valid or invalid, for every E2E age check.
+ *
+ * A clock that reads a plausible date can still be wrong: not yet
+ * synchronised, or just stepped. While the time base is invalid, every
+ * message age is unknown, so a subscription with a latency bound reads each
+ * message as late: reported, never passed. That covers companion frames and
+ * nano-ros's own frames. Call it again with `true` once the time base is
+ * trusted. Valid by default.
+ *
+ * Returns `RCL_RET_UNSUPPORTED` without the `safety-e2e` capability.
+ */
+NROS_PUBLIC rcl_ret_t rclc_e2e_set_time_base_valid(bool valid);
+
+/**
  * Register a callback for `NROS_EVENT_LIVELINESS_CHANGED` — upstream
  * `RMW_EVENT_LIVELINESS_CHANGED`. Fires when a matched publisher starts or
  * stops asserting its liveliness; observed as the executor polls the

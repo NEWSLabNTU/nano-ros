@@ -1,0 +1,5 @@
+{
+  "key": "rust:set_time_base_valid",
+  "verdict": "extension",
+  "why": "GitHub #7720: mark the image's time base valid or invalid for every E2E age check (companion frames and nano-ros's own frames); no ROS 2 counterpart. While it is invalid every age is unknown, so a subscription with a latency bound reads each message as late: reported, never passed."
+}

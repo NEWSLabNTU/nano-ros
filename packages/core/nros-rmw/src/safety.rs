@@ -224,17 +224,47 @@ pub enum ValidatedTake {
 /// and has no judgeable age, rather than an age of fifty-odd years.
 pub const FRESHNESS_STAMP_FLOOR_NS: i64 = 1_577_836_800_000_000_000;
 
+/// Whether this image's time base is valid: `true` until the application or
+/// board says otherwise with [`set_time_base_valid`].
+static TIME_BASE_VALID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
+
+/// Mark this image's time base valid or invalid, for every E2E age check in
+/// the process.
+///
+/// A receiver clock that reads a plausible date can still be wrong: not yet
+/// synchronised, or just stepped. While the time base is invalid, every
+/// message age is unknown ([`frame_age_ms`] is `None`), so a subscription with
+/// a latency bound reads the message as `late`: reported, never passed. Call
+/// it again with `true` once the time base is trusted; the next message is
+/// judged normally. Valid by default.
+// GitHub #7720.
+pub fn set_time_base_valid(valid: bool) {
+    TIME_BASE_VALID.store(valid, core::sync::atomic::Ordering::Release);
+}
+
+/// Whether the time base is valid ([`set_time_base_valid`]).
+pub fn time_base_valid() -> bool {
+    TIME_BASE_VALID.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// Whether a stamp and a receive time can be compared: the time base is valid
+/// and both are wall-clock times.
+fn ages_judgeable(stamp_ns: i64, now_ns: i64) -> bool {
+    time_base_valid() && stamp_ns >= FRESHNESS_STAMP_FLOOR_NS && now_ns >= FRESHNESS_STAMP_FLOOR_NS
+}
+
 /// The age in ms of a message stamped at `stamp_ns` and received at
 /// `now_ns`, both in ns since the Unix epoch.
 ///
-/// `None` when either side has no wall clock: `now_ns` is 0 or below the
-/// floor (the receiver has none), or `stamp_ns` is below
+/// `None` when the time base is invalid ([`set_time_base_valid`]), or when
+/// either side has no wall clock: `now_ns` is 0 or below the floor (the
+/// receiver has none), or `stamp_ns` is below
 /// [`FRESHNESS_STAMP_FLOOR_NS`] (the publisher had none). A stamp from the
 /// future is age 0 here; how far ahead it was ([`stamp_ahead_ms`]) decides,
 /// when the status is judged, whether that is clock skew or an unknown age.
 /// An age past `u32::MAX` ms saturates.
 pub fn frame_age_ms(stamp_ns: i64, now_ns: i64) -> Option<u32> {
-    if stamp_ns < FRESHNESS_STAMP_FLOOR_NS || now_ns < FRESHNESS_STAMP_FLOOR_NS {
+    if !ages_judgeable(stamp_ns, now_ns) {
         return None;
     }
     let age_ns = now_ns.saturating_sub(stamp_ns).max(0) as u64;
@@ -247,10 +277,11 @@ pub fn frame_age_ms(stamp_ns: i64, now_ns: i64) -> Option<u32> {
 pub const FUTURE_STAMP_TOLERANCE_MS: u32 = 1_000;
 
 /// How far `stamp_ns` is ahead of `now_ns`, in ms, rounded up (1 ns ahead is
-/// 1 ms); 0 when it is not ahead, or when either side has no wall clock (see
-/// [`frame_age_ms`]). Saturates at `u32::MAX`.
+/// 1 ms); 0 when it is not ahead, when either side has no wall clock, or
+/// when the time base is invalid (see [`frame_age_ms`]). Saturates at
+/// `u32::MAX`.
 pub fn stamp_ahead_ms(stamp_ns: i64, now_ns: i64) -> u32 {
-    if stamp_ns < FRESHNESS_STAMP_FLOOR_NS || now_ns < FRESHNESS_STAMP_FLOOR_NS {
+    if !ages_judgeable(stamp_ns, now_ns) {
         return 0;
     }
     let ahead_ns = stamp_ns.saturating_sub(now_ns).max(0) as u64;
