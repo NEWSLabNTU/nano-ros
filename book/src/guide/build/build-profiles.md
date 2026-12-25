@@ -118,6 +118,27 @@ cmake --preset linux \
 
 An unrecognized build type is an error, never a guess.
 
+### Change the optimisation level
+
+To build one image at another optimisation level and keep the rest of its
+profile, state `opt_level` on its `[image.<id>]`:
+
+```toml
+[image.mps2]
+board = "mps2-an385-baremetal"
+profile = "nros-minsizerel"
+opt_level = "z"
+```
+
+It takes what cargo's `opt-level` takes: `0`, `1`, `2`, `3`, `"s"` or `"z"`.
+The level applies to every profile the image may build with, on all three
+build roads, and build scripts compiling C see it as `OPT_LEVEL`.
+
+A `CARGO_PROFILE_NROS_*_OPT_LEVEL` variable does not do this. nano-ros
+defines its `nros-*` profiles where cargo ranks them above the environment, so
+such a variable would be ignored, and the build stops instead and names the
+setting to use.
+
 ### Use a profile of your own
 
 Name any profile. When the name is not one of the `nros-*` profiles, you own

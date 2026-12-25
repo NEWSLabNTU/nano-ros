@@ -273,6 +273,13 @@ pub struct LeafSystem {
     /// `[image.<id>] profile` (over `[image_defaults]`), as written: a cargo
     /// profile or a CMake build type. `None` when the image names none.
     pub profile: Option<String>,
+    // GitHub #7712.
+    /// `[image.<id>] opt_level` (over `[image_defaults]`), as written: a TOML
+    /// integer reaches here as its decimal text. The optimisation level every
+    /// cargo profile the image may build at is given; the CLI checks the value
+    /// against what cargo accepts. `None` when the image states none, so the
+    /// profile's own level applies.
+    pub opt_level: Option<String>,
     // RFC-0144 D2.
     /// `[image.<id>] link` (over `[image_defaults]`). `None` when the image
     /// states none, so the board's default (static) applies.
@@ -761,6 +768,21 @@ fn str_key(t: Option<&toml::Table>, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `opt_level` of table `at`, as written: a string, or an integer as its
+/// decimal text (cargo takes `opt-level = 3` and `opt-level = "s"`). Which
+/// values cargo accepts is `nros-cargo-profile`'s answer, asked by the CLI.
+fn opt_level_key(t: Option<&toml::Table>, file: &Path, at: &str) -> Result<Option<String>, String> {
+    match t.and_then(|t| t.get("opt_level")) {
+        None => Ok(None),
+        Some(toml::Value::String(s)) => Ok(Some(s.clone())),
+        Some(toml::Value::Integer(i)) => Ok(Some(i.to_string())),
+        Some(v) => Err(format!(
+            "{}: `[{at}] opt_level` must be a string or an integer, got {v}",
+            file.display()
+        )),
+    }
+}
+
 fn u32_key(t: Option<&toml::Table>, key: &str, file: &Path) -> Result<Option<u32>, String> {
     let Some(v) = t.and_then(|t| t.get(key)) else {
         return Ok(None);
@@ -1037,6 +1059,10 @@ fn image_system(
     let framework = pick("framework");
     let entry_shape = pick("entry_shape");
     let profile = pick("profile");
+    let opt_level = match opt_level_key(image, path, &format!("image.{id}"))? {
+        Some(v) => Some(v),
+        None => opt_level_key(defaults, path, "image_defaults")?,
+    };
     let link = pick("link")
         .map(|s| crate::link_mode::LinkMode::parse(&s))
         .transpose()
@@ -1267,6 +1293,7 @@ fn image_system(
         framework,
         entry_shape,
         profile,
+        opt_level,
         link,
         build_cmake_args,
         rmw,
@@ -1928,6 +1955,40 @@ locator = "tcp/10.0.2.2:9800"
              [image.i]\nboard = \"linux\"\nnode_interfaces = \"none\"\n",
         );
         assert!(l.features.is_empty(), "image over defaults");
+    }
+
+    /// `opt_level` is read as written, a string or an integer, the image's
+    /// over `[image_defaults]`; another TOML type is refused.
+    #[test]
+    fn the_opt_level_is_read_as_written() {
+        let at = |rest: &str| {
+            let d = leaf(&[
+                ("Cargo.toml", CARGO),
+                ("system.toml", &format!("[system]\nname = \"t\"\n{rest}")),
+            ]);
+            read_image(d.path(), "i")
+        };
+        let img = "[image.i]\nboard = \"linux\"\n";
+        assert_eq!(at(img).unwrap().unwrap().opt_level, None);
+        let l = at(&format!("{img}opt_level = \"z\"\n")).unwrap().unwrap();
+        assert_eq!(l.opt_level.as_deref(), Some("z"));
+        let l = at(&format!("{img}opt_level = 3\n")).unwrap().unwrap();
+        assert_eq!(l.opt_level.as_deref(), Some("3"));
+        let l = at(&format!("[image_defaults]\nopt_level = \"s\"\n{img}"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(l.opt_level.as_deref(), Some("s"), "the defaults apply");
+        let l = at(&format!(
+            "[image_defaults]\nopt_level = \"s\"\n{img}opt_level = \"z\"\n"
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(l.opt_level.as_deref(), Some("z"), "the image wins");
+        let err = at(&format!("{img}opt_level = true\n")).unwrap_err();
+        assert!(
+            err.contains("`[image.i] opt_level` must be a string"),
+            "{err}"
+        );
     }
 
     /// Issue 2700 -- an image's own `features` (over `[image_defaults]`) join

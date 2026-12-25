@@ -354,6 +354,24 @@ pub struct ImageBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
 
+    // GitHub #7712.
+    /// `opt_level = 0 | 1 | 2 | 3 | "s" | "z"`: the optimisation level this
+    /// image's Rust is compiled at, whichever profile it builds with.
+    ///
+    /// Put over every profile the image may select (`dev`, `release` and each
+    /// nano-ros preset) by `nros_cargo_profile::profile_overrides`, on the
+    /// cargo road's `nros-cargo.toml` and on the image-env file the cmake and
+    /// west roads pass to cargo, so rustc compiles at it and every build script
+    /// is handed `OPT_LEVEL` with it. Absent ⇒ the profile's own level. A value
+    /// cargo does not accept is refused.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "de_opt_level",
+        serialize_with = "ser_opt_level"
+    )]
+    pub opt_level: Option<nros_cargo_profile::OptLevel>,
+
     /// Framework build-variant name — mapped onto Zephyr's own
     /// `prj_<buildtype>.conf` → `CONF_FILE_BUILD_TYPE` mechanism rather than a
     /// parallel axis (phase-383 W5.c). `autoware-safety-island`'s
@@ -577,6 +595,40 @@ fn refuse_retired_net<'de, D: serde::Deserializer<'de>>(
     ))
 }
 
+/// `opt_level` as written: an integer or a string, checked against what cargo
+/// accepts by the one table (`nros_cargo_profile::OptLevel`).
+fn de_opt_level<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<nros_cargo_profile::OptLevel>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        Int(i64),
+        Str(String),
+    }
+    let text = match Written::deserialize(d)? {
+        Written::Int(i) => i.to_string(),
+        Written::Str(s) => s,
+    };
+    nros_cargo_profile::OptLevel::parse(&text)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+/// `opt_level` as cargo spells it: `0`..`3` as integers, `"s"`/`"z"` as strings.
+fn ser_opt_level<S: serde::Serializer>(
+    v: &Option<nros_cargo_profile::OptLevel>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    match v.map(nros_cargo_profile::OptLevel::as_str) {
+        None => s.serialize_none(),
+        Some(t) => match t.parse::<i64>() {
+            Ok(i) => s.serialize_i64(i),
+            Err(_) => s.serialize_str(t),
+        },
+    }
+}
+
 fn refuse_retired_transport<'de, D: serde::Deserializer<'de>>(
     _: D,
 ) -> Result<super::cargo_metadata_schema::RetiredTable, D::Error> {
@@ -734,6 +786,8 @@ impl ImageBlock {
             serdes: pick(&self.serdes, &base.serdes),
             ros_edition: pick(&self.ros_edition, &base.ros_edition),
             profile: pick(&self.profile, &base.profile),
+            // Scalar: the image's own level, else the base's, like `profile`.
+            opt_level: self.opt_level.or(base.opt_level),
             variant: pick(&self.variant, &base.variant),
             // Scalar, so it replaces: a base naming an entry is a default for
             // the images that do not name one, and an image that does is
@@ -887,6 +941,36 @@ mod tests {
             Some("owned-spin")
         );
         assert!(toml::from_str::<ImageBlock>("frameworks = \"rtic\"\n").is_err());
+    }
+
+    /// `opt_level` parses as an integer or a string cargo accepts, the image's
+    /// wins over the base's, it serializes back to cargo's spelling, and a
+    /// level cargo does not accept is refused naming the choices.
+    #[test]
+    fn opt_level_parses_what_cargo_accepts_and_refuses_the_rest() {
+        use nros_cargo_profile::OptLevel;
+        assert_eq!(parse("board = \"linux\"\n").opt_level, None);
+        let z = parse("opt_level = \"z\"\n");
+        assert_eq!(z.opt_level, Some(OptLevel::Z));
+        let three = parse("opt_level = 3\n");
+        assert_eq!(three.opt_level, Some(OptLevel::O3));
+        assert_eq!(z.with_base(&three).opt_level, Some(OptLevel::Z));
+        assert_eq!(
+            ImageBlock::default().with_base(&three).opt_level,
+            Some(OptLevel::O3)
+        );
+        for img in [&z, &three] {
+            let back: ImageBlock = toml::from_str(&toml::to_string(img).unwrap()).unwrap();
+            assert_eq!(&back, img);
+        }
+        assert!(toml::to_string(&three).unwrap().contains("opt_level = 3"));
+        let err = toml::from_str::<ImageBlock>("opt_level = \"fast\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("\"fast\"") && err.contains("0, 1, 2, 3, \"s\", \"z\""),
+            "{err}"
+        );
     }
 
     /// Issue 1340 — `producers` parses, is unset by default, and a specific

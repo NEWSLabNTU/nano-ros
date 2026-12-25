@@ -306,20 +306,55 @@ pub fn run(args: Args) -> Result<()> {
             println!("{profile}");
         }
         Verb::Env(EnvArgs { profile, cmake }) => {
-            let vars: Vec<String> = nros_cargo_profile::env(&profile)
-                .into_iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect();
-            if cmake {
-                println!("{}", vars.join(";"));
-            } else {
-                for var in vars {
-                    println!("{var}");
-                }
-            }
+            print!("{}", env_lines(&profile, cmake, caller_env())?);
         }
     }
     Ok(())
+}
+
+/// The calling process's environment, as `(name, value)` text. Read here and
+/// nowhere else, so the refusal below sees what the caller set and nothing
+/// nano-ros composed for a child.
+pub(crate) fn caller_env() -> impl Iterator<Item = (String, String)> {
+    std::env::vars_os().map(|(k, v)| {
+        (
+            k.to_string_lossy().into_owned(),
+            v.to_string_lossy().into_owned(),
+        )
+    })
+}
+
+/// Refuse a `CARGO_PROFILE_*_OPT_LEVEL` variable in `caller_env` that cargo
+/// would ignore because nano-ros defines that preset key above the environment
+/// (`nros_cargo_profile::refuse_outranked`).
+pub(crate) fn refuse_outranked_profile_env(
+    caller_env: impl IntoIterator<Item = (String, String)>,
+) -> Result<()> {
+    nros_cargo_profile::refuse_outranked(caller_env).map_err(|e| eyre::eyre!("{e}"))
+}
+
+/// What `nros dev profile env` prints: the preset's definition, one
+/// `KEY=VALUE` per line, or `;`-joined on one line for cmake.
+///
+/// It is the cmake and west roads' configure-time call
+/// (`NanoRosCargoProfile.cmake`), so it is also where those roads refuse a
+/// `CARGO_PROFILE_*_OPT_LEVEL` variable the build would ignore, before the definition
+/// that outranks it is handed out.
+fn env_lines(
+    profile: &str,
+    cmake: bool,
+    caller_env: impl IntoIterator<Item = (String, String)>,
+) -> Result<String> {
+    refuse_outranked_profile_env(caller_env)?;
+    let vars: Vec<String> = nros_cargo_profile::env(profile)
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    Ok(if cmake {
+        format!("{}\n", vars.join(";"))
+    } else {
+        vars.iter().map(|v| format!("{v}\n")).collect()
+    })
 }
 
 #[cfg(test)]
@@ -355,6 +390,49 @@ mod tests {
         assert_eq!(find("release").unwrap().defined_by, "cargo");
         let err = find("nope").unwrap_err().to_string();
         assert!(err.contains("nros profile list"), "{err}");
+    }
+
+    /// The cmake and west roads' configure call refuses a preset key the
+    /// environment sets that cargo would ignore, naming the declared spelling,
+    /// and prints the definition when nothing is outranked (including when
+    /// the environment holds the definition it printed before).
+    #[test]
+    fn profile_env_refuses_an_outranked_variable() {
+        let env = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect()
+        };
+        let err = env_lines(
+            "nros-relwithdebinfo",
+            true,
+            env(&[("CARGO_PROFILE_NROS_MINSIZEREL_OPT_LEVEL", "z")]),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("`[image.<id>] opt_level = \"z\"`"), "{err}");
+
+        let ok = env_lines(
+            "nros-minsizerel",
+            true,
+            env(&[
+                ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "z"),
+                ("CARGO_PROFILE_NROS_MINSIZEREL_OPT_LEVEL", "s"),
+            ]),
+        )
+        .unwrap();
+        assert!(
+            ok.contains("CARGO_PROFILE_NROS_MINSIZEREL_OPT_LEVEL=s;"),
+            "{ok}"
+        );
+        assert_eq!(ok.lines().count(), 1, "{ok}");
+        let lines = env_lines("nros-minsizerel", false, Vec::new()).unwrap();
+        assert_eq!(
+            lines.lines().count(),
+            nros_cargo_profile::env("nros-minsizerel").len()
+        );
+        assert_eq!(env_lines("release", false, Vec::new()).unwrap(), "");
     }
 
     /// The JSON documents carry their schema names.
