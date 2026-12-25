@@ -2,7 +2,10 @@
 //!
 //! Timers provide periodic callbacks for time-based operations.
 
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_char, c_void},
+    ptr,
+};
 
 use crate::{
     clock::{rcl_clock_t, rclc_clock_state_t},
@@ -126,6 +129,14 @@ pub struct rcl_timer_t {
     /// Exactly one of `callback` / `info_callback` is set on an
     /// initialised timer. APPENDED, so every field above keeps its offset.
     pub info_callback: rclc_timer_callback_with_info_t,
+    // GitHub #7731.
+    /// The file of the init call that created the timer, as `__FILE__` gave
+    /// it through `<rclc/detail/call_site.h>`, or NULL when the call did not
+    /// come through that macro. A census files it as the timer's `source`.
+    /// APPENDED, so every field above keeps its offset.
+    pub source_file: *const c_char,
+    /// The line of that call; 0 with a NULL `source_file`.
+    pub source_line: u32,
 }
 
 impl Default for rcl_timer_t {
@@ -138,12 +149,29 @@ impl Default for rcl_timer_t {
             handle_id: usize::MAX,
             _executor: ptr::null_mut(),
             info_callback: None,
+            source_file: ptr::null(),
+            source_line: 0,
         }
     }
 }
 
 // Internal helper methods for executor
 impl rcl_timer_t {
+    /// The init call's `(file, line)`, when it came through the call-site
+    /// macro (GitHub #7731).
+    ///
+    /// # Safety
+    /// `source_file` is NULL or the static, NUL-terminated string the init
+    /// call staged.
+    #[cfg_attr(not(feature = "metadata-mode"), allow(dead_code))]
+    pub(crate) unsafe fn source(&self) -> Option<(&'static str, u32)> {
+        if self.source_file.is_null() {
+            return None;
+        }
+        let file = unsafe { CStr::from_ptr(self.source_file) }.to_str().ok()?;
+        Some((file, self.source_line))
+    }
+
     /// Get the callback function
     pub(crate) fn get_callback(&self) -> rcl_timer_callback_t {
         self.callback
@@ -400,6 +428,9 @@ unsafe fn timer_init_inner(
     callback: TimerCallback,
     autostart: bool,
 ) -> rcl_ret_t {
+    // Taken first, whatever happens next, so a stage this call does not use
+    // cannot reach a later creating call (`call_site`).
+    let call_site = crate::call_site::take();
     validate_not_null!(timer);
 
     let (callback, info_callback) = match callback {
@@ -435,6 +466,8 @@ unsafe fn timer_init_inner(
     timer.callback = callback;
     timer.info_callback = info_callback;
     timer.clock = clock;
+    // The staged pointer itself, still NUL-terminated and static.
+    (timer.source_file, timer.source_line) = call_site.unwrap_or((ptr::null(), 0));
     timer.state = if autostart {
         rclc_timer_state_t::RCLC_TIMER_STATE_RUNNING
     } else {

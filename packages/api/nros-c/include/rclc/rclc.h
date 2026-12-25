@@ -48,5 +48,8 @@
 /* The rcl spellings of the return codes (`RMW_RET_*`). Refuses to compile
  * beside a real `<rcl/types.h>`. */
 #include "rclc/detail/rcl_compat.h"
+/* Last: the creating macros wrap functions every header above declares, and
+ * must not reach those headers' own inline bodies. */
+#include "rclc/detail/call_site.h"
 
 #endif /* RCLC_H */

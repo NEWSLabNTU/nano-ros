@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 4
+reason = "C timer call site (#7731): the exported rclc_set_call_site that the creating macros call, reading the staged NUL-terminated __FILE__ back as a CStr, and the timer source() accessor the census reads"
+
+[[change]]
+crate = "nros-c"
+kind = "fn"
+from = 107
+delta = 1
+reason = "C timer call site (#7731): the exported rclc_set_call_site that the creating macros call, reading the staged NUL-terminated __FILE__ back as a CStr, and the timer source() accessor the census reads"
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 1
+reason = "C timer call site (#7731): the exported rclc_set_call_site that the creating macros call, reading the staged NUL-terminated __FILE__ back as a CStr, and the timer source() accessor the census reads"

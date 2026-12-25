@@ -82,6 +82,9 @@ struct State {
     /// naming only the resolved topic, while the row holds the topic as the
     /// code WROTE it, so the placement is attributed through this, not by name.
     joined_subscription: Option<JoinedSubscription>,
+    /// The creating call's source location a C or C++ binding staged
+    /// ([`SourceScope`]), filed on every row recorded while it is held.
+    staged_source: Option<(&'static str, u32)>,
 }
 
 /// See [`State::joined_subscription`].
@@ -98,6 +101,7 @@ fn state() -> &'static Mutex<State> {
         seq: 0,
         leaked: Vec::new(),
         joined_subscription: None,
+        staged_source: None,
     });
     &STATE
 }
@@ -113,7 +117,51 @@ pub fn reset() {
         st.current_node = None;
         st.seq = 0;
         st.joined_subscription = None;
+        st.staged_source = None;
     });
+}
+
+// GitHub #7731.
+/// Where the C or C++ code created the entities recorded while this scope is
+/// held: `__FILE__` and `__LINE__` at the creating call, as a language binding
+/// captured them. Every row recorded meanwhile, by the recording RMW backend
+/// or by an executor hook, gets it as its `source` and its callback's, the
+/// fields Rust's `#[track_caller]` fills. So a C or C++ entity points at its
+/// line the way a Rust one does.
+///
+/// A nested scope is refused and the outer one answers: an action's
+/// endpoints, or the runtime's own entities a creating call makes, belong to
+/// the call that made them. The census runs in one thread (a host probe), so
+/// one slot is enough.
+#[must_use = "the source location is staged only while the scope is alive"]
+pub struct SourceScope {
+    owns: bool,
+}
+
+impl SourceScope {
+    /// Stage `(file, line)`; `None` stages nothing. `file` keeps its tail when
+    /// it is longer than a metadata string, as a Rust caller location does.
+    pub fn enter(at: Option<(&'static str, u32)>) -> Self {
+        let Some(at) = at else {
+            return Self { owns: false };
+        };
+        let owns = state().with(|st| {
+            if st.staged_source.is_some() {
+                return false;
+            }
+            st.staged_source = Some(at);
+            true
+        });
+        Self { owns }
+    }
+}
+
+impl Drop for SourceScope {
+    fn drop(&mut self) {
+        if self.owns {
+            state().with(|st| st.staged_source = None);
+        }
+    }
 }
 
 /// Open a node and make it current. Returns false if the recorder is full —
@@ -295,6 +343,11 @@ pub fn record_row(rec: EntityRecord<'_>) -> Option<RecordedRow> {
         entity.runtime_created = rec.runtime_created;
         if let Some(cb) = rec.callback_id {
             entity.callback_id = crate::node_metadata::metadata_string(cb).ok();
+        }
+        if let Some((file, line)) = st.staged_source {
+            let at = crate::node_metadata::SourceLocationMetadata::at(file, line);
+            entity.callback_source = at.clone();
+            entity.source = at;
         }
         let slot = crate::node_metadata::EntitySlot::new(st.recorder.entities().len());
         st.recorder.push_entity(entity).ok()?;
@@ -872,6 +925,53 @@ mod tests {
             "pkg", "comp",
         ))
         .unwrap()
+    }
+
+    // GitHub #7731.
+    /// A staged source location lands on every row recorded under it, as the
+    /// row's callback source, which is the one a census emits; the outer of
+    /// two nested scopes answers, and a row recorded after the scope keeps the
+    /// empty source.
+    #[test]
+    fn a_staged_source_location_is_the_recorded_callbacks_source() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        assert!(begin_node("ticker", "/", 0));
+        {
+            let _outer = SourceScope::enter(Some(("src/ticker.c", 42)));
+            let _inner = SourceScope::enter(Some(("src/other.c", 7)));
+            assert!(record_entity(
+                EntityKind::Timer,
+                "timer0",
+                "",
+                Some("timer0"),
+                Some(100)
+            ));
+        }
+        assert!(record_entity(
+            EntityKind::Timer,
+            "timer1",
+            "",
+            Some("timer1"),
+            Some(100)
+        ));
+        let json = sidecar();
+        let callbacks = &json[json.find("\"callbacks\":[").expect("callbacks")..];
+        assert!(callbacks.contains(r#""id":"timer0","#), "{callbacks}");
+        assert!(
+            callbacks.contains(r#""source":{"artifact":"src/ticker.c","line":42,"column":null}"#),
+            "the outer scope's location is the timer's: {callbacks}"
+        );
+        assert!(
+            !callbacks.contains("src/other.c"),
+            "a nested scope is refused: {callbacks}"
+        );
+        assert!(
+            callbacks.contains(r#""source":{"artifact":"","line":null,"column":null}"#),
+            "a row recorded after the scope keeps the empty source: {callbacks}"
+        );
+        assert!(!SourceScope::enter(None).owns);
+        reset();
     }
 
     // Issue 2650.

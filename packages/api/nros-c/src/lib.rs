@@ -464,6 +464,8 @@ compile_error!(
 // Backend-independent modules (always available)
 // phase-492 W1.b — rcl's allocator argument; accepted, never allocates.
 mod allocator;
+// GitHub #7731 -- the C creating call's `__FILE__` / `__LINE__`.
+mod call_site;
 mod cdr;
 mod clock;
 mod constants;

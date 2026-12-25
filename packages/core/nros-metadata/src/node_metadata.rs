@@ -309,6 +309,17 @@ impl SourceLocationMetadata {
         }
     }
 
+    /// A location a language binding captured (`__FILE__` / `__LINE__`). The
+    /// file keeps its tail when it is longer than the buffer, as
+    /// [`Self::caller`] does; no column is known.
+    pub fn at(file: &str, line: u32) -> Self {
+        Self {
+            artifact: copy_str_keep_tail(file).unwrap_or_else(|_| MetadataString::new()),
+            line: Some(line),
+            column: None,
+        }
+    }
+
     /// Capture the Rust caller location.
     #[track_caller]
     pub fn caller() -> Result<Self, NodeMetadataError> {
