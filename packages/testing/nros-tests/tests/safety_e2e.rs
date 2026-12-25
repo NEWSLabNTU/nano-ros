@@ -773,6 +773,88 @@ fn a_cpp_entry_hands_its_rust_node_a_parameter_sourced_deadline(zenohd_unique: Z
     );
 }
 
+// GitHub #7789.
+/// The same image, asked from outside: a stock ROS 2 peer reads the deadline
+/// the Rust listener's `/chatter` subscription ADVERTISES, and it is the
+/// override table's 4 s.
+///
+/// The reaction test above cannot tell whether the table arrived: the
+/// reaction is armed from the contract's own deadline rows, and the build
+/// refuses a `qos_overrides.*` parameter that disagrees with the contract
+/// (NROS-0049), so no image can make the two sources differ. The subscription's
+/// RMW profile is different. The listener's code asks for the default QoS (no
+/// deadline), and the only thing that folds a deadline into it before the
+/// subscription is created is the node's override table. The zenoh backend
+/// writes the created profile into the liveliness token, which is what
+/// `ros2 topic info --verbose` prints. So a dropped table advertises
+/// `Deadline: Infinite`, and an arrived one advertises 4 s.
+#[rstest]
+fn a_cpp_entry_hands_its_rust_node_the_qos_override_table(zenohd_unique: ZenohRouter) {
+    use std::process::Command;
+    require_zenohd();
+    nros_tests::ros2::require_ros2();
+    let listener_path = build_native_workspace_cpp_entry_param_deadline()
+        .require("cpp entry with a Rust deadline listener");
+    let locator = zenohd_unique.locator();
+    let mut listener_cmd = Command::new(listener_path);
+    listener_cmd
+        .env("NROS_LOCATOR", &locator)
+        .env("RUST_LOG", "info");
+    let mut listener = ManagedProcess::spawn_image(listener_cmd, "cpp-entry-rust-deadline")
+        .expect("start the listener image");
+    listener
+        .wait_for_output_pattern(
+            nros_tests::output::DEADLINE_LISTENER_READY_MARKER,
+            Duration::from_secs(10),
+        )
+        .unwrap_or_else(|e| panic!("the deadline listener did not start: {e:?}"));
+
+    // Polled, not asked once (issue 0761); selected by node (issue 0690).
+    const DISCOVERY_BUDGET: Duration = Duration::from_secs(20);
+    let (report, found) = nros_tests::ros2::await_topic_endpoints(
+        &locator,
+        nros_tests::ros2::DEFAULT_ROS_DISTRO,
+        "/chatter",
+        &[("SUBSCRIPTION", "deadline_listener")],
+        DISCOVERY_BUDGET,
+    )
+    .unwrap_or_else(|e| {
+        listener.kill();
+        panic!("ros2 topic info failed: {e}")
+    });
+    listener.kill();
+    let subscription = match found[0].as_slice() {
+        [e] => e.block.clone(),
+        [] => panic!(
+            "ros2 did not discover the subscription of `deadline_listener` on /chatter \
+             within {}s:\n{report}",
+            DISCOVERY_BUDGET.as_secs()
+        ),
+        many => panic!(
+            "{} subscriptions named `deadline_listener` on /chatter: another image is in \
+             this graph (issue 0690):\n{report}",
+            many.len()
+        ),
+    };
+    let deadline = subscription
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Deadline:"))
+        .map(str::trim)
+        .unwrap_or_else(|| {
+            panic!("the subscription's profile states no deadline:\n{subscription}")
+        });
+    assert_ne!(
+        deadline, "Infinite",
+        "the subscription runs the code's default QoS: the override table the C++ entry \
+         passes did not reach the Rust node:\n{subscription}"
+    );
+    assert!(
+        deadline == "4 seconds" || deadline.starts_with("4000000000 nanoseconds"),
+        "the subscription advertises deadline `{deadline}`, not the 4 s the override table \
+         carries:\n{subscription}"
+    );
+}
+
 /// Start `listener_cmd`, run the 1 Hz talker for three messages, stop it, and
 /// time the listener's reaction against the 1.5 s deadline plus a margin.
 fn deadline_reacts_when_the_talker_stops(
