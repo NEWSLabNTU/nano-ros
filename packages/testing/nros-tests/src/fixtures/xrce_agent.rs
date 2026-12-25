@@ -859,6 +859,8 @@ pub fn xrce_agent_unique() -> XrceAgent {
 /// ```
 pub struct XrceSerialAgent {
     socat_handles: Vec<Child>,
+    /// Each bridge's transfer log (`socat -x`), one per PTY pair (#7814).
+    bridge_logs: Vec<AgentLog>,
     agent_handle: Child,
     log: AgentLog,
     client_ptys: Vec<String>,
@@ -880,6 +882,7 @@ impl XrceSerialAgent {
             .map_err(|e| TestError::ProcessFailed(format!("Failed to create temp dir: {}", e)))?;
 
         let mut socat_handles = Vec::new();
+        let mut bridge_logs = Vec::new();
         let mut agent_ptys = Vec::new();
         let mut client_ptys = Vec::new();
 
@@ -893,11 +896,23 @@ impl XrceSerialAgent {
                 agent_pty.display(),
                 client_pty.display(),
             );
+            // #7814 -- `-x` writes a timestamped header for every transfer to
+            // stderr, so a failing test can say how long the Agent took to
+            // answer each request. The SDK Agent is built without its logger,
+            // so the bridge is the only place that timing can be read.
+            let (bridge_log, _, bridge_err) = AgentLog::open(
+                crate::fixtures::fixture_logs_enabled(),
+                &format!("xrce-serial-bridge{i}"),
+                &format!("xrce-serial-bridge{i}"),
+            )
+            .map_err(|e| TestError::ProcessFailed(format!("socat bridge {i} log {e}")))?;
+            bridge_logs.push(bridge_log);
             let mut socat_cmd = std::process::Command::new("socat");
             socat_cmd
+                .arg("-x")
                 .args(socat_args.split_whitespace())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null());
+                .stderr(bridge_err);
             #[cfg(unix)]
             crate::process::set_new_process_group(&mut socat_cmd);
             let handle = socat_cmd
@@ -924,6 +939,9 @@ impl XrceSerialAgent {
         if let Some(e) = bridge_err {
             for handle in &mut socat_handles {
                 kill_process_group(handle);
+            }
+            for log in &bridge_logs {
+                log.cleanup();
             }
             return Err(e);
         }
@@ -980,6 +998,7 @@ impl XrceSerialAgent {
         // drop stops every process this call started.
         let mut agent = Self {
             socat_handles,
+            bridge_logs,
             agent_handle,
             log,
             client_ptys: client_pty_strings,
@@ -1036,6 +1055,14 @@ impl XrceSerialAgent {
             &ptys,
             "MicroXRCEAgent",
         ));
+        for (i, log) in self.bridge_logs.iter().enumerate() {
+            let text = std::fs::read_to_string(&log.path).unwrap_or_default();
+            lines.push(format!(
+                "socat bridge {i} transfers ({}):\n{}",
+                log.path.display(),
+                link_summary(&text)
+            ));
+        }
         lines.join("\n")
     }
 
@@ -1059,7 +1086,101 @@ impl Drop for XrceSerialAgent {
         for handle in &mut self.socat_handles {
             kill_process_group(handle);
         }
+        for log in &self.bridge_logs {
+            log.cleanup();
+        }
     }
+}
+
+/// How many of a bridge's last transfers a failing test prints.
+const LINK_TAIL_TRANSFERS: usize = 60;
+
+/// One transfer header `socat -x` wrote: `> 2026/12/26 01:33:17.239292  length=2 from=0 to=1`.
+/// `>` is left to right, and the left address is the Agent's PTY.
+struct Transfer<'a> {
+    to_client: bool,
+    /// Seconds since midnight, from the header's clock.
+    at: f64,
+    clock: &'a str,
+    len: usize,
+}
+
+fn parse_transfer(line: &str) -> Option<Transfer<'_>> {
+    let (dir, rest) = line.split_at_checked(2)?;
+    let to_client = match dir {
+        "> " => true,
+        "< " => false,
+        _ => return None,
+    };
+    let mut words = rest.split_whitespace();
+    let _date = words.next()?;
+    let clock = words.next()?;
+    let len = words.next()?.strip_prefix("length=")?.parse().ok()?;
+    let mut hms = clock.split(':');
+    let h: f64 = hms.next()?.parse().ok()?;
+    let m: f64 = hms.next()?.parse().ok()?;
+    let sec: f64 = hms.next()?.parse().ok()?;
+    Some(Transfer {
+        to_client,
+        at: h * 3600.0 + m * 60.0 + sec,
+        clock,
+        len,
+    })
+}
+
+/// #7814 -- what crossed one serial bridge, for a failing test: the byte
+/// totals each way, the longest the Agent left a request of the board's
+/// unanswered, and the last [`LINK_TAIL_TRANSFERS`] transfers with times.
+/// The Agent's own answer time is the gap from a board-to-Agent transfer to
+/// the next Agent-to-board one.
+fn link_summary(text: &str) -> String {
+    let transfers: Vec<Transfer<'_>> = text.lines().filter_map(parse_transfer).collect();
+    if transfers.is_empty() {
+        return "  [link] (nothing crossed the bridge)".to_string();
+    }
+    let (mut to_agent, mut to_client) = (0usize, 0usize);
+    let mut waiting_since: Option<&Transfer<'_>> = None;
+    let mut longest: Option<(f64, &str)> = None;
+    for t in &transfers {
+        if t.to_client {
+            to_client += t.len;
+            if let Some(asked) = waiting_since.take() {
+                let gap = t.at - asked.at;
+                if longest.is_none_or(|(g, _)| gap > g) {
+                    longest = Some((gap, asked.clock));
+                }
+            }
+        } else {
+            to_agent += t.len;
+            waiting_since.get_or_insert(t);
+        }
+    }
+    let mut out = vec![format!(
+        "  [link] {} transfers; board->agent {to_agent} B, agent->board {to_client} B",
+        transfers.len()
+    )];
+    match longest {
+        Some((gap, clock)) => out.push(format!(
+            "  [link] longest Agent answer: {:.3} s, to the request at {clock}",
+            gap
+        )),
+        None => out.push("  [link] the Agent never answered the board".to_string()),
+    }
+    if let Some(asked) = waiting_since {
+        out.push(format!(
+            "  [link] a request at {} was still unanswered at the end",
+            asked.clock
+        ));
+    }
+    for t in &transfers[transfers.len().saturating_sub(LINK_TAIL_TRANSFERS)..] {
+        let dir = if t.to_client {
+            "agent->board"
+        } else {
+            "board->agent"
+        };
+        out.push(format!("  [link] {} {dir} {} B", t.clock, t.len));
+    }
+    out.join("\n")
 }
 
 /// The ONE way a fixture builds an XRCE Agent's `Command`: the binary, with
@@ -1156,6 +1277,48 @@ mod tests {
         assert!(tail.starts_with("  [xrce-agent] l11"), "{tail}");
         assert!(tail.ends_with("  [xrce-agent] l50"), "{tail}");
         assert_eq!(AgentLog::tail(""), "  [xrce-agent] (no output)");
+    }
+
+    /// #7814 -- the bridge summary measures the Agent's answer time from a
+    /// board request to the next Agent transfer, and names a request left
+    /// unanswered at the end.
+    #[test]
+    fn a_bridge_summary_times_the_agents_answers() {
+        let text = "\
+< 2026/12/26 01:00:00.000000  length=20 from=0 to=19
+ 7e 00
+< 2026/12/26 01:00:00.100000  length=4 from=20 to=23
+> 2026/12/26 01:00:02.500000  length=12 from=0 to=11
+< 2026/12/26 01:00:03.000000  length=20 from=24 to=43
+> 2026/12/26 01:00:03.050000  length=12 from=12 to=23
+< 2026/12/26 01:00:04.000000  length=8 from=44 to=51
+";
+        let s = super::link_summary(text);
+        assert!(
+            s.contains("6 transfers; board->agent 52 B, agent->board 24 B"),
+            "{s}"
+        );
+        assert!(
+            s.contains("longest Agent answer: 2.500 s, to the request at 01:00:00.000000"),
+            "{s}"
+        );
+        assert!(
+            s.contains("request at 01:00:04.000000 was still unanswered"),
+            "{s}"
+        );
+        assert!(
+            s.ends_with("  [link] 01:00:04.000000 board->agent 8 B"),
+            "{s}"
+        );
+        assert_eq!(
+            super::link_summary("noise\n"),
+            "  [link] (nothing crossed the bridge)"
+        );
+        let silent = super::link_summary("< 2026/12/26 01:00:00.000000  length=3 from=0 to=2\n");
+        assert!(
+            silent.contains("the Agent never answered the board"),
+            "{silent}"
+        );
     }
 
     #[test]
