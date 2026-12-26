@@ -661,6 +661,32 @@ zephyr-heap-exhaustion:
 capability-conditionals:
     @python3 scripts/check-capability-conditionals.py
 
+# GitHub #7853 -- lwIP's memory debug checks (`MEMP_OVERFLOW_CHECK 2`,
+# `MEMP_SANITY_CHECK 1`) compile against the FreeRTOS family's `arch/cc.h`.
+# Its `LWIP_PLATFORM_ASSERT` pasted the message into a string literal, and
+# lwIP's overflow checks assert with a variable, so turning them on to chase
+# memory corruption failed to compile. Host `-fsyntax-only` of `mem.c` and
+# `memp.c` through an in-tree board's headers; the self-test requires the old
+# macro to fail. Needs the lwIP and FreeRTOS sources and a C compiler, so
+# where they are absent it is a RECORDED skip, not an OK. ~1 s.
+[private]
+[group('needs:submodules')]
+[metadata("topic", "platforms")]
+[metadata("issue", "#7853")]
+lwip-debug-checks-compile:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rc=0
+    out="$(python3 scripts/check/check-lwip-debug-checks-compile.py)" || rc=$?
+    if [ "$rc" -eq 78 ]; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip lwip-debug-checks-compile "$out"
+        exit 0
+    fi
+    printf '%s\n' "$out"
+    exit "$rc"
+
 # phase-500 W1 — the host board is `linux` (it builds on Linux only): no
 # descriptor, selector, deploy list, cmake DEPLOY or sdk-index key names it
 # `native` (every general-purpose host) or `posix` (the platform). See

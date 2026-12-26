@@ -1,0 +1,1 @@
+lwIP's memory debug checks (`MEMP_OVERFLOW_CHECK`, `MEMP_SANITY_CHECK`) now compile on FreeRTOS boards. The family `arch/cc.h` pasted every assert message into a string literal, and lwIP's overflow checks assert with a variable, so turning them on failed with `expected ')' before 'errstr'`. The new `just check lwip-debug-checks-compile` gate keeps them compiling.

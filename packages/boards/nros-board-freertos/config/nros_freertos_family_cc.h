@@ -83,7 +83,18 @@
 extern void semihosting_write0(const char *s);
 
 #define LWIP_PLATFORM_DIAG(x) do { (void)0; } while (0)
-#define LWIP_PLATFORM_ASSERT(x) do { semihosting_write0("lwIP ASSERT: " x "\n"); for (;;) {} } while (0)
+/* `x` is not always a string literal: lwIP's own overflow checks pass a
+ * variable (`LWIP_ASSERT(errstr, 0)` in mem.c under MEMP_OVERFLOW_CHECK), so
+ * the message is written in three calls rather than pasted into one literal.
+ * `just check lwip-debug-checks-compile` keeps those checks compiling. */
+#define LWIP_PLATFORM_ASSERT(x)                                                                    \
+    do {                                                                                           \
+        semihosting_write0("lwIP ASSERT: ");                                                       \
+        semihosting_write0(x);                                                                     \
+        semihosting_write0("\n");                                                                  \
+        for (;;) {                                                                                 \
+        }                                                                                          \
+    } while (0)
 
 /* Use GCC's packed attribute */
 #define PACK_STRUCT_FIELD(x) x
