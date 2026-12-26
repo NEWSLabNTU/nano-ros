@@ -170,6 +170,10 @@ pub struct Dispatcher {
     callback: Name,
 }
 
+// A dispatcher is copied into every event source a companion registers: it
+// may not grow unnoticed (296 B on a 64-bit target today).
+const _: () = assert!(core::mem::size_of::<Dispatcher>() <= 320);
+
 impl Dispatcher {
     /// Run `on_callback` with `payload`. A payload the component does not
     /// read, and one dropped because the component was busy, is counted every
@@ -276,7 +280,8 @@ impl<'a> Registrar<'a> {
     }
 
     /// Refuse `callback` (and `entity`) unless both are usable names that no
-    /// other entity of this component already uses.
+    /// other entity of this component already uses, and both fit in the
+    /// component's name table.
     fn check_names(&mut self, entity: &str, callback: &str) -> NodeResult<()> {
         if entity.is_empty() {
             return Err(NodeDeclError::Metadata(NodeMetadataError::UnknownEntity));
@@ -293,7 +298,9 @@ impl<'a> Registrar<'a> {
         if frame.name_used_by_other(entity, callback)? {
             return Err(NodeDeclError::InvalidCallbackName);
         }
-        Ok(())
+        // Both names must fit in the frame's table before anything is
+        // declared or noted.
+        frame.extension_fits(entity, callback)
     }
 
     /// A dispatcher that runs `on_callback` under `callback` for the entity
@@ -310,7 +317,7 @@ impl<'a> Registrar<'a> {
             return Err(NodeDeclError::Metadata(NodeMetadataError::DuplicateId));
         }
         cell.claim(key).map_err(FileRefusal::into_error)?;
-        self.frame()?.note_extension(entity, callback);
+        self.frame()?.note_extension(entity, callback)?;
         Ok(Dispatcher {
             cell,
             key,
@@ -366,7 +373,7 @@ impl<'a> Registrar<'a> {
         );
         metadata.timer_kind = TimerKind::Device;
         frame.sink.declare_extension_entity(&mut metadata)?;
-        frame.note_extension(entity, callback);
+        frame.note_extension(entity, callback)?;
         Ok(())
     }
 }
