@@ -15880,7 +15880,19 @@ mod multi_image_drive_tests {
         drive(&plans, false, sched, &|_| {
             let now = running.fetch_add(1, Ordering::SeqCst) + 1;
             peak.fetch_max(now, Ordering::SeqCst);
-            std::thread::sleep(std::time::Duration::from_millis(80));
+            // GitHub #7898 -- the plans wait for a second one to be inside
+            // rather than sleep a fixed 80 ms: on a loaded host (47
+            // runnable) the second plan started after the first had slept
+            // out, and a correct bound read as a peak of 1. A pool that lets
+            // only one plan in still fails, after the deadline, with peak 1.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while peak.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            // Inside the pair, a window for a THIRD plan to show itself if
+            // the pool did not bound them. A wait can only lengthen it, so it
+            // cannot fail a correct pool.
+            std::thread::sleep(std::time::Duration::from_millis(50));
             running.fetch_sub(1, Ordering::SeqCst);
             Ok(())
         })

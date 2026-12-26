@@ -1700,7 +1700,13 @@ pub(crate) mod tests {
             .unwrap();
         s.required.push("router".into());
         let pgid = s.group.pgid().unwrap();
-        thread::sleep(Duration::from_millis(200));
+        // GitHub #7898 -- wait for the four members rather than a fixed
+        // 200 ms: on a loaded host the shell had not forked its sleeps yet,
+        // and the precondition read as a failure of the code under test.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while group_members(pgid).len() < 4 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
         assert!(group_members(pgid).len() >= 4, "{:?}", group_members(pgid));
         raise_interrupt();
         let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
