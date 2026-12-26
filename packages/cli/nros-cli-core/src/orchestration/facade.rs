@@ -2396,6 +2396,43 @@ mod tests {
         );
     }
 
+    /// GitHub #7351 -- the cargo road: `e2e-companion` asks for no backend
+    /// carrier, so an image on Cyclone DDS selects with the umbrella's
+    /// `safety-e2e`; `safety` beside it is still refused.
+    #[test]
+    fn e2e_companion_selects_on_cyclonedds_and_safety_beside_it_is_refused() {
+        let root = cargo_nano_ros::rmw_resolver::test_support::checkout();
+        let board = root.join("packages/boards/nros-board-linux");
+        let sys = |features: &str| -> SystemToml {
+            toml::from_str(&format!(
+                "[system]\nname = \"demo\"\nrmw = \"cyclonedds\"\ndomain_id = 0\n\
+                 features = [{features}]\n\n[image.linux]\nboard = \"linux\"\n"
+            ))
+            .unwrap()
+        };
+        let select = |s: &SystemToml| {
+            entry_selection_in(
+                &in_tree(),
+                &root,
+                &[],
+                "linux_entry",
+                s,
+                &root,
+                Some(&board),
+            )
+        };
+        let sel = select(&sys("\"e2e-companion\"")).expect("no backend carrier is asked for");
+        assert!(
+            sel.nros_features.iter().any(|f| f == "safety-e2e"),
+            "{:?}",
+            sel.nros_features
+        );
+        let e = select(&sys("\"e2e-companion\", \"safety\""))
+            .expect_err("`safety` on Cyclone DDS stays refused")
+            .to_string();
+        assert!(e.contains("capability `safety`"), "{e}");
+    }
+
     /// Issue 2700 -- the GENERATED workspace entry road. Each image's own
     /// `features` and `node_interfaces` reach BOTH halves: the selection the
     /// entry builds with (`entry_selection_in`) and the sizing descriptor's

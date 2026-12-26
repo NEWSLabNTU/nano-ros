@@ -32,6 +32,12 @@ nros-env = { workspace = true }
 nros-rmw = { workspace = true, default-features = false }
 portable-atomic = { version = "1", default-features = false }
 
+[dev-dependencies]
+# GitHub #7351 -- a test of the companion verification this layer runs for a
+# backend that refuses it reads the platform's wall clock
+# (`nros_platform_time_now_ns`), so the test binary links a port.
+nros-platform-cffi = { path = "../../platform/nros-platform-cffi", features = ["posix-c-port"] }
+
 [build-dependencies]
 # issue 0460 — the sizing knobs must resolve from `$DOTCONFIG`, not from
 # an env a Zephyr Rust image never receives. Same helper `nros-node` and

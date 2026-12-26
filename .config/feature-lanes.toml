@@ -351,6 +351,14 @@ crate = "nros-rmw-cffi"
 features = ["alloc", "lending"]
 targets = ["loan_null_slot", "loan_native"]
 
+# GitHub #7351 -- the companion verification this layer runs for a backend
+# that refuses companion subscriptions (Cyclone DDS, XRCE, uORB).
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-rmw-cffi"
+features = ["alloc", "safety-e2e"]
+targets = ["companion_shim"]
+
 # Issue 0814 — the NULL-slot refusal is one contract in every build, so it
 # also runs heap-free.
 [[lane]]

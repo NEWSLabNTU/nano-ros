@@ -3531,6 +3531,7 @@ impl Session for CffiSession {
 
         let mut sub_state = CffiSubscription {
             vtable: self.vtable,
+            companion: None,
             topic_name_buf: [0u8; NAME_BUF_LEN],
             type_name_buf: [0u8; NAME_BUF_LEN],
             qos: qos_struct,
@@ -3566,26 +3567,67 @@ impl Session for CffiSession {
         // The topic and type the code declared, for a subscription moved onto
         // its companion topic; read by a recording backend only.
         let _companion_of = CompanionOfScope::enter(topic.name, topic.companion_of);
+        let create = self
+            .vtable
+            .create_subscription
+            .expect("rmw vtable: create_subscription");
+        // phase-406 W1 — the identity as ONE argument, in upstream's position.
+        // Built here on the stack: it borrows the same two pointers the two
+        // loose arguments did, so nothing changed about their lifetime, only
+        // about how many arguments carry them.
+        let type_support = generated::rmw_message_type_support_t {
+            type_name: type_ptr,
+            type_hash: hash_ptr,
+        };
         let ret = unsafe {
-            (self
-                .vtable
-                .create_subscription
-                .expect("rmw vtable: create_subscription"))(
+            create(
                 &node_view,
-                // phase-406 W1 — the identity as ONE argument, in upstream's
-                // position. Built here on the stack: it borrows the same two
-                // pointers the two loose arguments did, so nothing changed about
-                // their lifetime, only about how many arguments carry them.
-                &generated::rmw_message_type_support_t {
-                    type_name: type_ptr,
-                    type_hash: hash_ptr,
-                },
+                &type_support,
                 topic_ptr,
                 topic.domain_id,
                 &qos_struct,
                 &options,
                 &mut view,
             )
+        };
+        // GitHub #7351 -- a backend that does not verify companion frames
+        // refuses the subscription, and it MUST (`rmw_entity.h`): opened as an
+        // ordinary one it would hand back frames nobody unwraps. So this layer
+        // takes the verification: the backend opens the companion topic as an
+        // ordinary subscription, and every take below unwraps and verifies.
+        #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+        let ret = match topic.companion_data_id {
+            Some(data_id) if ret == NROS_RMW_RET_UNSUPPORTED => {
+                let plain_options = rmw_subscription_options_t {
+                    e2e_companion: 0,
+                    e2e_max_latency_ms: 0,
+                    ..options
+                };
+                view.backend_data = core::ptr::null_mut();
+                let ret = unsafe {
+                    create(
+                        &node_view,
+                        &type_support,
+                        topic_ptr,
+                        topic.domain_id,
+                        &qos_struct,
+                        &plain_options,
+                        &mut view,
+                    )
+                };
+                if ret == NROS_RMW_RET_OK {
+                    sub_state.companion = Some(alloc::boxed::Box::new(
+                        nros_rmw::companion::CompanionReceiver::new(
+                            data_id,
+                            topic.name,
+                            topic.companion_max_latency_ms,
+                            topic.companion_plain,
+                        ),
+                    ));
+                }
+                ret
+            }
+            _ => ret,
         };
         if ret != NROS_RMW_RET_OK {
             return Err(error_from_ret(ret));
@@ -3637,6 +3679,12 @@ impl Session for CffiSession {
                 }
                 None => false,
             };
+        // GitHub #7351 -- a frame this layer verifies is unwrapped into the
+        // caller's buffer, so it cannot be handed out in place.
+        #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+        if sub_state.companion.is_some() {
+            sub_state.supports_in_place = false;
+        }
         // See `create_publisher`.
         if topic.runtime_created
             && let Some(slot) = sub_state.vtable.subscription_mark_runtime_created
@@ -5166,9 +5214,27 @@ impl Drop for CffiPublisher {
 // CffiSubscription
 // ============================================================================
 
+/// The shim's receiver slot in [`CffiSubscription`]. Pointer-sized whatever
+/// the features: the C headers' opaque subscription storage is probed from
+/// this struct's size, and a build that unifies `safety-e2e` in must not
+/// outgrow the probe that did not (GitHub #7351).
+#[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+type CompanionSlot = Option<alloc::boxed::Box<nros_rmw::companion::CompanionReceiver>>;
+#[cfg(not(all(feature = "alloc", feature = "safety-e2e")))]
+type CompanionSlot = Option<core::ptr::NonNull<()>>;
+
 /// Subscription backed by a C vtable.
 pub struct CffiSubscription {
     vtable: &'static NrosRmwVtable,
+    /// GitHub #7351 -- this layer's companion receiver, for a backend that
+    /// refuses companion subscriptions (`NROS_RMW_RET_UNSUPPORTED`): the
+    /// backend then takes the companion topic as an ordinary subscription,
+    /// and every take here unwraps and verifies each frame with the same
+    /// receiver the zenoh backend uses. `None` for every other subscription,
+    /// including a companion one the backend verifies itself. Boxed, so a
+    /// subscription that is not a companion one pays a pointer.
+    #[cfg_attr(not(all(feature = "alloc", feature = "safety-e2e")), allow(dead_code))]
+    companion: CompanionSlot,
     topic_name_buf: [u8; NAME_BUF_LEN],
     type_name_buf: [u8; NAME_BUF_LEN],
     qos: NrosRmwQos,
@@ -5404,6 +5470,14 @@ impl CffiSubscription {
     /// with the borrowed slice. The named generic `G` is why the public trait
     /// method (which uses APIT) delegates here.
     fn run_process_in_place<G: FnOnce(&[u8])>(&mut self, f: G) -> Result<bool, TransportError> {
+        // GitHub #7351 -- a frame this layer verifies is unwrapped into a
+        // caller's buffer, never handed out in place (`supports_in_place` is
+        // false for one).
+        #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+        if self.companion.is_some() {
+            let _ = f;
+            return Err(TransportError::DeserializationError);
+        }
         let Some(slot) = self.vtable.process_raw_in_place else {
             return Err(TransportError::MessageTooLarge);
         };
@@ -5502,6 +5576,12 @@ impl nros_rmw::SlotBorrowing for CffiSubscription {
     type View<'a> = CffiView<'a>;
 
     fn try_borrow(&mut self) -> Result<Option<CffiView<'_>>, TransportError> {
+        // GitHub #7351 -- a borrowed sample would be the frame, not the
+        // message: the caller takes the slow path, which unwraps it.
+        #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+        if self.companion.is_some() {
+            return Ok(None);
+        }
         let Some(borrow) = self.vtable.take_loaned_message else {
             // Phase 124.A — backend doesn't natively borrow; runtime
             // falls back to `take_serialized` into a staging buffer
@@ -5572,6 +5652,190 @@ fn refused_len_from_span(len: usize, cap: usize) -> Option<usize> {
     (len != generated::NROS_RMW_TAKE_LEN_UNKNOWN as usize && len > cap).then_some(len)
 }
 
+impl CffiSubscription {
+    /// [`take_serialized`](nros_rmw::Subscription::take_serialized) as the
+    /// backend answers it, before any companion frame is unwrapped.
+    fn take_serialized_raw(&mut self, buf: &mut [u8]) -> Result<Option<usize>, TransportError> {
+        // delivered here too, so a caller that mixes the two entry points still
+        // hears about it rather than having it silently outlive the batch that
+        // produced it. Cyclone's native flag is checked at both of its take
+        // entry points for the same reason.
+        if let Some(status) = self.pending_status.take() {
+            return Err(status);
+        }
+        // Issue 1164 — the second poll point, mirroring the zenoh shim, which
+        // fires its subscription events from `take_serialized` as well as from
+        // `has_data`. A caller that only takes still sees its events.
+        self.poll_status_events();
+        let mut view = self.make_view();
+        // Phase 376 W3.b/W3.d step A — `take` reports through out-parameters.
+        // Three arms collapse into one: NO_DATA, a negative error, and the
+        // `rc == 0` case that used to mean "zero bytes, treat as nothing" are
+        // now `taken = false`, a status check, and `taken = true` with
+        // `out_len == 0` respectively. That last one is a real behaviour fix:
+        // a legitimately EMPTY message was previously indistinguishable from an
+        // empty subscription.
+        let mut taken = false;
+        // phase-406 W2 — by POINTER: the callee sets `len`, and a by-value copy
+        // would discard it. `capacity` in, `len` out.
+        //
+        // Issue 1612 — `len` starts at `NROS_RMW_TAKE_LEN_UNKNOWN`, and that is
+        // load-bearing: it is what lets a backend that never writes `len` on a
+        // refusal report "unknown" instead of whatever was on the stack.
+        let mut span = generated::rmw_mut_byte_span_t {
+            data: buf.as_mut_ptr(),
+            capacity: buf.len(),
+            len: generated::NROS_RMW_TAKE_LEN_UNKNOWN as usize,
+        };
+        let rc = unsafe {
+            (self.vtable.take.expect("rmw vtable: take"))(&mut view, &mut span, &mut taken)
+        };
+        let out_len = span.len;
+        if rc != NROS_RMW_RET_OK {
+            if rc == NROS_RMW_RET_BUFFER_TOO_SMALL {
+                self.refused_len = refused_len_from_span(out_len, buf.len());
+            }
+            return Err(error_from_ret(rc));
+        }
+        if !taken {
+            return Ok(None);
+        }
+        // An over-long `out_len` (issue 0773) is refused here, and the number
+        // that broke the contract is exactly the size the sample needed.
+        checked_take_len(out_len, buf.len())
+            .inspect_err(|_| self.refused_len = Some(out_len))
+            .map(Some)
+    }
+
+    /// [`take_serialized_with_info`](nros_rmw::Subscription::take_serialized_with_info)
+    /// as the backend answers it, before any companion frame is unwrapped.
+    fn take_serialized_with_info_raw(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<(usize, Option<MessageInfo>)>, TransportError> {
+        // Issue 1495 — a backend that fills the `take_with_info` slot reports
+        // metadata through caller-owned storage, which is the only channel a
+        // pure C/C++ backend has: the side table below is written by the Rust
+        // adapter alone, so before this dispatch existed Cyclone's
+        // `message_info()` callback saw `None` for every sample. A NULL slot
+        // keeps the side-table path unchanged (the Rust adapter leaves it
+        // NULL and writes the table).
+        if let Some(take_with_info) = self.vtable.take_with_info {
+            return self.take_serialized_via_slot(buf, take_with_info);
+        }
+        let key = self.backend_data as usize;
+        self.take_serialized_raw(buf)
+            .map(|opt| opt.map(|len| (len, take_cffi_message_info(key))))
+    }
+
+    /// GitHub #7351 -- take the next companion frame that carries a message,
+    /// its payload moved to the front of `buf`. Every frame that is not valid
+    /// has been reported by then; a refused one, and a message withheld from a
+    /// plain subscription, are skipped.
+    #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+    fn take_companion(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<(usize, nros_rmw::IntegrityStatus, Option<MessageInfo>)>, TransportError>
+    {
+        loop {
+            match self.take_companion_event(buf)? {
+                None => return Ok(None),
+                Some((nros_rmw::ValidatedTake::Message { len, status }, info)) => {
+                    return Ok(Some((len, status, info)));
+                }
+                Some((nros_rmw::ValidatedTake::Refused(_), _)) => {}
+            }
+        }
+    }
+
+    /// GitHub #7351 -- take the next companion frame, whether or not it
+    /// carries a message, and verify it with the same receiver the zenoh
+    /// backend uses: a message is returned with its payload moved to the
+    /// front of `buf`, a refused frame as
+    /// [`ValidatedTake::Refused`](nros_rmw::ValidatedTake::Refused). A message
+    /// withheld from a plain subscription is skipped. `Ok(None)` when nothing
+    /// is pending.
+    #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+    fn take_companion_event(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<(nros_rmw::ValidatedTake, Option<MessageInfo>)>, TransportError> {
+        use nros_rmw::companion::Received;
+        loop {
+            let Some((len, info)) = self.take_serialized_with_info_raw(buf)? else {
+                return Ok(None);
+            };
+            let Some(receiver) = self.companion.as_mut() else {
+                return Err(TransportError::DeserializationError);
+            };
+            let frame = match nros_rmw::companion::frame_in(&buf[..len]) {
+                Ok(r) => r,
+                Err(fault) => {
+                    receiver.refuse(fault);
+                    log_companion_report(receiver, &fault);
+                    return Ok(Some((nros_rmw::ValidatedTake::Refused(fault), info)));
+                }
+            };
+            let source = info.as_ref().map(|i| *i.publisher_gid());
+            let (off, n, status) = match receiver.receive(&buf[frame], source, wall_clock_ns()) {
+                Received::Message(payload, status) => {
+                    let off = payload.as_ptr() as usize - buf.as_ptr() as usize;
+                    (off, payload.len(), status)
+                }
+                Received::Withheld(status) => {
+                    log_companion_report(receiver, &status);
+                    continue;
+                }
+                Received::Refused(fault) => {
+                    log_companion_report(receiver, &fault);
+                    return Ok(Some((nros_rmw::ValidatedTake::Refused(fault), info)));
+                }
+            };
+            if !status.is_valid() || status.publisher_changed {
+                log_companion_report(receiver, &status);
+            }
+            buf.copy_within(off..off + n, 0);
+            return Ok(Some((
+                nros_rmw::ValidatedTake::Message { len: n, status },
+                info,
+            )));
+        }
+    }
+}
+
+/// GitHub #7351 -- log the report a companion receiver just made, when it is
+/// due (the first, then every 64th); the fault hook has already seen it.
+#[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+fn log_companion_report(
+    receiver: &nros_rmw::companion::CompanionReceiver,
+    what: &dyn core::fmt::Debug,
+) {
+    if receiver.log_due() {
+        nros_log::log_error!(
+            nros_log::get_logger("nros_rmw_cffi"),
+            "E2E companion frame on '{}' not valid ({:?}); {} reported so far, {} refused",
+            receiver.topic(),
+            what,
+            receiver.reported(),
+            receiver.refused()
+        );
+    }
+}
+
+/// The receiver's wall clock for judging a companion frame's age, in ns
+/// since the Unix epoch; 0 when the port keeps none (the receiver then
+/// judges no age).
+#[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+fn wall_clock_ns() -> i64 {
+    unsafe extern "C" {
+        fn nros_platform_time_now_ns() -> u64;
+    }
+    // SAFETY: a platform-ABI symbol every port defines; no arguments.
+    let ns = unsafe { nros_platform_time_now_ns() };
+    ns.min(i64::MAX as u64) as i64
+}
+
 impl nros_rmw::Subscription for CffiSubscription {
     type Error = TransportError;
 
@@ -5632,56 +5896,11 @@ impl nros_rmw::Subscription for CffiSubscription {
     }
 
     fn take_serialized(&mut self, buf: &mut [u8]) -> Result<Option<usize>, TransportError> {
-        // Issue 0971 — a status parked by an earlier `take_sequence` is
-        // delivered here too, so a caller that mixes the two entry points still
-        // hears about it rather than having it silently outlive the batch that
-        // produced it. Cyclone's native flag is checked at both of its take
-        // entry points for the same reason.
-        if let Some(status) = self.pending_status.take() {
-            return Err(status);
+        #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+        if self.companion.is_some() {
+            return self.take_companion(buf).map(|r| r.map(|(n, _, _)| n));
         }
-        // Issue 1164 — the second poll point, mirroring the zenoh shim, which
-        // fires its subscription events from `take_serialized` as well as from
-        // `has_data`. A caller that only takes still sees its events.
-        self.poll_status_events();
-        let mut view = self.make_view();
-        // Phase 376 W3.b/W3.d step A — `take` reports through out-parameters.
-        // Three arms collapse into one: NO_DATA, a negative error, and the
-        // `rc == 0` case that used to mean "zero bytes, treat as nothing" are
-        // now `taken = false`, a status check, and `taken = true` with
-        // `out_len == 0` respectively. That last one is a real behaviour fix:
-        // a legitimately EMPTY message was previously indistinguishable from an
-        // empty subscription.
-        let mut taken = false;
-        // phase-406 W2 — by POINTER: the callee sets `len`, and a by-value copy
-        // would discard it. `capacity` in, `len` out.
-        //
-        // Issue 1612 — `len` starts at `NROS_RMW_TAKE_LEN_UNKNOWN`, and that is
-        // load-bearing: it is what lets a backend that never writes `len` on a
-        // refusal report "unknown" instead of whatever was on the stack.
-        let mut span = generated::rmw_mut_byte_span_t {
-            data: buf.as_mut_ptr(),
-            capacity: buf.len(),
-            len: generated::NROS_RMW_TAKE_LEN_UNKNOWN as usize,
-        };
-        let rc = unsafe {
-            (self.vtable.take.expect("rmw vtable: take"))(&mut view, &mut span, &mut taken)
-        };
-        let out_len = span.len;
-        if rc != NROS_RMW_RET_OK {
-            if rc == NROS_RMW_RET_BUFFER_TOO_SMALL {
-                self.refused_len = refused_len_from_span(out_len, buf.len());
-            }
-            return Err(error_from_ret(rc));
-        }
-        if !taken {
-            return Ok(None);
-        }
-        // An over-long `out_len` (issue 0773) is refused here, and the number
-        // that broke the contract is exactly the size the sample needed.
-        checked_take_len(out_len, buf.len())
-            .inspect_err(|_| self.refused_len = Some(out_len))
-            .map(Some)
+        self.take_serialized_raw(buf)
     }
 
     fn refused_sample_len(&self) -> Option<usize> {
@@ -5692,19 +5911,13 @@ impl nros_rmw::Subscription for CffiSubscription {
         &mut self,
         buf: &mut [u8],
     ) -> Result<Option<(usize, Option<MessageInfo>)>, TransportError> {
-        // Issue 1495 — a backend that fills the `take_with_info` slot reports
-        // metadata through caller-owned storage, which is the only channel a
-        // pure C/C++ backend has: the side table below is written by the Rust
-        // adapter alone, so before this dispatch existed Cyclone's
-        // `message_info()` callback saw `None` for every sample. A NULL slot
-        // keeps the side-table path unchanged (the Rust adapter leaves it
-        // NULL and writes the table).
-        if let Some(take_with_info) = self.vtable.take_with_info {
-            return self.take_serialized_via_slot(buf, take_with_info);
+        #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+        if self.companion.is_some() {
+            return self
+                .take_companion(buf)
+                .map(|r| r.map(|(n, _, info)| (n, info)));
         }
-        let key = self.backend_data as usize;
-        self.take_serialized(buf)
-            .map(|opt| opt.map(|len| (len, take_cffi_message_info(key))))
+        self.take_serialized_with_info_raw(buf)
     }
 
     #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
@@ -5730,6 +5943,10 @@ impl nros_rmw::Subscription for CffiSubscription {
         &mut self,
         buf: &mut [u8],
     ) -> Result<Option<nros_rmw::ValidatedTake>, Self::Error> {
+        // GitHub #7351 -- a frame this layer verifies is judged here.
+        if self.companion.is_some() {
+            return self.take_companion_event(buf).map(|r| r.map(|(t, _)| t));
+        }
         let key = self.backend_data as usize;
         request_cffi_integrity_status(key);
         let Some(len) = self.take_serialized(buf)? else {
@@ -5765,6 +5982,29 @@ impl nros_rmw::Subscription for CffiSubscription {
         // `take_serialized`. Either way the caller sees the same shape:
         // contiguous slot block + per-slot length array + count
         // return.
+        //
+        // GitHub #7351 -- a frame this layer verifies is unwrapped slot by
+        // slot, as the zenoh backend does for its own companion
+        // subscriptions.
+        #[cfg(all(feature = "alloc", feature = "safety-e2e"))]
+        if self.companion.is_some() {
+            if per_msg_cap == 0 || max_msgs == 0 {
+                return Ok(0);
+            }
+            let limit = max_msgs.min(out_lens.len()).min(buf.len() / per_msg_cap);
+            let mut taken = 0;
+            while taken < limit {
+                let slot = &mut buf[taken * per_msg_cap..(taken + 1) * per_msg_cap];
+                match self.take_companion(slot)? {
+                    Some((n, _, _)) => {
+                        out_lens[taken] = n;
+                        taken += 1;
+                    }
+                    None => break,
+                }
+            }
+            return Ok(taken);
+        }
         if let Some(f) = self.vtable.take_sequence {
             if per_msg_cap == 0 || max_msgs == 0 {
                 return Ok(0);

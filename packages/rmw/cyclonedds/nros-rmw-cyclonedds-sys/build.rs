@@ -75,11 +75,13 @@ fn vendored_build() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
 
     // -------------------------------------------------------------
-    // Bake the library-internal `rmw_dds_common` discovery descriptor.
+    // Bake the library-internal `rmw_dds_common` discovery descriptor,
+    // and (GitHub #7351) the E2E companion message type.
     //
-    // This is the ONLY message type the wrapper itself bakes — it's
-    // intrinsic to the RMW (required for `ros_discovery_info`
-    // participant matching), not a user-facing payload. Every user
+    // These are the ONLY message types the wrapper itself bakes — each is
+    // intrinsic to the RMW (`ros_discovery_info` participant matching; the
+    // companion topic the runtime subscribes to whatever the image declares),
+    // not a user-facing payload. Every user
     // payload type (`std_msgs/Int32`, `geometry_msgs/Twist`, …) goes
     // through the build-dep helper
     // `nros_build::cyclonedds::Descriptors` from the consumer's
@@ -106,6 +108,26 @@ fn vendored_build() {
         &[(
             "rmw_dds_common::msg::dds_::ParticipantEntitiesInfo_",
             "rmw_dds_common_msg_dds__ParticipantEntitiesInfo__desc",
+        )],
+        &mut cc_c,
+    );
+    // The backend's own copy of the companion type, under its own symbol so
+    // an image whose std_msgs registers the same type links both (see the
+    // IDL's header).
+    let companion_idl = backend_src.join("idl/std_msgs_uint8_multi_array.idl");
+    println!("cargo:rerun-if-changed={}", companion_idl.display());
+    cc_c.define(
+        "std_msgs_msg_dds__UInt8MultiArray__desc",
+        "nros_rmw_cyclonedds_companion_desc",
+    );
+    bake_descriptor(
+        &idlc,
+        &companion_idl,
+        &gen_dir,
+        "std_msgs_uint8_multi_array",
+        &[(
+            "std_msgs::msg::dds_::UInt8MultiArray_",
+            "std_msgs_msg_dds__UInt8MultiArray__desc",
         )],
         &mut cc_c,
     );

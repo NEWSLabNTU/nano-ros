@@ -41,7 +41,7 @@
 //! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel and pass-tail-handoff cells | 24 | 17 | 29 % |
 //! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 58 | 43 | 73 % |
 //! | [`CiLane::Merge`] | every zenoh Example cell, Rust/C/C++, on each host witness board (not a cover) | 54 | 9 | 15 % |
-//! | tier 3 | everything | 316 | 59 | 100 % |
+//! | tier 3 | everything | 317 | 59 | 100 % |
 //!
 //! Added 2026-11-12 (phase-535 W8, RFC-0122 D8): the merge lane. It is not
 //! a rung of the ladder below: it is the set a per-merge cadence on the host
@@ -89,6 +89,10 @@
 //! over 59 coordinates, and each 1-wise cover took the new value once (tier 1
 //! 34 -> 35 cells / 12 -> 13 coords; tier 2 23 -> 24 / 16 -> 17; nightly
 //! 57 -> 58 / 42 -> 43).
+//!
+//! Re-measured 2026-12-26 (GitHub #7351): the C companion listener over
+//! Cyclone DDS joined at an existing coordinate (Linux, C, Cyclone). The lane
+//! rows are unchanged; tier 3 went 316 -> 317 cells over the same 59.
 //!
 //! Re-measured 2026-12-19 (GitHub #7143): the mps3-an536 zenoh burst-under-load
 //! interop cell joined at an existing coordinate (freertos, Rust, zenoh). The
@@ -1572,8 +1576,8 @@ _tier-build:
         // tier-3 row was only ever checked for its coordinates.
         let total_cells = all_runtime_cells().count();
         assert_eq!(
-            total_cells, 316,
-            "the table's tier-3 cell count (316) is stale; recomputed {total_cells}"
+            total_cells, 317,
+            "the table's tier-3 cell count (317) is stale; recomputed {total_cells}"
         );
         assert_eq!(
             total_coords, 59,

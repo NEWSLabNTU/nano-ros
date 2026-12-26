@@ -6,10 +6,20 @@
 name = "c_companion_listener"
 rmw = "zenoh"
 domain_id = 0
-features = ["safety"]
 
 # Host build: the hand-written main() is the image's owned entry. The locator
 # and domain stay runtime env on native (`NROS_LOCATOR` / `ROS_DOMAIN_ID`).
+# zenoh verifies companion frames in the backend, so this image declares
+# `safety`, the capability with a backend carrier.
 [image.linux]
 board = "linux"
 entry = "c_companion_listener"
+features = ["safety"]
+
+# GitHub #7351 -- the same listener over Cyclone DDS, whose backend does not
+# verify companion frames: the runtime layer above it does.
+[image.linux_cyclonedds]
+board = "linux"
+entry = "c_companion_listener"
+rmw = "cyclonedds"
+features = ["e2e-companion"]

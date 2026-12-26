@@ -55,6 +55,13 @@ pub const LEAF_CAPABILITY_AXES: &[LeafAxis] = &[
         nros_feature: "safety-e2e",
         compiled_flag: "SAFETY_E2E_ENABLED",
     },
+    // GitHub #7351 -- companion frames verified by the runtime on any
+    // backend: the umbrella's `safety-e2e`, with no backend half.
+    LeafAxis {
+        declared: "e2e-companion",
+        nros_feature: "safety-e2e",
+        compiled_flag: "SAFETY_E2E_ENABLED",
+    },
     LeafAxis {
         declared: "param_services",
         nros_feature: "param-services",

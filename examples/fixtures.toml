@@ -3439,6 +3439,17 @@ platform = "linux"
 lang = "rust"
 dir = "packages/testing/nros-tests/bins/e2e-fault-talker"
 
+# GitHub #7351 -- the same talker over Cyclone DDS, `companion` mode only:
+# the frames a Cyclone image's companion subscription is checked against.
+[[fixture]]
+id = "e2e-companion-talker-cyclonedds"
+platform = "linux"
+lang = "rust"
+rmw = "cyclonedds"
+dir = "packages/testing/nros-tests/bins/e2e-fault-talker"
+no_default_features = true
+features = ["cyclonedds"]
+
 # Nested-message talker: also publishes a NESTED std_msgs/Header on /header,
 # for the declarative bridge's non-flat forwarding e2e
 # (tests/declarative_bridge_zenoh_to_cyclonedds.rs). phase-277 W3.a — was the
@@ -4924,6 +4935,20 @@ rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/c-companion-listener"
 bringup = "src/c_companion_listener_bringup"
 image = "linux"
+
+# GitHub #7351 -- the C companion listener over Cyclone DDS, whose backend
+# refuses companion subscriptions, so the cffi layer verifies each frame.
+# Consumed by tests/safety_e2e.rs::
+# c_listener_over_cyclonedds_sees_refused_companion_frames_in_order (paired
+# with `e2e-companion-talker-cyclonedds`).
+[[workspace_fixture]]
+id = "c-companion-listener-cyclonedds"
+platform = "linux"
+lang = "c"
+rmw = "cyclonedds"
+dir = "packages/testing/nros-tests/bins/c-companion-listener"
+bringup = "src/c_companion_listener_bringup"
+image = "linux_cyclonedds"
 
 [[workspace_fixture]]
 id = "cpp-companion-listener"

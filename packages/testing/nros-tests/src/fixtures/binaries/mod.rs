@@ -75,6 +75,7 @@ static NATIVE_LIFECYCLE_NODE_BINARY: OnceCell<PathBuf> = OnceCell::new();
 /// was the talker `safety-e2e` feature build).
 static NATIVE_TALKER_SAFETY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_E2E_FAULT_TALKER_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_E2E_COMPANION_TALKER_CYCLONEDDS_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_TALKER_HEADER_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// Cached paths to the three `contract-monitor` parity-fixture bins
@@ -206,6 +207,7 @@ static C_ACTION_CLIENT_BINARY: OnceCell<PathBuf> = OnceCell::new();
 /// Cached path to the raw-goal wire probe (issue 0454 / phase-354 W3)
 static ACTION_RAW_GOAL_PROBE_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static C_COMPANION_LISTENER_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static C_COMPANION_LISTENER_CYCLONEDDS_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static CPP_COMPANION_LISTENER_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// Cached path to the c-xrce-talker binary
@@ -8442,8 +8444,27 @@ pub fn build_native_talker_safety() -> TestResult<&'static Path> {
 pub fn build_native_e2e_fault_talker() -> TestResult<&'static Path> {
     NATIVE_E2E_FAULT_TALKER_BINARY
         .get_or_try_init(|| {
-            let row = crate::fixtures::groups::select_sole_row(
+            let row = crate::fixtures::groups::select_rmw_row(
                 "packages/testing/nros-tests/bins/e2e-fault-talker",
+                Rmw::Zenoh,
+            )?;
+            let profile = cargo_target_profile_dir();
+            let rel = PathBuf::from(format!("{profile}/e2e-fault-talker"));
+            require_prebuilt_row_binary_fresh(row, &rel)
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #7351 -- the same talker built over Cyclone DDS (cached), for its
+/// `companion` mode: the frames a Cyclone image's companion subscription is
+/// checked against. Consumed by tests/safety_e2e.rs.
+pub fn build_native_e2e_companion_talker_cyclonedds() -> TestResult<&'static Path> {
+    NATIVE_E2E_COMPANION_TALKER_CYCLONEDDS_BINARY
+        .get_or_try_init(|| {
+            let row = crate::fixtures::groups::select_row(
+                "packages/testing/nros-tests/bins/e2e-fault-talker",
+                &crate::fixtures::groups::FixtureVariant::platform_rmw(Rmw::Cyclonedds)
+                    .with_features_only(&["cyclonedds"]),
             )?;
             let profile = cargo_target_profile_dir();
             let rel = PathBuf::from(format!("{profile}/e2e-fault-talker"));
@@ -9652,6 +9673,21 @@ pub fn build_c_companion_listener() -> TestResult<&'static Path> {
                 "packages/testing/nros-tests/bins/c-companion-listener",
                 "c_companion_listener",
                 Rmw::Zenoh,
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// GitHub #7351 -- the C companion listener over Cyclone DDS (cached), whose
+/// backend refuses companion subscriptions, so the cffi layer verifies each
+/// frame. Consumed by tests/safety_e2e.rs.
+pub fn build_c_companion_listener_cyclonedds() -> TestResult<&'static Path> {
+    C_COMPANION_LISTENER_CYCLONEDDS_BINARY
+        .get_or_try_init(|| {
+            build_cmake_leaf_rmw(
+                "packages/testing/nros-tests/bins/c-companion-listener",
+                "c_companion_listener",
+                Rmw::Cyclonedds,
             )
         })
         .map(|p| p.as_path())

@@ -407,6 +407,9 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(Linux, Rust, Zenoh, Safety, Example, Runtime),
     cell(Linux, C, Zenoh, Safety, Example, Runtime),
     cell(Linux, Cpp, Zenoh, Safety, Example, Runtime),
+    // GitHub #7351 -- the C listener over Cyclone DDS, whose backend refuses
+    // companion subscriptions: the C-backend layer verifies each frame.
+    cell(Linux, C, Cyclonedds, Safety, Example, Runtime),
     // A5 — `logging_smoke`. The RTOS smoke images open no executor, so the
     // RMW is nominal; their fixture rows record zenoh and the cells match.
     cell(Linux, Rust, Zenoh, Logging, Example, Runtime),

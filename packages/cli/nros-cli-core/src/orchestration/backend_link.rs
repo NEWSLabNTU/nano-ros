@@ -931,6 +931,9 @@ mod tests {
         ("none", &["param_services"]),
         ("none", &["lifecycle"]),
         ("none", &["safety"]),
+        // GitHub #7351 -- never refused alone, and no shield for `safety`.
+        ("none", &["e2e-companion"]),
+        ("none", &["e2e-companion", "safety"]),
         ("none", &["params"]),
         ("none", &["rosout"]),
         ("none", &[]),
@@ -1100,6 +1103,23 @@ mod tests {
             refused_rows >= 3,
             "only {refused_rows} refused rows: the table proves nothing"
         );
+    }
+
+    /// GitHub #7351 -- the cmake road: `e2e-companion` on Cyclone DDS (no CRC
+    /// carrier) configures with the umbrella's `safety-e2e`, and `safety` on
+    /// it is still refused.
+    #[test]
+    fn cmake_road_builds_e2e_companion_on_cyclonedds_and_refuses_safety() {
+        let idx = test_support::in_tree_index();
+        let r = idx.resolve("cyclonedds").unwrap();
+        let (refused, text) = cmake_answer(&r, &["e2e-companion".to_string()]);
+        assert!(refused.is_empty(), "{text}");
+        assert!(text.contains("safety-e2e"), "no umbrella feature: {text}");
+        let (refused, text) = cmake_answer(&r, &["safety".to_string()]);
+        assert!(refused.contains("safety"), "{text}");
+        let both = ["e2e-companion".to_string(), "safety".to_string()];
+        let (refused, text) = cmake_answer(&r, &both);
+        assert!(refused.contains("safety"), "{text}");
     }
 
     /// Amended ruling 3 — a `crate` whose directory holds a different package

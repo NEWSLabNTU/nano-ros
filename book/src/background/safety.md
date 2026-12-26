@@ -146,6 +146,24 @@ XRCE-DDS have no place to carry the CRC, so an image that declares `safety`
 with one of them as its RMW does not build: the build stops and names the
 RMWs that carry it.
 
+Receiving companion frames is different. An image that only consumes topics a
+stock ROS 2 publisher protects with companion frames needs no CRC carrier,
+because each frame is an ordinary message on its own topic. Declare
+`e2e-companion` for that:
+
+```toml
+[image.linux_cyclonedds]
+board = "linux"
+rmw = "cyclonedds"
+features = ["e2e-companion"]
+```
+
+The runtime then checks every companion frame on any RMW, Cyclone DDS
+included, exactly as zenoh does. It makes no claim about the image's other
+topics: a validated subscription of an ordinary topic on such an RMW still
+reports `crc_valid = None`, and declaring `safety` beside it still stops the
+build.
+
 ## Compared with AUTOSAR E2E
 
 | | AUTOSAR E2E profiles 1 and 2 | nano-ros |

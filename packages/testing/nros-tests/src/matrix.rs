@@ -1943,6 +1943,8 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         (P::Linux, L::Rust, R::Zenoh, W::Qos, K::Example) => Some(QosOverrides),
         (P::Linux, L::Rust, R::Zenoh, W::CustomMsg, K::Example) => Some(CustomMsg),
         (P::Linux, _, R::Zenoh, W::Safety, K::Example) => Some(Safety),
+        // GitHub #7351 -- the C companion listener's Cyclone twin.
+        (P::Linux, L::C, R::Cyclonedds, W::Safety, K::Example) => Some(Safety),
         (_, L::Rust, R::Zenoh, W::Logging, K::Example) => Some(LoggingSmoke),
         (P::QemuBaremetal, L::Rust, R::Zenoh, W::BoardEntryBoot, K::Example) => {
             Some(BaremetalRunPlan)

@@ -16,12 +16,18 @@
 //! out as frame 17 sent again, byte for byte (a replay: same counter, same
 //! stamp), which a receiver judges repeated (GitHub #7719).
 //!
+//! Built with `cyclonedds` in place of `zenoh` (GitHub #7351), it publishes
+//! over Cyclone DDS, and only `companion` runs: the fault modes arm the zenoh
+//! backend's own hook.
+//!
 //! Paired with `tests/safety_e2e.rs`.
 
 use log::{error, info};
 use nros::prelude::*;
 use nros_rmw::companion::{Header, TOPIC_PREFIX};
+#[cfg(feature = "zenoh")]
 use nros_rmw_zenoh::e2e_fault::{E2eFault, inject_next};
+#[cfg(feature = "zenoh")]
 use std_msgs::msg::Int32;
 
 /// The data of the sample the fault is armed for. Late enough that the
@@ -33,7 +39,11 @@ const FAULT_AT: i32 = 10;
 // GitHub #7383.
 const DATA_ID: u16 = 0x0101;
 
+#[cfg(all(feature = "zenoh", feature = "cyclonedds"))]
+compile_error!("pick one backend: `zenoh` or `cyclonedds`");
+
 enum Mode {
+    #[cfg(feature = "zenoh")]
     Fault(E2eFault),
     Companion,
 }
@@ -41,9 +51,13 @@ enum Mode {
 fn main() {
     env_logger::init();
     let mode = match std::env::args().nth(1).as_deref() {
+        #[cfg(feature = "zenoh")]
         Some("corrupt") => Mode::Fault(E2eFault::Corrupt),
+        #[cfg(feature = "zenoh")]
         Some("repeat") => Mode::Fault(E2eFault::Repeat),
+        #[cfg(feature = "zenoh")]
         Some("reorder") => Mode::Fault(E2eFault::Reorder),
+        #[cfg(feature = "zenoh")]
         Some("loss") => Mode::Fault(E2eFault::Loss),
         Some("companion") => Mode::Companion,
         other => {
@@ -53,13 +67,17 @@ fn main() {
             std::process::exit(2);
         }
     };
+    #[cfg(feature = "zenoh")]
     nros_rmw_zenoh::register().expect("register zenoh backend");
+    #[cfg(feature = "cyclonedds")]
+    nros_rmw_cyclonedds_sys::register().expect("register the Cyclone DDS backend");
 
     let ctx = nros::init().expect("nros::init failed");
     let cfg = ctx.config("talker");
     let mut executor: Executor = Executor::open(&cfg).expect("Failed to open session");
 
     match mode {
+        #[cfg(feature = "zenoh")]
         Mode::Fault(fault) => {
             info!(
                 "nros Native Talker (E2E fault {:?} at data {})",

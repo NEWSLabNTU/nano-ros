@@ -74,6 +74,10 @@ LOG_MODULE_DECLARE(cyclonedds, LOG_LEVEL_INF);
 #define NROS_CYC_TRACE(...) ((void)0)
 #endif
 
+// GitHub #7351 -- generated from src/idl/std_msgs_uint8_multi_array.idl (the
+// backend's own copy of the E2E companion message type); idempotent.
+extern "C" void register_std_msgs_uint8_multi_array_0(void);
+
 namespace nros_rmw_cyclonedds {
 
 namespace {
@@ -744,6 +748,10 @@ if (NROS_CYC_COMPOSE_DOMAIN || user_config[0] != '\0') {
     // never names one still gets its endpoints attributed, via
     // `graph_node_of`'s fallback.
     (void)node_name;
+    // GitHub #7351 -- the companion message type, registered before any
+    // subscription can ask for it. Explicit for the reason the graph type's
+    // is: the call keeps the register TU in the link.
+    register_std_msgs_uint8_multi_array_0();
     graph_init(&state->graph, pp);
     return NROS_RMW_RET_OK;
 }

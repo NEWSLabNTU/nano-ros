@@ -459,9 +459,17 @@ nros_rmw_cyclonedds_idlc_compile(_nros_graph_desc_srcs
     IDL_FILE   "${NROS_RMW_CDDS_DIR}/src/idl/rmw_dds_common_graph.idl"
     OUTPUT_DIR "${_nros_graph_types_dir}"
     TYPE_NAME  "rmw_dds_common::msg::dds_::ParticipantEntitiesInfo_")
+# GitHub #7351 -- the E2E companion message type, the backend's own copy,
+# under its own symbol (see the IDL's header).
+nros_rmw_cyclonedds_idlc_compile(_nros_companion_desc_srcs
+    IDL_FILE   "${NROS_RMW_CDDS_DIR}/src/idl/std_msgs_uint8_multi_array.idl"
+    OUTPUT_DIR "${_nros_graph_types_dir}"
+    TYPE_NAME  "std_msgs::msg::dds_::UInt8MultiArray_")
+set_source_files_properties(${_nros_companion_desc_srcs} PROPERTIES COMPILE_DEFINITIONS
+    "std_msgs_msg_dds__UInt8MultiArray__desc=nros_rmw_cyclonedds_companion_desc")
 
 file(GLOB _nros_cdds_cpp ${NROS_RMW_CDDS_DIR}/src/*.cpp)
-zephyr_library_sources(${_nros_cdds_cpp} ${_nros_graph_desc_srcs})
+zephyr_library_sources(${_nros_cdds_cpp} ${_nros_graph_desc_srcs} ${_nros_companion_desc_srcs})
 zephyr_include_directories(
     ${NROS_RMW_CDDS_DIR}/include
     ${NROS_RMW_CDDS_DIR}/src
