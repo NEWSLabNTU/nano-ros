@@ -12645,16 +12645,15 @@ impl<'s> Executor<'s> {
         unsafe {
             let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
             let entry_ptr = arena_ptr.add(offset) as *mut Entry<Svc, F, REQ_BUF, REPLY_BUF>;
-            core::ptr::write(
-                entry_ptr,
-                Entry {
-                    handle,
-                    req_buffer: [0u8; REQ_BUF],
-                    reply_buffer: [0u8; REPLY_BUF],
-                    callback,
-                    _phantom: PhantomData,
-                },
-            );
+            // GitHub #7885 -- field by field, the buffers zeroed in place: a
+            // struct literal here is built as a stack temporary (both buffers
+            // included) and then copied in, which put a frame past the cap on
+            // every registration path that inlines this.
+            core::ptr::addr_of_mut!((*entry_ptr).handle).write(handle);
+            core::ptr::addr_of_mut!((*entry_ptr).req_buffer).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*entry_ptr).reply_buffer).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*entry_ptr).callback).write(callback);
+            core::ptr::addr_of_mut!((*entry_ptr)._phantom).write(PhantomData);
         }
 
         let meta = CallbackMeta {
@@ -12790,16 +12789,15 @@ impl<'s> Executor<'s> {
         unsafe {
             let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
             let entry_ptr = arena_ptr.add(offset) as *mut Entry<Svc, F, REQ_BUF, REPLY_BUF>;
-            core::ptr::write(
-                entry_ptr,
-                Entry {
-                    handle,
-                    req_buffer: [0u8; REQ_BUF],
-                    reply_buffer: [0u8; REPLY_BUF],
-                    callback,
-                    _phantom: PhantomData,
-                },
-            );
+            // GitHub #7885 -- field by field, the buffers zeroed in place: a
+            // struct literal here is built as a stack temporary (both buffers
+            // included) and then copied in, which put a frame past the cap on
+            // every registration path that inlines this.
+            core::ptr::addr_of_mut!((*entry_ptr).handle).write(handle);
+            core::ptr::addr_of_mut!((*entry_ptr).req_buffer).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*entry_ptr).reply_buffer).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*entry_ptr).callback).write(callback);
+            core::ptr::addr_of_mut!((*entry_ptr)._phantom).write(PhantomData);
         }
 
         let meta = CallbackMeta {
@@ -14254,20 +14252,19 @@ impl<'s> Executor<'s> {
         unsafe {
             let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
             let entry_ptr = arena_ptr.add(offset) as *mut SrvRawEntry<REQ_BUF, REPLY_BUF, C>;
-            core::ptr::write(
-                entry_ptr,
-                SrvRawEntry {
-                    handle,
-                    req_buffer: [0u8; REQ_BUF],
-                    reply_buffer: [0u8; REPLY_BUF],
-                    callback,
-                    context,
-                    capture: super::arena::CaptureGuard {
-                        ctx: context,
-                        drop: capture_drop,
-                    },
-                },
-            );
+            // GitHub #7885 -- field by field, the buffers zeroed in place: a
+            // struct literal here is built as a stack temporary (both buffers
+            // included) and then copied in, which put a frame past the cap on
+            // every registration path that inlines this.
+            core::ptr::addr_of_mut!((*entry_ptr).handle).write(handle);
+            core::ptr::addr_of_mut!((*entry_ptr).req_buffer).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*entry_ptr).reply_buffer).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*entry_ptr).callback).write(callback);
+            core::ptr::addr_of_mut!((*entry_ptr).context).write(context);
+            core::ptr::addr_of_mut!((*entry_ptr).capture).write(super::arena::CaptureGuard {
+                ctx: context,
+                drop: capture_drop,
+            });
         }
 
         let meta = CallbackMeta {
@@ -14546,20 +14543,21 @@ impl<'s> Executor<'s> {
         unsafe {
             let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
             let entry_ptr = arena_ptr.add(offset) as *mut ServiceClientRawArenaEntry<REPLY_BUF>;
-            core::ptr::write(
-                entry_ptr,
-                ServiceClientRawArenaEntry {
-                    handle,
-                    call_due_us: 0,
-                    reply_buffer: [0u8; REPLY_BUF],
-                    pending: false,
-                    reply_ready: core::sync::atomic::AtomicBool::new(false),
-                    callback,
-                    request_id_callback: None,
-                    context,
-                    sequences: super::arena::ClientSequences::new(),
-                },
-            );
+            // GitHub #7885 -- field by field, the buffers zeroed in place: a
+            // struct literal here is built as a stack temporary (both buffers
+            // included) and then copied in, which put a frame past the cap on
+            // every registration path that inlines this.
+            core::ptr::addr_of_mut!((*entry_ptr).handle).write(handle);
+            core::ptr::addr_of_mut!((*entry_ptr).call_due_us).write(0);
+            core::ptr::addr_of_mut!((*entry_ptr).reply_buffer).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*entry_ptr).pending).write(false);
+            core::ptr::addr_of_mut!((*entry_ptr).reply_ready)
+                .write(core::sync::atomic::AtomicBool::new(false));
+            core::ptr::addr_of_mut!((*entry_ptr).callback).write(callback);
+            core::ptr::addr_of_mut!((*entry_ptr).request_id_callback).write(None);
+            core::ptr::addr_of_mut!((*entry_ptr).context).write(context);
+            core::ptr::addr_of_mut!((*entry_ptr).sequences)
+                .write(super::arena::ClientSequences::new());
         }
 
         let meta = CallbackMeta {
@@ -14637,21 +14635,20 @@ impl<'s> Executor<'s> {
             let arena_ptr = self.arena.as_mut_ptr() as *mut u8;
             let entry_ptr =
                 arena_ptr.add(offset) as *mut ServiceClientCallbackEntry<Svc, F, REPLY_BUF>;
-            core::ptr::write(
-                entry_ptr,
-                ServiceClientCallbackEntry {
-                    hdr: ServiceClientSendHeader {
-                        handle,
-                        call_due_us: 0,
-                        reply_buffer: [0u8; REPLY_BUF],
-                        pending: false,
-                        reply_ready: core::sync::atomic::AtomicBool::new(false),
-                        sequences: super::arena::ClientSequences::new(),
-                    },
-                    callback,
-                    _phantom: core::marker::PhantomData,
-                },
-            );
+            // GitHub #7885 -- field by field, the buffers zeroed in place: a
+            // struct literal here is built as a stack temporary (both buffers
+            // included) and then copied in, which put a frame past the cap on
+            // every registration path that inlines this.
+            let hdr = core::ptr::addr_of_mut!((*entry_ptr).hdr);
+            core::ptr::addr_of_mut!((*hdr).handle).write(handle);
+            core::ptr::addr_of_mut!((*hdr).call_due_us).write(0);
+            core::ptr::addr_of_mut!((*hdr).reply_buffer).write_bytes(0, 1);
+            core::ptr::addr_of_mut!((*hdr).pending).write(false);
+            core::ptr::addr_of_mut!((*hdr).reply_ready)
+                .write(core::sync::atomic::AtomicBool::new(false));
+            core::ptr::addr_of_mut!((*hdr).sequences).write(super::arena::ClientSequences::new());
+            core::ptr::addr_of_mut!((*entry_ptr).callback).write(callback);
+            core::ptr::addr_of_mut!((*entry_ptr)._phantom).write(core::marker::PhantomData);
             // Phase-573 W2b — a raw place, not `&mut .. as *mut`: a pointer
             // made from a temporary reference is a child of it, and the
             // dispatcher's own write to the entry disables it, so the next
