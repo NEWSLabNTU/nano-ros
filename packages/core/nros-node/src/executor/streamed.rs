@@ -102,8 +102,11 @@ where
 /// for not fitting the publish stage. The refusal itself reaches the caller
 /// as `MessageTooLarge` every time.
 fn report_past_stage(total: usize, stage: usize) {
+    // A load and a store, not a `swap`: a target with no compare-and-swap
+    // has no `swap` either, and two threads racing here only log twice.
     static SAID: AtomicBool = AtomicBool::new(false);
-    if !SAID.swap(true, Ordering::Relaxed) {
+    if !SAID.load(Ordering::Relaxed) {
+        SAID.store(true, Ordering::Relaxed);
         nros_log::log_error!(
             nros_log::get_logger("nros"),
             "a streamed publish of {} B was refused: this backend does not stream, and the \
