@@ -1,0 +1,3 @@
+A metadata probe that fails to configure now reports the real CMake error: its file, line and message. Before, the record took a later warning in the same configure, the offline `cargo metadata` note that `NanoRosCli.cmake` prints, as the CMake error's "root cause", and the 300-character excerpt kept that cause and cut the error's own file and message. A probe blamed on a workspace dependency quotes the dependency's CMake error with its message too. The full text stays in the `.unprobeable` marker the failure names.
+
+`nros setup`'s own status line for a source it found already present (`nros setup --source mbedtls: … [already present (skip)]`) is no longer recorded as a probe's error ahead of the CMake error the configure stopped on.
