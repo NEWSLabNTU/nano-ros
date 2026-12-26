@@ -1,0 +1,1 @@
+The release SBOM now lists the JavaScript `nros view` embeds (Preact, signals, htm, cytoscape and ELK, as npm components with their licences), the release ships their licence notice beside the viewer, and the viewer embeds only the files that notice covers.

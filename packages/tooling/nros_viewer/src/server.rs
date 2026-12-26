@@ -363,6 +363,55 @@ mod tests {
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
     }
 
+    /// GitHub #7850 -- of the vendored directory the page serves exactly what
+    /// its licence notice names, and the notice: a file play_launch vendors
+    /// but the notice does not cover (`cytoscape-expand-collapse.js` at the
+    /// current pin) is not in the binary.
+    #[tokio::test]
+    async fn the_vendored_files_served_are_the_ones_the_notice_names() {
+        let notice = assets::ASSETS
+            .iter()
+            .find(|(p, _)| *p == "js/vendor/THIRD_PARTY_LICENSES")
+            .map(|(_, b)| std::str::from_utf8(b).unwrap())
+            .expect("the notice is served");
+        let mut named: Vec<String> = notice
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("Files:"))
+            .flat_map(|rest| rest.split(','))
+            .map(|f| format!("js/vendor/{}", f.trim()))
+            .collect();
+        named.push("js/vendor/THIRD_PARTY_LICENSES".into());
+        named.sort();
+        let mut served: Vec<String> = assets::ASSETS
+            .iter()
+            .map(|(p, _)| p.to_string())
+            .filter(|p| p.starts_with("js/vendor/"))
+            .collect();
+        served.sort();
+        assert_eq!(served, named);
+
+        let w = ws();
+        let app = router(Arc::new(State::new(
+            w.path().canonicalize().unwrap(),
+            9,
+            None,
+        )));
+        let r = app
+            .clone()
+            .oneshot(get("/assets/js/vendor/THIRD_PARTY_LICENSES", "127.0.0.1:9"))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = app
+            .oneshot(get(
+                "/assets/js/vendor/cytoscape-expand-collapse.js",
+                "127.0.0.1:9",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    }
+
     #[tokio::test]
     async fn open_refuses_a_path_outside_the_workspace_and_a_missing_editor() {
         let w = ws();

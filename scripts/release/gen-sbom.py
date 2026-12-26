@@ -9,9 +9,16 @@ other-platform crates are left out. It is a statement about what the asset
 CONTAINS, which is the question a product's security review asks; the build
 inputs of a firmware image are a different document (`nros-sdk.lock`).
 
+A binary can also carry files no cargo tree sees: `nros view` serves
+play_launch's vendored JavaScript from its own bytes (GitHub #7850).
+`--vendored-js <dir>` lists each library that directory's licence notice
+names (`scripts/lib/vendored_js.py`), as an npm component of the package that
+embeds it.
+
 Usage:
     gen-sbom.py --version 0.6.0-nros8 --commit <sha> --out <file> \
         --target x86_64-unknown-linux-gnu \
+        [--vendored-js <dir>:<embedding package>] \
         <manifest-path>:<package|*>[:<features>] [...]
         (* = every workspace member; <features> = --no-default-features --features <features>)
     gen-sbom.py --self-test
@@ -30,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import repo_identity  # noqa: E402
+import vendored_js  # noqa: E402
 
 LINE = re.compile(r"^(?P<name>\S+) v(?P<version>\S+)(?: \((?P<src>[^)]*)\))?\|(?P<license>.*)$")
 REPO = repo_identity.home_url()
@@ -81,6 +89,28 @@ def cargo_tree(manifest: str, package: str, target: str, features: str | None = 
     return r.stdout
 
 
+def vendored_components(libs: list, embedded_by: str) -> dict[tuple[str, str], dict]:
+    """GitHub #7850 -- one npm component per library a vendored notice names.
+
+    Keyed apart from cargo's `(name, version)` so an npm and a crate of one
+    name cannot overwrite each other."""
+    out: dict[tuple[str, str], dict] = {}
+    for lib in libs:
+        out[(f"npm/{lib.name}", lib.version)] = {
+            "type": "library",
+            "name": lib.name,
+            "version": lib.version,
+            "purl": lib.purl,
+            "licenses": [{"expression": lib.spdx}],
+            "externalReferences": [{"type": "website", "url": lib.url}],
+            "properties": [
+                {"name": "nros:embedded-by", "value": embedded_by},
+                {"name": "nros:files", "value": ", ".join(lib.files)},
+            ],
+        }
+    return out
+
+
 def document(version: str, commit: str, components: dict) -> dict:
     return {
         "bomFormat": "CycloneDX",
@@ -101,7 +131,7 @@ def document(version: str, commit: str, components: dict) -> dict:
     }
 
 
-def self_test() -> None:
+def self_test(quiet: bool = False) -> None:
     sample = "\n".join([
         "nros-cli v0.6.0 (/w/packages/cli/nros-cli)|MIT OR Apache-2.0",
         "serde v1.0.228|MIT OR Apache-2.0",
@@ -123,10 +153,41 @@ def self_test() -> None:
         pass
     else:
         raise AssertionError("an unparsable line must refuse, not be dropped")
+    notice = "\n".join([
+        "=" * 8, "preact v10.25.4", "https://github.com/preactjs/preact",
+        "Files: preact.module.js, hooks.module.js", "=" * 8, "", "The MIT License (MIT)", "",
+        "=" * 8, "@preact/signals v1.3.1, @preact/signals-core v1.8.0",
+        "https://github.com/preactjs/signals", "Files: signals.module.js", "=" * 8, "",
+        "The MIT License (MIT)",
+        "=" * 8, "elkjs v0.10.0", "https://github.com/kieler/elkjs", "Files: elk.bundled.esm.js",
+        "=" * 8, "", "Eclipse Public License - v 2.0",
+    ])
+    js = vendored_components(vendored_js.parse(notice), "nros_viewer")
+    assert len(js) == 4, js
+    sig = js[("npm/@preact/signals", "1.3.1")]
+    assert sig["purl"] == "pkg:npm/%40preact/signals@1.3.1", sig
+    assert js[("npm/elkjs", "0.10.0")]["licenses"] == [{"expression": "EPL-2.0"}]
+    assert {"name": "nros:embedded-by", "value": "nros_viewer"} in sig["properties"]
+    for bad, why in [
+        (notice.replace("Eclipse Public License - v 2.0", "Some Licence"), "an unknown licence"),
+        (notice.replace("Files: elk.bundled.esm.js", "Files: preact.module.js"), "a file named twice"),
+        (notice.replace("elkjs v0.10.0", "elkjs 0.10.0"), "a name without a version"),
+        (notice.replace("https://github.com/kieler/elkjs", "github.com/kieler/elkjs"), "a header without a URL"),
+    ]:
+        try:
+            vendored_js.parse(bad)
+        except vendored_js.NoticeError:
+            pass
+        else:
+            raise AssertionError(f"a notice with {why} must refuse")
+    comps.update(js)
+    assert ("serde", "1.0.228") in comps and ("npm/preact", "10.25.4") in comps
     doc = document("0.0.0-test", "deadbeef", comps)
-    assert doc["components"] == sorted(doc["components"], key=lambda c: (c["name"], c["version"]))
+    # Sorted by key: (name, version), an npm component's name prefixed `npm/`.
+    assert doc["components"] == [comps[k] for k in sorted(comps)]
     json.dumps(doc)
-    print("gen-sbom.py self-test OK")
+    if not quiet:
+        print("gen-sbom.py self-test OK")
 
 
 def main() -> int:
@@ -136,10 +197,15 @@ def main() -> int:
     ap.add_argument("--commit")
     ap.add_argument("--out")
     ap.add_argument("--target", default="x86_64-unknown-linux-gnu")
+    ap.add_argument("--vendored-js", action="append", default=[], metavar="DIR:PACKAGE",
+                    help="a vendored JavaScript directory with a THIRD_PARTY_LICENSES notice, "
+                         "and the package that embeds it (GitHub #7850)")
     ap.add_argument("roots", nargs="*", help="<manifest-path>:<package|*>[:<features>]")
     a = ap.parse_args()
+    # The self-test runs on every invocation, not only on --self-test: a
+    # release that writes the SBOM runs its negative controls first.
+    self_test(quiet=not a.self_test)
     if a.self_test:
-        self_test()
         return 0
     if not (a.version and a.commit and a.out and a.roots):
         ap.error("--version, --commit, --out and at least one root are required")
@@ -150,6 +216,15 @@ def main() -> int:
             ap.error(f"root {root!r} is not <manifest-path>:<package>[:<features>]")
         features = parts[2] if len(parts) == 3 else None
         comps.update(parse_tree(cargo_tree(parts[0], parts[1], a.target, features)))
+    for spec in a.vendored_js:
+        vdir, sep, pkg = spec.rpartition(":")
+        if not sep or not vdir or not pkg:
+            ap.error(f"--vendored-js {spec!r} is not <dir>:<embedding package>")
+        try:
+            libs = vendored_js.load(Path(vdir))
+        except (OSError, vendored_js.NoticeError) as e:
+            raise SystemExit(f"gen-sbom: --vendored-js {vdir}: {e}")
+        comps.update(vendored_components(libs, pkg))
     with open(a.out, "w", encoding="utf-8") as fh:
         json.dump(document(a.version, a.commit, comps), fh, indent=1, sort_keys=True)
         fh.write("\n")
