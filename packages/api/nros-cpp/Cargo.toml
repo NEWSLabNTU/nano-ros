@@ -114,6 +114,10 @@ trace-callbacks = ["nros/trace-callbacks", "nros-c/trace-callbacks"]
 # GitHub #7073 -- the portable timestamped trace ring; both crates agree, as
 # for `trace-callbacks`.
 trace-ring = ["trace-callbacks", "nros/trace-ring", "nros-c/trace-ring"]
+# GitHub #7830 -- the executor's monitor-check and pass-chores timing probe;
+# see `nros/pass-timing-probe`. A CMake image turns it on with
+# `-DNROS_EXTRA_CPP_FEATURES=pass-timing-probe`. Off by default.
+pass-timing-probe = ["nros/pass-timing-probe", "nros-c/pass-timing-probe"]
 
 # Phase 241.D3-rev (W8) — expose the param / lifecycle service surfaces through the
 # umbrella. The C++ executor headers call the gated nros-c C entry points

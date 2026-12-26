@@ -9076,6 +9076,9 @@ impl<'s> Executor<'s> {
     /// that must be safe across an abnormal stop needs a hardware answer (a
     /// pull-down, a watchdog-driven output disable), not a callback.
     pub fn close(&mut self) -> Result<(), NodeError> {
+        // GitHub #7830 -- the timing probe's table, while the logger still runs.
+        #[cfg(all(any(has_rmw, test), feature = "pass-timing-probe"))]
+        super::pass_probe::report_once();
         self.run_shutdown_hooks(super::types::ShutdownPhase::Pre);
         // SAFETY: `self` is live and not otherwise borrowed here.
         unsafe { Self::run_component_shutdowns(self) };
@@ -17154,6 +17157,8 @@ impl<'s> Executor<'s> {
         // spin: the activations it reports were dropped by the dispatch
         // that just happened, and a sched task that is stalling should not have
         // to wait for the next spin to say so.
+        #[cfg(all(any(has_rmw, test), feature = "pass-timing-probe"))]
+        let probe_t0 = super::pass_probe::now();
         s.check_timer_overruns();
         s.check_release_jitter_rule();
         s.check_stack_headroom_rule();
@@ -17164,6 +17169,14 @@ impl<'s> Executor<'s> {
         // phase-474 I1 -- the opt-in drain-and-report hook, after every rule of
         // this spin has had its say.
         s.violations.drain_and_report();
+        // GitHub #7830 -- the measured `[pass_chores]`, keyed by the executor's
+        // shape: entries in use and capacity.
+        #[cfg(all(any(has_rmw, test), feature = "pass-timing-probe"))]
+        super::pass_probe::chores_done(
+            probe_t0,
+            s.entries.iter().filter(|e| e.is_some()).count(),
+            s.entries.len(),
+        );
 
         // Parameter and lifecycle services (outside the arena).
         // SAFETY: the pass's contract; `s` is derived again after it.
@@ -17913,7 +17926,15 @@ impl<'s> Executor<'s> {
 
         // RFC-0052 W3b.4 — contract monitors tick once per spin (window
         // logic inside; single branch when the baked table is empty).
+        #[cfg(all(any(has_rmw, test), feature = "pass-timing-probe"))]
+        let probe_t0 = super::pass_probe::now();
         s.run_contract_monitors();
+        // GitHub #7830 -- the measured `monitor_check_us`, keyed by the rows walked.
+        #[cfg(all(any(has_rmw, test), feature = "pass-timing-probe"))]
+        super::pass_probe::monitor_done(
+            probe_t0,
+            s.monitor_table.len().min(super::monitor::MAX_MONITORS) + s.age_table.len(),
+        );
 
         // phase-359 W4 — ONE clock read per spin, shared by the delta below and
         // every consumer further down. Replaces the std/no_std delta pair AND

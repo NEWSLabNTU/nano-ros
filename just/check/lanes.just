@@ -6265,6 +6265,11 @@ node-std-tests:
     ran_tests "the arena-to-record link test" \
         env NROS_BOOT_REPORT=1 bash scripts/test/gate-nextest.sh node-std-arena-record -p nros-node --lib --features alloc,log \
         -E 'test(=executor::tests::arena_exhaustion_reaches_the_boot_record)'
+    # GitHub #7830 -- the executor's timing probe: process-global readings, so
+    # a process of its own, and a feature no other run here enables.
+    ran_tests "pass_probe::tests" \
+        bash scripts/test/gate-nextest.sh node-std-pass-probe -p nros-node --lib --features alloc,log,pass-timing-probe \
+        executor::pass_probe::tests
     # Issue 1856 -- the carved parameter home in a build without the services.
     # Issue 1897: that is the `param-store` feature now, not a knob, so the
     # whole store-only build runs (the full run above is the served branch).

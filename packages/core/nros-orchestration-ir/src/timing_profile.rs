@@ -1156,6 +1156,29 @@ mod tests {
         assert_eq!(p.conditions.unwrap().clock_hz, Some(25_000_000));
     }
 
+    // GitHub #7830.
+    /// The writer's profile for a run of the executor's own probe
+    /// (`nros-node`'s `pass-timing-probe`): its `[pass_chores]` line parses,
+    /// validates and bounds the shapes the run measured.
+    #[test]
+    fn the_writers_probe_profile_states_the_chores_line() {
+        let text = include_str!("../tests/data/timing-profile-measured-probe.toml");
+        let doc: toml::Table = text.parse().unwrap();
+        let p: TimingProfile = doc["timing"]["profiles"]["probe"]
+            .clone()
+            .try_into()
+            .unwrap();
+        assert_eq!(p.validate(), []);
+        assert_eq!(p.monitor_check_us, Some(3));
+        let c = p.pass_chores.unwrap();
+        assert_eq!((c.measured_entries, c.measured_capacity), (6, 16));
+        // The writer's self-test log measured 3000 ns at (2, 4) and 7001 ns
+        // at (6, 16); the line is at or above both.
+        for (e, cap, ns) in [(2u64, 4u64, 3000u64), (6, 16, 7001)] {
+            assert!(c.base_ns + c.per_entry_ns * e + c.per_slot_ns * cap >= ns);
+        }
+    }
+
     #[test]
     fn an_unknown_key_is_refused() {
         assert!(profile("board = \"b\"\nsource = \"stated\"\ntick_hz = 1000\n").is_err());
