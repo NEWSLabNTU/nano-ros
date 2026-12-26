@@ -6,7 +6,7 @@
 //! graph enabled, which no consumer's own feature list shows. Cargo tells a
 //! crate its unified features only in its own build script, and `links`
 //! metadata is how a build script hands a fact to its direct dependents: here
-//! `DEP_NROS_CORE_FEATURES`, which `nros`'s build script reads.
+//! `DEP_<LINKS>_FEATURES`, which `nros`'s build script reads.
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // Hand this crate's resolved features to its direct dependents as `links`
