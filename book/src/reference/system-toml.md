@@ -74,6 +74,21 @@ Retired and refused by name: `ip`, `gateway`, `netmask`, `transport`,
 `[system] default_images = ["<id>", …]` is what a bare `nros build` builds.
 Without it, a workspace with more than one image lists them and stops.
 
+## `[system] entities`
+
+How an image whose program is not a `[[component]]` gets its entity counts.
+Each value applies to a bringup that declares no `[[component]]` and authors
+no launch, where the image runs its own program as its `entry`:
+
+| Value | Meaning |
+| --- | --- |
+| `"defaults"` | Size the image at the built-in defaults, chosen on purpose |
+| `"census"` | On Linux, build the entry's program for the host once, count what it creates, and size the image from that. On a cross board a C or C++ entry is counted this way without it |
+| `[]` | The program registers no ROS entity, such as a self-test whose `main` is the test, so every count is zero and nothing is built or run to count it. An image on the `local` backend, which has no default sizes, needs it to build. Refused on an image whose program the bringup describes |
+
+A list of entities goes on the `[[component]]` that creates them, never on
+`[system]`.
+
 ## Images that never run together: `[image_alternatives]`
 
 ```toml

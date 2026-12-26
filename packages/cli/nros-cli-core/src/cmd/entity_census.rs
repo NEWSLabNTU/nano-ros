@@ -1975,7 +1975,10 @@ pub(crate) fn owned_entry_is_census_sized(pkg: &Path) -> bool {
 /// components), so every configure printed a failed host build for an image
 /// that needed no census.
 pub(crate) fn owned_entry_census_applies(bringup_dir: &Path, pkg: &Path) -> bool {
-    owned_entry_is_census_sized(pkg) && !bringup_declares_components(bringup_dir)
+    owned_entry_is_census_sized(pkg)
+        && !bringup_declares_components(bringup_dir)
+        // GitHub #7847 -- `[system] entities = []` states the answer.
+        && !bringup_states_no_entities(bringup_dir)
 }
 
 /// User ruling 2026-12-02 -- whether `image`'s owned entry `pkg` is sized by
@@ -1986,6 +1989,11 @@ pub(crate) fn owned_entry_census_applies(bringup_dir: &Path, pkg: &Path) -> bool
 /// entry is counted the same way, by a host build of the package run once.
 /// The one predicate every site that chooses the owned-entry census asks.
 pub(crate) fn owned_entry_census_applies_to(bringup_dir: &Path, pkg: &Path, host: bool) -> bool {
+    // GitHub #7847 -- `[system] entities = []` is the answer a census would
+    // give, stated: nothing is built or run to read it.
+    if bringup_states_no_entities(bringup_dir) {
+        return false;
+    }
     if !host {
         return owned_entry_census_applies(bringup_dir, pkg);
     }
@@ -2025,6 +2033,17 @@ pub(crate) fn bringup_asks_census(bringup_dir: &Path) -> bool {
         .ok()
         .and_then(|t| toml::from_str::<SystemToml>(&t).ok())
         .is_some_and(|s| s.system.entities == Some(SystemEntities::Census))
+}
+
+/// Does the bringup state `[system] entities = []`: its owned entry's program
+/// registers no ROS entity? Read like [`bringup_asks_census`].
+// GitHub #7847.
+pub(crate) fn bringup_states_no_entities(bringup_dir: &Path) -> bool {
+    use crate::orchestration::cargo_metadata_schema::{SystemEntities, SystemToml};
+    nros_system_include::read_to_string(bringup_dir.join("system.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<SystemToml>(&t).ok())
+        .is_some_and(|s| s.system.entities == Some(SystemEntities::None))
 }
 
 /// Does the bringup's `system.toml` declare a `[[component]]` row? An
