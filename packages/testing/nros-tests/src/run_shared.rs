@@ -173,22 +173,21 @@ fn acquire(
     holder_path: &Path,
 ) -> Option<(std::time::Duration, Option<String>)> {
     use std::os::unix::io::AsRawFd;
+    // `std::fs::File::lock` would do, but it is stable since 1.89 and this
+    // crate's MSRV is 1.87; the same `flock(2)` call `claim_domain` makes.
+    // SAFETY: flock(2) on a descriptor the caller owns; the kernel releases
+    // it when the file is dropped, however the process ends.
+    let flock = |op| unsafe { libc::flock(lock.as_raw_fd(), op) };
     let start = std::time::Instant::now();
-    // SAFETY: flock(2) on a descriptor the caller owns.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+    if flock(libc::LOCK_EX | libc::LOCK_NB) == 0 {
         return Some((start.elapsed(), None));
     }
     let holder = std::fs::read_to_string(holder_path)
         .ok()
         .map(|h| h.trim().to_string())
         .filter(|h| !h.is_empty());
-    // `std::fs::File::lock` would do, but it is stable since 1.89 and this
-    // crate's MSRV is 1.87; the same `flock(2)` call `claim_domain` makes.
     loop {
-        // SAFETY: flock(2) on a descriptor the caller owns; the kernel
-        // releases it when the file is dropped, however the process ends.
-        let rc = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) };
-        if rc == 0 {
+        if flock(libc::LOCK_EX) == 0 {
             return Some((start.elapsed(), holder));
         }
         if io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
@@ -314,7 +313,6 @@ mod tests {
     /// it, and the holder is recorded beside the lock once it has it.
     #[test]
     fn a_waiter_names_the_holder_and_the_holder_records_itself() {
-        use std::os::unix::io::AsRawFd;
         let dir = tempfile::tempdir().unwrap();
         let open = || {
             std::fs::OpenOptions::new()
@@ -326,8 +324,7 @@ mod tests {
         };
         let holder_path = dir.path().join("k.holder");
         let held = open();
-        // SAFETY: flock(2) on a descriptor this test owns.
-        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        acquire(&held, &holder_path).expect("the first taker gets it");
         std::fs::write(&holder_path, "4242\n").unwrap();
         let release = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));
