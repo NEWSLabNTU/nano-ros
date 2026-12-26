@@ -238,8 +238,16 @@ pub fn render_probe_cmakelists(comps: &[CmakeProbeOptions]) -> String {
     // Each package added once even when it declares several components, or is
     // a member and another member's dependency too (issue 2680).
     for (name, dir) in add_order(comps) {
+        // GitHub #7864 -- each package announces itself before CMake enters
+        // it, so an error is attributed to the package being configured when
+        // it was raised, whatever path it printed. On stderr (NOTICE), the
+        // stream CMake's errors are on, so the two stay in order.
+        let _ = writeln!(out, "message(NOTICE \"{PROBE_PACKAGE_MARKER}{name}\")");
         let _ = writeln!(out, "add_subdirectory({} {name})", dir.to_string_lossy());
     }
+    // An error after this line (the interface tables, the generate step) is
+    // raised in no package.
+    let _ = writeln!(out, "message(NOTICE \"{PROBE_PACKAGES_DONE}\")");
     out.push('\n');
     let tables = probe_table_packages(comps);
     if !tables.is_empty() {
@@ -709,7 +717,11 @@ pub fn run_probes(
         match configure_project(probe_dir, &build_dir, nano_ros, rmw) {
             Ok(()) => break Ok(()),
             Err(why) => {
-                let blamed = components_named_in(&format!("{why:#}"), &live);
+                let text = format!("{why:#}");
+                let mut blamed = components_named_in(&text, &live);
+                if blamed.is_empty() {
+                    blamed = components_last_announced(&text, &live);
+                }
                 if blamed.is_empty() {
                     // Nothing attributable — the project really is malformed.
                     break Err(why);
@@ -733,6 +745,14 @@ pub fn run_probes(
             }
         }
     };
+    if configure.is_err() {
+        // GitHub #7864 -- `_nros_metadata_emit` rewrites the aggregate after
+        // every registration, so a configure that stopped part-way leaves one
+        // holding only the packages added before the error. Read later as
+        // the workspace's population, it dropped every component after that
+        // point, unrelated ones included. Nothing partial stays behind.
+        let _ = std::fs::remove_file(build_dir.join("nros-metadata.json"));
+    }
     configure?;
     // Build and run only the STALE members that configured (issue 2238).
     let comps: Vec<CmakeProbeOptions> = live
@@ -1471,6 +1491,58 @@ fn check_probe_root(build_dir: &Path, nano_ros: &Path) -> Result<()> {
 /// component that needs `<dep>`, and the second field names the dependency.
 /// The retry re-renders from the remaining components, so a dependency no
 /// one left needs goes with them.
+/// GitHub #7864 -- the line the probe project prints before it adds each
+/// package (`render_probe_cmakelists`), followed by the package's name.
+pub const PROBE_PACKAGE_MARKER: &str = "nros-probe: configuring package ";
+
+/// GitHub #7864 -- the line the probe project prints after its last package.
+pub const PROBE_PACKAGES_DONE: &str = "nros-probe: every package added";
+
+/// GitHub #7864 -- the components a failed configure is attributed to when
+/// no path in its output names one ([`components_named_in`]): those of the
+/// package announced last BEFORE the first `CMake Error`. The announcements
+/// and the errors share stderr, so that is the package CMake was configuring
+/// when it raised the error. Not simply the last announcement: a
+/// `SEND_ERROR` (or one of CMake's own non-fatal errors) lets the configure
+/// go on into later packages. An error after the project's last package
+/// ([`PROBE_PACKAGES_DONE`], e.g. the generate step's NOTFOUND variables)
+/// blames nothing. The path match fails when the error's paths spell the
+/// package's directory another way, and before this the whole batch then
+/// failed, leaving every unrelated component without its inventory.
+fn components_last_announced<'a>(
+    output: &str,
+    comps: &[&'a CmakeProbeOptions],
+) -> Vec<(&'a CmakeProbeOptions, Option<String>)> {
+    let mut current: Option<&str> = None;
+    for line in output.lines() {
+        if line.trim_start().starts_with("CMake Error") {
+            break;
+        }
+        if line.contains(PROBE_PACKAGES_DONE) {
+            current = None;
+        } else if let Some((_, p)) = line.split_once(PROBE_PACKAGE_MARKER) {
+            current = Some(p.trim());
+        }
+    }
+    let Some(pkg) = current else {
+        return Vec::new();
+    };
+    let mut out: Vec<(&CmakeProbeOptions, Option<String>)> = Vec::new();
+    for c in comps {
+        let via = if c.package == pkg {
+            None
+        } else if c.deps.iter().any(|d| d.name == pkg) {
+            Some(pkg.to_string())
+        } else {
+            continue;
+        };
+        if !out.iter().any(|(o, _)| same_component(o, c)) {
+            out.push((c, via));
+        }
+    }
+    out
+}
+
 fn components_named_in<'a>(
     stderr: &str,
     comps: &[&'a CmakeProbeOptions],
@@ -1750,6 +1822,112 @@ mod w4_configure_attribution_tests {
         assert_eq!(blamed.len(), 1, "exactly the named component");
         assert_eq!(blamed[0].0.package, "reading_talker_pkg");
         assert_eq!(blamed[0].1, None, "its own CMakeLists, no dependency named");
+    }
+
+    /// GitHub #7864 -- an error printed from outside every package (an
+    /// installed SDK's find module, its call stack under another spelling of
+    /// the package path) is attributed to the last package the project
+    /// announced, not to the whole batch; an earlier, healthy package and a
+    /// later bystander are not blamed.
+    #[test]
+    fn an_unattributed_error_blames_the_last_announced_package() {
+        let ok = opts("/ws/src/healthy_pkg", "healthy_pkg");
+        let bad = opts("/ws/src/traj_pkg", "traj_pkg");
+        let later = opts("/ws/src/later_pkg", "later_pkg");
+        let all = vec![&ok, &bad, &later];
+        let err = format!(
+            "metadata probe configure failed for `workspace` (exit 1):\n\
+             {m}healthy_pkg\n\
+             {m}traj_pkg\n\
+             CMake Error at /opt/nano-ros/share/nano-ros/cmake/find/FindEigen3.cmake:74 (message):\n\
+               nano-ros: Eigen3 is not available\n\
+             Call Stack (most recent call first):\n\
+               src/traj_pkg/CMakeLists.txt:9 (find_package)",
+            m = PROBE_PACKAGE_MARKER
+        );
+        assert!(
+            components_named_in(&err, &all).is_empty(),
+            "no path names a package"
+        );
+        let blamed = components_last_announced(&err, &all);
+        let named: Vec<&str> = blamed.iter().map(|(o, _)| o.package.as_str()).collect();
+        assert_eq!(named, ["traj_pkg"]);
+        assert_eq!(blamed[0].1, None);
+    }
+
+    /// GitHub #7864 -- the last announced package is a dependency: its
+    /// dependents are blamed through it; with no announcement nothing is.
+    #[test]
+    fn a_last_announced_dependency_blames_its_dependents() {
+        let dep = super::super::probe_deps::ProbeDep {
+            name: "geom_libs".into(),
+            dir: PathBuf::from("/ws/src/geom_libs"),
+            needs: Vec::new(),
+        };
+        let mut a = opts("/ws/src/traj_pkg", "traj_pkg");
+        a.deps = vec![dep];
+        let b = opts("/ws/src/bystander_pkg", "bystander_pkg");
+        let all = vec![&a, &b];
+        let err = format!(
+            "{}geom_libs\nCMake Error at /x/FindEigen3.cmake:1",
+            PROBE_PACKAGE_MARKER
+        );
+        let blamed = components_last_announced(&err, &all);
+        assert_eq!(blamed.len(), 1);
+        assert_eq!(blamed[0].0.package, "traj_pkg");
+        assert_eq!(blamed[0].1.as_deref(), Some("geom_libs"));
+        assert!(components_last_announced("CMake Error: generator not found", &all).is_empty());
+    }
+
+    /// GitHub #7864 -- the rendered project announces each package right
+    /// before adding it, which the attribution above reads.
+    #[test]
+    fn the_probe_project_announces_each_package_before_adding_it() {
+        let a = opts("/ws/src/healthy_pkg", "healthy_pkg");
+        let text = render_probe_cmakelists(&[a]);
+        let announce = text
+            .find(&format!(
+                "message(NOTICE \"{PROBE_PACKAGE_MARKER}healthy_pkg\")"
+            ))
+            .expect("announced");
+        let add = text
+            .find("add_subdirectory(/ws/src/healthy_pkg healthy_pkg)")
+            .expect("added");
+        assert!(announce < add, "announced before it is added:\n{text}");
+        let done = text
+            .find(&format!("message(NOTICE \"{PROBE_PACKAGES_DONE}\")"))
+            .expect("the end is announced");
+        assert!(add < done, "after the last package:\n{text}");
+    }
+
+    /// GitHub #7864 -- a `SEND_ERROR` lets the configure go on into later
+    /// packages: the package blamed is the one announced before the FIRST
+    /// error, not the last one announced. An error after the last package
+    /// (the generate step) blames none.
+    #[test]
+    fn the_package_before_the_first_error_is_blamed_and_none_after_the_last() {
+        let bad = opts("/ws/src/traj_pkg", "traj_pkg");
+        let later = opts("/ws/src/later_pkg", "later_pkg");
+        let all = vec![&bad, &later];
+        let m = PROBE_PACKAGE_MARKER;
+        let send = format!(
+            "{m}traj_pkg\n\
+             CMake Error at /opt/sdk/FindThing.cmake:3 (message):\n  Thing not found\n\
+             {m}later_pkg\n\
+             {PROBE_PACKAGES_DONE}\n"
+        );
+        let blamed = components_last_announced(&send, &all);
+        let named: Vec<&str> = blamed.iter().map(|(o, _)| o.package.as_str()).collect();
+        assert_eq!(named, ["traj_pkg"]);
+        let generate = format!(
+            "{m}traj_pkg\n{m}later_pkg\n{PROBE_PACKAGES_DONE}\n\
+             CMake Error: The following variables are used in this project, but they are set \
+             to NOTFOUND.\n"
+        );
+        assert!(
+            components_last_announced(&generate, &all).is_empty(),
+            "an error after the last package is no package's"
+        );
     }
 
     /// Issue 2680 -- an error in a dependency package the probe added blames

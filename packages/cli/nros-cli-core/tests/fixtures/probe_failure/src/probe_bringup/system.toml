@@ -1,0 +1,29 @@
+# GitHub #7864 -- the metadata probe fails for `broken_pkg` (its find module
+# refuses). `linux` launches only the healthy component, so it keeps the
+# probed rows; `linux_both` launches both, so its inventory is composed from
+# the model and the image's configure recomposes it.
+
+[system]
+name = "probe_failure"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "healthy.launch.xml"
+
+[[component]]
+pkg = "healthy_pkg"
+class = "healthy_pkg::Node"
+name = "healthy"
+
+[[component]]
+pkg = "broken_pkg"
+class = "broken_pkg::Node"
+name = "broken"
+
+[host.native]
+
+[image.linux]
+board = "linux"
+
+[image.linux_both]
+board = "linux"
+launch = "both.launch.xml"

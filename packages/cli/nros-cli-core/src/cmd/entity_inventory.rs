@@ -310,6 +310,24 @@ pub(crate) fn registered_from_probe(
         .wrap_err_with(|| format!("read metadata `{}`", path.display()))?;
     let mut doc: MetadataDoc = serde_json::from_str(&raw)
         .wrap_err_with(|| format!("parse metadata `{}`", path.display()))?;
+    // GitHub #7864 -- a component whose probe failed has no row, and leaving
+    // it out would compose an inventory with one component fewer than the
+    // image's configure registers (refused at the promise check). There is no
+    // probed answer for such an image: say why, and the caller composes from
+    // the model and lets the configure recompose, as for any unprobed one.
+    let failed: Vec<String> = crate::orchestration::metadata_refresh::failed_probes_beside(path)
+        .into_iter()
+        .filter(|(pkg, _, _)| packages.contains(pkg))
+        .map(|(_, node, why)| format!("{node} ({why})"))
+        .collect();
+    if !failed.is_empty() {
+        eyre::bail!(
+            "the metadata probe failed for {}, so `{}` has no row for it; the \
+             inventory is composed without the probe",
+            failed.join(", "),
+            path.display()
+        );
+    }
     doc.components
         .retain(|c| packages.contains(&c.pkg_or_class_prefix()));
     if let Some((root, bringup)) = workspace {
@@ -1057,6 +1075,46 @@ mod tests {
 
     /// Issue 2399 -- a mixed image's Rust registration is in the seed's
     /// registered population although the cmake probe holds no row for it.
+    #[test]
+    fn a_failed_probe_is_refused_by_name_never_dropped_from_the_seed() {
+        // GitHub #7864 -- `traj_pkg` failed its probe, so the aggregate holds
+        // only the healthy component. Seeding an image that has both used to
+        // drop `traj_pkg` silently (one component fewer than the image's
+        // configure registers, refused at the promise check); now it says why
+        // there is no probed answer. An image without it is unaffected.
+        let td = tempfile::tempdir().unwrap();
+        let probe = td.path().join("nros-metadata.json");
+        std::fs::write(
+            &probe,
+            r#"{"components": [{"name": "healthy", "pkg": "healthy_pkg", "class": "healthy_pkg::Node"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            td.path()
+                .join(crate::orchestration::metadata_refresh::FAILED_PROBES_FILE),
+            "traj_pkg::controller\tCMake Error at FindEigen3.cmake:74 (message)\n",
+        )
+        .unwrap();
+        let both: std::collections::BTreeSet<String> = ["healthy_pkg", "traj_pkg"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let err = registered_from_probe(&probe, &both, None).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("traj_pkg::controller") && text.contains("FindEigen3.cmake:74"),
+            "names the component and its first error: {text}"
+        );
+        let healthy: std::collections::BTreeSet<String> = ["healthy_pkg".to_string()].into();
+        let inv = registered_from_probe(&probe, &healthy, None).unwrap();
+        assert_eq!(
+            inv.components().len(),
+            1,
+            "the healthy component is inventoried"
+        );
+        assert_eq!(inv.components()[0].pkg, "healthy_pkg");
+    }
+
     #[test]
     fn a_rust_registration_joins_the_probe_rows() {
         let td = tempfile::tempdir().unwrap();

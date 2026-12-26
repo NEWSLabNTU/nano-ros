@@ -841,7 +841,63 @@ pub fn refresh_stale_sidecars(
             }
         }
     }
+    write_failed_probes(
+        &crate::orchestration::metadata_probe_cmake::probe_dir_for_workspace(&probe_root)
+            .join("build"),
+        &report.failed,
+    )?;
     Ok(report)
+}
+
+/// GitHub #7864 -- the file beside the probe build's aggregate
+/// `nros-metadata.json` naming the components whose probe failed this sync,
+/// now or at this source on an earlier one: `<package>::<component>` and the
+/// first error line, one per line, tab-separated.
+pub const FAILED_PROBES_FILE: &str = "nros-metadata-failed.tsv";
+
+/// GitHub #7864 -- record which components the aggregate holds no rows for
+/// because their probe failed. The aggregate cannot say it (a component that
+/// never configured registered nothing), so a reader that seeds an image's
+/// inventory from the aggregate read their absence as "not in this image"
+/// and silently left them out, and the image's own configure, which does
+/// register them, then refused at the promise check. Rewritten every sync, so
+/// a component that probes again drops out of it.
+fn write_failed_probes(build_dir: &Path, failed: &[ProbeFailure]) -> Result<()> {
+    let path = build_dir.join(FAILED_PROBES_FILE);
+    if failed.is_empty() {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).wrap_err_with(|| format!("remove {}", path.display())),
+        }
+        return Ok(());
+    }
+    std::fs::create_dir_all(build_dir)
+        .wrap_err_with(|| format!("create {}", build_dir.display()))?;
+    let mut text = String::new();
+    for f in failed {
+        let first = f.first_error.replace(['\t', '\n'], " ");
+        text.push_str(&format!("{}\t{first}\n", f.node));
+    }
+    crate::atomic_file::atomic_write(&path, &text)
+}
+
+/// GitHub #7864 -- the failed probes recorded beside an aggregate at
+/// `aggregate`: `(package, node, first error)`. Empty when none were.
+pub fn failed_probes_beside(aggregate: &Path) -> Vec<(String, String, String)> {
+    let Some(dir) = aggregate.parent() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(dir.join(FAILED_PROBES_FILE)) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|l| {
+            let (node, why) = l.split_once('\t')?;
+            let pkg = node.split("::").next()?.to_string();
+            Some((pkg, node.to_string(), why.to_string()))
+        })
+        .collect()
 }
 
 /// phase-313 — build the probe options for one C/C++ component, or explain why
@@ -6063,5 +6119,35 @@ mod variant_tests {
         std::fs::remove_file(&units[1].sidecar).unwrap();
         let why = pick_image_sidecar(&d, &top, &seeding, None).unwrap_err();
         assert!(why.contains(&units[1].split_id().unwrap()), "{why}");
+    }
+}
+
+#[cfg(test)]
+mod failed_probes_record_tests {
+    use super::*;
+
+    /// GitHub #7864 -- the failed-probe record round-trips beside the
+    /// aggregate, and a sync with no failure removes it.
+    #[test]
+    fn the_failed_probe_record_round_trips_and_clears() {
+        let td = tempfile::tempdir().unwrap();
+        let agg = td.path().join("nros-metadata.json");
+        let failed = vec![ProbeFailure::new(
+            "traj_pkg::controller".to_string(),
+            "CMake Error at FindEigen3.cmake:74 (message):\n  Eigen3 is not available",
+            None,
+        )];
+        write_failed_probes(td.path(), &failed).unwrap();
+        let got = failed_probes_beside(&agg);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "traj_pkg");
+        assert_eq!(got[0].1, "traj_pkg::controller");
+        assert!(got[0].2.contains("FindEigen3.cmake:74"), "{got:?}");
+        write_failed_probes(td.path(), &[]).unwrap();
+        assert!(
+            failed_probes_beside(&agg).is_empty(),
+            "cleared when nothing failed"
+        );
+        assert!(!td.path().join(FAILED_PROBES_FILE).exists());
     }
 }
