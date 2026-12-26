@@ -1180,8 +1180,29 @@ expect "19. ...naming the <depend> that orders it first" "Add <depend>eigen</dep
 out="$(mkse 'add_subdirectory(src/eigen)
 add_subdirectory(src/traj)' -DNO_EIGEN_TARGET=ON -DNO_EIGEN_CONFIG=ON)" || true
 expect "19. a configured eigen with no Eigen3::Eigen is refused by name" \
-    "\`eigen\` package is configured but defines no \`Eigen3::Eigen\` target" "$out"
+    "\`eigen\` package is configured but defines neither an \`Eigen3::Eigen\` target nor an \`Eigen3_DIR\`" "$out"
+out="$(mkse 'add_subdirectory(src/eigen)
+add_subdirectory(src/traj)' -DNO_EIGEN_TARGET=ON)" || true
+expect "19. a configured eigen shipping only its Eigen3 config: the config answers" \
+    "traj EIGEN3_INCLUDE_DIRS=[$inc] version=[3.4.0]" "$out"
+refute "19. ...and nano-ros's Eigen is not loaded" "traj: nano-ros loaded its own Eigen" "$out"
 rm -rf "$w/src/eigen"
+# An Eigen3_DIR the workspace did not set (a host config another package
+# found in config mode) is not followed: the pinned copy answers.
+mkdir -p "$WORK/host-eigen/cmake"
+cat > "$WORK/host-eigen/cmake/Eigen3Config.cmake" <<'CML'
+set(Eigen3_FOUND TRUE)
+set(EIGEN3_INCLUDE_DIRS "/usr/include/eigen3")
+set(EIGEN3_VERSION_STRING 3.4.99)
+message(STATUS "the host Eigen3 config was read")
+CML
+printf 'set(PACKAGE_VERSION 3.4.99)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n' \
+    > "$WORK/host-eigen/cmake/Eigen3ConfigVersion.cmake"
+out="$(mkse 'add_subdirectory(src/traj)' -DEigen3_DIR="$WORK/host-eigen/cmake")" || true
+expect "19. no workspace package and a foreign Eigen3_DIR: nano-ros's Eigen answers" \
+    "traj: nano-ros loaded its own Eigen" "$out"
+expect "19. ...at the pinned version" "version=[3.4.0]" "$out"
+refute "19. ...and the foreign config is not read" "the host Eigen3 config was read" "$out"
 out="$(mkse 'add_library(other_eigen INTERFACE)
 target_include_directories(other_eigen INTERFACE "/opt/other-eigen/include")
 add_library(Eigen3::Eigen ALIAS other_eigen)
@@ -1189,6 +1210,12 @@ add_subdirectory(src/traj)')" || true
 expect "19. an Eigen3::Eigen defined earlier is used" "traj EIGEN3_INCLUDE_DIRS=[/opt/other-eigen/include]" "$out"
 expect "19. ...and said" "find_package(Eigen3) uses an \`Eigen3::Eigen\` target defined before this find" "$out"
 refute "19. ...and nano-ros's Eigen is not loaded beside it" "traj: nano-ros loaded its own Eigen" "$out"
+out="$(mkse 'add_library(other_eigen INTERFACE)
+target_include_directories(other_eigen INTERFACE "\$<BUILD_INTERFACE:/opt/other-eigen/include>" "\$<INSTALL_INTERFACE:include/eigen3>")
+add_library(Eigen3::Eigen ALIAS other_eigen)
+add_subdirectory(src/traj)')" || true
+expect "19. an earlier target's include generator expressions: the build side, unwrapped" \
+    "traj EIGEN3_INCLUDE_DIRS=[/opt/other-eigen/include] version=[]" "$out"
 fi  # have_cli (case 19)
 
 [ "$fail" -eq 0 ] && echo "cmake-ament-surface: OK" || { echo "cmake-ament-surface: FAILED"; exit 1; }
