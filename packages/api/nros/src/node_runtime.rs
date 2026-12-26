@@ -5036,7 +5036,7 @@ mod tests {
     /// registration and finds it again from a callback.
     mod extension_seam {
         use super::*;
-        use crate::extension::{Dispatched, KIND_DEVICE_RESULT, Payload, Registrar};
+        use crate::extension::{Dispatched, Payload, Registrar};
         use std::{
             string::{String, ToString},
             sync::Mutex,
@@ -5111,14 +5111,20 @@ mod tests {
             ))))
         }
 
-        /// Dispatch through `d` in a test, with a payload that points at
-        /// nothing a component reads: null, or a byte only compared by address.
+        /// The tests' own payload kind: no reader dereferences a payload of
+        /// it, so its pointer may be null or point at anything.
+        /// `KIND_DEVICE_RESULT` stays `nros-device`'s alone.
+        const TEST_KIND: u32 = u32::MAX;
+
+        /// Dispatch through `d` in a test, with a payload of [`TEST_KIND`].
         fn dispatch(d: &crate::extension::Dispatcher, payload: Payload) -> Dispatched {
+            assert_eq!(payload.kind, TEST_KIND, "tests dispatch their own kind");
             // SAFETY: every test cell is leaked (`leak_cell`) and never
             // dropped, so the cell a dispatcher names is alive for the call.
-            // No test component dereferences a payload (`Probe` records its
-            // address only, `Reenters` ignores it), so the kind/pointer
-            // clause holds trivially; no nros-device code runs here.
+            // The payload is of `TEST_KIND` (asserted above), a kind only
+            // these tests use and whose readers (`Probe` records its address,
+            // `Reenters` ignores it) never dereference it, so a null or
+            // byte pointer is the value that kind names.
             unsafe { d.dispatch(payload) }
         }
 
@@ -5243,14 +5249,14 @@ mod tests {
             let out = dispatch(
                 &d,
                 Payload {
-                    kind: KIND_DEVICE_RESULT,
+                    kind: TEST_KIND,
                     ptr,
                 },
             );
             assert_eq!(out, Dispatched::Read);
             seen(0, |s| {
                 assert_eq!(s.callbacks, ["on_result"]);
-                assert_eq!(s.payload, Some((KIND_DEVICE_RESULT, ptr as usize)));
+                assert_eq!(s.payload, Some((TEST_KIND, ptr as usize)));
             });
         }
 
@@ -5266,7 +5272,7 @@ mod tests {
                 let out = dispatch(
                     &d,
                     Payload {
-                        kind: KIND_DEVICE_RESULT,
+                        kind: TEST_KIND,
                         ptr: core::ptr::null(),
                     },
                 );
@@ -5335,7 +5341,7 @@ mod tests {
                 dispatch(
                     &d,
                     Payload {
-                        kind: KIND_DEVICE_RESULT,
+                        kind: TEST_KIND,
                         ptr: core::ptr::null(),
                     }
                 ),
@@ -5505,7 +5511,7 @@ mod tests {
                     let inner = dispatch(
                         &d,
                         Payload {
-                            kind: KIND_DEVICE_RESULT,
+                            kind: TEST_KIND,
                             ptr: core::ptr::null(),
                         },
                     );
@@ -5529,7 +5535,7 @@ mod tests {
                 let outer = dispatch(
                     &d,
                     Payload {
-                        kind: KIND_DEVICE_RESULT,
+                        kind: TEST_KIND,
                         ptr: core::ptr::null(),
                     },
                 );
@@ -5564,7 +5570,7 @@ mod tests {
                 let outer = dispatch(
                     &d,
                     Payload {
-                        kind: KIND_DEVICE_RESULT,
+                        kind: TEST_KIND,
                         ptr: core::ptr::null(),
                     },
                 );
@@ -5643,6 +5649,101 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("overflow_stage") && l.contains(&bound));
             assert!(told, "the log names the stage and the name bound");
+        }
+
+        /// Fill `frame`'s name table with `rows` rows, as component entities
+        /// do: a timer with its own callback name notes two rows (its id and
+        /// that name), one whose callback name is its id notes one.
+        fn fill_names(frame: &mut crate::node::ComponentFrame<'_>, rows: usize) {
+            let mut id = String::new();
+            let mut cb = String::new();
+            for i in 0..rows / 2 {
+                id.clear();
+                id.push_str("named_timer");
+                id.push_str(&i.to_string());
+                cb.clear();
+                cb.push_str("on_named");
+                cb.push_str(&i.to_string());
+                frame.note_entity(&id, Some(&cb));
+            }
+            if rows % 2 == 1 {
+                frame.note_entity("odd_timer", Some("odd_timer"));
+            }
+        }
+
+        /// A stage notes two rows (its id and its callback name) once, though
+        /// its metadata and its dispatcher both note them. With exactly two
+        /// rows left it fits, and a later entity may not take its callback
+        /// name.
+        #[test]
+        fn a_stage_in_the_last_two_name_rows_keeps_its_callback_name() {
+            let cell = leak_cell::<Probe<12, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            frame
+                .push(nros_node::executor::NodeId::from_raw(0), "cam")
+                .unwrap();
+            // Fifteen timers with their own callback names: 30 of 32 rows.
+            fill_names(&mut frame, crate::node::MAX_FRAME_NAMES - 2);
+            {
+                let mut reg = Registrar::from_frame(None, &mut frame);
+                // The live order a stage takes: metadata, then dispatcher.
+                reg.declare_device_callback("edge_stage", "on_edge")
+                    .unwrap();
+                reg.dispatcher("edge_stage", "on_edge").unwrap();
+            }
+            // What `__declare_entity` asks before it declares a timer.
+            assert_eq!(
+                frame.admit_entity("late_timer", Some("on_edge")).err(),
+                Some(NodeDeclError::InvalidCallbackName)
+            );
+            assert_eq!(
+                frame.admit_entity("on_edge", Some("on_edge")).err(),
+                Some(NodeDeclError::InvalidCallbackName)
+            );
+            // The table is full, not overflowed: every check still answers.
+            assert_eq!(frame.entity_declared("edge_stage"), Ok(false));
+        }
+
+        /// With one name row left, a stage's two rows do not fit: the stage
+        /// itself is refused, naming the bound, before it declares or notes
+        /// anything.
+        #[test]
+        fn a_stage_without_room_for_both_names_is_refused_whole() {
+            capture_lines();
+            let cell = leak_cell::<Probe<13, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            frame
+                .push(nros_node::executor::NodeId::from_raw(0), "cam")
+                .unwrap();
+            // Fifteen named timers and one more: 31 of 32 rows.
+            fill_names(&mut frame, crate::node::MAX_FRAME_NAMES - 1);
+            {
+                let mut reg = Registrar::from_frame(None, &mut frame);
+                assert_eq!(
+                    reg.declare_device_callback("full_stage", "on_full").err(),
+                    Some(NodeDeclError::Metadata(NodeMetadataError::Capacity))
+                );
+                assert_eq!(
+                    reg.dispatcher("full_stage", "on_full").err(),
+                    Some(NodeDeclError::Metadata(NodeMetadataError::Capacity))
+                );
+            }
+            let bound = crate::node::MAX_FRAME_NAMES.to_string();
+            let told = LINES
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("full_stage") && l.contains(&bound));
+            assert!(told, "the log names the stage and the name bound");
+            // Not half-noted: no row of the stage is left, and the table did
+            // not overflow, so every check still answers.
+            assert_eq!(frame.entity_declared("full_stage"), Ok(false));
+            assert_eq!(frame.name_used_by_other("x", "full_stage"), Ok(false));
+            assert_eq!(frame.name_used_by_other("x", "on_full"), Ok(false));
+            assert!(frame.admit_entity("late_timer", Some("on_full")).is_ok());
         }
 
         #[test]

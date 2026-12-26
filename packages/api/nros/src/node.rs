@@ -711,9 +711,43 @@ impl<'a> ComponentFrame<'a> {
 
     /// [`note_entity`](Self::note_entity) for an entity a companion package
     /// opened through the extension seam, which may name it more than once
-    /// (a dispatcher, then its metadata).
-    pub(crate) fn note_extension(&mut self, id: &str, callback: &str) {
-        self.note(id, Some(callback), true);
+    /// (its metadata, then a dispatcher): noting the same `(id, callback)`
+    /// again adds no row. All or nothing: refused, naming the bound, unless
+    /// every row it would add fits, so a name is never half-noted.
+    pub(crate) fn note_extension(&mut self, id: &str, callback: &str) -> NodeResult<()> {
+        let rows = self.extension_rows(id, callback)?;
+        for row in rows {
+            // Cannot overflow: `extension_rows` found room for every row.
+            if self.names.push(row).is_err() {
+                self.names_overflowed = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuse, naming the bound, unless every row
+    /// [`note_extension`](Self::note_extension) would add for `id` and
+    /// `callback` fits.
+    pub(crate) fn extension_fits(&self, id: &str, callback: &str) -> NodeResult<()> {
+        self.extension_rows(id, callback).map(|_| ())
+    }
+
+    /// The rows noting `(id, callback)` for a companion's entity adds: those
+    /// not noted already. `Err` when they do not all fit.
+    fn extension_rows(&self, id: &str, callback: &str) -> NodeResult<Vec<NameRow, 2>> {
+        let owner = frame_name_key(id);
+        let mut rows: Vec<NameRow, 2> = Vec::new();
+        for name in [id, callback] {
+            let row = NameRow::new(owner, frame_name_key(name), true);
+            if !self.names.contains(&row) && !rows.contains(&row) {
+                // At most two rows, into room for two.
+                let _ = rows.push(row);
+            }
+        }
+        if self.names_overflowed || self.names.len() + rows.len() > MAX_FRAME_NAMES {
+            return Err(names_full(id));
+        }
+        Ok(rows)
     }
 
     fn note(&mut self, id: &str, callback: Option<&str>, extension: bool) {
