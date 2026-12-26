@@ -3715,9 +3715,15 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.zephyr_module_fixtures == 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    # A cold `just setup zephyr` plus one Cyclone C++ link; the nightly Zephyr
-    # legs it mirrors take up to 32 min.
-    timeout-minutes: 60
+    # Longest successful run measured 2026-12-26: 57 min (n=2: 33 and 57 min,
+    # runs 51935085552 and 51935768042). Twice that, so a stalled runner still
+    # fails, while a cold run is not cut off: at 60 min run 51940057717 was
+    # cancelled mid-build. Of the 57: 9 min the CLI, 8 min `just setup
+    # zephyr`, 14 min `nros configure` of examples/workspaces/cpp, 6 min
+    # compiling the image, and 18 min in its final link, which is the
+    # post-link stack-floor analysis (10 min in the 33-min run). Nothing here
+    # is cached between runs, so every run is cold.
+    timeout-minutes: 115
     permissions:
       contents: read
       packages: read
