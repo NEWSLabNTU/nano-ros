@@ -3034,3 +3034,8 @@ pub const START_STOP_HOST_RESTART: &str = "host: second nros_app_start -> ";
 pub const START_STOP_HOST_ALIVE_AFTER_STOP: &str = "host: alive after stop name=";
 /// The listener's per-sample log line (`fixtures/start_stop_entry_linux`).
 pub const START_STOP_LISTENER_HEARD: &str = "I heard: [Hello World: ";
+
+// GitHub #7659.
+/// What the start/stop fixture's talker logs from `on_shutdown`, which the
+/// image runs when the host calls `nros_app_stop`.
+pub const START_STOP_TALKER_SHUTDOWN: &str = "talker on_shutdown ran";

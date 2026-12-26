@@ -47,6 +47,7 @@ use nros_tests::{
     output::{
         START_STOP_HOST_ALIVE_AFTER_STOP, START_STOP_HOST_RESTART, START_STOP_HOST_START,
         START_STOP_HOST_STOPPED, START_STOP_HOST_THREAD, START_STOP_LISTENER_HEARD,
+        START_STOP_TALKER_SHUTDOWN,
     },
 };
 
@@ -202,6 +203,12 @@ fn a_host_process_starts_and_stops_a_start_stop_image() {
     assert!(
         out.contains(START_STOP_HOST_STOPPED),
         "nros_app_stop did not return:\n{out}"
+    );
+    // GitHub #7659 -- the stop is a clean shutdown: the talker's `on_shutdown`
+    // runs, census feature and all.
+    assert!(
+        out.contains(START_STOP_TALKER_SHUTDOWN),
+        "nros_app_stop returned, but the talker's on_shutdown never ran:\n{out}"
     );
     let restart = out
         .lines()
