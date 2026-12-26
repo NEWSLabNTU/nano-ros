@@ -143,8 +143,16 @@ nros_router_hint() {
 # (`nros_zenoh_session_config::router_overrides`); it says why each entry is
 # there.
 nros_router_overrides() {
-    local file
-    file="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/packages/rmw/zenoh/nros-zenoh-session-config/router-overrides.txt"
+    local here file
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    # The list sits beside this file in the runner image (both are copied to
+    # /opt/nros-ros by scripts/ci/lib/image-context.sh), and in its package in
+    # a checkout. Without the first, the image's router check found no list
+    # and the image did not build.
+    file="$here/router-overrides.txt"
+    if [ ! -f "$file" ]; then
+        file="$here/../../packages/rmw/zenoh/nros-zenoh-session-config/router-overrides.txt"
+    fi
     if [ ! -f "$file" ]; then
         echo "error: the router config list is missing: $file" >&2
         return 1

@@ -1,0 +1,1 @@
+The self-hosted runner image builds again. Since every router nano-ros starts reads the shared router config list (`router-overrides.txt`), the image's build-time router check found no list beside the copied `zenohd.sh` and the image failed to build. The list is now copied into the image beside the script, and `zenohd.sh` looks there first, then in its package in a checkout.
