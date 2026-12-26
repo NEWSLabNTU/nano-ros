@@ -1,0 +1,30 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 2
+reason = "The pass-timing-probe feature: nros-node calls the board-supplied cycle reader (a C function pointer stored as an atomic pointer and transmuted back) and the platform clock through its C ABI; nros-c and nros-cpp each export one extern C setter for that reader."
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 2
+reason = "The pass-timing-probe feature: nros-node calls the board-supplied cycle reader (a C function pointer stored as an atomic pointer and transmuted back) and the platform clock through its C ABI; nros-c and nros-cpp each export one extern C setter for that reader."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 3
+reason = "The pass-timing-probe feature: nros-node calls the board-supplied cycle reader (a C function pointer stored as an atomic pointer and transmuted back) and the platform clock through its C ABI; nros-c and nros-cpp each export one extern C setter for that reader."
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 3
+reason = "The pass-timing-probe feature: nros-node calls the board-supplied cycle reader (a C function pointer stored as an atomic pointer and transmuted back) and the platform clock through its C ABI; nros-c and nros-cpp each export one extern C setter for that reader."

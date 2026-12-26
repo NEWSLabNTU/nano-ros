@@ -151,6 +151,9 @@ SITES: dict[tuple[str, str, str], tuple[str, int, str]] = {
     # GitHub #7582 -- the C/C++ roads' requested deadline.
     (SPIN, "register_subscription_deadline_c", "callback"): ("callback", 1, "a C/C++ subscriber's deadline handler (rclcpp's `deadline_callback`, the C registration), inside the closure the deadline entry dispatches as a job at the subscription's level"),
     (SPIN, "arm_subscription_deadline_c", "c"): ("chore", 1, "the board's clock hook (`clock_us_fn`), stamping the contract reaction hook's event inside the deadline job"),
+    # GitHub #7830 -- the `pass-timing-probe` feature's counter and report.
+    (E("pass_probe.rs"), "now", "f"): ("chore", 1, "the board's cycle reader (`set_cycle_reader`), read around the monitor check and the pass chores; only with `pass-timing-probe`"),
+    (E("pass_probe.rs"), "report", "emit"): ("outside-hold", 6, "the probe's report, from `Executor::close` after the last spin"),
     (SPIN, "pass", "clock"): ("chore", 2, "the board's clock hook (`clock_us_fn`), anchoring a subscription deadline at the dispatch that takes its message, and at each later call of a burst (GitHub #7573)"),
     (SPIN, "route_next_due_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
     (SPIN, "since_last_spin_end_us", "clock"): ("chore", 1, "the board's clock hook (`clock_us_fn`)"),
