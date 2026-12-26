@@ -113,8 +113,11 @@ Column key:
 
 Three corrections to common assumptions:
 
-- **ChibiOS has condition variables.** `CH_CFG_USE_CONDVARS` defaults to TRUE, and
-  `chCondWaitTimeoutS` exists. There is no `chEvtWaitAnyTimeoutS`.
+- **ChibiOS has condition variables**, but they are a configuration choice:
+  `CH_CFG_USE_CONDVARS` defaults to TRUE and `chCondWaitTimeoutS` exists, while ArduPilot
+  builds with it FALSE. So nros-platform-chibios uses none: its condvar is a semaphore plus
+  a waiter count, and its wake is a counting semaphore capped at one token. There is no
+  `chEvtWaitAnyTimeoutS`.
 - **Zephyr's `CONFIG_SCHED_DEADLINE` is not a deadline class.** It must not set
   `deadline_sched = true`.
 - **NuttX turns off tickless and priority inheritance by default.** A capability derived
@@ -126,7 +129,10 @@ Three corrections to common assumptions:
 
 A versioned optional section of the platform ABI. It adds primitives and removes nothing.
 A shipped `nros_platform_sched_defaults.c` defines every function weakly with the "cannot"
-answer, so an out-of-tree port links unchanged and behaves exactly as it does today.
+answer, so an out-of-tree port links unchanged and behaves exactly as it does today. That
+file is the ABI's single "cannot" answer: `check-platform-port-arms`, which reads an
+`nros_platform_*` function defined in only one arm of a port's `#if` as a missing symbol,
+counts a weak definition there as present.
 
 ```c
 /* Park on the executor's wake object until an ABSOLUTE instant of
@@ -140,10 +146,11 @@ int8_t nros_platform_wake_park_handles_abs_us(void *w, const int32_t *handles, s
 typedef struct {
     uint32_t abi;                 /* NROS_PLATFORM_SCHED_ABI */
     uint64_t clock_resolution_ns;
-    uint64_t clock_wrap_ns;       /* 0 = does not wrap in practice */
+    uint64_t clock_wrap_ns;       /* 0 = does not wrap (a port that extends it) */
     uint64_t park_granularity_us;
+    uint64_t park_max_us;         /* the longest single wait; longer parks are chunked */
     uint8_t  park_abs;            /* 2 exact, 1 late, 0 cannot */
-    uint8_t  isr_signal;
+    uint8_t  isr_signal;          /* from a kernel-aware interrupt only */
     uint8_t  tickless;            /* this build */
     uint8_t  prio_inherit;        /* this build */
     uint8_t  deadline_sched;      /* a class with budgets and admission */
@@ -151,7 +158,8 @@ typedef struct {
 } nros_platform_sched_caps_t;
 
 /* A runtime mirror of the declared capabilities, for the conformance
- * check only. The build and the analysis read the descriptor (D3). */
+ * check only. Every field has a D3 key of the same name; the build and the
+ * analysis read the descriptor, never this. */
 const nros_platform_sched_caps_t *nros_platform_sched_caps(void);
 ```
 
@@ -165,7 +173,7 @@ Per port, `park_abs`:
 | --- | --- | --- |
 | POSIX (Linux), NuttX | exact | `sem_clockwait` on the absolute deadline (the port already builds one), and `timerfd` in the handle set |
 | Zephyr | exact | `k_sem_take(K_TIMEOUT_ABS_US(d))` |
-| ChibiOS | exact in effect | read the clock and arm an S-class wait (`chBSemWaitTimeoutS`) inside one `chSysLock()`; the `TIMEDELTA` floor is charged |
+| ChibiOS | late today; exact in effect after S1 | today the port reads the clock, then calls `chSemWaitTimeout` with a relative interval. S1 reads the clock and arms `chSemWaitTimeoutS` inside one `chSysLock()`; the `TIMEDELTA` floor is charged. A wait longer than `TIME_MAX_INTERVAL` is chunked (`park_max_us`) |
 | bare metal | exact | compare timer armed to the deadline, then `wfi` |
 | FreeRTOS, ThreadX | late | convert to ticks just before the block; the window shrinks to a few instructions inside the port but stays open. The board seam's wake timer (D2) closes it |
 
@@ -174,31 +182,59 @@ Per port, `park_abs`:
 The board owns the interrupt wiring.
 
 ```c
-/* The cycle counter: a board's own (DWT, PMCCNTR, CNTPCT). 0 Hz = none. */
+/* The cycle counter: a board's own (DWT, PMCCNTR, CNTPCT). 0 Hz = none.
+ * The count is cycle_bits wide and not extended: readers take differences
+ * modulo 2^cycle_bits (a 32-bit DWT at 168 MHz wraps in about 25 s). */
 uint64_t nros_board_cycle_count(void);
 uint64_t nros_board_cycle_hz(void);
-/* Arm a one-shot compare timer whose ISR calls
- * nros_platform_wake_signal_from_isr(w) at deadline_abs_us; the executor arms
- * it and then blocks untimed. -1 = none. */
-int8_t nros_board_wake_at_abs_us(void *w, uint64_t deadline_abs_us);
+uint8_t  nros_board_cycle_bits(void);
+/* Arm wake timer `slot` (0 .. wake_timers-1) of the calling core so that its
+ * ISR calls nros_platform_wake_signal_from_isr(w) at deadline_abs_us; the
+ * executor arms it, then blocks untimed. Arming a slot REPLACES its previous
+ * deadline, and cancel disarms it, so a park signalled early never leaves a
+ * stale compare to wake the next one. -1 = none. */
+int8_t nros_board_wake_at_abs_us(uint8_t slot, void *w, uint64_t deadline_abs_us);
+void   nros_board_wake_cancel(uint8_t slot);
 ```
 
 - **Wake timer.** `nros_board_wake_at_abs_us` gives FreeRTOS and ThreadX exact releases with
   no absolute wait in the kernel, for example the R52 generic-timer compare on S32Z.
+  - **How many.** A board states `wake_timers` per core (two on R52: CNTP and CNTV). An
+    image can park several sched tasks on one core at once (the FreeRTOS executor runs one
+    task per sched task). Up to `wake_timers` parked tasks each get a slot. Past that, the
+    port keeps a software deadline queue on the last slot, arming it for the earliest
+    deadline; the queue's re-arm is part of the wake interrupt's cost, which is charged as
+    `overheads.release` (D6).
+  - **Interrupt priority.** The compare interrupt's priority is a board fact. On FreeRTOS
+    `nros_platform_wake_signal_from_isr` is legal only at or below
+    `configMAX_SYSCALL_INTERRUPT_PRIORITY`, and on the R52 GIC port only at a priority the
+    port masks; the host half of the S2 check verifies the stated priority against that
+    bound. On ChibiOS a wake may be wired only to a kernel-aware interrupt
+    (`CH_IRQ_PROLOGUE`/`EPILOGUE`): a "fast" interrupt above the kernel's mask can call
+    nothing, and the seam refuses it.
 - **Cycle reader.** `nros::pass_probe::set_cycle_reader` and the C
   `rclc_set_timing_cycle_reader` (#7830) become this seam's runtime override. The board's
   counter is the default.
+- **One reader of each register.** Where the platform clock and the cycle counter are the
+  same register (CNTPCT on ARMv8-R, which #7857 makes the FreeRTOS clock), the platform
+  clock uses the board's counter when the board declares one. The conformance check
+  compares the declared `hz` with the runtime `nros_board_cycle_hz()`: the descriptor's
+  number is a claim, and CNTFRQ is the fact.
 
 Board descriptor:
 
 ```toml
 [board.sched]
-cycle_counter = { name = "CNTPCT", hz = 40_000_000 }
-wake_timer = "generic_timer_compare"
+cycle_counter = { name = "CNTPCT", hz = 40_000_000, bits = 64 }
+wake_timer = { name = "generic_timer_compare", per_core = 2, irq_priority = 160 }
 
 [board.net]
-rx = { mode = "poll", period_us = 1000 }   # or { mode = "irq" }
+rx = ["irq", "poll"]          # what the NIC driver can do; the mapper picks and records
+rx_buffer_bytes = 16384       # bounds a poll period (D4)
 ```
+
+The board states capability, never policy: the mapper (D5) chooses the receive mode and any
+poll period, and records them in the strategy record.
 
 **Interrupt rates.** A board interrupt row states its rate with ros-contract v0.3.72's
 `ceiling` on each `measured.<target>.interrupts[]` row:
@@ -211,23 +247,44 @@ The release basis follows from that (D6).
 
 ### D3 — Capabilities as data: `[capabilities.sched]`
 
-Each value is either stated in `nros-platform.toml` or **derived** from this build's kernel
-configuration. A derived value is never written by hand.
+Each value is either stated in `nros-platform.toml` or **derived** from the image's kernel
+configuration. A derived value is never written by hand. The key set is exactly the fields
+of `nros_platform_sched_caps_t` (D1), so the check has a declared value for every field:
 
 ```toml
 [capabilities.sched]
 park_abs = "late"            # exact | late | none
-isr_signal = true
+isr_signal = true            # from a kernel-aware interrupt only
 prio_inherit = { freertos_config = "configUSE_MUTEXES", nonzero = true }
 deadline_sched = false       # Zephyr's tie-break is not a deadline class
 tickless = { freertos_config = "configUSE_TICKLESS_IDLE", nonzero = true }
+priority_levels = { freertos_config = "configMAX_PRIORITIES" }
+clock_resolution_ns = { freertos_config = "configTICK_RATE_HZ", period_ns = true }
+park_granularity_us = { freertos_config = "configTICK_RATE_HZ", period_us = true }
+park_max_us = 0              # 0 = no limit below the clock's
+clock_wrap_ns = 0            # the port extends the tick count to 64 bits
 # Zephyr: kconfig CONFIG_TICKLESS_KERNEL; NuttX: CONFIG_SCHED_TICKLESS;
 # ChibiOS: chconf CH_CFG_ST_TIMEDELTA > 0; ThreadX: TX_LOW_POWER_TICKLESS
 ```
 
-**Gate `check-sched-capabilities`.** It builds each port's conformance image and asserts
-that `nros_platform_sched_caps()` equals the declaration. One fact, two readers, checked
-against each other.
+**The port states the rule, the board build resolves the value.** A derived key reads the
+configuration the image actually compiles against: the board's `FreeRTOSConfig.h`, the
+merged Kconfig, or the `chconf.h` on the image's own include path. For ChibiOS that is the
+board's or the host firmware's (`CHIBIOS_CONFIG_DIR`; under ArduPilot, ArduPilot's), never
+the port's. Resolved values are written per image beside the sizing descriptor and read
+through one reader, so the mapper and the analysis never derive them again. A value that
+cannot be resolved (a macro the preprocessor leaves undefined) is a refusal naming the key,
+never a default.
+
+**Gate `check-sched-capabilities`, in two halves.** No gate lane has every port's SDK, so
+the check does not build a new image per port:
+
+- **Host half (fast line):** the resolved values agree with the configuration headers each
+  board ships, and the wake timer's interrupt priority is within the port's bound. It only
+  preprocesses.
+- **Runtime half:** each platform's existing boot smoke (QEMU or native) prints
+  `nros_platform_sched_caps()` once at boot, and its test compares the output with the
+  resolved values. A port with no smoke image is NOT VERIFIED by name, never passed.
 
 ### D4 — Event input per RMW transport: `[event_input]`
 
@@ -235,10 +292,27 @@ Each transport of an RMW descriptor states how an arrival reaches the executor:
 
 ```toml
 [event_input]
-udp    = { mode = "notify", from_isr = false }  # the stack's receive callback
-serial = { mode = "poll" }                      # a task reads the UART
-fd     = { mode = "waitable" }                  # a readable descriptor
+udp    = { mode = "task", priority = "transport" }  # a backend-owned receive task
+serial = { mode = "poll" }                          # a timer task reads the UART
+fd     = { mode = "waitable" }                      # a readable descriptor
+local  = { mode = "notify" }                        # a direct wake
 ```
+
+Five modes:
+
+| Mode | Where the input is read | Charged as | Readiness |
+| --- | --- | --- | --- |
+| `notify` | a stack callback calls the wake (`from_isr` when the stack's callback runs in an ISR) | the callback's latency | `NOTIFY` |
+| `task` | a backend-owned receive task (threaded zenoh-pico, Cyclone's receive threads) in the transport band (RFC-0079), which then signals the executor | the task as a load, released by the input's arrivals (unproved unless a ceiling covers them), plus its response Rr as delivery jitter | `NOTIFY` |
+| `waitable` | a readable OS handle in the park's handle set | the park's handle latency | `WAITABLE` |
+| `poll` | a timer task with a mapper-chosen period P | below | the poll task's own timer |
+| `pumped` | inside the executor's own pass (single-threaded zenoh's `zp_read`, XRCE's `uxr_run_session_time`) | no extra task: the read cost lands inside the pass, and an arrival waits for the next pass, so the jitter is the boot level's pass cadence plus its response | a new `PUMPED` value; today such a session reads as `NONE` and is refused at open, so S3 adds the value |
+
+**The row is chosen by the image, not the descriptor.** zenoh picks its transport from the
+locator at run time (`tcp/`, `udp/`, `serial/`), so the mapper selects the row from the
+image's declared link (`[image] transport`, or the baked locator) and refuses a locator
+whose transport has no row. It never falls back silently. The agreement test checks the row
+that was chosen.
 
 **`poll` becomes an analysed task.** The mapper (D5) gives it a period P and a priority.
 ros-contract needs no term of its own for it (241's review, proof `Check.poll_within` on
@@ -257,7 +331,13 @@ arrival at t by a poll released in [t, t + P + Jp). The analysis charges it twic
     samples the input (`reads:`), which the existing period-plus-jitter sampling hop
     already covers.
 
-**Agreement test.** The runtime `readiness_source` must agree with the declaration.
+**Polling a byte stream also bounds correctness.** For a `poll` row on a byte stream (a
+UART FIFO, a DMA ring), P must satisfy P <= rx_buffer_bytes / byte_rate, or bytes are lost
+before the poll runs. The board states the buffer, the link states the rate, and the mapper
+refuses a longer P under `analysable` and `safety` and warns otherwise.
+
+**Agreement test.** The runtime `readiness_source` of each session must agree with the
+chosen row, per the table above.
 
 **The arrival ceiling (#7859).** A subscription's arrivals are another node's rate. The
 ceiling check reads the endpoint's `arrival_curve`. ros-contract v0.3.72 places the mode in
@@ -295,11 +375,20 @@ what the image actually does.
 | Decision | Preference, best first | Timing term charged |
 | --- | --- | --- |
 | Release wake | exact absolute park > board wake timer > late absolute park > relative park | 0 / ISR latency / the stated window / `sleep_setup` |
-| Wake quantum | tickless or a fine timer > tick | release jitter += park granularity (one tick when ticked) |
-| Idle tick | tickless > periodic | the tick ISR as top-priority interference, C_tick per tick |
-| Input per session | notify from ISR > notify > waitable > poll(P) | notify latency / ISR latency / P as input jitter + a poll task (P, C_drive_io) |
-| Receive driver | IRQ > polled netif thread | the poll period as input jitter + its task |
+| Wake quantum | tickless or a fine timer > tick | a relative park: release jitter += one tick; an absolute park at a tick multiple: no jitter from the tick |
+| Period on a tick grid | a stated period that is a tick multiple | the period the kernel realises (below) |
+| Idle tick | tickless > periodic | the tick ISR as top-priority interference, `overheads.tick_handler` per tick |
+| Input per session | the chosen transport row (D4) | per the D4 mode table |
+| Receive driver | IRQ > polled netif thread, from the board's `rx` list | the poll period as input jitter + its task |
 | Scheduling class | fixed priority | deadline only once ros-contract certifies a deadline test (ruling 3) |
+
+**A period on a ticked kernel is a rate, not jitter.** An absolute park on a tick grid
+(`xTaskDelayUntil`, a Zephyr absolute tick) rounds a period that is not a whole number of
+ticks, every release. Rounded up, the timer runs slower than stated, so a `min_rate` or a
+downstream rate can fail with every jitter term met. The analysis therefore uses the period
+the kernel realises (`ceil(P / tick) x tick`, or whatever the port rounds to), recorded in
+the strategy record beside the stated one. A stated period that is not a tick multiple is
+refused under `analysable` and `safety`, and warned and recorded otherwise.
 
 **Refusals (ruling 4).** An unmet stated requirement is handled by profile:
 
@@ -312,13 +401,27 @@ what the image actually does.
 The analysis reads the strategy record:
 
 - **`sleep_setup`:** 0 for an exact park, and the measured window for a late one.
-  ros-contract's `overrides.<node>.sleep_setup` is stated at 0 **only** for ports that D1
-  converted.
+  ros-contract's `overrides.<node>.sleep_setup` is stated at 0 **only** where the port parks
+  at an absolute instant with **no clock read between computing the wake time and the
+  park**. A conversion that computes `target - now` and then sleeps relatively still has a
+  window, and keeps its measured value.
 - **Release jitter:** += the wake quantum.
-- **Interfering tasks:** the tick ISR, the poll task and a polled netif thread, with costs
-  from the board profile.
+- **The cost of a timed wake** is not a new key: it is ros-contract's existing
+  `measured.<target>.overheads.release` (field text at ros-contract main dbf791e, #155), the
+  CPU time one release takes beside its callback. That is the one-shot wake-timer interrupt
+  that signals the executor on an RTOS board (hrtimer or timerfd expiry on Linux), plus the
+  executor's round that finds the job. It is charged once per release, as part of the
+  released task's demand, and the board timing profile states it under the same name.
+  `sleep_setup` stays a delay, not a cost.
+- **Interfering tasks:** the tick ISR (`overheads.tick_handler`, charged per tick), the poll
+  task and a polled netif thread, with costs from the board profile.
 - **Input behind a poll of period P:** release jitter of P + Jp + Rp on the callback the
   poll releases, plus the poll as a proved timer load (D4).
+- **Host threads when the host owns the kernel** (the start/stop road, #7728). Under
+  ArduPilot the host's threads run above nano-ros's tasks (`NROS_CHIBIOS_PRIORITY_CEILING`)
+  at rates the image does not state. The analysis states them as an explicit premise, a
+  `[host] interference` budget per core, which is **Unproved** unless the host states it.
+  A start/stop image's certificate never silently assumes an empty CPU above it.
 
 **Release basis for the format-5 certificate** (RFC-0154 D8a, 241's ruling of 2026-12-26).
 A premise is **Proved** when it is a fact of this image's own configuration or hardware:
@@ -432,11 +535,16 @@ policy needs a knob the platform lacks is an unmet requirement under ruling 4.
   - Measured inputs come from the board's own run: `pass-timing-probe` with
     `rclc_set_timing_cycle_reader` (PMCCNTR).
 - **Drone, ChibiOS/ArduPilot.**
-  - The S-class wait reads the clock and blocks inside one lock, so it is exact in effect.
-  - The 32-bit 1 MHz `systime_t` wraps in about 71.6 min, so a park longer than half the
-    wrap is chunked.
-  - ArduPilot's own threads signal the wake (a thread signal), through `chBSemSignal` or
-    `chCondSignal`.
+  - After S1 the S-class wait reads the clock and blocks inside one lock, so it is exact in
+    effect; today it is late.
+  - The port's clock is 64-bit (extended from `chVTGetTimeStampI`, read by a virtual timer
+    every half wrap), so `clock_wrap_ns` is 0. A single wait is still limited by the 32-bit
+    1 MHz interval type, so a park longer than `TIME_MAX_INTERVAL` is chunked
+    (`park_max_us`).
+  - A wake is signalled with `chSemSignalI` on the port's wake semaphore, under
+    `chSysGetStatusAndLockX`, and only from kernel-aware interrupts.
+  - ArduPilot owns the kernel and its threads, so their interference is an explicit
+    Unproved premise (D6).
 - **L4, Linux.**
   - `timerfd` in the handle set gives an absolute park.
   - Event inputs with no ceiling check stay unproved; polled ones become explicit tasks.
@@ -504,11 +612,12 @@ changes for an image until its port or board states otherwise.
 | Step | Work | Owner | Depends on |
 | --- | --- | --- | --- |
 | S0 | this RFC | wtf (139, 241 review) | — |
-| S1 | absolute park (#7840): `platform_sched.h`, the defaults file, exact POSIX/NuttX/Zephyr/bare metal, late FreeRTOS/ThreadX, the ChibiOS S-class wait; the executor prefers it; a preemption-window test | wtf + 139 | S0 |
-| S2 | `[capabilities.sched]` on every port, derived values, `nros_platform_sched_caps()`, `check-sched-capabilities` | 118 | S1 |
-| S3 | RMW `[event_input]`, an explicit poll with a mapper-chosen period, the agreement test | 139 | S0 |
+| S1 | absolute park (#7840): `platform_sched.h`, the defaults file, exact POSIX/NuttX/Zephyr/bare metal, late FreeRTOS/ThreadX; the executor prefers it; a preemption-window test | wtf | S0 |
+| S1c | the ChibiOS S-class wait (`chSemWaitTimeoutS` inside one `chSysLock()`) | 139 | S1 |
+| S2 | `[capabilities.sched]` on every port with one key set, values resolved per board build beside the sizing descriptor, `nros_platform_sched_caps()`, `check-sched-capabilities` (host half on the fast line, runtime half on each boot smoke) | 118 | S1 |
+| S3 | RMW `[event_input]` rows: zenoh per transport (udp/tcp: `task` on threaded ports, `pumped` on single-threaded; serial: `task` or `pumped`), XRCE `pumped`, Cyclone `task`, local `notify`; the `PUMPED` readiness value; row selection by locator; the mapper's poll period with the byte-stream bound; the agreement test | 139 | S0 |
 | S3b | the arrival-ceiling check, `monitor` and `enforce`, for subscriptions and interrupts (#7859) | wtf | ros-contract v0.3.72 tag |
-| S4 | the board seam: cycle counter, `wake_at_abs_us`, `[board.net] rx`; first boards mps2-an385, S32Z (with ASI), a ChibiOS board | 118 + board owners | S1 |
+| S4 | the board seam: cycle counter with its width, wake-timer slots with replace/cancel and the software queue past them, the wake interrupt's priority, `[board.net] rx` as capability; first boards mps3-an536 (CNTPCT and a generic-timer compare under QEMU), S32Z (with ASI), a ChibiOS board, and mps2-an385 once QEMU's DWT is confirmed | 118 + board owners | S1 |
 | S5 | the mapper's strategy record, compile-time selection, `NROS_*` refusal codes by profile | wtf | S2, S3 |
 | S6 | the analysis charges from the record, including a poll as a #140 hop (`Check.poll_within`) | wtf + 241 | S5 |
 | S7 | tickless per port: FreeRTOS mode 2 on R52 (#7852), NuttX on QEMU boards, Zephyr confirmed, ChibiOS already | board owners | S2 |
