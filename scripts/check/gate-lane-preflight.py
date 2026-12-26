@@ -163,6 +163,12 @@ def probe_freertos_kernel() -> str | None:
     return None if r.returncode == 0 else "nros locate freertos-kernel finds no kernel"
 
 
+def probe_lwip() -> str | None:
+    r = subprocess.run(["nros", "locate", "lwip"], cwd=ROOT,
+                       capture_output=True, text=True)
+    return None if r.returncode == 0 else "nros locate lwip finds no lwIP tree"
+
+
 def probe_zephyr_tree() -> str | None:
     inc = ROOT / "zephyr-workspace" / "zephyr" / "lib" / "cpp" / "minimal" / "include"
     return None if inc.is_dir() else f"{inc.relative_to(ROOT)} is absent"
@@ -269,6 +275,7 @@ PROBES = {
     "zephyr": probe_zephyr,
     "fsp": lambda: env_dir("NV_SPE_FSP_DIR"),
     "freertos-kernel": probe_freertos_kernel,
+    "lwip": probe_lwip,
     "west": probe_west,
     "build-tree": probe_build_tree,
     "arm-gcc": probe_arm_gcc,
