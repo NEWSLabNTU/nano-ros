@@ -6925,6 +6925,172 @@ pub unsafe extern "C" fn nros_cpp_install_hazards(
     NROS_CPP_RET_OK
 }
 
+// GitHub #7749.
+/// Bytes of caller storage ONE miss-window row needs (`MissWindowCell` plus
+/// `MissWindowSpec`), a bound for the reason [`NROS_CPP_MONITOR_ROW_STORAGE`]
+/// is one: 112 on a 64-bit host, 80 on a 32-bit target.
+/// `nros_cpp_install_miss_windows` checks the real requirement and refuses a
+/// short buffer. Stated in the header with `sizeof(void *)`, see
+/// `cbindgen.toml`.
+#[cfg(feature = "rmw-cffi")]
+pub const NROS_CPP_MISS_WINDOW_ROW_STORAGE: usize = if core::mem::size_of::<usize>() == 8 {
+    112
+} else {
+    80
+};
+
+#[cfg(feature = "rmw-cffi")]
+const _: () = {
+    use core::mem::{align_of, size_of};
+    use nros::monitor::{MissWindowCell, MissWindowSpec};
+    // The cells region, padded to the specs' alignment, then the specs.
+    assert!(
+        size_of::<MissWindowCell>().next_multiple_of(align_of::<MissWindowSpec>())
+            + size_of::<MissWindowSpec>()
+            <= NROS_CPP_MISS_WINDOW_ROW_STORAGE
+    );
+    // The entry declares its buffer 8-aligned.
+    assert!(align_of::<MissWindowCell>() <= 8 && align_of::<MissWindowSpec>() <= 8);
+};
+
+/// One weakly-hard callback's miss window, the C spelling of
+/// `nros::monitor::MissWindowSpec`: at most `window_misses` misses in any
+/// `window_jobs` consecutive jobs, and at most `consecutive` misses in a row.
+/// Each job is judged against `deadline_us`, measured from its release; the
+/// report is the contract-monitor drain's (`miss-window-runtime`,
+/// `miss-consecutive-runtime`), and nothing else is done about it.
+#[cfg(feature = "rmw-cffi")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct nros_cpp_miss_window_row_t {
+    /// The callback's ref, as the model names it; the reports' endpoint.
+    pub callback: *const c_char,
+    /// The subscription the row judges, by its topic EXACTLY as the node
+    /// passes it to the create call; NULL when the row judges a timer.
+    pub topic: *const c_char,
+    /// The timer the row judges, by its period in microseconds; read only
+    /// when `topic` is NULL.
+    pub timer_period_us: u64,
+    /// The deadline a job is judged against, microseconds (not 0).
+    pub deadline_us: u32,
+    /// `m`: at most this many misses in any `window_jobs` jobs.
+    pub window_misses: u32,
+    /// `K`: the window, 1 to 64 jobs; 0 = the row states no window rule.
+    pub window_jobs: u32,
+    /// `c`: at most this many consecutive misses; read only when
+    /// `has_consecutive` is not 0.
+    pub consecutive: u32,
+    /// Whether the row states a consecutive rule.
+    pub has_consecutive: u8,
+}
+
+/// One install: the rows, and one static 8-aligned buffer of at least
+/// `n_rows * NROS_CPP_MISS_WINDOW_ROW_STORAGE` bytes.
+#[cfg(feature = "rmw-cffi")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct nros_cpp_miss_window_table_t {
+    pub rows: *const nros_cpp_miss_window_row_t,
+    pub n_rows: usize,
+    pub storage: *mut c_void,
+    pub storage_len: usize,
+}
+
+/// Install the baked miss-window table on this executor, before any node
+/// exists (a row binds the subscription or timer that registers after it).
+/// The executor then judges every job of each row's callback against its
+/// deadline and reports an exceeded window or run on the violation drain and
+/// through the `/diagnostics` reporter `nros_cpp_install_monitors` armed.
+///
+/// A short or misaligned buffer is refused (`NROS_CPP_RET_FULL`); a row the
+/// executor cannot judge (no deadline, no rule, or a window outside 1 to 64
+/// jobs) is refused (`NROS_CPP_RET_INVALID_ARGUMENT`), naming it in the log.
+/// `n_rows == 0` installs an empty table.
+///
+/// # Safety
+/// `handle` must be a live executor handle from this ABI, or NULL. `table`
+/// must point at a valid `nros_cpp_miss_window_table_t` whose rows, strings
+/// and storage all outlive the executor (statics in the generated entry).
+/// Each `callback`, and each `topic` that is not NULL, must be NUL-terminated
+/// UTF-8.
+#[cfg(feature = "rmw-cffi")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_install_miss_windows(
+    handle: *mut c_void,
+    table: *const nros_cpp_miss_window_table_t,
+) -> nros_cpp_ret_t {
+    use nros::monitor::{MissTrigger, MissWindowCell, MissWindowSpec};
+    let Some(mut ctx) = (unsafe { cpp_ctx_checked(handle) }) else {
+        return NROS_CPP_RET_INVALID_ARGUMENT;
+    };
+    let Some(t) = (unsafe { table.as_ref() }) else {
+        return NROS_CPP_RET_INVALID_ARGUMENT;
+    };
+    if t.n_rows == 0 {
+        return match ctx.executor.set_miss_window_table(&[]) {
+            Ok(()) => NROS_CPP_RET_OK,
+            Err(_) => NROS_CPP_RET_INVALID_ARGUMENT,
+        };
+    }
+    if t.rows.is_null() {
+        return NROS_CPP_RET_INVALID_ARGUMENT;
+    }
+    let Some((cells, specs)) =
+        carve_monitor_storage::<MissWindowCell, MissWindowSpec>(t.storage, t.storage_len, t.n_rows)
+    else {
+        cpp_diag!(
+            "install_miss_windows: storage of {} bytes cannot hold {} rows",
+            t.storage_len,
+            t.n_rows
+        );
+        return NROS_CPP_RET_FULL;
+    };
+    let rows = unsafe { core::slice::from_raw_parts(t.rows, t.n_rows) };
+    for (i, r) in rows.iter().enumerate() {
+        // `'static` is the caller's contract (see Safety).
+        let Some(callback) = (unsafe { cstr_to_str(r.callback) }) else {
+            return NROS_CPP_RET_INVALID_ARGUMENT;
+        };
+        let trigger = if r.topic.is_null() {
+            MissTrigger::TimerPeriodUs(r.timer_period_us)
+        } else {
+            match unsafe { cstr_to_str(r.topic) } {
+                Some(topic) => MissTrigger::Topic(topic),
+                None => return NROS_CPP_RET_INVALID_ARGUMENT,
+            }
+        };
+        // SAFETY: `carve_monitor_storage` checked both regions fit and are
+        // aligned; each slot is written once, before the executor reads it.
+        let cell: &'static MissWindowCell = unsafe {
+            core::ptr::write(cells.add(i), MissWindowCell::new());
+            &*cells.add(i)
+        };
+        unsafe {
+            core::ptr::write(
+                specs.add(i),
+                MissWindowSpec {
+                    callback,
+                    trigger,
+                    deadline_us: r.deadline_us,
+                    in_window: (r.window_jobs != 0).then_some((r.window_misses, r.window_jobs)),
+                    consecutive: (r.has_consecutive != 0).then_some(r.consecutive),
+                    cell,
+                },
+            )
+        };
+    }
+    // SAFETY: every spec slot was written above; the storage is static (see
+    // Safety), so the slice is too.
+    let table: &'static [MissWindowSpec] = unsafe { core::slice::from_raw_parts(specs, t.n_rows) };
+    match ctx.executor.set_miss_window_table(table) {
+        Ok(()) => NROS_CPP_RET_OK,
+        Err(refused) => {
+            cpp_diag!("install_miss_windows: {}", refused);
+            NROS_CPP_RET_INVALID_ARGUMENT
+        }
+    }
+}
+
 /// One rate/latency row of a contract MODE: the numbers that
 /// differ from the base row at the same index. Every other field (topic,
 /// endpoint, route trigger, reaction, mechanism, cell) is the base row's.

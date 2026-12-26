@@ -179,6 +179,23 @@ void nros_app_reaction_hook(const nros_cpp_reaction_event_t* event, void* ctx) _
 {%- endif %}
 static uint64_t __nros_hz_storage[({{ m.hazards | length }}u * NROS_CPP_HAZARD_ROW_STORAGE + {{ m.hazard_monitors }}u * NROS_CPP_HAZARD_MONITOR_STORAGE + {{ m.hazard_members }}u * NROS_CPP_HAZARD_MEMBER_STORAGE + {{ m.hazard_rungs }}u * NROS_CPP_HAZARD_RUNG_STORAGE + 7u) / 8u];
 {%- endif %}
+{%- if m.miss_windows %}
+/* GitHub #7749 -- the weakly-hard callbacks this executor runs: each job is
+ * judged against its deadline, and a window with more than m misses in K jobs,
+ * or more than c misses in a row, is reported on the violation drain
+ * (miss-window-runtime / miss-consecutive-runtime). Report only: nothing else
+ * is done about it. The runtime builds its spec/cell table in the storage
+ * below (`nros_cpp_install_miss_windows`):
+{%- for w in m.miss_windows %}
+ *   {{ w.callback | c_str }}: deadline {{ w.deadline_us }} us{% if w.in_window %}, at most {{ w.in_window[0] }} in {{ w.in_window[1] }}{% endif %}{% if w.consecutive is not none %}, at most {{ w.consecutive }} in a row{% endif %}
+{%- endfor %} */
+static const nros_cpp_miss_window_row_t __nros_mw_rows[{{ m.miss_windows | length }}] = {
+{%- for w in m.miss_windows %}
+    { .callback = "{{ w.callback | c_str }}", .topic = {% if w.topic is not none %}"{{ w.topic | c_str }}"{% else %}NULL{% endif %}, .timer_period_us = {{ w.timer_period_us }}u, .deadline_us = {{ w.deadline_us }}u, .window_misses = {% if w.in_window %}{{ w.in_window[0] }}{% else %}0{% endif %}u, .window_jobs = {% if w.in_window %}{{ w.in_window[1] }}{% else %}0{% endif %}u, .consecutive = {% if w.consecutive is not none %}{{ w.consecutive }}{% else %}0{% endif %}u, .has_consecutive = {% if w.consecutive is not none %}1{% else %}0{% endif %}u },
+{%- endfor %}
+};
+static uint64_t __nros_mw_storage[({{ m.miss_windows | length }}u * NROS_CPP_MISS_WINDOW_ROW_STORAGE + 7u) / 8u];
+{%- endif %}
 {%- if m.modes %}
 /* phase-462 W4b -- the contract's modes: each mode's numbers for the rows
  * above, row for row (`nros_cpp_install_modes` copies the base specs and their

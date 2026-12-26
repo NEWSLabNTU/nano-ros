@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 8
+reason = "nros_cpp_install_miss_windows mirrors nros_cpp_install_hazards: an extern \"C\" entry that reads the caller table, its C strings and carves the spec and cell table in caller storage"
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 1
+reason = "nros_cpp_install_miss_windows mirrors nros_cpp_install_hazards: an extern \"C\" entry that reads the caller table, its C strings and carves the spec and cell table in caller storage"

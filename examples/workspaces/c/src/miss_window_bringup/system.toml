@@ -1,0 +1,18 @@
+# GitHub #7749 - one weakly-hard C callback: the contract tolerates one missed
+# deadline in any four jobs, the node overruns two of every eight, and the
+# generated C entry's miss window reports it (`miss_window_e2e`).
+
+include = ["../../shared/system-defaults.toml"]  # rmw, domain_id: shared by every bringup here
+
+[system]
+name = "c_miss_window"
+default_launch = "miss_window.launch.xml"
+
+[[component]]
+pkg = "weakly_hard_pkg"
+class = "weakly_hard_pkg::WeaklyHard"
+name = "wh"
+
+[image.linux_miss_window]
+board = "linux"
+launch = "miss_window.launch.xml"

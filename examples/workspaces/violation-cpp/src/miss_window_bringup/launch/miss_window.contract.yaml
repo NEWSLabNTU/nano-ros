@@ -1,0 +1,19 @@
+# GitHub #7749 - the step's deadline is 10 ms from its release, and it may
+# miss it in at most one of any four consecutive jobs.
+
+nodes:
+  wh:
+    paths:
+      on_step:
+        trigger: { timer: { rate: 20Hz } }
+        output: [step]
+        max_latency: 10ms
+        miss: { max: 1, in: 4 }
+    pub:
+      step: {}
+
+topics:
+  /step:
+    type: std_msgs/msg/Int32
+    pub: [wh/step]
+    external: sub  # nothing in this image subscribes

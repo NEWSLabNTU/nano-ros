@@ -74,6 +74,14 @@ after_includes = """
 #define NROS_CPP_HAZARD_ROW_STORAGE (sizeof(void *) == 8 ? 112 : 80)
 
 /**
+ * Bytes of caller storage ONE miss-window row needs (its
+ * `MissWindowCell` plus its `MissWindowSpec`), the same kind of bound: 112 on
+ * a 64-bit host, 80 on a 32-bit target. `nros_cpp_install_miss_windows`
+ * checks the real requirement and refuses a short buffer.
+ */
+#define NROS_CPP_MISS_WINDOW_ROW_STORAGE (sizeof(void *) == 8 ? 112 : 80)
+
+/**
  * Bytes of caller storage ONE hazard rung needs
  * (its `RungSpec`): 48 on a 64-bit host, 32 on a 32-bit target (with
  * the level's name). Its `starts_at` members count toward
@@ -119,6 +127,8 @@ exclude = [
     # phase-462 W3b -- same reason.
     "NROS_CPP_HAZARD_ROW_STORAGE",
     "NROS_CPP_HAZARD_RUNG_STORAGE",
+    # GitHub #7749 -- same reason.
+    "NROS_CPP_MISS_WINDOW_ROW_STORAGE",
     # phase-462 W4b -- same reason.
     "NROS_CPP_MODE_TABLE_STORAGE",
     "NROS_CPP_MODE_ROW_STORAGE",
