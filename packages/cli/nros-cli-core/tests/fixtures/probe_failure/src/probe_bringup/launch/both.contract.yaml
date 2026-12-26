@@ -1,0 +1,17 @@
+nodes:
+  healthy:
+    pub:
+      state: {}
+  broken:
+    pub:
+      state: {}
+
+topics:
+  /healthy/state:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [healthy/state]
+  /broken/state:
+    type: std_msgs/msg/Int32
+    external: sub
+    pub: [broken/state]

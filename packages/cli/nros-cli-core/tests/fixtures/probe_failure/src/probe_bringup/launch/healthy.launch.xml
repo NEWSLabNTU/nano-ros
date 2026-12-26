@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<launch>
+    <node pkg="healthy_pkg" exec="healthy" name="healthy"/>
+</launch>
