@@ -8284,6 +8284,12 @@ const fn nros_crate_path_lookup() -> &'static [(&'static str, &'static str)] {
         // this invisible in the first place.
         ("nros-c", "packages/api/nros-c"),
         ("nros-cpp", "packages/api/nros-cpp"),
+        // The device-port crate (`Worker`, `Stage`). A Rust node driving an
+        // accelerator or camera port names it registry-style beside `nros`.
+        // It is NOT universal, so it gets a per-leaf row, never a central one.
+        // Without this row, sync skips it as an unknown runtime crate and the
+        // leaf fails with `no matching package named 'nros-device'`.
+        ("nros-device", "packages/api/nros-device"),
         ("nros-core", "packages/core/nros-core"),
         ("nros-serdes", "packages/core/nros-serdes"),
         ("nros-platform", "packages/platform/nros-platform"),
@@ -10792,6 +10798,75 @@ std_msgs = { path = \"generated/std_msgs\" }  # nros-managed
                 "`{name}` path not absolute: {p}"
             );
         }
+    }
+
+    /// A leaf that names `nros-device` registry-style gets a per-leaf patch row
+    /// for it, in-tree and out of tree alike, and the central file still holds
+    /// only the universal trio: a central row would warn "patch was not used"
+    /// in every leaf that does not use device ports.
+    #[test]
+    fn a_leaf_naming_nros_device_gets_its_own_patch_row_not_a_central_one() {
+        let nrp = fake_checkout();
+        let dev = nrp.path().join("packages/api/nros-device");
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(
+            dev.join("Cargo.toml"),
+            "[package]\nname = \"nros-device\"\n",
+        )
+        .unwrap();
+        let central = write_central_patch_file(nrp.path()).unwrap();
+        let leaf_manifest = "[package]\nname = \"detector\"\n\n\
+                             [dependencies]\nnros = \"*\"\nnros-device = \"*\"\n";
+        let extras = extract_consumer_registry_nros_deps(leaf_manifest);
+        assert!(
+            extras.iter().any(|e| e == "nros-device"),
+            "`nros-device` not read as a managed registry dep: {extras:?}"
+        );
+
+        let ext = tempfile::tempdir().unwrap();
+        let in_tree = nrp.path().join("examples/detector");
+        for (leaf_dir, absolute) in [(in_tree.as_path(), false), (ext.path(), true)] {
+            std::fs::create_dir_all(leaf_dir).unwrap();
+            let authority = leaf_dir.join("Cargo.toml");
+            std::fs::write(&authority, leaf_manifest).unwrap();
+            let build_root = leaf_dir.join("build");
+            std::fs::create_dir_all(&build_root).unwrap();
+            write_patch_block(
+                &authority,
+                &build_root,
+                &[],
+                Some(nrp.path()),
+                &extras,
+                Some(&central),
+                &HashSet::new(),
+                &[],
+            )
+            .unwrap();
+
+            let cfg = std::fs::read_to_string(leaf_dir.join(".cargo/config.toml")).unwrap();
+            let doc: toml_edit::DocumentMut = cfg.parse().unwrap();
+            let row = doc["patch"]["crates-io"]
+                .get("nros-device")
+                .unwrap_or_else(|| panic!("no `nros-device` row:\n{cfg}"));
+            let path = Path::new(row["path"].as_str().unwrap());
+            assert_eq!(path.is_absolute(), absolute, "row path shape: {cfg}");
+            let resolved = if absolute {
+                path.to_path_buf()
+            } else {
+                leaf_dir.join(path)
+            };
+            assert_eq!(
+                resolved.canonicalize().unwrap(),
+                dev.canonicalize().unwrap(),
+                "row does not reach the crate:\n{cfg}"
+            );
+        }
+
+        let body = std::fs::read_to_string(&central).unwrap();
+        assert!(
+            !body.contains("nros-device"),
+            "`nros-device` must not be central:\n{body}"
+        );
     }
 
     /// #272 — an IN-TREE example leaf (under the checkout) keeps the relative
