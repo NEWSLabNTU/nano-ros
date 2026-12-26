@@ -88,7 +88,11 @@ static RECORD: Shared = Shared(UnsafeCell::new(Record {
     state: EMPTY_STATE,
     set: false,
 }));
-static LOCK: nros_rmw::sync::Mutex<()> = nros_rmw::sync::Mutex::new(());
+// GitHub #7896 -- the port's mutex, never the feature-selected
+// `nros_rmw::sync::Mutex`: an error is raised from any thread, including two
+// levels' callbacks (which run with the executor's lock released), and that
+// type is a spin lock (one core hangs) or an unsynchronised `RefCell`.
+static LOCK: nros_platform_cffi::PortMutex<()> = nros_platform_cffi::PortMutex::new(());
 
 fn copy_truncated(dst: &mut [c_char], src: &[u8]) {
     let n = src.len().min(dst.len() - 1);

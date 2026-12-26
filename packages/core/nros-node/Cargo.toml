@@ -75,7 +75,10 @@ registration-observer = ["nros-rmw/sync-spin", "nros-params/descriptor-text-obse
 # `registration-observer` does. Only the native umbrellas resolve it
 # (`check-rtos-feature-set-excludes-analysis`), and every call site is
 # `#[cfg]`-elided, so an RTOS image carries none of it (measured identical).
-profile-mode = ["nros-rmw/sync-spin"]
+# Its table is behind the port's mutex (`PortMutex`, GitHub #7896): the publish
+# hooks run inside user callbacks, with the executor's lock released, from
+# every level, and a spin lock hangs two levels sharing a core.
+profile-mode = ["nros-rmw/sync-spin", "dep:nros-platform-cffi"]
 alloc = ["nros-core/alloc", "nros-rmw/alloc", "dep:portable-atomic-util", "nros-platform-api/alloc"]
 
 # Phase 110 — compile-time scheduler selection. Default ships only
@@ -300,6 +303,10 @@ nros-serdes = { version = "0.6.0", path = "../nros-serdes", default-features = f
 # Phase 124.B.7.c — Linux signalfd / eventfd worker (neither syscall is
 # POSIX, hence the target gate below). Other targets compile without
 # this dep; the signalfd worker is feature-gated.
+# `profile-mode`'s table lock: the port's mutex (GitHub #7896). A host profile
+# image links the POSIX port by construction.
+nros-platform-cffi = { path = "../../platform/nros-platform-cffi", optional = true }
+
 [target.'cfg(all(target_os = "linux"))'.dependencies]
 libc = { version = "0.2", optional = true }
 

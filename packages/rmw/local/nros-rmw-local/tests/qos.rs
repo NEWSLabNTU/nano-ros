@@ -15,8 +15,7 @@ use nros_rmw::{
 use nros_rmw_local::{LocalRmw, LocalSession};
 
 static CLOCK_NS: AtomicU64 = AtomicU64::new(1_000_000_000);
-#[unsafe(no_mangle)]
-extern "C" fn nros_platform_clock_ns() -> u64 {
+fn clock_ns() -> u64 {
     CLOCK_NS.load(Ordering::Relaxed)
 }
 fn advance(ms: u64) {
@@ -25,6 +24,8 @@ fn advance(ms: u64) {
 
 static TURN: Mutex<()> = Mutex::new(());
 fn turn() -> std::sync::MutexGuard<'static, ()> {
+    // The backend reads this file's clock, which the tests move by hand.
+    nros_rmw_local::__set_test_clock(clock_ns);
     TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
