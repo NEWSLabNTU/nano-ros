@@ -382,7 +382,32 @@ endif()
 # static archives that make the calls (an edge on an INTERFACE target is not
 # one cmake orders by). Guarded, so an image whose app is itself a Rust
 # staticlib (it carries the arena) gets no second runtime archive (issue 1467).
+#
+# The edge names the runtime ARCHIVE, never the umbrella (GitHub #7870). The
+# umbrella also carries the RMW backend: a `cmake`-strategy backend
+# (cyclonedds) rides it as a whole-archive flag plus an `add_dependencies`
+# build-order edge, and CMake propagates an INTERFACE library's utility
+# dependencies to every target linking it as STRONG edges. Through the shim,
+# the backend archive, `ddsc` and every type-support library link the umbrella,
+# so each gained a strong edge to `nros_rmw_cyclonedds` -- the backend one to
+# itself -- and the configure stopped on a cycle. `nros_runtime_archive` is an
+# INTERFACE target holding only the archive the umbrella links (the C++ one
+# when the C++ umbrella is real, else the C one); a workspace with Rust nodes
+# re-points it with the umbrella (NanoRosRuntimeCrate.cmake).
 include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosRuntimeUmbrella.cmake")
+if(NOT TARGET nros_runtime_archive)
+    add_library(nros_runtime_archive INTERFACE)
+    set(_nros_rt_archive "")
+    if(TARGET nros-cpp-headers AND TARGET nros_cpp-static)
+        set(_nros_rt_archive nros_cpp-static)
+    elseif(TARGET nros_c-static)
+        set(_nros_rt_archive nros_c-static)
+    endif()
+    if(_nros_rt_archive)
+        set_property(TARGET nros_runtime_archive PROPERTY
+            INTERFACE_LINK_LIBRARIES ${_nros_rt_archive})
+    endif()
+endif()
 foreach(_nros_heap_caller IN ITEMS nros_platform_freertos ${FREERTOS_KERNEL_TARGET})
     if(NOT TARGET ${_nros_heap_caller})
         continue()
@@ -390,7 +415,8 @@ foreach(_nros_heap_caller IN ITEMS nros_platform_freertos ${FREERTOS_KERNEL_TARG
     get_target_property(_nros_hc_type ${_nros_heap_caller} TYPE)
     get_target_property(_nros_hc_imported ${_nros_heap_caller} IMPORTED)
     if(_nros_hc_type STREQUAL "STATIC_LIBRARY" AND NOT _nros_hc_imported)
-        nros_link_runtime_umbrella(${_nros_heap_caller} INTERFACE)
+        nros_link_runtime_umbrella(${_nros_heap_caller} INTERFACE
+            CANDIDATES nros_runtime_archive)
     endif()
 endforeach()
 # ...and the forward edge, which was only implied: the runtime archive calls
