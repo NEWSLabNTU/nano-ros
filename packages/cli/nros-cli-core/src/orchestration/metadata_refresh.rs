@@ -2610,7 +2610,13 @@ fn unprovisioned_host_input(why: &str) -> Option<&str> {
 /// cause nor a missing input. The script's errors carry `tools/setup.sh: `
 /// instead, and stay visible to both readers.
 fn is_setup_progress(line: &str) -> bool {
-    line.trim_start().starts_with("[setup] ")
+    let line = line.trim();
+    // GitHub #7865 -- `nros setup`'s own status line for each row it visits,
+    // `nros setup --source mbedtls: source 3.x — … [already present (skip)]`,
+    // names the command and refuses nothing; a probe recorded it as its first
+    // error, ahead of the CMake error the configure stopped on.
+    line.starts_with("[setup] ")
+        || (line.starts_with("nros setup --") && line.ends_with(']') && line.contains(": "))
 }
 
 /// The name after the first `remedy` in `why` that is followed by one.
@@ -4615,6 +4621,18 @@ mod tests {
         let got = first_error_line(link);
         assert!(
             got.contains("undefined reference to `__nros_c_component_p_create'"),
+            "{got}"
+        );
+        // GitHub #7865 -- `nros setup`'s status line for a row it skipped is
+        // progress, not the probe's error; the CMake error after it is.
+        let status = "metadata probe configure failed for `workspace` (exit 1):\n\
+            nros setup --source mbedtls: source 3.x \u{2014} submodule x \u{2192} /h/.nros/sources/mbedtls/3.x [already present (skip)]\n\
+            CMake Error at /ws/src/second_pkg/cmake/FindNrosProbeBroken.cmake:2 (message):\n  \
+            second_pkg: NrosProbeBroken is not available to the metadata probe\n";
+        let got = first_error_line(status);
+        assert!(
+            got.starts_with("CMake Error at /ws/src/second_pkg/cmake/FindNrosProbeBroken.cmake:2")
+                && got.contains("not available to the metadata probe"),
             "{got}"
         );
         // GitHub #7865 -- the shape a user project's probe printed: a CMake
