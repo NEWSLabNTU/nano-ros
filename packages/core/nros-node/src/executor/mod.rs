@@ -77,6 +77,10 @@ pub mod profile;
 pub mod declared_shape;
 #[cfg(any(has_rmw, test))]
 mod handles;
+// A streamed publish to a backend with no native stream, staged in a frame of
+// the image's message buffer (GitHub #7862).
+#[cfg(any(has_rmw, test))]
+pub mod streamed;
 // issue 0669 / phase-359 W10 — `pub mod handoff` stood here. `Handoff<M, N>`
 // was optional sugar over `Arc<Mutex<heapless::Vec<M, N>>>` for the
 // cross-priority bridge pattern (phase-104.E.3), it was `std`-gated on

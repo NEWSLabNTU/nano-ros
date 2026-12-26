@@ -113,8 +113,8 @@ pub use traits::{
     QoSSystemDefaults, ReadinessSource, RefusedLen, Rmw, RmwConfig, ServiceInfo, ServiceRequest,
     ServiceTrait, Session, SessionMode, Subscription, TopicInfo, Transport, TransportConfig,
     TransportError, decode_qos_override, decode_qos_override_parts, decode_qos_override_role,
-    decode_qos_override_value, duration_to_qos_ms, locator_protocol, qos_override_policy,
-    qos_override_role, resolve_best_available_on, validate_locator,
+    decode_qos_override_value, duration_to_qos_ms, locator_protocol, publish_staged_stream,
+    qos_override_policy, qos_override_role, resolve_best_available_on, validate_locator,
 };
 
 // Re-export `MessageInfo` from nros-core so backends implementing

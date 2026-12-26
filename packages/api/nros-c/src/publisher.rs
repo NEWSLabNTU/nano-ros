@@ -867,9 +867,11 @@ unsafe extern "C" fn relay_chunk(
 ///
 /// Two callbacks: `size_cb` reports the total payload length once,
 /// `chunk_cb` fills the slot in chunks. Backends that support
-/// streaming land each chunk directly in their outbound buffer;
-/// backends that don't fall through to a stack-allocated staging
-/// buffer (capped at ~4 KiB) + a single `publish_raw`.
+/// streaming land each chunk directly in their outbound buffer.
+/// For a backend that doesn't, the message is staged in a frame of the
+/// image's message buffer (the one a typed publish serialises into) and
+/// sent with a single `publish_raw`; a message longer than that buffer is
+/// refused before any chunk is asked for, never truncated.
 ///
 /// # Parameters
 /// * `publisher` — initialized publisher
@@ -884,17 +886,15 @@ unsafe extern "C" fn relay_chunk(
 /// * `RCL_RET_OK` on success
 /// * `RCL_RET_INVALID_ARGUMENT` if any required pointer is NULL
 /// * `RCL_RET_NOT_INIT` if not initialised
-/// * `RCLC_RET_PUBLISH_FAILED` on backend failure — INCLUDING a payload
-///   larger than the fallback's ~4 KiB staging buffer, and a `chunk_cb`
-///   that reports 0 written before `*out_total_len` bytes have been
-///   produced. This line used to name a ~~`NROS_RET_`~~-prefixed
-///   `BUFFER_TOO_SMALL`: `rcl_ret_t` has never defined
-///   one — the constant is `NROS_RMW_RET_BUFFER_TOO_SMALL`, on the RMW ABI
-///   (`rmw_ret_t`), and a C caller writing the documented comparison
-///   got an undeclared identifier with nothing pointing back here. The
-///   backend errors collapse to one code on the way out, so the two
-///   causes are NOT distinguishable by the caller; for this entry point
-///   that is tolerable, since the caller sized the payload it streamed.
+/// * `RCLC_RET_EXCEEDS_BOUND` if the type states a bound and the total
+///   is past it
+/// * `RCLC_RET_FULL` if the payload is too large for the backend or, on
+///   a backend that doesn't stream, for the image's message buffer; and
+///   for a `chunk_cb` that reports 0 written before `*out_total_len`
+///   bytes have been produced. Both causes share one code; for this entry
+///   point that is tolerable, since the caller sized the payload it
+///   streamed.
+/// * other codes for the backend's own refusals, as for a typed publish
 ///
 /// # Safety
 /// * `publisher` must be a valid pointer to an initialised publisher.
@@ -932,7 +932,6 @@ pub unsafe extern "C" fn rclc_publisher_publish_streamed(
 
     #[cfg(feature = "rmw-cffi")]
     {
-        use nros_node::Publisher;
         if gate_drops(publisher) {
             return RCL_RET_OK;
         }
@@ -964,7 +963,11 @@ pub unsafe extern "C" fn rclc_publisher_publish_streamed(
         // SAFETY: this C entry point is unsafe; callers must keep
         // `user_ctx` valid for the synchronous callback sequence. `relay`
         // outlives the call it is handed to.
-        match unsafe { pub_handle.publish_streamed(size_cb, chunk_cb, user_ctx) } {
+        // A backend with no native stream has it staged in a frame of the
+        // image's message buffer, refused (not truncated) past it.
+        match unsafe {
+            nros_node::publish_streamed_or_stage(pub_handle, size_cb, chunk_cb, user_ctx)
+        } {
             Ok(()) => RCL_RET_OK,
             // Issue 2978 -- the backend's own refusal (a sample too large is
             // RCLC_RET_FULL), through the crate's one mapper.

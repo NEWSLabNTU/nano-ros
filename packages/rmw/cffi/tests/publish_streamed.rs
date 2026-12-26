@@ -413,15 +413,30 @@ fn publish_streamed_fallback_path() {
         }
     }
 
+    // GitHub #7862 -- a vtable with no `publish_streamed` slot (the C++
+    // Cyclone and uORB backends) is refused before either callback runs:
+    // no stack stage of the backend's own.
     let mut ctx = Ctx {
         bytes: PAYLOAD,
         cursor: 0,
     };
-    unsafe {
-        pub_.publish_streamed(sz, ch, &mut ctx as *mut Ctx as *mut c_void)
-            .expect("publish_streamed fallback");
-    }
+    let refused = unsafe { pub_.publish_streamed(sz, ch, &mut ctx as *mut Ctx as *mut c_void) };
+    assert_eq!(refused, Err(nros_rmw::TransportError::Unsupported));
+    assert_eq!(ctx.cursor, 0, "no chunk was asked for");
+    assert_eq!(FALLBACK_CALLS.load(Ordering::SeqCst), 0);
 
+    // The caller stages it in a buffer it sized, and one publish_raw sends it.
+    let mut scratch = [0u8; 64];
+    unsafe {
+        nros_rmw::publish_staged_stream(
+            &pub_,
+            &mut scratch,
+            PAYLOAD.len(),
+            ch,
+            &mut ctx as *mut Ctx as *mut c_void,
+        )
+        .expect("staged fallback");
+    }
     let rec = FALLBACK_RECORD.lock().unwrap();
     assert_eq!(&rec[..], PAYLOAD, "fallback wire bytes match input");
     assert_eq!(
@@ -433,5 +448,49 @@ fn publish_streamed_fallback_path() {
         FALLBACK_CALLS.load(Ordering::SeqCst),
         1,
         "exactly one publish_raw at end of stream"
+    );
+    drop(rec);
+
+    // A message longer than the caller's buffer, even past the old fixed
+    // 4096 B cap, is sent whole when the buffer holds it, and refused (not
+    // truncated) when it does not.
+    let big: std::vec::Vec<u8> = (0..5000u32).map(|i| (i % 253) as u8).collect();
+    FALLBACK_RECORD.lock().unwrap().clear();
+    let mut ctx = Ctx {
+        bytes: &big,
+        cursor: 0,
+    };
+    let mut scratch = std::vec![0u8; 5000];
+    unsafe {
+        nros_rmw::publish_staged_stream(
+            &pub_,
+            &mut scratch,
+            big.len(),
+            ch,
+            &mut ctx as *mut Ctx as *mut c_void,
+        )
+        .expect("a 5000 B message fits a 5000 B buffer");
+    }
+    assert_eq!(&FALLBACK_RECORD.lock().unwrap()[..], &big[..]);
+    let mut ctx = Ctx {
+        bytes: &big,
+        cursor: 0,
+    };
+    let mut short = std::vec![0u8; 4999];
+    let r = unsafe {
+        nros_rmw::publish_staged_stream(
+            &pub_,
+            &mut short,
+            big.len(),
+            ch,
+            &mut ctx as *mut Ctx as *mut c_void,
+        )
+    };
+    assert_eq!(r, Err(nros_rmw::TransportError::MessageTooLarge));
+    assert_eq!(ctx.cursor, 0, "refused before any chunk");
+    assert_eq!(
+        FALLBACK_CALLS.load(Ordering::SeqCst),
+        2,
+        "the refusal sent nothing"
     );
 }

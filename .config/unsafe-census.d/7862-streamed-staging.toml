@@ -1,0 +1,51 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 14
+reason = "the streamed-publish fallback moved from a fixed 4 KiB stack stage inside the trait default and CffiPublisher to a caller-side stage sized by the image's message buffer: nros-rmw's publish_staged_stream calls the caller's chunk callback, and nros-node's publish_streamed_or_stage calls the size callback once and forwards to it; the node-level tests drive both through C-ABI callbacks"
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 3
+reason = "the streamed-publish fallback moved from a fixed 4 KiB stack stage inside the trait default and CffiPublisher to a caller-side stage sized by the image's message buffer: nros-rmw's publish_staged_stream calls the caller's chunk callback, and nros-node's publish_streamed_or_stage calls the size callback once and forwards to it; the node-level tests drive both through C-ABI callbacks"
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 5
+reason = "the streamed-publish fallback moved from a fixed 4 KiB stack stage inside the trait default and CffiPublisher to a caller-side stage sized by the image's message buffer: nros-rmw's publish_staged_stream calls the caller's chunk callback, and nros-node's publish_streamed_or_stage calls the size callback once and forwards to it; the node-level tests drive both through C-ABI callbacks"
+
+[[change]]
+crate = "nros-rmw"
+kind = "block"
+from = 21
+delta = -1
+reason = "the streamed-publish fallback moved from a fixed 4 KiB stack stage inside the trait default and CffiPublisher to a caller-side stage sized by the image's message buffer: nros-rmw's publish_staged_stream calls the caller's chunk callback, and nros-node's publish_streamed_or_stage calls the size callback once and forwards to it; the node-level tests drive both through C-ABI callbacks"
+
+[[change]]
+crate = "nros-rmw"
+kind = "fn"
+from = 7
+delta = 1
+reason = "the streamed-publish fallback moved from a fixed 4 KiB stack stage inside the trait default and CffiPublisher to a caller-side stage sized by the image's message buffer: nros-rmw's publish_staged_stream calls the caller's chunk callback, and nros-node's publish_streamed_or_stage calls the size callback once and forwards to it; the node-level tests drive both through C-ABI callbacks"
+
+[[change]]
+crate = "nros-rmw"
+kind = "extern"
+from = 13
+delta = 1
+reason = "the streamed-publish fallback moved from a fixed 4 KiB stack stage inside the trait default and CffiPublisher to a caller-side stage sized by the image's message buffer: nros-rmw's publish_staged_stream calls the caller's chunk callback, and nros-node's publish_streamed_or_stage calls the size callback once and forwards to it; the node-level tests drive both through C-ABI callbacks"
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "block"
+from = 414
+delta = -2
+reason = "the streamed-publish fallback moved from a fixed 4 KiB stack stage inside the trait default and CffiPublisher to a caller-side stage sized by the image's message buffer: nros-rmw's publish_staged_stream calls the caller's chunk callback, and nros-node's publish_streamed_or_stage calls the size callback once and forwards to it; the node-level tests drive both through C-ABI callbacks"

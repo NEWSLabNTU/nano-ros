@@ -781,7 +781,8 @@ typedef struct nros_rmw_vtable_t {
      *  `EmbeddedPublisher::publish` serialises into a per-CALL STACK
      *  array of `DEFAULT_TX_BUF` (= `NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES`,
      *  1024 by default), and the runtime's own NULL-slot fallback
-     *  stages into a 4 KiB stack array and refuses anything larger.
+     *  stages into a frame of that same image buffer and refuses
+     *  anything larger.
      *  The saving is real and it is STACK — which on an MCU with
      *  small per-task stacks is the tighter budget of the two — but a
      *  reason has to name the thing it is about.
@@ -804,14 +805,14 @@ typedef struct nros_rmw_vtable_t {
      *  different serialisation strategies.
      *
      *  NULL function pointer = backend doesn't stream; the runtime
-     *  stages into a 4 KiB buffer on the CALLER's stack and then
-     *  `publish`es it, refusing a total larger than that with
-     *  `NROS_RMW_RET_BUFFER_TOO_SMALL`. The cap is a constant in
-     *  `CffiPublisher::publish_streamed`, not a knob: this said
-     *  "the configured NROS_MAX_STREAM_CHUNK" until 2026-09-11 and
-     *  no such setting has ever existed, so a reader looking for
-     *  the knob to raise found nothing and had no way to know the
-     *  limit was 4096. */
+     *  stages the message on the CALLER's stack, in a frame of the
+     *  image's message buffer (the one a typed publish serialises
+     *  into), and then `publish`es it, refusing a total larger than
+     *  that buffer before any chunk is asked for. A slot that returns
+     *  `NROS_RMW_RET_UNSUPPORTED` must not have invoked either callback,
+     *  so the runtime can stage instead. This used to be a fixed 4 KiB
+     *  buffer the runtime held on its own stack, past the embedded frame
+     *  cap and at a size no image chose. */
     rmw_ret_t (*publish_streamed)(
         rmw_publisher_t *publisher,
         void (*size_cb)(size_t *out_total_len, void *user_ctx),
