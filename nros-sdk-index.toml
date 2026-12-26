@@ -316,6 +316,27 @@ install = "cd build-user && make -j$(nproc) && make install"
 # entirely. macos-arm64 came out BYTE-IDENTICAL to -nros4, which is the
 # evidence; x86_64's bytes did move, from the runner image's own bundled
 # libraries being newer, not from this change.
+# picolibc for arm-none-eabi: the C library a ChibiOS host firmware links
+# (ArduPilot builds its own on every ChibiOS board), so a ChibiOS test host
+# links it too (GitHub #7728). Target libraries and headers only, no host
+# binary, so one package serves every host. Fetched as upstream's Debian
+# package (BSD-licensed; `picolibc-arm-none-eabi` 1.7.4-1, the one jammy and
+# noble carry) and unpacked into the store without root, then laid out flat:
+# `nros locate tool picolibc-arm-none-eabi` is the directory holding
+# `include/` and `lib/<multilib>/libc.a`, as `/usr/lib/picolibc/arm-none-eabi`
+# is for the apt package (`[prereq.picolibc-arm-none-eabi]`), which
+# PICOLIBC_ARM_DIR can name instead.
+[tool.picolibc-arm-none-eabi]
+version = "1.7.4"
+need = "opt-in"
+# An install root of this tool's own shape (`include/`, `lib/<multilib>/`,
+# no `bin/`): the apt package's `/usr/lib/picolibc/arm-none-eabi` is one.
+env = "PICOLIBC_ARM_DIR"
+# No `smoke`: nothing in it runs on a host (`.config/smoke-or-reason-baseline.txt`).
+dist.linux-x86_64 = { url = "http://archive.ubuntu.com/ubuntu/pool/universe/p/picolibc/picolibc-arm-none-eabi_1.7.4-1_all.deb", sha256 = "8e76f6490d88e29694019aa7122b625f27051d738a4f7aa115549b210179c03c", install = "cp -a {unpacked}/usr/lib/picolibc/arm-none-eabi/. {prefix}/", floor = { none = "target libraries and headers for arm-none-eabi; it contains no host binary" } }
+dist.linux-arm64 = { url = "http://archive.ubuntu.com/ubuntu/pool/universe/p/picolibc/picolibc-arm-none-eabi_1.7.4-1_all.deb", sha256 = "8e76f6490d88e29694019aa7122b625f27051d738a4f7aa115549b210179c03c", install = "cp -a {unpacked}/usr/lib/picolibc/arm-none-eabi/. {prefix}/", floor = { none = "target libraries and headers for arm-none-eabi; it contains no host binary" } }
+dist.macos-arm64 = { url = "http://archive.ubuntu.com/ubuntu/pool/universe/p/picolibc/picolibc-arm-none-eabi_1.7.4-1_all.deb", sha256 = "8e76f6490d88e29694019aa7122b625f27051d738a4f7aa115549b210179c03c", install = "cp -a {unpacked}/usr/lib/picolibc/arm-none-eabi/. {prefix}/", floor = { none = "target libraries and headers for arm-none-eabi; it contains no host binary" } }
+
 [tool.arm-none-eabi-gcc]
 version = "13.2-nros5"
 need = "opt-in"
@@ -2605,6 +2626,11 @@ why = "RISC-V bare-metal cross gcc (threadx-riscv64, nuttx rv-virt; the [tool.ri
 apt = ["gcc-riscv64-unknown-elf"]
 pacman = ["riscv64-elf-gcc"]
 check = { cmd = "riscv64-unknown-elf-gcc" }
+
+[prereq.picolibc-arm-none-eabi]
+role = "infra"
+why = "picolibc for arm-none-eabi (a ChibiOS host firmware's C library; the store's [tool.picolibc-arm-none-eabi] is the no-root alternative)"
+apt = ["picolibc-arm-none-eabi"]
 
 [prereq.picolibc-riscv64-unknown-elf]
 role = "infra"
