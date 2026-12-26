@@ -29,13 +29,17 @@ use crate::{
     NROS_PLATFORM_MUTEX_STORAGE_SIZE, nros_platform_critical_section_acquire,
     nros_platform_critical_section_release, nros_platform_mutex_init, nros_platform_mutex_lock,
     nros_platform_mutex_storage_align, nros_platform_mutex_storage_size,
-    nros_platform_mutex_unlock,
+    nros_platform_mutex_unlock, nros_platform_sleep_ms,
 };
 
 const WORDS: usize = NROS_PLATFORM_MUTEX_STORAGE_SIZE as usize / 8;
 
+/// Nobody has claimed the initialisation.
 const UNINIT: u8 = 0;
+/// One thread claimed it (under the port's critical section) and is running
+/// `nros_platform_mutex_init`; nobody may lock yet.
 const INITIALISING: u8 = 1;
+/// The port's mutex is initialised; `with` may lock it.
 const READY: u8 = 2;
 
 /// A value guarded by the port's mutex, usable in a `static`.
@@ -105,10 +109,17 @@ impl<T> PortMutex<T> {
             self.state.store(READY, Ordering::Release);
             return;
         }
-        // Another thread is initialising it: only before `init` was called
-        // from registration, and bounded by one `nros_platform_mutex_init`.
+        // Another thread claimed it and is initialising it (state
+        // INITIALISING; READY only after its `nros_platform_mutex_init`
+        // returned), so wait for READY before the caller locks. Sleep, never
+        // spin and never just yield: on one core under strict priorities a
+        // more urgent waiter that spins or yields never lets a less urgent
+        // initialiser run. A backend calls `init` from its registration, at
+        // boot, before a second thread exists, so this path is not reached
+        // there; it is the fallback for a caller that skipped that.
         while self.state.load(Ordering::Acquire) != READY {
-            core::hint::spin_loop();
+            // SAFETY: the port's sleep, callable from any thread.
+            unsafe { nros_platform_sleep_ms(1) };
         }
     }
 
