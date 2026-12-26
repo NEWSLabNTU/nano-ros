@@ -496,6 +496,7 @@ COMPARE
 COMPONENT_OVERRIDEN_DIR
 COMPONENT_SOURCE
 FindRust
+SEND_ERROR
 callgrind_annotate
 default_envs
 pkg_check_modules
