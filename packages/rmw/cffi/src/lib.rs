@@ -127,6 +127,9 @@ pub use rust_adapter::{RustBackend, RustBackendAdapter};
 mod entity_wake;
 use entity_wake::{WakerSlot, runtime_entity_wake};
 
+// GitHub #7833 — the refused QoS policies, across the vtable's one code.
+mod refused_qos;
+
 // Issue 2410 — the one spelling of "a status on a path with no error channel".
 mod status_report;
 use status_report::{StatusSite, status_ok};
@@ -3386,7 +3389,10 @@ impl Session for CffiSession {
             )
         };
         if ret != NROS_RMW_RET_OK {
-            return Err(error_from_ret(ret));
+            return Err(refused_qos::create_error(
+                ret,
+                core::ptr::addr_of!(view) as usize,
+            ));
         }
         if view.backend_data.is_null() {
             return Err(TransportError::PublisherCreationFailed);
@@ -3597,7 +3603,10 @@ impl Session for CffiSession {
             )
         };
         if ret != NROS_RMW_RET_OK {
-            return Err(error_from_ret(ret));
+            return Err(refused_qos::create_error(
+                ret,
+                core::ptr::addr_of!(view) as usize,
+            ));
         }
         if view.backend_data.is_null() {
             return Err(TransportError::SubscriberCreationFailed);
@@ -3730,7 +3739,10 @@ impl Session for CffiSession {
             )
         };
         if ret != NROS_RMW_RET_OK {
-            return Err(error_from_ret(ret));
+            return Err(refused_qos::create_error(
+                ret,
+                core::ptr::addr_of!(view) as usize,
+            ));
         }
         if view.backend_data.is_null() {
             return Err(TransportError::ServiceServerCreationFailed);
@@ -3850,7 +3862,10 @@ impl Session for CffiSession {
             )
         };
         if ret != NROS_RMW_RET_OK {
-            return Err(error_from_ret(ret));
+            return Err(refused_qos::create_error(
+                ret,
+                core::ptr::addr_of!(view) as usize,
+            ));
         }
         if view.backend_data.is_null() {
             return Err(TransportError::ServiceClientCreationFailed);

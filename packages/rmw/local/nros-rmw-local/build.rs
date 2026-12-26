@@ -70,7 +70,9 @@ fn need<T: Copy>(what: &str, f: Fact<T>) -> T {
 }
 
 fn from_descriptor(d: &SizingDescriptor) -> Sizes {
-    use nros_sizing_descriptor::infra::{infra_service_servers_with, service_client_slots};
+    use nros_sizing_descriptor::infra::{
+        infra_publishers_with, infra_service_servers_with, service_client_slots,
+    };
     let img = &d.image;
     let publishers = need("[image] publisher_count", img.publisher_count());
     let subscriptions = need("[image] subscriber_count", img.subscriber_count());
@@ -85,6 +87,11 @@ fn from_descriptor(d: &SizingDescriptor) -> Sizes {
     let lifecycle = img.lifecycle_nodes().stated().map(usize::to_string);
     let runtime_servers =
         infra_service_servers_with(families.as_deref(), nodes.as_deref(), lifecycle.as_deref());
+    // GitHub #7833 -- `publisher_count` leaves out the runtime's own writers
+    // (`/rosout`, `/parameter_events`, `~/transition_event`); each takes a
+    // publisher slot here.
+    let runtime_publishers =
+        infra_publishers_with(families.as_deref(), nodes.as_deref(), lifecycle.as_deref());
     let service_clients = service_client_slots(img).unwrap_or_else(|| {
         panic!(
             "nros-rmw-local: the sizing descriptor states no `[image] service_client_entities` \
@@ -149,7 +156,7 @@ fn from_descriptor(d: &SizingDescriptor) -> Sizes {
     }
 
     Sizes {
-        publishers,
+        publishers: publishers + runtime_publishers,
         subscriptions,
         service_servers: app_servers + runtime_servers,
         service_clients,

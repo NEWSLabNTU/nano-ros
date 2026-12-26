@@ -62,6 +62,19 @@ pub const ZENOH_LIFECYCLE_QUERYABLES: usize = 1;
 /// same way.
 pub const ROSOUT_PUBLISHERS: usize = 1;
 
+// GitHub #7833.
+/// The `/parameter_events` writer the parameter family
+/// creates PER NODE (issue 2493). VOLATILE. Mirrors
+/// `nros_node::parameter_services::PARAM_EVENT_PUBLISHERS`, held the same way.
+pub const PARAM_EVENT_PUBLISHERS: usize = 1;
+
+// GitHub #7833.
+/// The `~/transition_event` writer each lifecycle state
+/// machine creates (issue 2553). VOLATILE. Mirrors
+/// `nros_node::lifecycle_services::LIFECYCLE_SERVICE_PUBLISHERS`, held the same
+/// way.
+pub const LIFECYCLE_SERVICE_PUBLISHERS: usize = 1;
+
 /// phase-556 W11 -- the `/clock` subscriptions the `clock` family (the
 /// `sim_time` capability) claims, once per EXECUTOR: the subscription the
 /// `use_sim_time` reconciliation creates when the parameter goes true. It is
@@ -224,6 +237,28 @@ pub fn infra_service_servers_with(
     params + LIFECYCLE_SERVICE_QUERYABLES * lifecycle_machines(infra, lifecycle_nodes)
 }
 
+// GitHub #7833.
+/// The publishers the runtime creates on the image's behalf,
+/// from the same facts as [`infra_service_servers_with`]: `/rosout` and
+/// `/parameter_events` once per node when their families are on, and
+/// `~/transition_event` once per lifecycle machine.
+///
+/// The descriptor's `[image] publisher_count` leaves these out on purpose
+/// (issue 2956: zenoh backs them with liveliness tokens, not publisher slots),
+/// so a backend that gives every publisher a table slot adds this to it.
+/// Undeclared families are priced present, as everywhere here.
+pub fn infra_publishers_with(
+    infra: Option<&str>,
+    nodes: Option<&str>,
+    lifecycle_nodes: Option<&str>,
+) -> usize {
+    let Families { param, rosout, .. } = declared_families(infra).unwrap_or(Families::ALL);
+    let per_node =
+        usize::from(param) * PARAM_EVENT_PUBLISHERS + usize::from(rosout) * ROSOUT_PUBLISHERS;
+    per_node * declared_nodes(nodes)
+        + LIFECYCLE_SERVICE_PUBLISHERS * lifecycle_machines(infra, lifecycle_nodes)
+}
+
 /// phase-554 W4 -- the zenoh QUERYABLES the runtime's families declare: the
 /// parameter family's servers (one queryable each) plus
 /// [`ZENOH_LIFECYCLE_QUERYABLES`] per lifecycle machine.
@@ -286,6 +321,28 @@ pub fn service_client_slots(image: &crate::Image) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // GitHub #7833.
+    #[test]
+    fn each_family_costs_its_own_publishers() {
+        assert_eq!(infra_publishers_with(Some("none"), Some("2"), None), 0);
+        // `/parameter_events` per node.
+        assert_eq!(infra_publishers_with(Some("param"), Some("2"), None), 2);
+        // `/rosout` per node.
+        assert_eq!(infra_publishers_with(Some("rosout"), Some("3"), None), 3);
+        // `~/transition_event` per machine, not per node.
+        assert_eq!(
+            infra_publishers_with(Some("lifecycle"), Some("3"), Some("2")),
+            2
+        );
+        // The stock image of #7833: two nodes, parameters and rosout.
+        assert_eq!(
+            infra_publishers_with(Some("param+rosout+clock"), Some("2"), None),
+            4
+        );
+        // Undeclared families are priced present.
+        assert_eq!(infra_publishers_with(None, Some("1"), None), 3);
+    }
 
     #[test]
     fn an_action_client_costs_three_service_clients() {

@@ -347,3 +347,53 @@ fn dropped_endpoints_return_every_pool_slot() {
         drop((p, sub));
     }
 }
+
+#[test]
+fn a_volatile_publisher_takes_any_depth_and_a_transient_local_one_does_not() {
+    // GitHub #7833 -- a publisher holds no ring, so the runtime's
+    // `/parameter_events` (KEEP_LAST(1000)) must be granted.
+    let _t = turn();
+    let mut s = session();
+    let deep = QoSProfile::QOS_PROFILE_DEFAULT.keep_last(1000);
+    let p = s.create_publisher(&topic("/deep_pub"), deep);
+    assert!(
+        p.is_ok(),
+        "a volatile publisher's depth bounds nothing: {:?}",
+        p.err()
+    );
+    // Negative control: a transient-local cache is storage, so its depth is
+    // still held to what the image sized.
+    let tl = deep.transient_local();
+    match s.create_publisher(&topic("/deep_tl_pub"), tl) {
+        Err(TransportError::IncompatibleQos(m)) => assert_eq!(m, QoSPolicyMask::DEPTH),
+        Err(e) => panic!("refused for the wrong reason: {e:?}"),
+        Ok(_) => panic!("a transient-local depth past the sized cache must be refused"),
+    }
+}
+
+#[test]
+fn an_oversize_publish_is_refused_when_matched_and_stores_nothing_when_not() {
+    // GitHub #7833 -- the runtime's writers publish messages wider than any
+    // contract row. With no subscriber in the image nothing holds the sample.
+    let _t = turn();
+    let mut s = session();
+    let qos = QoSProfile::QOS_PROFILE_DEFAULT;
+    let big = vec![7u8; nros_rmw_local::sizes::SLOT_BYTES + 1];
+    let p = s.create_publisher(&topic("/oversize"), qos).unwrap();
+    // Unmatched: accepted, and stores nothing. Far more publishes than the
+    // pool has slots, so a slot taken by any of them would exhaust it.
+    for _ in 0..1000 {
+        p.publish_raw(&big)
+            .expect("an unmatched publish copies nothing");
+    }
+    // Matched: the slot must hold it, so the publish is refused, loudly.
+    let mut sub = s.create_subscription(&topic("/oversize"), qos).unwrap();
+    assert!(
+        matches!(p.publish_raw(&big), Err(TransportError::MessageTooLarge)),
+        "a matched publish wider than the slot must be refused"
+    );
+    // And the pool is whole: a fitting sample still goes through.
+    p.publish_raw(&[1])
+        .expect("no slot leaked to the unmatched publishes");
+    assert_eq!(drain(&mut sub), vec![1]);
+}

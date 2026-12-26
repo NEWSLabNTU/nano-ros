@@ -995,7 +995,13 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
                 NROS_RMW_RET_BAD_ALLOC
             }
         },
-        Err(e) => ret_from_error(&e),
+        Err(e) => {
+            // GitHub #7833 -- the code alone cannot say which policies.
+            if let TransportError::IncompatibleQos(mask) = &e {
+                crate::refused_qos::store(out as usize, mask.0);
+            }
+            ret_from_error(&e)
+        }
     }
 }
 
@@ -1269,7 +1275,13 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
                 }
             }
         }
-        Err(e) => ret_from_error(&e),
+        Err(e) => {
+            // GitHub #7833 -- the code alone cannot say which policies.
+            if let TransportError::IncompatibleQos(mask) = &e {
+                crate::refused_qos::store(out as usize, mask.0);
+            }
+            ret_from_error(&e)
+        }
     }
 }
 
@@ -1552,7 +1564,13 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
                 NROS_RMW_RET_BAD_ALLOC
             }
         },
-        Err(e) => ret_from_error(&e),
+        Err(e) => {
+            // GitHub #7833 -- the code alone cannot say which policies.
+            if let TransportError::IncompatibleQos(mask) = &e {
+                crate::refused_qos::store(out as usize, mask.0);
+            }
+            ret_from_error(&e)
+        }
     }
 }
 
@@ -1740,7 +1758,13 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
                 NROS_RMW_RET_BAD_ALLOC
             }
         },
-        Err(e) => ret_from_error(&e),
+        Err(e) => {
+            // GitHub #7833 -- the code alone cannot say which policies.
+            if let TransportError::IncompatibleQos(mask) = &e {
+                crate::refused_qos::store(out as usize, mask.0);
+            }
+            ret_from_error(&e)
+        }
     }
 }
 
