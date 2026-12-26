@@ -245,14 +245,14 @@ fn roundtrip_xprocess() {
     // the summary names every cell that did not run, on a pass too.
     let mut tally = nros_tests::matrix_tally::Tally::new("roundtrip_xprocess", "cell");
     for c in &cells {
+        let label = format!("{}/{}", c.lang.as_str(), wl_str(c.workload));
         if !nros_tests::lane_scope::admits(c.platform) {
-            tally.out_of_lane(nros_tests::lane_scope::skip_note(
-                c.platform,
-                c.lang.as_str(),
-            ));
+            tally.out_of_lane(
+                &label,
+                nros_tests::lane_scope::skip_note(c.platform, c.lang.as_str()),
+            );
             continue;
         }
-        let label = format!("{}/{}", c.lang.as_str(), wl_str(c.workload));
         tally.run(&label, || run_cell(c));
     }
     tally.finish();

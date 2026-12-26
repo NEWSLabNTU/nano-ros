@@ -709,19 +709,19 @@ fn entry_matrix() {
     // (issue 0460 — this file was the one that counted RAN correctly.)
     let mut tally = nros_tests::matrix_tally::Tally::new("entry_matrix", "cell");
     for c in &cells {
-        if !nros_tests::lane_scope::admits(c.platform) {
-            tally.out_of_lane(nros_tests::lane_scope::skip_note(
-                c.platform,
-                c.lang.as_str(),
-            ));
-            continue;
-        }
         let label = format!(
             "{}/{}/{}",
             plat_str(c.platform),
             c.lang.as_str(),
             wl_str(c.workload)
         );
+        if !nros_tests::lane_scope::admits(c.platform) {
+            tally.out_of_lane(
+                &label,
+                nros_tests::lane_scope::skip_note(c.platform, c.lang.as_str()),
+            );
+            continue;
+        }
         tally.run(&label, || run_cell(c));
     }
     tally.finish();

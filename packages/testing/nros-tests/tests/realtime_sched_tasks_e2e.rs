@@ -953,7 +953,10 @@ fn realtime_sched_tasks() {
         // tier-1 host boots every QEMU image it happens to have lying around.
         if !nros_tests::lane_scope::admits(c.platform) {
             for exec in exec_for(c.platform, c.lang) {
-                tally.out_of_lane(nros_tests::lane_scope::skip_note(c.platform, exec.label));
+                tally.out_of_lane(
+                    &format!("{}/{}", plat_str(c.platform), exec.label),
+                    nros_tests::lane_scope::skip_note(c.platform, exec.label),
+                );
             }
             continue;
         }

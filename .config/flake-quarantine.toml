@@ -34,6 +34,17 @@
 # doctests; `scripts/test/doctest-verdict.sh` reads cargo's output into the
 # junit this registry demotes.
 #
+# ONE ROW OF A CONSOLIDATED MATRIX TEST (GitHub #7907)
+#
+# Five tests run a whole matrix inside one `#[test]` (`matrix_tally::Tally`),
+# so the junit holds one testcase for all their rows, and quarantining the
+# test discards every row. `row = "<label>"` (the label the test's summary
+# prints, e.g. `zephyr/rust-a53`) quarantines that row alone: the tally prints
+# its failure without failing the test, every other row still fails it, and a
+# quarantined row that passes says so. A `row` naming no row of the test fails
+# the test; a `row` in a binary with no tally, or a `test` its binary does not
+# define, fails `check-flake-quarantine`.
+#
 # WHY EVERY ENTRY NEEDS AN OPEN ISSUE
 #
 # The flake is a defect in something: the test, the harness, or the code. The
@@ -84,6 +95,10 @@ the expiry spans about 35 daily runs, against one red in the previous 25."""
 [[quarantined]]
 test = "realtime_sched_tasks"
 binary = "nros-tests::realtime_sched_tasks_e2e"
+# GitHub #7907 -- only the row that flaked. Quarantining the whole test since
+# 2026-12-18 discarded every other row, the only C++ zenoh mps3-an536 boot
+# included (#7883's assert went unseen); the test's tally reads this.
+row = "zephyr/rust-a53"
 issue = "#7100"
 added = "2026-12-18"
 expires = "2027-01-01"

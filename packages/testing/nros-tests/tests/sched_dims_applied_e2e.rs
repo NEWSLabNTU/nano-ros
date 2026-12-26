@@ -564,10 +564,10 @@ fn sched_dims_applied() {
         // missing" (issue 0445): an admitted platform whose fixture is absent
         // still fails exactly as hard.
         if !nros_tests::lane_scope::admits(c.platform) {
-            tally.out_of_lane(nros_tests::lane_scope::skip_note(
-                c.platform,
-                c.lang.as_str(),
-            ));
+            tally.out_of_lane(
+                &label,
+                nros_tests::lane_scope::skip_note(c.platform, c.lang.as_str()),
+            );
             continue;
         }
         tally.run(&label, || run_cell(c));
