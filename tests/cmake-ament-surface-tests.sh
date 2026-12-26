@@ -303,8 +303,11 @@ if(TARGET Eigen3::Eigen)
 endif()
 CML
 out="$(AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/b" 2>&1)" || true
-expect "6d. Eigen3 resolves to the pinned 3.4.0 submodule" \
-    "INC=[$ROOT/third-party/eigen/eigen] VER=[3.4.0] FOUND=[TRUE]" "$out"
+# GitHub #7863 -- the tree the ladder answers for `[source.eigen]` (the store,
+# else the checkout submodule), never a joined checkout path.
+eigen_tree="$(nros_locate_source eigen)" || eigen_tree="(not located)"
+expect "6d. Eigen3 resolves to the pinned 3.4.0 tree the ladder locates" \
+    "INC=[$eigen_tree] VER=[3.4.0] FOUND=[TRUE]" "$out"
 expect "6d. ament_target_dependencies links Eigen3 by name" "e3 LINK=[Eigen3::Eigen3]" "$out"
 expect "6d. upstream's target name Eigen3::Eigen exists" "e3 target Eigen3::Eigen exists" "$out"
 expect "6d. a host build is stock Eigen (no embedded defaults)" "DEFS=[_d-NOTFOUND]" "$out"
@@ -1217,5 +1220,42 @@ add_subdirectory(src/traj)')" || true
 expect "19. an earlier target's include generator expressions: the build side, unwrapped" \
     "traj EIGEN3_INCLUDE_DIRS=[/opt/other-eigen/include] version=[]" "$out"
 fi  # have_cli (case 19)
+
+# 20. GitHub #7863 -- an INSTALLED SDK has no third-party/: find_package(Eigen3)
+#     reaches Eigen from the store. The layout below is an SDK's share/nano-ros
+#     (cmake/, the index and packages/api/nros-eigen3, no third-party/):
+#       - with the store holding `[source.eigen]`, the configure succeeds from
+#         the store tree;
+#       - with an empty store, it refuses, naming `nros setup --source eigen`
+#         and no submodule command (the negative control: the store is what
+#         answered above).
+if [ "$have_cli" -eq 1 ] && eigen_store="$(nros_locate_source eigen)" \
+        && [ "${eigen_store#"$ROOT"/}" = "$eigen_store" ]; then
+sdk="$WORK/sdk/share/nano-ros"
+mkdir -p "$sdk/packages/api"
+cp -r "$ROOT/cmake" "$sdk/cmake"
+cp "$ROOT/nros-sdk-index.toml" "$sdk/"
+cp -r "$ROOT/packages/api/nros-eigen3" "$sdk/packages/api/"
+d="$WORK/e3-installed"; mkdir -p "$d"
+cat > "$d/CMakeLists.txt" <<CML
+cmake_minimum_required(VERSION 3.22)
+project(e3installed CXX)
+list(PREPEND CMAKE_MODULE_PATH "$sdk/cmake/find")
+find_package(Eigen3 3.3 REQUIRED)
+message(STATUS "e3i INC=[\${EIGEN3_INCLUDE_DIR}] VER=[\${Eigen3_VERSION}]")
+CML
+out="$(cd "$WORK" && AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/b" 2>&1)" || true
+expect "20. an installed SDK finds Eigen in the store" "e3i INC=[$eigen_store] VER=[3.4.0]" "$out"
+mkdir -p "$WORK/empty-nros-home"
+out="$(cd "$WORK" && NROS_HOME="$WORK/empty-nros-home" AMENT_PREFIX_PATH= cmake -S "$d" -B "$d/b2" 2>&1)" || true
+expect "20. ...with an empty store it refuses, naming the setup command" \
+    "Run: nros setup --source eigen" "$out"
+refute "20. ...and names no submodule command" "git submodule" "$out"
+elif [ "$have_cli" -eq 1 ]; then
+    # The gate claims `sources`, whose provisioning includes eigen: a store
+    # without it is this gate's unmet precondition, which fails, never passes.
+    echo "  FAIL  20. the store holds no [source.eigen] tree, so the installed-SDK case cannot run (nros setup --source eigen)"
+    fail=1
+fi
 
 [ "$fail" -eq 0 ] && echo "cmake-ament-surface: OK" || { echo "cmake-ament-surface: FAILED"; exit 1; }

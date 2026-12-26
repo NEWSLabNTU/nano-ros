@@ -2119,6 +2119,19 @@ git = "https://github.com/Neargye/magic_enum"
 ref = "e55b9b54d5cf61f8e117cafb17846d7d742dd3b4"
 location = "store"
 
+# GitHub #7863 -- Eigen for ported C++ packages (tf2_eigen, Autoware's
+# geometry and MPC code). An UNCHANGED upstream library (tag 3.4.0), so it is
+# store-first: `cmake/find/FindEigen3.cmake` reaches it through
+# `nros_locate_source`, an installed SDK gets it with `nros setup --source
+# eigen`, and the checkout submodule stays the ladder's last rung.
+[source.eigen]
+version = "3.4.0"
+location = "store"
+dest = "third-party/eigen/eigen"
+submodule = "third-party/eigen/eigen"
+git = "https://gitlab.com/libeigen/eigen.git"
+ref = "3147391d946bb4b6c68edd901f2add6ac1f31f8c"
+
 # GitHub #7472 -- OSQP for ported C++ packages (Autoware's MPC controller,
 # through autoware_osqp_interface). An UNCHANGED upstream library, so it comes
 # from the store and is never copied into the tree; `cmake/find/Findosqp.cmake`

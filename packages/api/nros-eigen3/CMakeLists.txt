@@ -1,8 +1,8 @@
 # nros-eigen3 — RFC-0156 (ported ROS libraries), GitHub #7074.
 #
-# Eigen 3.4.0, the version ROS Humble builds with, from the submodule at
-# `third-party/eigen/eigen` (upstream libeigen/eigen, tag 3.4.0, untouched;
-# see UPSTREAM.toml). Header-only: an INTERFACE target, aliased
+# Eigen 3.4.0, the version ROS Humble builds with (upstream libeigen/eigen,
+# tag 3.4.0, untouched; see UPSTREAM.toml), from the tree the find module
+# located (`[source.eigen]`: the store, else the checkout submodule; #7863). Header-only: an INTERFACE target, aliased
 # `Eigen3::Eigen` as upstream's `Eigen3Config.cmake` names it.
 # `cmake/find/FindEigen3.cmake` decides whether this target can build for
 # the selected toolchain before it adds this directory.
@@ -10,12 +10,15 @@
 cmake_minimum_required(VERSION 3.20)
 project(nros-eigen3 LANGUAGES CXX)
 
-get_filename_component(NROS_EIGEN3_DIR
-    "${CMAKE_CURRENT_LIST_DIR}/../../../third-party/eigen/eigen" ABSOLUTE)
-if(NOT EXISTS "${NROS_EIGEN3_DIR}/Eigen/Core")
+if(NOT DEFINED NROS_EIGEN3_SOURCE_DIR)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/NanoRosLocate.cmake")
+    nros_locate_source(NROS_EIGEN3_SOURCE_DIR eigen)
+endif()
+set(NROS_EIGEN3_DIR "${NROS_EIGEN3_SOURCE_DIR}")
+if(NOT NROS_EIGEN3_DIR OR NOT EXISTS "${NROS_EIGEN3_DIR}/Eigen/Core")
     message(FATAL_ERROR
-        "nros-eigen3: ${NROS_EIGEN3_DIR}/Eigen/Core is missing — the Eigen submodule "
-        "is not checked out. Run: git submodule update --init third-party/eigen/eigen")
+        "nros-eigen3: no Eigen source tree (found `${NROS_EIGEN3_DIR}`). "
+        "Run: nros setup --source eigen")
 endif()
 
 add_library(nros-eigen3 INTERFACE)

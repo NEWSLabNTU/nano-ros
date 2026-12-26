@@ -1,7 +1,11 @@
 # Find module for Eigen3 — RFC-0156 (ported ROS libraries), GitHub #7074.
 #
-# Eigen 3.4.0 from the submodule at `third-party/eigen/eigen`, as
-# `packages/api/nros-eigen3/`. Module mode is searched before config mode, so
+# Eigen 3.4.0, unchanged upstream, from the store tree of `[source.eigen]`
+# (`nros setup --source eigen`), located through `nros_locate_source`, whose
+# last rung is the checkout submodule `third-party/eigen/eigen`; built as
+# `packages/api/nros-eigen3/`. GitHub #7863: an installed SDK has no
+# `third-party/`, so a path joined onto this module's directory found nothing
+# there and the remedy named a submodule the SDK cannot have. Module mode is searched before config mode, so
 # a host with Ubuntu's libeigen3-dev installed still gets the pinned copy.
 #
 # Sets what upstream's `Eigen3Config.cmake` and ament's
@@ -117,8 +121,14 @@ if(_ne3_foreign)
     return()
 endif()
 
-get_filename_component(_ne3_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-set(_ne3_dir "${_ne3_root}/third-party/eigen/eigen")
+include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosLocate.cmake")
+nros_locate_source(_ne3_dir eigen)
+if(NOT _ne3_dir)
+    set(_ne3_dir "")
+endif()
+# The tree `nros-eigen3` builds from: one answer for the find module and the
+# package it loads.
+set(NROS_EIGEN3_SOURCE_DIR "${_ne3_dir}")
 
 if(NOT DEFINED NROS_EIGEN3_USABLE)
     if(DEFINED CONFIG_CPP AND CONFIG_CPP AND NOT CONFIG_GLIBCXX_LIBCPP)
@@ -127,10 +137,10 @@ if(NOT DEFINED NROS_EIGEN3_USABLE)
         set(_ne3_why "this Zephyr image builds C++ against Zephyr's minimal libcpp, which has no <cmath>, <complex> or <limits>. Select the full libstdc++: CONFIG_GLIBCXX_LIBCPP=y in prj.conf")
         set(NROS_EIGEN3_USABLE FALSE CACHE INTERNAL "Eigen 3.4.0 compiles for this toolchain")
         set(NROS_EIGEN3_WHY "${_ne3_why}" CACHE INTERNAL "why Eigen 3.4.0 is refused")
-    elseif(NOT EXISTS "${_ne3_dir}/Eigen/Core")
-        # Not cached: checking the submodule out must be enough to retry.
+    elseif(NOT _ne3_dir OR NOT EXISTS "${_ne3_dir}/Eigen/Core")
+        # Not cached: provisioning the source must be enough to retry.
         set(NROS_EIGEN3_USABLE FALSE)
-        set(NROS_EIGEN3_WHY "the Eigen submodule is not checked out. Run: git submodule update --init third-party/eigen/eigen")
+        set(NROS_EIGEN3_WHY "its source is not provisioned. Run: nros setup --source eigen")
     else()
         include(CheckCXXSourceCompiles)
         include(CMakePushCheckState)
