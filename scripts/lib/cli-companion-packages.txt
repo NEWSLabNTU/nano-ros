@@ -16,3 +16,5 @@ packages/runners/Cargo.toml --workspace
 # domain each serves.
 packages/rmw/zenoh/nros_zenoh_tools/Cargo.toml
 packages/rmw/xrce/nros_px4_tools/Cargo.toml
+# GitHub #7849 (RFC-0151 D10): `nros view`, the live design viewer.
+packages/tooling/nros_viewer/Cargo.toml

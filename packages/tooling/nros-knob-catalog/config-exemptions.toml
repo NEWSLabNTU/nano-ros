@@ -467,6 +467,11 @@ reason = "another project's name: the path of Zephyr's generated `.config`, whic
 
 [[exempt]]
 list = "read"
+name = "EDITOR"
+reason = "another project's name: the POSIX editor variable; `nros view` (packages/tooling/nros_viewer) opens a source line with it when neither `--editor`, `NROS_VIEW_EDITOR` nor `VISUAL` names one, as other tools do"
+
+[[exempt]]
+list = "read"
 name = "FIXTURE_R5F_SDK_ROOT"
 reason = "a test fixture's own variable: the out-of-tree R5F board fixture's stand-in SDK root (`packages/testing/nros-tests/fixtures/out-of-tree-r5f`), not a nano-ros setting"
 
@@ -524,6 +529,11 @@ reason = "a resource location (RFC-0103 D6), not a setting: the shared build roo
 list = "read"
 name = "NROS_CC_STRICT_DECLS"
 reason = "a debugging switch, not a configuration: `0` turns off the strict C declaration diagnostics while bisecting a vendored submodule bump (`nros-cc-flags`, which says a tree that needs it has a latent miscompile)"
+
+[[exempt]]
+list = "read"
+name = "NROS_CLI"
+reason = "a resource location, not a setting: the absolute path of the running `nros`, which `nros` sets for a command package it runs (RFC-0119 D7); `nros view` asks it for `configure` and `dev view-data` instead of re-deriving them"
 
 [[exempt]]
 list = "read"
@@ -717,6 +727,11 @@ reason = "the `nros` CLI's `-v`, which it hands every build it runs (`build_note
 
 [[exempt]]
 list = "read"
+name = "NROS_VIEW_EDITOR"
+reason = "a user's choice for one tool, not a build setting: the command `nros view` (packages/tooling/nros_viewer) opens a source line with, `{file}`/`{line}` filled in; its `--editor` flag takes the same template"
+
+[[exempt]]
+list = "read"
 name = "NROS_VIRTIO_NET_NETX_DIR"
 reason = "a resource location (RFC-0103 D6), not a setting: the virtio-net NetX driver sources, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
 
@@ -729,6 +744,11 @@ reason = "a resource location (RFC-0103 D6), not a setting: the nano-ros tree an
 list = "read"
 name = "NROS_WORKSPACE_ROOT"
 reason = "a resource location (RFC-0103 D6), not a setting: the workspace a leaf belongs to, a `relative = true` row of the generated cargo settings; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_WS_ROOT"
+reason = "not a setting: the workspace a command package runs in, which `nros` sets when it runs one (RFC-0119 D7, `cmd/extension.rs` ENV_WS_ROOT); `nros view` serves that workspace"
 
 [[exempt]]
 list = "read"
@@ -829,6 +849,11 @@ reason = "build plumbing, not a setting: extra include directories for the Threa
 list = "read"
 name = "THREADX_PORT"
 reason = "another project's name: upstream ThreadX's port directory, a board fact, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "VISUAL"
+reason = "another project's name: the POSIX visual-editor variable; `nros view` (packages/tooling/nros_viewer) opens a source line with it when neither `--editor` nor `NROS_VIEW_EDITOR` names one, as other tools do"
 
 [[exempt]]
 list = "read"

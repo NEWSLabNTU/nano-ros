@@ -51,6 +51,7 @@ cargo build --release --manifest-path packages/cli/nros-launch-resolve/Cargo.tom
 cargo build --release --manifest-path packages/runners/Cargo.toml --workspace
 cargo build --release --manifest-path packages/rmw/zenoh/nros_zenoh_tools/Cargo.toml
 cargo build --release --manifest-path packages/rmw/xrce/nros_px4_tools/Cargo.toml
+cargo build --release --manifest-path packages/tooling/nros_viewer/Cargo.toml
 export PATH="$PWD/packages/cli/target/release:$PATH"
 ```
 

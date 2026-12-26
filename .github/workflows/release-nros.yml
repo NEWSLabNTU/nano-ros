@@ -536,6 +536,10 @@ jobs:
               --manifest-path packages/rmw/zenoh/nros_zenoh_tools/Cargo.toml
           cargo build --release --locked \
               --manifest-path packages/rmw/xrce/nros_px4_tools/Cargo.toml
+          # GitHub #7849 (RFC-0151 D10) — `nros view`, the live design viewer.
+          # It embeds play_launch's vendored web stack from the submodule.
+          cargo build --release --locked \
+              --manifest-path packages/tooling/nros_viewer/Cargo.toml
           # phase-429 W5 — the binary must match the checkout it was built from.
           # A release is the one artifact where nobody downstream can re-check
           # this, so it is asserted here rather than assumed.
@@ -709,6 +713,7 @@ jobs:
               'packages/runners/Cargo.toml:*' \
               packages/rmw/zenoh/nros_zenoh_tools/Cargo.toml:nros_zenoh_tools \
               packages/rmw/xrce/nros_px4_tools/Cargo.toml:nros_px4_tools \
+              packages/tooling/nros_viewer/Cargo.toml:nros_viewer \
               "Cargo.toml:nros-cpp:$px4_features"
           cp "$stage/share/nros/sbom.cdx.json" "$RUNNER_TEMP/nros-linux-${{ matrix.arch }}.cdx.json"
           # Prefix-rooted, the mirror shape every other dist in the index uses,

@@ -1,0 +1,5 @@
+# RFC-0119 D2. `bin` is not stated: the package has one bin target,
+# `nros-viewer`, so it is derived.
+protocol = 1
+summary  = "Serve a live, read-only view of the system being built"
+tier     = "user"

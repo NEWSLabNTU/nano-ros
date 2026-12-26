@@ -84,6 +84,8 @@ KNOB_CLASS = {
     # how many entities share the domain, and the bytes follow from the measured
     # ~141 per keyexpr. Same category — nothing derives it, because the peer
     # graph is not a property of this image.
+    "NROS_VIEW_EDITOR": ("infra", "GitHub #7849: the command `nros view` opens a source line with, a {file}/{line} template"),
+    "NROS_WS_ROOT": ("infra", "RFC-0119 D7: the workspace nros hands a command package it runs (`nros view` serves it)"),
     "NROS_ZENOH_GRAPH_MAX_ENTITIES": (
         "sizing",
         "domain entity budget; sizes ZPICO_GRAPH_CACHE_SIZE, which still "

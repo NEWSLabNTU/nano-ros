@@ -2684,6 +2684,9 @@ locked_roots = [
     "packages/rmw/xrce/nros_px4_tools",
     "packages/rmw/zenoh/nros_zenoh_tools",
     "packages/rmw/zenoh/zpico-serial",
+    # GitHub #7849 (RFC-0151 D10) — `nros view`, a command package and its
+    # own closed-graph host-tool root (axum, tokio, notify).
+    "packages/tooling/nros_viewer",
     # phase-527 W3 (RFC-0119 D5) — the runner packages and `nros-extension`,
     # a closed-graph host-tool root like `packages/cli`.
     "packages/runners",
