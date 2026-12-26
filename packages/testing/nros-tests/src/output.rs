@@ -825,6 +825,15 @@ pub use nros_condvar_contract::{
     PASS_PREFIX as CONDVAR_CONTRACT_PASS,
 };
 
+/// The lines the platform conformance images print (`PASS <check>`, `FAIL
+/// <check>: <detail>`, then `CONFORMANCE OK`), and the checks in the order they
+/// print. Re-exported from the crate the images run, so the test and the image
+/// share one spelling.
+pub use nros_platform_conformance::{
+    ALL_PASSED as PLATFORM_CONFORMANCE_OK, CHECKS as PLATFORM_CONFORMANCE_CHECKS,
+    FAIL_PREFIX as PLATFORM_CONFORMANCE_FAIL, PASS_PREFIX as PLATFORM_CONFORMANCE_PASS,
+};
+
 /// Issue 2507 — what the `stack-guard-freertos-mps2` image prints: the app
 /// task's stack high-water mark (read under the guard), the line before it
 /// overflows a task named `overflow`, and the board's report when that task's

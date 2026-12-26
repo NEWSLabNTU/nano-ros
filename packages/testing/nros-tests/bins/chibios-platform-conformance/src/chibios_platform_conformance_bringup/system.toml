@@ -1,0 +1,18 @@
+# What this test image deploys to (RFC-0098 D3/D5). It keeps its own `main`
+# (no `nros::main!`, no session) and declares no component table; the file
+# names its board. Its program is the image's OWNED entry (RFC-0071 D19),
+# which names its board crate itself. `rmw = "local"`: the image opens no
+# session and needs no transport (GitHub #7726). `entities = []`: its `main`
+# is the test, not a node, so it registers no ROS entity and every count is
+# zero (the local backend has no default sizes to fall back on).
+
+[system]
+name = "chibios_platform_conformance"
+rmw = "local"
+domain_id = 0
+entities = []
+
+# ChibiOS/RT on the Nucleo-H753ZI, run in its Renode twin.
+[image.nucleo-h753zi-chibios]
+entry = "chibios-platform-conformance"
+board = "nucleo-h753zi-chibios"

@@ -62,6 +62,10 @@ cmd_pack() {
     local out="${1:?out}" spec="${2:?k/n}" paths="${3:?paths file}" units="${4:-}"
     shard_ok "$spec" || die "pack: '$spec' is not <k>/<n>"
     [ -f "$paths" ] || die "pack: no paths file $paths"
+    # GitHub #7726 -- a packed shard is uploaded as an artifact, and an image
+    # that links ChibiOS (GPLv3) is never published: refuse before tarring.
+    python3 "$repo_root/scripts/lib/never_published.py" refuse "$paths" ||
+        die "pack: the paths file names ChibiOS output (above)"
     local man
     man="$(mktemp)"
     {
@@ -141,9 +145,10 @@ cmd_self_test() {
         cd "$work"
         git init -q repo && cd repo
         git config user.email t@t && git config user.name t
-        mkdir -p scripts/ci scripts/build out
+        mkdir -p scripts/ci scripts/build scripts/lib out
         cp "$repo_root/scripts/ci/fixture-shards.sh" scripts/ci/
         cp "$repo_root/scripts/build/gate-shard.py" scripts/build/
+        cp "$repo_root/scripts/lib/never_published.py" "$repo_root/scripts/lib/tracked.py" scripts/lib/
         echo src > a.c && git add a.c scripts && git commit -qm one
         printf 'ws:a\nws:b\nfb:linux,c,zenoh\ncc:x\n' > units
         printf 'ws:a 100\nws:b 90\nfb:linux,c,zenoh 10\ncc:x 10\n' > weights
@@ -157,6 +162,12 @@ cmd_self_test() {
         rm -f out/one out/two .nros-fixture-shard.manifest.*
         bash scripts/ci/fixture-shards.sh unpack 2 s1.tar.zst s2.tar.zst >/dev/null 2>&1 || { echo "FAIL unpack: current commit refused"; exit 1; }
         [ -x out/one ] || { echo "FAIL unpack: exec bit lost"; exit 1; }
+        # GitHub #7726 -- a paths file naming ChibiOS output is refused.
+        echo bin > out/chibios-image.elf && echo out/chibios-image.elf > pc
+        if bash scripts/ci/fixture-shards.sh pack sc.tar.zst 1/2 pc >/dev/null 2>&1; then
+            echo "FAIL pack: a paths file naming ChibiOS output was packed"; exit 1
+        fi
+        [ ! -e sc.tar.zst ] || { echo "FAIL pack: a refused pack still wrote its tar"; exit 1; }
         # Negative control: a shard built at another commit is refused.
         echo more > a.c && git commit -qam two
         rm -f out/one
@@ -178,7 +189,7 @@ cmd_self_test() {
         [ out/new -nt a.c ] || { echo "FAIL pin-mtimes: the source is not older than the artifact"; exit 1; }
     ) || fails=1
     if [ "$fails" = 0 ]; then
-        echo "fixture-shards self-test: OK (partition, exec bits, old-commit refusal, missing shard, pinned mtimes)"
+        echo "fixture-shards self-test: OK (partition, exec bits, ChibiOS refusal, old-commit refusal, missing shard, pinned mtimes)"
     else
         echo "fixture-shards self-test: FAILED" >&2
         return 1

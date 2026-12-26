@@ -39,6 +39,7 @@ Pick a board for its evidence: what runs it, how often, what its tests cover and
 | [`nros-board-zephyr` (s32z270-rtu0-zephyr)](#s32z270-rtu0-zephyr) | Builds | `s32z270` (target) |
 | [`s32k344-safety-island`](#s32k344-safety-island) | Boots on hardware, manual (2026-10-26); reads *Builds* from 2027-02-24 | `mr-canhubk344` |
 | [`nros-board-nucleo-f767zi-zephyr` (ZephyrNucleoF767zi)](#nucleo-f767zi-zephyr) | Boots, manual (2026-11-01); reads *Builds* from 2027-03-02 | `renode:nucleo_f767zi`, `nucleo-f767zi` (target) |
+| [`nros-board-nucleo-h753zi-chibios` (ChibiosNucleoH753zi)](#nucleo-h753zi-chibios) | Boots, manual (2026-12-26); reads *Builds* from 2027-04-26 | `renode:nucleo_h753zi` |
 | [`nros-board-rpi-pico-w-zephyr`](#rpi-pico-w-zephyr) | Builds | `rpi-pico-w` (target) |
 | [`px4-sitl` (Px4)](#px4-sitl) | Boots, manual (2026-11-03); reads *Builds* from 2027-03-04 | host executable |
 
@@ -391,6 +392,26 @@ NXP S32K344 (Cortex-M7) on the MR-CANHUBK344, Zephyr, behind a 921,600-baud UART
 | Book probe tracks | `flash-a-real-board`, `flash-a-real-board-bench`, `zephyr-west-app-flash` (weekly), `renode-nucleo` (weekly), `renode-nucleo-rust` (weekly), `renode-nucleo-cpp` (weekly), `nucleo-f767zi-bench` |
 
 ST Nucleo-F767ZI (STM32F767ZI, Cortex-M7F, 384 KiB sram0) on Zephyr 3.7. Its Renode twin boots the C talker over serial (USART3, the ST-LINK VCP) and over ethernet. Its RAM budget, `max_large_subscribers = 0`, is the board descriptor's `[knobs.entity]`, which every image inherits; the ethernet image adds its own knobs (see the descriptor header).
+
+[Back to the board list](#boards)
+
+<a id="nucleo-h753zi-chibios"></a>
+
+### nros-board-nucleo-h753zi-chibios (ChibiosNucleoH753zi)
+
+**Status:** Boots, manual (2026-12-26); reads *Builds* from 2027-04-26
+
+| | |
+|---|---|
+| Package | `nros-board-nucleo-h753zi-chibios` |
+| Test-matrix platform | ChibiosNucleoH753zi |
+| Runs on | `renode:nucleo_h753zi` |
+| Cadence | manual, last run 2026-12-26 |
+| Breadth | witness — no Runtime or BuildOnly cells |
+| Book | — |
+| Book probe tracks | — |
+
+ST Nucleo-H753ZI (STM32H743, Cortex-M7F) on ChibiOS/RT 21.11, with the kernel options a host flight firmware uses (no condvars, 32-bit system time at 1 MHz). Its Renode twin runs the platform conformance image.
 
 [Back to the board list](#boards)
 

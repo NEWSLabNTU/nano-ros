@@ -99,6 +99,15 @@ pub enum PlatformId {
     /// uORB axis has a home. Its cells are [`Tier::Gated`]: the hosted
     /// `px4-sitl` nightly job builds SITL and runs them (phase-521 W8 (e)).
     Px4,
+    /// ChibiOS/RT on the ST Nucleo-H753ZI (STM32H743, Cortex-M7F), run in its
+    /// Renode twin (Renode 1.17.0's `nucleo_h753zi`), GitHub #7726.
+    ///
+    /// The kernel config is a host flight firmware's (no condvars, 32-bit
+    /// system time at 1 MHz). Its one image is the platform ABI conformance
+    /// image, which opens no session, so it joins no DDS domain and no zenoh
+    /// router. ChibiOS is GPLv3: its images run in their own job
+    /// ([`PlatformId::own_lane`]) and are never published.
+    ChibiosNucleoH753zi,
 }
 
 impl PlatformId {
@@ -151,6 +160,9 @@ impl PlatformId {
             PlatformId::FreertosPosix => 10,
             PlatformId::Fvp => 11,
             PlatformId::Px4 => 12,
+            // GitHub #7726 -- above the usable domain windows, like Fvp/Px4:
+            // its one image joins no DDS domain (`alloc::has_dds_domain`).
+            PlatformId::ChibiosNucleoH753zi => 13,
         }
     }
 
@@ -231,6 +243,8 @@ impl PlatformId {
             // platform, or a lane that later gains PX4 fixtures selects nothing
             // for them and looks fast rather than broken.
             PlatformId::Px4 => &["px4"],
+            // The family; one board today.
+            PlatformId::ChibiosNucleoH753zi => &["chibios"],
         }
     }
 
@@ -267,6 +281,7 @@ impl PlatformId {
             PlatformId::ThreadxRiscv64 => "threadx_riscv64",
             PlatformId::QemuBaremetal => "qemu",
             PlatformId::Px4 => "px4",
+            PlatformId::ChibiosNucleoH753zi => "chibios",
         }
     }
 
@@ -292,6 +307,15 @@ impl PlatformId {
                 workflow: ".github/workflows/nightly.yml",
                 job: "px4-sitl",
                 recipe: "just px4 test-sitl-example",
+            }),
+            // GitHub #7726 -- ChibiOS is GPLv3: its images stay in one job that
+            // builds and runs them and publishes nothing
+            // (`check-chibios-images-never-published`), never in a tier pool
+            // whose shards are packed and uploaded between jobs.
+            PlatformId::ChibiosNucleoH753zi => Some(OwnLane {
+                workflow: ".github/workflows/nightly.yml",
+                job: "chibios-twin",
+                recipe: "just chibios test-conformance",
             }),
             _ => None,
         }
@@ -320,6 +344,7 @@ impl PlatformId {
         PlatformId::QemuBaremetal,
         PlatformId::Fvp,
         PlatformId::Px4,
+        PlatformId::ChibiosNucleoH753zi,
     ];
 }
 

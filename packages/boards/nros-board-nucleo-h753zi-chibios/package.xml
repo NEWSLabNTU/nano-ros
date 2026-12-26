@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>nros_board_nucleo_h753zi_chibios</name>
+  <version>0.0.0</version>
+  <description>
+    ChibiOS/RT board support for nano-ros on the ST Nucleo-H753ZI, and its
+    Renode twin. The `nano_ros_provides` export below is what a source-time
+    scan reads; what it lowers to is declared in the sibling `nros-board.toml`.
+  </description>
+  <maintainer email="dev@example.com">Developer</maintainer>
+  <license>MIT OR Apache-2.0</license>
+
+  <export>
+    <build_type>nros_cargo</build_type>
+    <!-- Must equal the descriptor's declared names (check-provider-announcements.py). -->
+    <nano_ros_provides kind="board" name="nucleo-h753zi-chibios"/>
+  </export>
+</package>

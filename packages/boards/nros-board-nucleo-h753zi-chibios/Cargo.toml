@@ -1,0 +1,21 @@
+[package]
+name = "nros-board-nucleo-h753zi-chibios"
+version = "0.4.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "ST Nucleo-H753ZI board crate for nros on ChibiOS/RT, and its Renode twin"
+publish = false
+
+[lib]
+name = "nros_board_nucleo_h753zi_chibios"
+
+[dependencies]
+# The `nros_platform_*` ABI, resolved to the C port this board compiles.
+nros-platform = { path = "../../platform/nros-platform", default-features = false, features = ["platform-chibios"] }
+nros-platform-cffi = { path = "../../platform/nros-platform-cffi", default-features = false }
+
+[build-dependencies]
+cc = "1"
+nros-board-build = { path = "../../tooling/nros-board-build" }
+nros-build-paths = { path = "../../tooling/nros-build-paths" }
+nros-cc-flags = { path = "../../tooling/nros-cc-flags" }

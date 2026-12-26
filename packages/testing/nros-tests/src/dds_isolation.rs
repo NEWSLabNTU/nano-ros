@@ -482,8 +482,8 @@ pub fn default_route_interface() -> Option<String> {
 /// Host processes do: Linux itself, Zephyr native_sim (NSOS offloads sockets to
 /// the host), the FreeRTOS POSIX and ThreadX Linux simulators (host sockets),
 /// and PX4 SITL. Every QEMU guest sits behind slirp, the FVP behind its own
-/// emulated NIC, and the Nucleo's Renode twin behind a serial link: none of
-/// them is on the host's loopback.
+/// emulated NIC, and the two Nucleo Renode twins behind a serial link: none
+/// of them is on the host's loopback.
 #[must_use]
 pub const fn shares_host_network_stack(platform: crate::matrix::PlatformId) -> bool {
     use crate::matrix::PlatformId as P;
@@ -496,7 +496,8 @@ pub const fn shares_host_network_stack(platform: crate::matrix::PlatformId) -> b
         | P::NuttxRiscv
         | P::ThreadxRiscv64
         | P::QemuBaremetal
-        | P::Fvp => false,
+        | P::Fvp
+        | P::ChibiosNucleoH753zi => false,
     }
 }
 

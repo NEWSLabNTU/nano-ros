@@ -1,0 +1,84 @@
+# ST Nucleo-H753ZI (STM32H743 + CRYPTO, Cortex-M7F) on ChibiOS/RT 21.11, and its
+# Renode twin (GitHub #7726, plan #7694; RFC-0115 emulator first).
+#
+# The silicon a host flight firmware runs on is an STM32H7 with ChibiOS RT; the
+# twin is Renode 1.17.0's stock `nucleo_h753zi` platform running the same ELF.
+# ChibiOS comes through `[source.chibios]` (fetched, never committed), and an
+# image that links it is never published.
+[[board]]
+names = ["nucleo-h753zi-chibios"]
+platform = "chibios"
+toolchain = "stable"
+entry_kind = "board-run"
+supported_netstacks = []
+board_crate = "nros-board-nucleo-h753zi-chibios"
+# The board links with arm-none-eabi-gcc: ChibiOS's linker scripts use GNU ld
+# syntax (`ALIGN_WITH_INPUT`) that rust-lld refuses. The script's INCLUDEs
+# resolve through the search dir the board crate's build script emits. A
+# dependency's `rustc-link-arg` never reaches the image, so the script, the
+# stacks and the FPU ABI are stated here.
+cargo_config = '''
+[build]
+target = "thumbv7em-none-eabihf"
+
+[target.thumbv7em-none-eabihf]
+linker = "arm-none-eabi-gcc"
+rustflags = [
+    "-C", "link-arg=-mcpu=cortex-m7",
+    "-C", "link-arg=-mthumb",
+    "-C", "link-arg=-mfloat-abi=hard",
+    "-C", "link-arg=-mfpu=fpv5-d16",
+    "-C", "link-arg=-nostartfiles",
+    "-C", "link-arg=-TSTM32H743xI.ld",
+    # ChibiOS's "process" stack is the main thread's (`main` becomes it at
+    # chSysInit); the "main" stack is the exception stack.
+    "-C", "link-arg=-Wl,--defsym=__process_stack_size__=0x4000",
+    "-C", "link-arg=-Wl,--defsym=__main_stack_size__=0x800",
+    "-C", "link-arg=-Wl,--gc-sections",
+]
+
+[env]
+CC_thumbv7em_none_eabihf = "arm-none-eabi-gcc"
+'''
+
+[board.run]
+emulator = "renode:nucleo_h753zi"
+
+# The twin's settings, from the #7694 boot spike. 400 MIPS: at Renode's default
+# 100 a ChibiOS wake-up window (RT test 5.1, 3 us) is missed. timer2 at 200 MHz:
+# the stock platform fixes the timers at 250 MHz while the HAL's clock tree
+# (HSE 8 MHz -> PLL1 400 MHz, APB1 timers at 200 MHz) says 200, so systime ran
+# 25% fast. TIM2 is the ChibiOS system timer (`STM32_ST_USE_TIMER 2` in
+# config/mcuconf.h); any other timer the image uses needs the same line.
+# Emulation runs 4-5x slower than real time at 400 MIPS.
+[board.run.renode]
+# USART2 is reserved for the zenoh serial link (#7694 step b; no Ethernet on
+# the flight board); the conformance image opens no link.
+link = "usart2"
+console = "usart3"
+platform_overrides = '''
+timer2:
+    frequency: 200000000
+'''
+mips = 400
+
+# USART3 is the ST-LINK virtual COM port (PD8/PD9), 115200 8N1.
+[board.console]
+kind = "serial"
+
+[board.entry]
+type = "::nros_board_nucleo_h753zi_chibios::NucleoH753zi"
+panic = "own"
+
+[board.memory]
+flash = 2097152
+ram = 1048576
+
+[board.sched]
+cores = 1
+priorities = 255
+
+[board.capabilities]
+heap = true
+atomics = true
+threads = true

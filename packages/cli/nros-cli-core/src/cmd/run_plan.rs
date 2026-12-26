@@ -677,6 +677,14 @@ fn resolve_run(i: Inputs<'_>) -> Result<RunPlan, ResolveError> {
             plan.args.insert("console".into(), c.clone());
             prov.set("args.console", BOARD);
         }
+        if let Some(o) = &r.platform_overrides {
+            plan.args.insert("platform_overrides".into(), o.clone());
+            prov.set("args.platform_overrides", BOARD);
+        }
+        if let Some(m) = r.mips {
+            plan.args.insert("mips".into(), m.to_string());
+            prov.set("args.mips", BOARD);
+        }
     }
 
     // ---- args: the QEMU line's facts ----------------------------------------

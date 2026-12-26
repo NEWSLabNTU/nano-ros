@@ -1,0 +1,18 @@
+[package]
+name = "nros-platform-conformance"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "GitHub #7726: the nros_platform_* ABI conformance checks, run inside an RTOS image"
+
+[lib]
+name = "nros_platform_conformance"
+test = false
+doctest = false
+bench = false
+
+# No dependencies: it calls the `nros_platform_*` C ABI directly, which the
+# image's board links. A library of the test images that run it
+# (`nros-tests/bins/*-platform-conformance`), excluded from the root workspace.
+[dependencies]

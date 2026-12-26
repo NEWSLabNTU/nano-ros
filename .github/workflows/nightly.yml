@@ -820,6 +820,80 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # GitHub #7726 -- ChibiOS/RT on the Nucleo-H753ZI, run in its Renode twin:
+  # the platform conformance image. ChibiOS is GPLv3, so this job builds and
+  # runs its image and publishes nothing built from it: only the nextest JUnit
+  # leaves the runner (`just check chibios-images-never-published` holds every
+  # upload to that). Its own job rather than a tier pool, because a pool packs
+  # fixture shards and uploads them between jobs.
+  chibios-twin:
+    if: ${{ !inputs.only }}
+    name: chibios twin
+    runs-on: ubuntu-22.04
+    # First runs: a 25 s emulated image plus one cold build. Re-derive from
+    # measured green runs once there are three.
+    timeout-minutes: 60
+    concurrency:
+      group: nightly-chibios-twin-${{ github.ref }}-${{ github.event_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ghcr.io/${{ vars.NROS_IMAGE_OWNER || 'nano-ros-project' }}/nano-ros-ci:humble
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Point the evidence ledger at the uploaded tree
+        run: echo "NROS_TEST_EVIDENCE_DIR=$GITHUB_WORKSPACE/target/nros-evidence" >> "$GITHUB_ENV"
+
+      - name: Build nros CLI from packages/cli/
+        uses: ./.github/actions/setup-nros-cli
+
+      - name: Provision the declared system closure
+        run: |
+          source ./activate.sh
+          nros setup --system --sudo
+
+      # The ChibiOS tree (fetched into the store, never committed), the Arm
+      # toolchain and Renode: the index board's package set.
+      - name: just chibios setup
+        run: |
+          source ./activate.sh
+          just chibios setup
+
+      - name: Install the pinned cargo-nextest
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          nx_rc=0
+          nx="$(python3 scripts/lib/index_tool.py resolve cargo-nextest cargo-nextest)" || nx_rc=$?
+          if [ "$nx_rc" -ne 0 ]; then
+            python3 scripts/lib/index_tool.py install cargo-nextest --prefix "$(dirname "$(dirname "$nx")")"
+          fi
+
+      - name: Build and run the conformance image in the twin
+        run: |
+          source ./activate.sh
+          just chibios test-conformance
+
+      - name: Upload nextest JUnit (chibios)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-chibios-twin-junit
+          path: |
+            target/nextest/*/junit.xml
+            target/nros-evidence/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Does the tier actually RUN the lane it claims to? Every module the tier-2
   # nightly cover needs must have a home somewhere in nightly CI. Without this,
   # "`ci-matrix-nightly` catches the platform x lang class" is a sentence in

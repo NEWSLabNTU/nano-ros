@@ -4441,6 +4441,21 @@ image = "mps2-an385-freertos"
 target_dir = "target"
 target = "thumbv7m-none-eabi"
 
+# GitHub #7726 — the platform ABI conformance checks on ChibiOS/RT, Nucleo-H753ZI,
+# run in its Renode twin by tests/chibios_twin_platform_conformance.rs. Links
+# ChibiOS (GPLv3): this row's output is never published
+# (`check-chibios-images-never-published`).
+[[workspace_fixture]]
+id = "chibios-platform-conformance"
+platform = "chibios"
+lang = "rust"
+dir = "packages/testing/nros-tests/bins/chibios-platform-conformance"
+rmw = "local"
+bringup = "src/chibios_platform_conformance_bringup"
+image = "nucleo-h753zi-chibios"
+target_dir = "target"
+target = "thumbv7em-none-eabihf"
+
 # issue 2696 — a hardware interrupt wakes a parked FreeRTOS executor through
 # `GuardCondition::trigger_from_isr` (CMSDK TIMER1, every 20 ms). Opens a
 # session to a router on `alloc::FREERTOS_ISR_WAKE_PORT`.

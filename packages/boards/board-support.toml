@@ -520,6 +520,25 @@ maintainers = ["jerry73204"]
 #   the ethernet image's extra knobs are its own (see the descriptor header).
 notes = "ST Nucleo-F767ZI (STM32F767ZI, Cortex-M7F, 384 KiB sram0) on Zephyr 3.7. Its Renode twin boots the C talker over serial (USART3, the ST-LINK VCP) and over ethernet. Its RAM budget, `max_large_subscribers = 0`, is the board descriptor's `[knobs.entity]`, which every image inherits; the ethernet image adds its own knobs (see the descriptor header)."
 
+# GitHub #7726 (plan #7694) -- the ChibiOS/RT board: ST Nucleo-H753ZI, run in
+# Renode 1.17.0's `nucleo_h753zi` twin. Its evidence is the platform conformance
+# image (`chibios_twin_platform_conformance`), which the nightly `chibios-twin`
+# job also runs. No `hardware`: the silicon has not been run, so the row claims only the
+# twin and is not admitted to the user book. ChibiOS is GPLv3: fetched, never
+# committed, and its images are never published.
+[[board]]
+crate = "nros-board-nucleo-h753zi-chibios"
+board_keys = ["nucleo-h753zi-chibios"]
+runs = "emulator"
+matrix_platform = "ChibiosNucleoH753zi"
+# Manual until the nightly `chibios-twin` job has passed; the date is the
+# maintainer run of the conformance image on the twin (three runs alike).
+cadence = "manual"
+last_run = "2026-12-26"
+breadth = "witness"
+maintainers = ["jerry73204"]
+notes = "ST Nucleo-H753ZI (STM32H743, Cortex-M7F) on ChibiOS/RT 21.11, with the kernel options a host flight firmware uses (no condvars, 32-bit system time at 1 MHz). Its Renode twin runs the platform conformance image."
+
 # phase-524 W3 (RFC-0115 D3/D4) -- the Raspberry Pi Pico W, with NO TWIN
 # since 2026-11-06 (RFC-0115 Amendment 1, issue 2283: a twin must be free and
 # open source, and Wokwi is a paid hosted service). Until then its twin was

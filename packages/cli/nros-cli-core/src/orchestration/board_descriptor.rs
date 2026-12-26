@@ -33,6 +33,8 @@ pub enum PlatformKind {
     ThreadxLinux,
     ThreadxRiscv64,
     Stm32,
+    /// ChibiOS/RT (GitHub #7726): the `nros-platform-chibios` C port.
+    Chibios,
 }
 
 impl PlatformKind {
@@ -71,6 +73,7 @@ impl PlatformKind {
             PlatformKind::Nuttx => "platform-nuttx",
             PlatformKind::Zephyr => "platform-zephyr",
             PlatformKind::ThreadxLinux | PlatformKind::ThreadxRiscv64 => "platform-threadx",
+            PlatformKind::Chibios => "platform-chibios",
         }
     }
 
@@ -95,6 +98,7 @@ impl PlatformKind {
             PlatformKind::ThreadxLinux => "threadx-linux",
             PlatformKind::ThreadxRiscv64 => "threadx-riscv64",
             PlatformKind::Stm32 => "stm32",
+            PlatformKind::Chibios => "chibios",
         }
     }
 
@@ -109,6 +113,7 @@ impl PlatformKind {
             PlatformKind::ThreadxLinux,
             PlatformKind::ThreadxRiscv64,
             PlatformKind::Stm32,
+            PlatformKind::Chibios,
         ]
         .into_iter()
         .find(|k| k.kebab() == token)
@@ -246,6 +251,9 @@ impl PlatformKind {
             PlatformKind::Zephyr => "zephyr",
             PlatformKind::ThreadxLinux => "threadx_linux",
             PlatformKind::ThreadxRiscv64 => "threadx_riscv64",
+            // GitHub #7726 -- no cmake road yet (`cmake_deploy` is `None`), so
+            // nothing hands this token to `nros_feature_set()`.
+            PlatformKind::Chibios => "chibios",
         }
     }
 
@@ -281,7 +289,8 @@ impl PlatformKind {
             PlatformKind::Nuttx => "nuttx",
             PlatformKind::Zephyr => "zephyr",
             PlatformKind::ThreadxLinux | PlatformKind::ThreadxRiscv64 => "threadx",
-            PlatformKind::Stm32 => return None,
+            // GitHub #7726 -- the ChibiOS board builds on the cargo road only.
+            PlatformKind::Stm32 | PlatformKind::Chibios => return None,
         })
     }
 
@@ -549,7 +558,7 @@ impl BoardCapabilities {
     fn inferred(platform: PlatformKind) -> Self {
         use PlatformKind::*;
         match platform {
-            Posix | Freertos | Nuttx | Zephyr | ThreadxLinux | ThreadxRiscv64 => {
+            Posix | Freertos | Nuttx | Zephyr | ThreadxLinux | ThreadxRiscv64 | Chibios => {
                 BoardCapabilities {
                     heap: true,
                     atomics: true,

@@ -134,7 +134,8 @@ pub const fn bringup_of(workload: Workload) -> Option<&'static str> {
 }
 
 /// The platform part of an image id. `None` for a platform with no image road
-/// (PX4: its cells are uORB/XRCE carve-outs built by the SITL job).
+/// (PX4: its cells are uORB/XRCE carve-outs built by the SITL job; ChibiOS:
+/// its one image is the conformance self-test, not a workload image).
 pub const fn image_prefix(platform: PlatformId) -> Option<&'static str> {
     match platform {
         PlatformId::Linux => Some("linux"),
@@ -149,7 +150,7 @@ pub const fn image_prefix(platform: PlatformId) -> Option<&'static str> {
         PlatformId::ThreadxRiscv64 => Some("riscv_threadx"),
         PlatformId::QemuBaremetal => Some("baremetal"),
         PlatformId::Fvp => Some("fvp"),
-        PlatformId::Px4 => None,
+        PlatformId::Px4 | PlatformId::ChibiosNucleoH753zi => None,
     }
 }
 

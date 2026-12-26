@@ -22,6 +22,8 @@ host-only-reason = "the host test harness"
 # so the test greps the strings the RTOS images print. Constants only: nothing
 # here calls the crate's `run`, so its `nros_platform_*` imports are not linked.
 nros-condvar-contract = { path = "../nros-condvar-contract" }
+# GitHub #7726 -- the conformance image's line markers and check names.
+nros-platform-conformance = { path = "../nros-platform-conformance" }
 # RFC-0103 D6 — the store root has one Rust spelling (`store_root()`).
 nros-build-paths = { path = "../../tooling/nros-build-paths" }
 # phase-517 W14 — the ONE QEMU ladder and the per-board boot lines, shared

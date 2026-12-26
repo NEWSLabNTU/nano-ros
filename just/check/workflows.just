@@ -146,6 +146,20 @@ sdk-asset-moves-with-version:
 zephyr-patch-markers:
     @python3 scripts/check/check-zephyr-patch-markers.py
 
+# GitHub #7726 -- no workflow step publishes a ChibiOS-linked image. ChibiOS is
+# GPLv3, and the maintainer ruling on #7694 allows its test images in CI only
+# while they stay internal: never an artifact, a release asset or a container
+# image. Reads every publishing step (upload/release/push actions, `gh release`)
+# and the one fixture packer, against roots DERIVED from the fixture manifest
+# and the board descriptors (`scripts/lib/never_published.py`). Self-testing: an
+# added upload of the conformance ELF must fail, naming its step. Buildless.
+[group("checks")]
+[metadata("topic", "ci-tooling")]
+[metadata("issue", "#7726")]
+[metadata("guideline", "none", "a licence condition on CI publishing; no guideline states it")]
+chibios-images-never-published:
+    @python3 scripts/check/check-chibios-images-never-published.py
+
 # phase-445 W3b (RFC-0098 D3/D5) — a single-package leaf states its deployment
 # in the `system.toml` beside its manifest. Refuses the two retired spellings:
 # `[package.metadata.nros.{deploy.*,node,component}]` in a leaf `Cargo.toml`

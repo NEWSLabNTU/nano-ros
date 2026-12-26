@@ -698,6 +698,18 @@ pub struct BoardRunRenode {
     /// not the link; captured to a file.
     #[serde(default)]
     pub console: Option<String>,
+    /// Platform-description entries the twin needs on top of Renode's stock
+    /// `platforms/boards/<m>.repl`, as REPL text (`timer2:\n    frequency:
+    /// 200000000`). The runner loads them in ONE description with the stock
+    /// file (`using` it), because Renode refuses a constructor attribute on a
+    /// peripheral that already exists, and a value set later from the monitor
+    /// is undone by the firmware's own RCC reset.
+    #[serde(default)]
+    pub platform_overrides: Option<String>,
+    /// `cpu PerformanceInMips <n>`, when the stock speed is too slow for the
+    /// image's timing (a ChibiOS wake-up window).
+    #[serde(default)]
+    pub mips: Option<u32>,
 }
 
 /// QEMU's instruction counting (`-icount`) for a run: `auto` (`shift=auto`,

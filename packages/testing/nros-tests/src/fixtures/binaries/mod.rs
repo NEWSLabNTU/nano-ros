@@ -7745,6 +7745,28 @@ pub fn build_condvar_contract_freertos_mps2() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
+// GitHub #7726 — the platform ABI conformance image for ChibiOS on the
+// Nucleo-H753ZI, run in its Renode twin.
+static CHIBIOS_PLATFORM_CONFORMANCE_BINARY: OnceCell<PathBuf> = OnceCell::new();
+
+/// Resolve the prebuilt `chibios-platform-conformance` image, an owned-entry
+/// workspace row on the local backend (it opens no session). Built by
+/// `just chibios build-conformance`.
+pub fn build_chibios_platform_conformance() -> TestResult<&'static Path> {
+    CHIBIOS_PLATFORM_CONFORMANCE_BINARY
+        .get_or_try_init(|| {
+            const DIR: &str = "packages/testing/nros-tests/bins/chibios-platform-conformance";
+            crate::fixtures::migrated_leaf::select(
+                DIR,
+                "local",
+                crate::fixtures::migrated_leaf::LeafVariant::Plain,
+            )
+            .unwrap_or_else(|| Err(not_migrated(DIR)))
+            .and_then(|row| resolve_workspace_row_entry(&row, None))
+        })
+        .map(|p| p.as_path())
+}
+
 /// Issue 2507 — the task stack guard image for FreeRTOS + MPS2-AN385.
 static STACK_GUARD_FREERTOS_MPS2_BINARY: OnceCell<PathBuf> = OnceCell::new();
 

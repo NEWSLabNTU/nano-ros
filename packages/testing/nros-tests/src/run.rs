@@ -544,8 +544,9 @@ pub const RENODE_RUNNER: &str = "renode";
 
 /// A board's Renode twin as its descriptor states it: `[board.run] emulator`
 /// (`renode:<machine>`) and `[board.run.renode]`'s `link` and `console`
-/// UARTs. Read from `packages/boards/<package>/nros-board.toml`, the file
-/// `nros run` reads, so the harness restates no board fact.
+/// UARTs, its `platform_overrides` and its `mips`. Read from
+/// `packages/boards/<package>/nros-board.toml`, the file `nros run` reads, so
+/// the harness restates no board fact.
 fn renode_twin_facts(board_package: &str) -> TestResult<(String, serde_json::Value)> {
     let path = crate::project_root()
         .join("packages/boards")
@@ -574,10 +575,14 @@ fn renode_twin_facts(board_package: &str) -> TestResult<(String, serde_json::Val
         .to_string();
     let mut args = serde_json::Map::new();
     if let Some(r) = run.get("renode").and_then(|r| r.as_table()) {
-        for key in ["link", "console"] {
+        for key in ["link", "console", "platform_overrides"] {
             if let Some(v) = r.get(key).and_then(|v| v.as_str()) {
                 args.insert(key.into(), v.into());
             }
+        }
+        // GitHub #7726 -- the plan's args are strings.
+        if let Some(m) = r.get("mips").and_then(|v| v.as_integer()) {
+            args.insert("mips".into(), m.to_string().into());
         }
     }
     Ok((emulator, serde_json::Value::Object(args)))

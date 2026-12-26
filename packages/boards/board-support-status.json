@@ -687,6 +687,36 @@
       "page": "book/src/reference/board-support-levels.md#nucleo-f767zi-zephyr"
     },
     {
+      "key": "nros-board-nucleo-h753zi-chibios@ChibiosNucleoH753zi",
+      "crate": "nros-board-nucleo-h753zi-chibios",
+      "matrix_platform": "ChibiosNucleoH753zi",
+      "status": "Boots, manual (2026-12-26)",
+      "built": false,
+      "infra": false,
+      "runs": "emulator",
+      "emulator": "renode:nucleo_h753zi",
+      "hardware": null,
+      "cadence": "manual",
+      "nightly_token": null,
+      "nightly_job": null,
+      "probe_tracks": [],
+      "roads": [],
+      "last_run": "2026-12-26",
+      "stale_from": "2027-04-26",
+      "breadth": "witness \u2014 no Runtime or BuildOnly cells",
+      "rmws": {
+        "runtime": [],
+        "build_only": []
+      },
+      "external": null,
+      "board_keys": [
+        "nucleo-h753zi-chibios"
+      ],
+      "book_run": null,
+      "book_flash": null,
+      "page": "book/src/reference/board-support-levels.md#nucleo-h753zi-chibios"
+    },
+    {
       "key": "nros-board-rpi-pico-w-zephyr@rpi-pico-w-zephyr",
       "crate": "nros-board-rpi-pico-w-zephyr",
       "matrix_platform": null,

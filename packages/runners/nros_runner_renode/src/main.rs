@@ -83,6 +83,11 @@ struct Twin {
     /// The link UART, when the plan's link is serial.
     link: Option<String>,
     console: Option<String>,
+    /// `[board.run.renode] platform_overrides`: REPL entries loaded in one
+    /// description with the stock platform file.
+    platform_overrides: Option<String>,
+    /// `[board.run.renode] mips`: `cpu PerformanceInMips`.
+    mips: Option<String>,
 }
 
 fn twin(plan: &RunPlan) -> Result<Twin, String> {
@@ -128,6 +133,8 @@ fn twin(plan: &RunPlan) -> Result<Twin, String> {
         elf,
         link,
         console: plan.args.get("console").cloned(),
+        platform_overrides: plan.args.get("platform_overrides").cloned(),
+        mips: plan.args.get("mips").cloned(),
     })
 }
 
@@ -136,11 +143,23 @@ fn twin(plan: &RunPlan) -> Result<Twin, String> {
 fn script(t: &Twin, run: &Path) -> String {
     let mut s = vec![
         "mach create \"twin\"".to_string(),
-        format!(
-            "machine LoadPlatformDescription @platforms/boards/{}.repl",
-            t.machine
-        ),
+        match &t.platform_overrides {
+            // One description, so the overrides reach a constructor attribute
+            // before the peripheral exists (Renode refuses it afterwards).
+            Some(o) => format!(
+                "machine LoadPlatformDescriptionFromString \"\"\"\nusing \"platforms/boards/{}.repl\"\n{}\n\"\"\"",
+                t.machine,
+                o.trim_end()
+            ),
+            None => format!(
+                "machine LoadPlatformDescription @platforms/boards/{}.repl",
+                t.machine
+            ),
+        },
     ];
+    if let Some(m) = &t.mips {
+        s.push(format!("cpu PerformanceInMips {m}"));
+    }
     if let Some(link) = &t.link {
         s.push(format!(
             "emulation CreateUartPtyTerminal \"zlink\" \"{}\" true",
@@ -358,6 +377,30 @@ mod tests {
              sysbus.usart6 CreateFileBackend @/r/console.log true\n\
              sysbus LoadELF @/b/zephyr/zephyr.elf\n"
         );
+    }
+
+    // GitHub #7726 -- a twin that needs settings on top of the stock platform
+    // gets them in ONE description with it (`using`), and its CPU speed.
+    #[test]
+    fn platform_overrides_load_with_the_stock_platform() {
+        let p = plan(
+            false,
+            r#"{"link":"usart2","console":"usart3","platform_overrides":"timer2:\n    frequency: 200000000\n","mips":"400"}"#,
+            r#"{"renode":"/r"}"#,
+        );
+        let s = script(&twin(&p).unwrap(), Path::new("/r"));
+        assert!(
+            s.starts_with(
+                "mach create \"twin\"\n\
+                 machine LoadPlatformDescriptionFromString \"\"\"\n\
+                 using \"platforms/boards/nucleo_f767zi.repl\"\n\
+                 timer2:\n    frequency: 200000000\n\
+                 \"\"\"\n\
+                 cpu PerformanceInMips 400\n"
+            ),
+            "{s}"
+        );
+        assert!(!s.contains("LoadPlatformDescription @"), "{s}");
     }
 
     #[test]
