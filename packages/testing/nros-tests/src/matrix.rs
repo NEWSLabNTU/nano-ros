@@ -1963,7 +1963,9 @@ pub fn consumer_of(cell: &Cell) -> Option<Consumer> {
         (P::Px4, L::Rust, R::Xrce, W::Pubsub, K::Example) => Some(Px4Xrce),
         (P::Px4, L::Cpp, R::Uorb, W::Pubsub, K::Example) => Some(Px4Sitl),
         // GitHub #7695.
-        (P::Linux, L::Rust, R::Local, W::Pubsub, K::Example) => Some(LocalRmwImage),
+        (P::Linux | P::FreertosMps2, L::Rust, R::Local, W::Pubsub, K::Example) => {
+            Some(LocalRmwImage)
+        }
         (P::Linux, _, _, W::Pubsub, K::Example) => Some(LinuxExamplePubsub),
         (P::Linux, _, _, W::Service | W::Action, K::Example) => Some(LinuxExampleReqresp),
         (P::Linux, _, _, W::ExecutorBoundNode, K::Example) => Some(LinuxExampleExecutorBoundNode),

@@ -3482,6 +3482,24 @@ pub fn build_native_workspace_c_miss_window_entry() -> TestResult<&'static Path>
         .map(|p| p.as_path())
 }
 
+/// GitHub #7695 -- the same local-only image on mps2-an385-freertos, built
+/// transport-less (the backend states no wire). Booted under QEMU with no
+/// network device.
+pub fn build_local_rmw_image_freertos() -> TestResult<&'static Path> {
+    static BIN: OnceCell<PathBuf> = OnceCell::new();
+    BIN.get_or_try_init(|| {
+        let dir = "packages/testing/nros-tests/bins/local-rmw-image";
+        crate::fixtures::migrated_leaf::select(
+            dir,
+            "local",
+            crate::fixtures::migrated_leaf::LeafVariant::Image("freertos"),
+        )
+        .unwrap_or_else(|| Err(not_migrated(dir)))
+        .and_then(|row| resolve_workspace_row_entry(&row, None))
+    })
+    .map(|p| p.as_path())
+}
+
 /// phase-263 A4 (Track D) — the server half of the cross-process Fibonacci action
 /// demo (cached). Pure-cargo `nros::main!` booting `fibonacci_server` alone.
 pub fn build_native_workspace_rust_action_server_entry() -> TestResult<&'static Path> {

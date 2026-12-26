@@ -867,39 +867,64 @@ impl Session for LocalSession {
     }
 }
 
+/// Whether a KEEP_ALL publisher would overrun a matched subscriber's ring.
+fn keep_all_blocked(s: &State, p: usize) -> bool {
+    let link = s.link[p];
+    matches!(s.pubs[p].qos.history, QoSHistoryPolicy::KeepAll)
+        && (0..MAX_SUBS)
+            .any(|q| link & (1 << q) != 0 && s.rings[q].len() >= s.subs[q].qos.depth as usize)
+}
+
+/// The references a sample from publisher `p` takes: one per matched
+/// subscriber ring, plus one for its transient-local history.
+fn refs_of(s: &State, p: usize) -> u8 {
+    (s.link[p].count_ones() + u32::from(s.tl_of[p] != 0)) as u8
+}
+
+/// Hand pool slot `slot`, already holding the sample and its references, to
+/// publisher `p`'s transient-local history and every matched ring, and mark
+/// the publisher alive. Rings and the history that overflow release the
+/// sample they push out.
+fn fan_out(s: &mut State, p: usize, slot: u16, now: u32) {
+    let link = s.link[p];
+    let t = s.tl_of[p];
+    if t != 0 {
+        let cap = s.pubs[p].qos.depth as usize;
+        if let Some(out) = s.tl[t as usize - 1].push(cap, slot) {
+            s.pool.unref(out);
+        }
+    }
+    for q in 0..MAX_SUBS {
+        if link & (1 << q) != 0 {
+            let cap = s.subs[q].qos.depth as usize;
+            if let Some(out) = s.rings[q].push(cap, slot) {
+                s.pool.unref(out);
+            }
+            s.subs[q].last = now;
+        }
+    }
+}
+
+/// Mark publisher `p` as having published at `now`.
+fn mark_published(s: &mut State, p: usize, now: u32) {
+    let ep = &mut s.pubs[p];
+    ep.last = now;
+    ep.dead = false;
+}
+
 impl Publisher for LocalPublisher {
     type Error = TransportError;
     fn publish_raw(&self, data: &[u8]) -> Result<(), TransportError> {
         let p = self.0 as usize;
         let now = now_ms();
         with(|s| {
-            let link = s.link[p];
-            if matches!(s.pubs[p].qos.history, QoSHistoryPolicy::KeepAll) {
-                for q in 0..MAX_SUBS {
-                    if link & (1 << q) != 0 && s.rings[q].len() >= s.subs[q].qos.depth as usize {
-                        return Err(TransportError::WouldBlock);
-                    }
-                }
+            if keep_all_blocked(s, p) {
+                return Err(TransportError::WouldBlock);
             }
-            let t = s.tl_of[p];
-            let refs = link.count_ones() + u32::from(t != 0);
+            let refs = refs_of(s, p);
             if refs > 0 {
-                let slot = s.pool.put(data, now, 0, refs as u8)?;
-                if t != 0 {
-                    let cap = s.pubs[p].qos.depth as usize;
-                    if let Some(out) = s.tl[t as usize - 1].push(cap, slot) {
-                        s.pool.unref(out);
-                    }
-                }
-                for q in 0..MAX_SUBS {
-                    if link & (1 << q) != 0 {
-                        let cap = s.subs[q].qos.depth as usize;
-                        if let Some(out) = s.rings[q].push(cap, slot) {
-                            s.pool.unref(out);
-                        }
-                        s.subs[q].last = now;
-                    }
-                }
+                let slot = s.pool.put(data, now, 0, refs)?;
+                fan_out(s, p, slot, now);
             }
             // Unmatched: nothing holds the sample, so nothing is copied and
             // its size refuses nothing. Deliberate, not an oversight to
@@ -911,9 +936,90 @@ impl Publisher for LocalPublisher {
             // refusing them here, where nobody listens, broke every image
             // that kept the stock node interfaces. A MATCHED publish still
             // checks the slot (`Pool::put`) and is refused when too wide.
-            let ep = &mut s.pubs[p];
-            ep.last = now;
-            ep.dead = false;
+            mark_published(s, p, now);
+            Ok(())
+        })?;
+        wake();
+        Ok(())
+    }
+
+    // GitHub #7832 -- the trait's default stages the whole message in a
+    // 4 KiB array on the caller's stack, which puts this backend's publish
+    // over the embedded frame cap. Here the sample streams straight into a
+    // pool slot: the slot is reserved (one reference, held by this call) and
+    // filled through a small chunk buffer, each chunk copied in under the
+    // lock, so no user callback ever runs with the lock held. The slot then
+    // takes the publisher's references, or is released when nothing matches.
+    // An unmatched publish keeps nothing and so, as `publish_raw`'s, refuses
+    // no size: its stream is drained through the chunk buffer and dropped.
+    unsafe fn publish_streamed(
+        &self,
+        size_cb: unsafe extern "C" fn(out_total_len: *mut usize, user_ctx: *mut c_void),
+        chunk_cb: unsafe extern "C" fn(
+            out_buf: *mut u8,
+            cap: usize,
+            out_written: *mut usize,
+            user_ctx: *mut c_void,
+        ),
+        user_ctx: *mut c_void,
+    ) -> Result<(), TransportError> {
+        const CHUNK: usize = 256;
+        let p = self.0 as usize;
+        let mut total = 0usize;
+        // SAFETY: the caller's contract: `size_cb` writes one `usize`.
+        unsafe { size_cb(&mut total, user_ctx) };
+        let matched = with(|s| refs_of(s, p) > 0);
+        if matched && total > SLOT_BYTES {
+            return Err(TransportError::MessageTooLarge);
+        }
+        let slot = if matched {
+            Some(with(|s| s.pool.put(&[], 0, 0, 1))?)
+        } else {
+            None
+        };
+        let mut chunk = [0u8; CHUNK];
+        let mut at = 0usize;
+        while at < total {
+            let want = (total - at).min(CHUNK);
+            let mut n = 0usize;
+            // SAFETY: `chunk` has `want` writable bytes; the caller's
+            // contract bounds the write by `cap` and reports it in `n`.
+            unsafe { chunk_cb(chunk.as_mut_ptr(), want, &mut n, user_ctx) };
+            if n == 0 || n > want {
+                // An early end (or an overrun claim) is a malformed stream,
+                // reported as the trait's default reports it.
+                if let Some(slot) = slot {
+                    with(|s| s.pool.unref(slot));
+                }
+                return Err(TransportError::BufferTooSmall);
+            }
+            if let Some(slot) = slot {
+                with(|s| s.pool.s[slot as usize].buf[at..at + n].copy_from_slice(&chunk[..n]));
+            }
+            at += n;
+        }
+        let now = now_ms();
+        with(|s| {
+            let Some(slot) = slot else {
+                mark_published(s, p, now);
+                return Ok(());
+            };
+            if keep_all_blocked(s, p) {
+                s.pool.unref(slot);
+                return Err(TransportError::WouldBlock);
+            }
+            let refs = refs_of(s, p);
+            let sl = &mut s.pool.s[slot as usize];
+            sl.len = total as u16;
+            sl.t = now;
+            // This call's reservation becomes the publisher's references;
+            // with none (the last subscriber went away meanwhile), the slot
+            // is free again.
+            sl.refs = refs;
+            if refs > 0 {
+                fan_out(s, p, slot, now);
+            }
+            mark_published(s, p, now);
             Ok(())
         })?;
         wake();

@@ -10,6 +10,7 @@ freertos freertos_pass_tail_handoff_e2e
 freertos freertos_posix
 freertos freertos_qemu
 freertos lending_freertos_e2e
+freertos local_rmw_image_e2e
 freertos logging_smoke
 freertos port_templates_e2e
 freertos realtime_sched_tasks_e2e

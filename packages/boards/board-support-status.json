@@ -132,11 +132,12 @@
       "roads": [],
       "last_run": null,
       "stale_from": null,
-      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh",
+      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh, local",
       "rmws": {
         "runtime": [
           "cyclonedds",
-          "zenoh"
+          "zenoh",
+          "local"
         ],
         "build_only": []
       },
@@ -190,11 +191,12 @@
       "roads": [],
       "last_run": null,
       "stale_from": null,
-      "breadth": "witness \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh",
+      "breadth": "witness \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh, local",
       "rmws": {
         "runtime": [
           "cyclonedds",
-          "zenoh"
+          "zenoh",
+          "local"
         ],
         "build_only": []
       },
@@ -221,11 +223,12 @@
       "roads": [],
       "last_run": null,
       "stale_from": null,
-      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh",
+      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh, local",
       "rmws": {
         "runtime": [
           "cyclonedds",
-          "zenoh"
+          "zenoh",
+          "local"
         ],
         "build_only": []
       },
@@ -255,11 +258,12 @@
       "roads": [],
       "last_run": null,
       "stale_from": null,
-      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh",
+      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh, local",
       "rmws": {
         "runtime": [
           "cyclonedds",
-          "zenoh"
+          "zenoh",
+          "local"
         ],
         "build_only": []
       },
@@ -378,11 +382,12 @@
       "roads": [],
       "last_run": null,
       "stale_from": null,
-      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh. Board-specific: Runtime: EntryPubsub, RealtimeSchedTasks in C, C++, Rust over cyclonedds, zenoh; build-only: Port",
+      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Pubsub, Lifecycle, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks, PassTailHandoff, AsyncServiceClient in C++, C, Rust, Mixed over cyclonedds, zenoh, local. Board-specific: Runtime: EntryPubsub, RealtimeSchedTasks in C, C++, Rust over cyclonedds, zenoh; build-only: Port",
       "rmws": {
         "runtime": [
           "cyclonedds",
-          "zenoh"
+          "zenoh",
+          "local"
         ],
         "build_only": []
       },

@@ -298,6 +298,20 @@ bringup = "src/miss_window_bringup"
 image = "linux_miss_window"
 codegen_out = "build-workspace-codegen/miss_window_bringup"
 
+# GitHub #7695 -- the same image on mps2-an385-freertos, transport-less (the
+# backend states `wire = false`). Consumed by tests/local_rmw_image_e2e.rs under
+# QEMU with no network device.
+[[workspace_fixture]]
+id = "local-rmw-image-freertos"
+platform = "freertos"
+lang = "rust"
+rmw = "local"
+dir = "packages/testing/nros-tests/bins/local-rmw-image"
+bringup = "src/local_rmw_image_bringup"
+image = "freertos"
+target_dir = "target-freertos"
+target = "thumbv7m-none-eabi"
+
 # phase-263 A4 (Track D) — the cross-process Fibonacci action round-trip. The combined
 # showcase wires fibonacci_server + fibonacci_client into one entry, but in-process
 # node-to-node delivery does not happen (issue 0096), so the runtime round-trip runs the
