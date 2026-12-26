@@ -59,7 +59,7 @@ nros-system-include = { path = "../../tooling/nros-system-include" }
 # RFC-0052 / phase-296 R2 — `model = "..."` arm: parse a play_launch-resolved
 # SystemModel at compile time (the canonical bake input). Same vendored crate
 # the CLI uses (a host-only proc-macro dep).
-ros-launch-manifest-model = { git = "https://github.com/nano-ros-project/ros-launch-manifest.git", tag = "v0.3.69" }
+ros-launch-manifest-model = { git = "https://github.com/nano-ros-project/ros-launch-manifest.git", tag = "v0.3.71" }
 
 [lints]
 workspace = true

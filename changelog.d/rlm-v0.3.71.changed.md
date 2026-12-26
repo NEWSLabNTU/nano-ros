@@ -1,0 +1,1 @@
+nano-ros now builds against ros-contract v0.3.71. The release proves that a callback triggered by messages along a route without a cycle inherits proved releases from the timers that start it, and the checker reads certificates in format 5, in which each callback states whether its releases are proved. The contract format and guarantees pages follow the new release.

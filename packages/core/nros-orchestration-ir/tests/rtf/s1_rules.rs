@@ -244,13 +244,16 @@ fn s1_r9_once_gives_one_shot_and_is_reported() {
 
 #[test]
 fn s1_r10_aperiodic_and_unclassified_degrade_to_unanalysable() {
+    // An E2E-verdict path (ros-contract v0.3.70) has no release rule yet
+    // either, so it degrades the same way.
     let spec = ModelSpec::new().node(
         NodeSpec::new("/n")
             .path(PathSpec::new("poke", Trigger::Aperiodic))
-            .path(PathSpec::new("legacy", Trigger::Unclassified)),
+            .path(PathSpec::new("legacy", Trigger::Unclassified))
+            .path(PathSpec::new("verdict", Trigger::E2eVerdict)),
     );
     let m = m1(&spec);
-    for cb in ["/n/poke", "/n/legacy"] {
+    for cb in ["/n/poke", "/n/legacy", "/n/verdict"] {
         let t = get(&m, cb);
         assert_eq!(
             (t.kind, t.rule, t.release),
