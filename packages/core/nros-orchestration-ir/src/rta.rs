@@ -416,7 +416,7 @@ pub struct Overheads {
     // GitHub #7802.
     /// How [`Self::pass_chores`] grows with the executor it runs on: it is
     /// then that executor's base, and each pass also costs this line over
-    /// the executor's entries and capacity ([`pass_chores_us`]). A profile
+    /// the executor's entries and capacity (charged per pass by the analysis). A profile
     /// always states one; `None` is a flat cost, for a core built without a
     /// profile.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -689,7 +689,7 @@ pub struct Core {
     /// The executor's capacity (`executor.max_cbs`) when the image states
     /// one; `None` when it derives it from what it registers, so the
     /// capacity is the entry count, and at least nros-node's build default
-    /// ([`pass_chores_us`]).
+    /// (the shape the chores are charged at).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executor_capacity: Option<u64>,
     /// The pieces each level's pass runs after its callbacks under the
