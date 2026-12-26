@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import git_history  # noqa: E402  GitHub #6700: main's registry, read once and bounded
 import issue_status as issue_resolver  # noqa: E402  phase-596 W11f
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import git_grep  # noqa: E402  a failed search raises, never reads as "no match" (issue 1816)
 import skip_marker  # noqa: E402  GitHub #6580: the quarantine type has one spelling: the one issue lookup
 
 try:
@@ -232,9 +233,7 @@ def test_defined(entry):
     name = str(entry.get("test", "")).split("::", 1)[0]
     if not name:
         return False
-    out = subprocess.run(["git", "-C", ROOT, "grep", "-qE", rf"fn {re.escape(name)}\b",
-                          "--", src], capture_output=True)
-    return out.returncode == 0
+    return git_grep.any_match(["-E", rf"fn {re.escape(name)}\b", "--", src], ROOT)
 
 
 def row_reader(entry):
@@ -243,9 +242,7 @@ def row_reader(entry):
     src = test_source(entry)
     if src is None:
         return None
-    out = subprocess.run(["git", "-C", ROOT, "grep", "-q", "matrix_tally::Tally", "--", src],
-                         capture_output=True)
-    return out.returncode == 0
+    return git_grep.any_match(["-F", "matrix_tally::Tally", "--", src], ROOT)
 
 
 # The selftest exercises `check()`, and `check()` runs the selftest — so the
