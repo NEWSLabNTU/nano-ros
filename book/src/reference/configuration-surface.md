@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-197 knobs in 30 groups.
+198 knobs in 30 groups.
 
 ## `action`
 
@@ -786,6 +786,7 @@ Knobs for the executor and its callback slots.
 | [`executor.max_violations`](#executormax_violations) | image | `8` | Contract-violation ring depth per executor |
 | [`executor.measure_whole_tail`](#executormeasure_whole_tail) | image | `false` | Hold the executor lock across a pass's whole tail (measurement only) |
 | [`executor.param_service_buffer_bytes`](#executorparam_service_buffer_bytes) | image | `-1` | Parameter service request/reply buffer size (bytes) (-1 = derive) |
+| [`executor.publish_stage_bytes`](#executorpublish_stage_bytes) | image | `-1` | Publish stage for a streamed publish without a native stream, in bytes (-1 = derive) |
 | [`executor.runtime_remaps`](#executorruntime_remaps) | image | `-1` | Runtime remap-table slots per executor (-1 = derive) |
 | [`executor.subscription_buffer_bytes`](#executorsubscription_buffer_bytes) | image | `-1` | Per-subscription receive buffer size in bytes (-1 = derive) |
 
@@ -1167,6 +1168,32 @@ message those names and types can produce at the store's capacities
 Without a declaration the crate default of 4096 stands. Stating a
 number here WINS; a request or reply past it is dropped and logged
 once per service.
+
+### `executor.publish_stage_bytes`
+
+Publish stage for a streamed publish without a native stream, in bytes (-1 = derive)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.executor] publish_stage_bytes`
+- **Or for a board:** `nros-board.toml`, `[knobs] executor.publish_stage_bytes`
+- **Scope:** image
+- **Values:** an integer
+- **Default:** `-1`
+
+The stack frame a streamed publish stages in when its backend has no
+native stream (Cyclone DDS, uORB): the whole message is assembled
+there and sent with one publish. A message larger than this is refused
+at the publish call (MessageTooLarge in Rust, RCLC_RET_FULL in C, the
+matching C++ code), never truncated and never dropped silently.
+
+Its own fact, separate from executor.subscription_buffer_bytes: an
+image whose large data is INBOUND (a trajectory subscription of
+32-64 KiB) usually publishes small messages, and a stage the size of
+the receive buffer would take a task stack that size on every publish.
+
+-1 means DERIVE it: the largest wire bound among the types this image
+PUBLISHES. When a published type states no bound (an unbounded
+sequence), 1024 B is the floor. Any value other than -1 is yours and
+WINS. It is a stack frame, so size the publishing task's stack for it.
 
 ### `executor.runtime_remaps`
 

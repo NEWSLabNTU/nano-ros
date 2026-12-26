@@ -4938,15 +4938,15 @@ impl Publisher for CffiPublisher {
         ),
         user_ctx: *mut core::ffi::c_void,
     ) -> Result<(), TransportError> {
-        // Phase 124.E.1+2 — vtable forwarder. If the backend exposes
-        // `publish_streamed` natively, dispatch in one hop so the
-        // callbacks land directly inside the backend's outbound
-        // buffer (no staging copy). Otherwise fall back to the
-        // `Publisher::publish_streamed` default body, which runs a
-        // stack staging buffer + `publish_raw`.
+        // A backend that exposes `publish_streamed` natively is dispatched in
+        // one hop, so the callbacks land inside its outbound buffer. One that
+        // does not (the C++ Cyclone and uORB vtables) is refused before
+        // either callback runs, as the trait default refuses; the caller
+        // stages the message in a buffer its image sized
+        // (`nros_rmw::publish_staged_stream`).
         if let Some(f) = self.vtable.publish_streamed {
             // Issue 1164 — the native arm is a second publish path and needs
-            // its own poll point. The staging fallback below does not: it
+            // its own poll point. The caller's staging fallback does not: it
             // ends in `publish_raw`, which polls.
             self.poll_status_events();
             let mut view = NrosRmwPublisher {
@@ -4964,35 +4964,8 @@ impl Publisher for CffiPublisher {
             }
             return Ok(());
         }
-        // Inlined staging-buffer fallback. Mirrors the trait default
-        // body so the override doesn't recurse through dynamic
-        // dispatch — the default body would resolve back to this
-        // function and deadlock.
-        const STAGE_CAP: usize = 4096;
-        let mut total = 0usize;
-        unsafe { size_cb(&mut total as *mut usize, user_ctx) };
-        if total > STAGE_CAP {
-            return Err(TransportError::BufferTooSmall);
-        }
-        let mut stage = [0u8; STAGE_CAP];
-        let mut written_so_far = 0usize;
-        while written_so_far < total {
-            let mut chunk_written = 0usize;
-            let remaining = total - written_so_far;
-            unsafe {
-                chunk_cb(
-                    stage.as_mut_ptr().add(written_so_far),
-                    remaining,
-                    &mut chunk_written as *mut usize,
-                    user_ctx,
-                );
-            }
-            if chunk_written == 0 {
-                return Err(TransportError::BufferTooSmall);
-            }
-            written_so_far += chunk_written;
-        }
-        self.publish_raw(&stage[..total])
+        let _ = (size_cb, chunk_cb, user_ctx);
+        Err(TransportError::Unsupported)
     }
 
     fn buffer_error(&self) -> TransportError {

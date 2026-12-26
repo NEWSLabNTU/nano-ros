@@ -156,10 +156,12 @@ namespace rclcpp {
 /// 512-byte-bound string, an 8-byte `Int32` and a 65 552-byte image. It is
 /// `storage_` 608 + `topic_name_` 256 + `initialized_` + padding. **Nothing
 /// here is a transmit buffer sized from the type's bound**: serialisation goes
-/// into the backend's outbound buffer, and `publish_streamed` stages on the
-/// stack. That is what separates this type from the 888-byte `Subscription<M>`
-/// whose `storage_` went unused on the dispatch path, and from the 4 672-byte
-/// `Client<int>` that carried a reply buffer.
+/// into the backend's outbound buffer, and `publish_streamed` streams there too
+/// or, for a backend that doesn't stream, stages on the stack in the image's
+/// publish stage (`executor.publish_stage_bytes`). That is what separates this
+/// type from the 888-byte `Subscription<M>` whose `storage_` went unused on the
+/// dispatch path, and from the 4 672-byte `Client<int>` that carried a reply
+/// buffer.
 ///
 /// Usage:
 /// ```cpp
@@ -317,8 +319,9 @@ template <typename M> class Publisher {
     /// invoked one or more times with a writable chunk and must
     /// return the bytes written. The runtime/backend allocates
     /// `total_len` bytes (in the outbound buffer when the backend
-    /// natively streams, otherwise in a stack staging buffer
-    /// capped at ~4 KiB) and drains the closure until full.
+    /// natively streams, otherwise in a stack frame of the image's
+    /// publish stage, `executor.publish_stage_bytes`, refusing a longer
+    /// message) and drains the closure until full.
     ///
     /// `writer` signature: `size_t(uint8_t* chunk, size_t cap)`.
     template <typename W> Result publish_streamed(size_t total_len, W&& writer) const {

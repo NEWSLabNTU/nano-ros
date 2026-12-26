@@ -2950,11 +2950,9 @@ unsafe extern "C" fn publish_streamed_trampoline<R: RustBackend>(
     >,
     user_ctx: *mut c_void,
 ) -> NrosRmwRet {
-    // Phase 124.E.1 — delegate to the Rust backend's
-    // `Publisher::publish_streamed` impl. Default trait body fires
-    // the staging-buffer fallback (124.E.2); concrete backends opt
-    // in by overriding for true streamed publish into the network
-    // buffer.
+    // Delegate to the Rust backend's `Publisher::publish_streamed`. A
+    // backend that keeps the trait default answers `Unsupported` before
+    // either callback runs, and the caller stages the message itself.
     let Some(p) = (unsafe { publisher_ref::<R::Publisher>(publisher) }) else {
         return NROS_RMW_RET_INVALID_ARGUMENT;
     };

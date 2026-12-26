@@ -414,7 +414,6 @@ pub unsafe extern "C" fn nros_cpp_publisher_publish_streamed(
     >,
     user_ctx: *mut c_void,
 ) -> nros_cpp_ret_t {
-    use nros_rmw::Publisher;
     if storage.is_null() {
         return NROS_CPP_RET_INVALID_ARGUMENT;
     }
@@ -433,10 +432,10 @@ pub unsafe extern "C" fn nros_cpp_publisher_publish_streamed(
     publisher.bump_monitor();
     // SAFETY: this C++ FFI entry point is unsafe; callers must keep
     // `user_ctx` valid for the synchronous callback sequence.
+    // A backend with no native stream has it staged in a frame of the image's
+    // message buffer, refused (not truncated) past it.
     match unsafe {
-        publisher
-            .handle
-            .publish_streamed(size_cb, chunk_cb, user_ctx)
+        nros_node::publish_streamed_or_stage(&publisher.handle, size_cb, chunk_cb, user_ctx)
     } {
         Ok(()) => NROS_CPP_RET_OK,
         // Issue 2978 -- as `nros_cpp_publish_raw`.

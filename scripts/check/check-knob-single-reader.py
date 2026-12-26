@@ -101,6 +101,7 @@ OWNERS: dict[str, str | tuple[str, ...]] = {
     # `ladder`.
     "NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES": "packages/core/nros-node/build.rs",
     "NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES": "packages/core/nros-node/build.rs",
+    "NROS_EXECUTOR_PUBLISH_STAGE_BYTES": "packages/core/nros-node/build.rs",
     # The memory tenant (phase-400 W6). ONE knob per fact on every platform
     # since phase-581 W5 (RFC-0140 Appendix A.1, reason F), read once PER
     # PLATFORM, by the build that writes that RTOS's configuration and converts

@@ -37,6 +37,9 @@ pub struct ExecutorKnobs {
     /// `executor.param_service_buffer_bytes` (`NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES`).
     #[serde(default)]
     pub param_service_buffer_bytes: Option<usize>,
+    /// `executor.publish_stage_bytes` (`NROS_EXECUTOR_PUBLISH_STAGE_BYTES`).
+    #[serde(default)]
+    pub publish_stage_bytes: Option<usize>,
     /// `executor.subscription_buffer_bytes` (`NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES`).
     #[serde(default)]
     pub subscription_buffer_bytes: Option<usize>,
@@ -44,7 +47,7 @@ pub struct ExecutorKnobs {
 
 impl ExecutorKnobs {
     /// Every field, by its `[knobs]` name, in key order.
-    pub const NAMES: &'static [&'static str] = &["action_clients", "arena_bytes", "backing_bytes", "backing_section", "max_cbs", "max_nodes", "max_sc", "max_shutdown_cbs", "param_service_buffer_bytes", "subscription_buffer_bytes"];
+    pub const NAMES: &'static [&'static str] = &["action_clients", "arena_bytes", "backing_bytes", "backing_section", "max_cbs", "max_nodes", "max_sc", "max_shutdown_cbs", "param_service_buffer_bytes", "publish_stage_bytes", "subscription_buffer_bytes"];
 
     /// This rung over `lower`, field by field.
     #[must_use]
@@ -59,6 +62,7 @@ impl ExecutorKnobs {
             max_sc: self.max_sc.or(lower.max_sc),
             max_shutdown_cbs: self.max_shutdown_cbs.or(lower.max_shutdown_cbs),
             param_service_buffer_bytes: self.param_service_buffer_bytes.or(lower.param_service_buffer_bytes),
+            publish_stage_bytes: self.publish_stage_bytes.or(lower.publish_stage_bytes),
             subscription_buffer_bytes: self.subscription_buffer_bytes.or(lower.subscription_buffer_bytes),
         }
     }
@@ -75,6 +79,7 @@ impl ExecutorKnobs {
             "max_sc" => self.max_sc,
             "max_shutdown_cbs" => self.max_shutdown_cbs,
             "param_service_buffer_bytes" => self.param_service_buffer_bytes,
+            "publish_stage_bytes" => self.publish_stage_bytes,
             "subscription_buffer_bytes" => self.subscription_buffer_bytes,
             _ => None,
         }

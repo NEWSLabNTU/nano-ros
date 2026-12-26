@@ -3801,32 +3801,24 @@ pub trait Publisher {
         self.publish_raw(data)
     }
 
-    /// Phase 124.E.1 — streamed publish.
+    /// Streamed publish.
     ///
-    /// `size_cb` reports the total payload length once; `chunk_cb`
-    /// fills the slot in chunks. What it saves is the CALLER-side
-    /// buffer holding a whole serialised message — which is STACK,
-    /// not `.bss`: `EmbeddedPublisher::publish` serialises into a
-    /// per-CALL array of `DEFAULT_TX_BUF`, and this trait's own
-    /// fallback below stages on the caller's stack too. There is no
-    /// per-publisher staging buffer and none of it is in `.bss`;
-    /// issue 0782 corrected that fiction on the C slot and left this
-    /// copy of it standing (phase-428 W12's F2, one layer over).
+    /// `size_cb` reports the total payload length once; `chunk_cb` then
+    /// fills the backend's outbound slot a chunk at a time. What it saves
+    /// is the caller-side buffer holding a whole serialised message.
     ///
-    /// Default body — the **staging-buffer fallback** (124.E.2).
-    /// Asks `size_cb` for the total length, fills a stack-allocated
-    /// `[u8; STAGE_CAP]` via `chunk_cb`, then forwards to
-    /// `publish_raw`. `STAGE_CAP` is the 4096 constant declared in
-    /// the body, not a knob: this said `NROS_MAX_STREAM_CHUNK` until
-    /// 2026-09-12 and no such setting has ever existed in any form,
-    /// so a reader looking for it found nothing and had no way to
-    /// learn the limit. Returns `Err(BufferTooSmall)` if the total
-    /// exceeds that cap so the caller can drop back to a regular
-    /// `publish_raw` with a heap-sized buffer.
+    /// The default is a REFUSAL: `Err(Unsupported)`, returned before either
+    /// callback is invoked. A backend with a native stream (zenoh, XRCE,
+    /// the local backend) overrides it; a backend without one keeps the
+    /// default, and the caller stages the message itself in a buffer its
+    /// image sized (see [`publish_staged_stream`]). The default used to
+    /// stage on its own stack in a fixed `[u8; 4096]`, so every backend that
+    /// kept it carried a frame past the embedded frame cap and a size limit
+    /// no image chose.
     ///
-    /// Concrete backends opt in by overriding to stream straight
-    /// into the network buffer (zenoh: write into the zenoh-pico
-    /// outbound buffer; XRCE: micro-CDR streaming APIs).
+    /// An override that returns `Unsupported` must not have invoked either
+    /// callback: the caller's fallback calls `size_cb` itself, and its
+    /// contract is "invoked once".
     ///
     /// # Safety
     ///
@@ -3853,44 +3845,8 @@ pub trait Publisher {
     where
         Self::Error: From<TransportError>,
     {
-        /// Default staging-buffer cap. Stack-allocated, so embedded
-        /// callers don't pay for it unless they actually invoke this
-        /// fallback. 4 KiB matches typical RTPS frag-size +
-        /// micro-XRCE message ceilings.
-        const STAGE_CAP: usize = 4096;
-
-        let mut total = 0usize;
-        // SAFETY: caller's contract on `size_cb` matches our trait
-        // doc — fire once with a writable `*mut usize` slot.
-        unsafe { size_cb(&mut total as *mut usize, user_ctx) };
-        if total > STAGE_CAP {
-            return Err(TransportError::BufferTooSmall.into());
-        }
-        let mut stage = [0u8; STAGE_CAP];
-        let mut written_so_far = 0usize;
-        while written_so_far < total {
-            let mut chunk_written = 0usize;
-            let remaining = total - written_so_far;
-            // SAFETY: `chunk_cb` writes ≤ `cap` bytes to
-            // `out_buf` and reports the count via `out_written`.
-            unsafe {
-                chunk_cb(
-                    stage.as_mut_ptr().add(written_so_far),
-                    remaining,
-                    &mut chunk_written as *mut usize,
-                    user_ctx,
-                );
-            }
-            if chunk_written == 0 {
-                // Caller signalled EOF early — treat the partial
-                // write as a malformed sequence; reporting it as
-                // BufferTooSmall keeps the surface tight without
-                // adding a new variant.
-                return Err(TransportError::BufferTooSmall.into());
-            }
-            written_so_far += chunk_written;
-        }
-        self.publish_raw(&stage[..total])
+        let _ = (size_cb, chunk_cb, user_ctx);
+        Err(TransportError::Unsupported.into())
     }
 
     /// Publish a typed message (serializes automatically)
@@ -6253,6 +6209,55 @@ mod rx_buffer_hint_tests {
         assert_eq!(hinted.namespace, base.namespace);
         assert_eq!(hinted.rx_buffer_hint, 1234);
     }
+}
+
+/// Stage a streamed message of `total` bytes in `scratch` and publish it
+/// with [`Publisher::publish_raw`]: the fallback for a backend whose
+/// [`Publisher::publish_streamed`] answers `Unsupported`.
+///
+/// The caller owns `scratch` and sizes it from its image (a node layer
+/// stages in a frame of the image's message buffer, as a typed publish
+/// does), and has already asked `size_cb` for `total`. A message longer than
+/// `scratch` is refused with `MessageTooLarge` before `chunk_cb` runs, never
+/// truncated; a `chunk_cb` that reports no progress before `total` bytes is
+/// refused with `BufferTooSmall`, and nothing is published.
+///
+/// # Safety
+///
+/// `chunk_cb` must write at most `cap` bytes to `out_buf` and report the
+/// count through `out_written`; `user_ctx` must be valid for every call.
+pub unsafe fn publish_staged_stream<P>(
+    publisher: &P,
+    scratch: &mut [u8],
+    total: usize,
+    chunk_cb: unsafe extern "C" fn(
+        out_buf: *mut u8,
+        cap: usize,
+        out_written: *mut usize,
+        user_ctx: *mut core::ffi::c_void,
+    ),
+    user_ctx: *mut core::ffi::c_void,
+) -> Result<(), P::Error>
+where
+    P: Publisher + ?Sized,
+    P::Error: From<TransportError>,
+{
+    let Some(stage) = scratch.get_mut(..total) else {
+        return Err(TransportError::MessageTooLarge.into());
+    };
+    let mut filled = 0usize;
+    while filled < total {
+        let mut written = 0usize;
+        let rest = &mut stage[filled..];
+        // SAFETY: `rest` is `total - filled` writable bytes of `scratch`;
+        // the caller's contract bounds what `chunk_cb` writes by `cap`.
+        unsafe { chunk_cb(rest.as_mut_ptr(), rest.len(), &mut written, user_ctx) };
+        if written == 0 || written > rest.len() {
+            return Err(TransportError::BufferTooSmall.into());
+        }
+        filled += written;
+    }
+    publisher.publish_raw(stage)
 }
 
 #[cfg(test)]

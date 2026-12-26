@@ -108,6 +108,7 @@ NROS_EXECUTOR_RUNTIME_REMAPS | executor | | runtime remap-table slots carved fro
 NROS_PUBSUB_QOS_DEPTH | executor | | the per-subscription receive queue depth the arena budgets for; derived from the declared QoS where an image states one
 NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES | executor | | each subscription's receive buffer inside the executor arena (`DEFAULT_RX_BUF_SIZE`)
 NROS_SUBSCRIBER_BUFFER_BYTES | pool | nros_rmw_zenoh::shim::subscriber::SMALL_PAYLOADS | the small payload class (formula-priced); read by two crates with two defaults — the page flags that
+NROS_EXECUTOR_PUBLISH_STAGE_BYTES | stack | | one call's frame: a streamed publish to a backend with no native stream stages the whole message there (`PUBLISH_STAGE_BYTES`), on the publishing task's stack
 NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES | executor | | request/reply buffers of the builtin parameter and lifecycle services, held in the executor's value
 NROS_RUNTIME_MAX_COMPONENTS | component | | component slots of the runtime's type-erased pool
 NROS_RUNTIME_COMPONENT_SLOT_BYTES | component | | byte budget of each component slot (`TypedSlot<C>`)

@@ -265,10 +265,11 @@ impl<M: RosMessage> EmbeddedPublisher<M> {
     /// was handed a ~~`StreamWriter`~~ with `write` / `extend` /
     /// ~~`reserve_total`~~ before.)
     ///
-    /// Backends without a native stream slot fall through to a
-    /// stack-allocated staging buffer (capped at 4 KiB) + a single
-    /// `publish_raw` — same observable result, just no zero-staging
-    /// win for the big-message case.
+    /// A backend without a native stream has the message staged in the
+    /// image's publish stage (`executor.publish_stage_bytes`, by default the
+    /// largest type the image publishes) and sent with a single
+    /// `publish_raw`; a message longer than the stage is refused
+    /// (`MessageTooLarge`), never truncated.
     pub fn publish_streamed<F>(&self, total_len: usize, writer: F) -> Result<(), NodeError>
     where
         F: FnMut(&mut [u8]) -> usize,
@@ -280,7 +281,6 @@ impl<M: RosMessage> EmbeddedPublisher<M> {
         // crossing into the C callback contract the vtable expects.
         // The closure is consumed by reference, so the lifetime is
         // bounded by this function's frame — no escape.
-        use nros_rmw::Publisher;
         struct Ctx<W> {
             writer: W,
             total: usize,
@@ -315,8 +315,12 @@ impl<M: RosMessage> EmbeddedPublisher<M> {
         // SAFETY: `ctx` lives until this call returns, and both callbacks
         // only cast `user_ctx` back to that stack-local `Ctx<F>`.
         unsafe {
-            self.handle
-                .publish_streamed(size_cb::<F>, chunk_cb::<F>, ctx_ptr)
+            super::streamed::publish_streamed_or_stage(
+                &self.handle,
+                size_cb::<F>,
+                chunk_cb::<F>,
+                ctx_ptr,
+            )
         }
         .map_err(NodeError::Transport)
     }

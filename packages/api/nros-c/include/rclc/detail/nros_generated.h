@@ -9146,9 +9146,12 @@ rcl_ret_t rcl_publish(const struct rcl_publisher_t *publisher,
  *
  * Two callbacks: `size_cb` reports the total payload length once,
  * `chunk_cb` fills the slot in chunks. Backends that support
- * streaming land each chunk directly in their outbound buffer;
- * backends that don't fall through to a stack-allocated staging
- * buffer (capped at ~4 KiB) + a single `publish_raw`.
+ * streaming land each chunk directly in their outbound buffer.
+ * For a backend that doesn't, the message is staged in the image's
+ * publish stage (`executor.publish_stage_bytes`, by default the largest
+ * type the image publishes) and sent with a single `publish_raw`; a
+ * message longer than the stage is refused before any chunk is asked for,
+ * never truncated.
  *
  * # Parameters
  * * `publisher` — initialized publisher
@@ -9163,17 +9166,15 @@ rcl_ret_t rcl_publish(const struct rcl_publisher_t *publisher,
  * * `RCL_RET_OK` on success
  * * `RCL_RET_INVALID_ARGUMENT` if any required pointer is NULL
  * * `RCL_RET_NOT_INIT` if not initialised
- * * `RCLC_RET_PUBLISH_FAILED` on backend failure — INCLUDING a payload
- *   larger than the fallback's ~4 KiB staging buffer, and a `chunk_cb`
- *   that reports 0 written before `*out_total_len` bytes have been
- *   produced. This line used to name a ~~`NROS_RET_`~~-prefixed
- *   `BUFFER_TOO_SMALL`: `rcl_ret_t` has never defined
- *   one — the constant is `NROS_RMW_RET_BUFFER_TOO_SMALL`, on the RMW ABI
- *   (`rmw_ret_t`), and a C caller writing the documented comparison
- *   got an undeclared identifier with nothing pointing back here. The
- *   backend errors collapse to one code on the way out, so the two
- *   causes are NOT distinguishable by the caller; for this entry point
- *   that is tolerable, since the caller sized the payload it streamed.
+ * * `RCLC_RET_EXCEEDS_BOUND` if the type states a bound and the total
+ *   is past it
+ * * `RCLC_RET_FULL` if the payload is too large for the backend or, on
+ *   a backend that doesn't stream, for the image's publish stage; and
+ *   for a `chunk_cb` that reports 0 written before `*out_total_len`
+ *   bytes have been produced. Both causes share one code; for this entry
+ *   point that is tolerable, since the caller sized the payload it
+ *   streamed.
+ * * other codes for the backend's own refusals, as for a typed publish
  *
  * # Safety
  * * `publisher` must be a valid pointer to an initialised publisher.

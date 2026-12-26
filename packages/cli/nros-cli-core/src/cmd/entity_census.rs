@@ -1812,7 +1812,7 @@ pub(crate) const CENSUS_HOST_EXECUTOR_CEILING: usize = 256;
 /// census host leaves at their build default, each with why that cannot stop
 /// a census. Read only by that test, which is what holds it.
 #[cfg(test)]
-pub(crate) const CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS: [(&str, &str); 2] = [
+pub(crate) const CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS: [(&str, &str); 3] = [
     (
         "NROS_EXECUTOR_ACTION_CLIENTS",
         "with no descriptor it defaults to `NROS_EXECUTOR_MAX_CBS`, which the construction \
@@ -1822,6 +1822,11 @@ pub(crate) const CENSUS_HOST_UNFLOORED_EXECUTOR_KNOBS: [(&str, &str); 2] = [
         "NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES",
         "a receive buffer, not a table: it refuses no registration, and the census exits \
          before the first spin takes a sample",
+    ),
+    (
+        "NROS_EXECUTOR_PUBLISH_STAGE_BYTES",
+        "a streamed publish's stack stage, not a table: it refuses no registration, and the \
+         census publishes nothing",
     ),
 ];
 

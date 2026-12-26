@@ -570,6 +570,18 @@ fn main() {
         described_closure_bound(sizing.as_ref()),
         1024,
     );
+    // GitHub #7862 -- the PUBLISH stage, its own fact: the largest wire bound
+    // over the image's publisher rows (1024 B floor when a published type is
+    // unbounded), never the subscription buffer. An image whose large data is
+    // inbound has a 32-64 KiB receive buffer and small publishers, and a stage
+    // that size would take the publishing task's whole stack.
+    let publish_stage_bytes = env_usize_described(
+        "NROS_EXECUTOR_PUBLISH_STAGE_BYTES",
+        sizing
+            .as_ref()
+            .and_then(|d| nros_sizing_descriptor::publish_stage_bound(d, 1024)),
+        1024,
+    );
     // phase-446 F3 -- the parameter-service buffer. A rung that STATES a size
     // (env, Kconfig, the board's executor rung) wins. Otherwise the contract's
     // declared parameters bound it -- finished in `parameter_services.rs`
@@ -1376,6 +1388,11 @@ fn main() {
          /// Default subscription receive buffer size in bytes \
          (set via NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES, default 1024).\n\
          pub const DEFAULT_RX_BUF_SIZE: usize = {rx_buf_size};\n\
+         \n\
+         /// The stack frame a streamed publish to a backend with no native \
+         stream stages in, in bytes: the largest published type's bound \
+         (set via NROS_EXECUTOR_PUBLISH_STAGE_BYTES, default 1024).\n\
+         pub const PUBLISH_STAGE_BYTES: usize = {publish_stage_bytes};\n\
          \n\
          /// Parameter service request/reply buffer size in bytes \
          (set via NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES, default 4096). This is \

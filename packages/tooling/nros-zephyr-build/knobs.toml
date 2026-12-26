@@ -1324,6 +1324,35 @@ once per service.
 '''
 
 [[knob]]
+key = "executor.publish_stage_bytes"
+unit = "bytes"
+scope = "image"
+class = "public"
+ladder = true
+type = "int"
+prompt = "Publish stage for a streamed publish without a native stream, in bytes (-1 = derive)"
+kconfig_attrs = [
+    "default -1",
+]
+help = '''
+The stack frame a streamed publish stages in when its backend has no
+native stream (Cyclone DDS, uORB): the whole message is assembled
+there and sent with one publish. A message larger than this is refused
+at the publish call (MessageTooLarge in Rust, RCLC_RET_FULL in C, the
+matching C++ code), never truncated and never dropped silently.
+
+Its own fact, separate from executor.subscription_buffer_bytes: an
+image whose large data is INBOUND (a trajectory subscription of
+32-64 KiB) usually publishes small messages, and a stage the size of
+the receive buffer would take a task stack that size on every publish.
+
+-1 means DERIVE it: the largest wire bound among the types this image
+PUBLISHES. When a published type states no bound (an unbounded
+sequence), 1024 B is the floor. Any value other than -1 is yours and
+WINS. It is a stack frame, so size the publishing task's stack for it.
+'''
+
+[[knob]]
 key = "executor.runtime_remaps"
 unit = "count"
 scope = "image"

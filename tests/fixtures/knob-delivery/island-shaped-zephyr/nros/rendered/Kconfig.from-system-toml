@@ -136,6 +136,10 @@ config NROS_EXECUTOR_MEASURE_WHOLE_TAIL
 config NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES
     int
 
+# EXECUTOR_PUBLISH_STAGE_BYTES not stated: the module default (`knobs executor.publish_stage_bytes`, `-DNROS_OVERRIDE_EXECUTOR_PUBLISH_STAGE_BYTES`)
+config NROS_EXECUTOR_PUBLISH_STAGE_BYTES
+    int
+
 # EXECUTOR_RUNTIME_REMAPS not stated: the module default (`knobs executor.runtime_remaps`, `-DNROS_OVERRIDE_EXECUTOR_RUNTIME_REMAPS`)
 config NROS_EXECUTOR_RUNTIME_REMAPS
     int
