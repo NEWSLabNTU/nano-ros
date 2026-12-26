@@ -3273,6 +3273,21 @@ void nros_cpp_monitors_arm(void);
 nros_cpp_ret_t nros_cpp_trace_marker(uint32_t id, uint32_t arg);
 
 /**
+ * Install `reader` as the counter the executor's timing probe reads,
+ * counting at `clock_hz`; `NULL` goes back to the platform clock. Answers
+ * `NROS_CPP_RET_OK` when the probe is built in (`pass-timing-probe`) and
+ * `NROS_CPP_RET_NOT_ALLOWED` when it is not (the call then does nothing).
+ * The C spelling is `rclc_set_timing_cycle_reader()`, whose documentation
+ * carries a Cortex-R52 PMCCNTR example; this is the same call on the C++
+ * ABI, wrapped by `rclcpp::set_timing_cycle_reader()`.
+ *
+ * # Safety
+ * `reader` must be a valid function pointer with this C ABI, or `NULL`;
+ * re-entrant, non-blocking, non-unwinding, and valid until replaced.
+ */
+nros_cpp_ret_t nros_cpp_set_timing_cycle_reader(uint64_t (*reader)(void), uint64_t clock_hz);
+
+/**
  * Declare one `from -> to` remap for a node, from the C++ side of the ABI.
  *
  * `node_namespace` may be NULL, which means `/`; every other pointer is

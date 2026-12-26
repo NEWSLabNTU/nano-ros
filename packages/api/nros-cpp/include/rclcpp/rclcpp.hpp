@@ -147,6 +147,17 @@ inline Result trace_marker(uint32_t id, uint32_t arg) {
     return Result(nros_cpp_trace_marker(id, arg));
 }
 
+/// Give the executor's timing probe a cycle counter: `reader` counts at
+/// `clock_hz`; `nullptr` goes back to the platform clock. Call before the
+/// executor spins. On a tick-based kernel (FreeRTOS at 1 kHz) the platform
+/// clock reads 0 or one tick, so install the CPU's counter; on a Cortex-R52
+/// that is PMCCNTR at the core clock (see `rclc_set_timing_cycle_reader` for
+/// the enable sequence). Returns `ErrorCode::NotAllowed` in a build without
+/// the `pass-timing-probe` feature, where it does nothing.
+inline Result set_timing_cycle_reader(uint64_t (*reader)(void), uint64_t clock_hz) {
+    return Result(nros_cpp_set_timing_cycle_reader(reader, clock_hz));
+}
+
 /// Register a callback to run BEFORE the global session's entities are torn
 /// down.
 ///

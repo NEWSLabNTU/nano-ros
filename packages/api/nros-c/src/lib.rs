@@ -483,6 +483,8 @@ mod qos;
 // it in the generated `c_surface_anchor` and keeps DCE from dropping it when
 // `nros-c` is bundled as an rlib by the `nros-cpp` umbrella.
 mod trace;
+// GitHub #7830 -- `rclc_set_timing_cycle_reader`, ungated like `trace`.
+mod timing_probe;
 mod transport;
 mod util;
 
