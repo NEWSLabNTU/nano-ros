@@ -191,7 +191,9 @@ for toml in packages/boards/*/nros-board.toml; do
             ;;
     esac
     rc=0
-    nros_grep_q "freertos_build::\|threadx_qemu_riscv64_build::run" "$dir/build.rs" || rc=$?
+    # A board that compiles its own glue in its build script (GitHub #7726, the
+    # ChibiOS board) adds the defaults itself rather than through a runner.
+    nros_grep_q "freertos_build::\|threadx_qemu_riscv64_build::run\|can_unsupported::add_defaults" "$dir/build.rs" || rc=$?
     if [ "$rc" -eq 0 ]; then
         ok "$name: stack \"$stack\": both roads"
     else

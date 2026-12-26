@@ -27,7 +27,7 @@ rustflags = [
     "-C", "link-arg=-mcpu=cortex-m7",
     "-C", "link-arg=-mthumb",
     "-C", "link-arg=-mfloat-abi=hard",
-    "-C", "link-arg=-mfpu=fpv5-d16",
+    "-C", "link-arg=-mfpu=fpv5-sp-d16",
     "-C", "link-arg=-nostartfiles",
     "-C", "link-arg=-TSTM32H743xI.ld",
     # ChibiOS's "process" stack is the main thread's (`main` becomes it at

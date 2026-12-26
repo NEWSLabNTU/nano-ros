@@ -46,6 +46,9 @@ fn chibios_twin_platform_conformance() {
     let out = plan
         .take_command()
         .args(["--expect", PLATFORM_CONFORMANCE_OK, "--timeout", TIMEOUT_S])
+        // A failing check ends the run at once, with its line on the console,
+        // instead of running out the timeout.
+        .args(["--forbid", PLATFORM_CONFORMANCE_FAIL])
         .output()
         .expect("spawning `nros run --plan`");
     let console = String::from_utf8_lossy(&out.stdout);
@@ -74,8 +77,7 @@ fn chibios_twin_platform_conformance() {
         .map(str::trim_end)
         .collect();
     assert_eq!(
-        passed,
-        PLATFORM_CONFORMANCE_CHECKS,
+        passed, PLATFORM_CONFORMANCE_CHECKS,
         "the PASS lines are not every check in order; console:\n{console}"
     );
 }

@@ -95,7 +95,12 @@ _NROS_SCOPE_PLATFORMS="linux zephyr freertos nuttx threadx_linux threadx_riscv64
 #   docker          a RUNNER (`just docker test …` runs a recipe in a container)
 #   probe           the book-bootstrap prober
 #   ros_editions    the ROS distro axis, not a platform (issue 0327)
-_NROS_SCOPE_NON_PLATFORM_MODULES="check ci workspace verification docker probe ros_editions"
+#   chibios         a platform whose images link ChibiOS (GPLv3) and are never
+#                   published (GitHub #7726): they build and run only in their
+#                   own CI job (`just chibios test-conformance`), never in a
+#                   shared sweep (`just build all`) or a lane whose shards are
+#                   packed and uploaded between jobs
+_NROS_SCOPE_NON_PLATFORM_MODULES="check ci workspace verification docker probe ros_editions chibios"
 
 nros_scope_platforms() {
     printf '%s\n' $_NROS_SCOPE_PLATFORMS

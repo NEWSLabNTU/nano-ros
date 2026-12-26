@@ -227,6 +227,16 @@ PORTS = {
         "backing term, because `backing::take` latches the first executor onto "
         "the .bss static (issue 1197); the non-zenoh 3 MiB base is issue 1624"
     )},
+    # GitHub #7726 -- ChibiOS's heap is its memcore with
+    # `CH_CFG_MEMCORE_SIZE 0`: the `.heap` section from the end of `.bss` to the
+    # end of ram0 (rules_data.ld), a LEFTOVER like NuttX's, so a byte added to
+    # `.bss` is a byte removed from it. Measured on the conformance image:
+    # `.bss` 9,412 + `.heap` 514,876 = ram0's free span.
+    "chibios": {"kind": "none", "why": (
+        "the heap is the memcore leftover from the end of .bss to the end of "
+        "ram0 (CH_CFG_MEMCORE_SIZE 0), so a byte added to .bss is a byte "
+        "removed from the heap"
+    )},
     "freertos-posix": {"kind": "none", "why": (
         "heap_3 wraps the host malloc, so configTOTAL_HEAP_SIZE is not a "
         "budget this port enforces"

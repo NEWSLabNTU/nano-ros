@@ -6,13 +6,24 @@
 # must equal package.xml's `nano_ros_provides` (check-provider-announcements).
 names = ["chibios"]
 
-# The C-build half (`arch_profiles`, `compile`, `required_env`) is not here
-# yet: it states what a vendored C build on a ChibiOS BOARD needs (the kernel
-# tree, chconf.h, the CPU flags), and arrives with the first board package and
-# the zenoh `[port.chibios]` row (#7726). Nothing builds this platform before
-# then, so a row here would be a fact no build reads.
+# The C-build half: what a vendored C build on a ChibiOS BOARD needs. GitHub
+# #7726 -- the first board (`nros-board-nucleo-h753zi-chibios`) reads the CPU
+# flags from here (`arch_flags::cflags_for_target`), never spelling its own.
+# The kernel tree is `[source.chibios]` and chconf.h is the board's, so neither
+# is a `required_env` row. The zenoh `[port.chibios]` row comes with the serial
+# link (#7694 step b).
+arch_profiles = ["cortex-m7"]
+compile = { opt_level = "s", warnings = false, cflags = ["-ffunction-sections", "-fdata-sections"] }
 
 # Software-stack facts (RFC-0086, open vocabulary).
 [capabilities]
 clock = true          # exports nros_platform_clock_ns (src/platform.c)
 task_identity = true  # exports nros_platform_current_task_id (src/platform.c)
+
+# Cortex-M7, hard float (`thumbv7em-none-eabihf`): byte-identical to the
+# FreeRTOS platform's profile of the same name, as the schema requires of a
+# profile two platforms share. `fpv5-sp-d16` is the single-precision unit the
+# Rust half of that triple assumes; the H743's double-precision FPU runs it.
+[arch.cortex-m7]
+target_match = "thumbv7em-none-eabihf"
+cflags = ["-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=hard", "-mfpu=fpv5-sp-d16"]

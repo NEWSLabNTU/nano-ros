@@ -61,6 +61,10 @@ FIXTURES = ROOT / "examples/fixtures.toml"
 # without one, fails the gate; the list reaches empty with the last PR.
 PENDING = {
     "nuttx", "nuttx-riscv", "qemu-cortex-a53", "rv-virt-threadx", "fvp-aemv8r-smp",
+    # GitHub #7726 -- the ChibiOS board has no transport yet, so a talker has
+    # nothing to publish over; its pair comes with the serial zenoh link
+    # (#7694 step b).
+    "nucleo-h753zi-chibios",
 }
 
 NAME = "board-examples"

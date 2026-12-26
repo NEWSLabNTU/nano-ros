@@ -91,6 +91,10 @@ ROW_PLATFORM_BOARD: dict[str, str | None] = {
     "nuttx": None,
     "nuttx-riscv": None,
     "threadx-linux": None,
+    # GitHub #7726 -- ChibiOS/RT: the main thread runs on ChibiOS's process
+    # stack, sized by the board's link flags, and every other thread on a
+    # stack the port allocates (`stack_bytes`), so no linker leftover bounds it.
+    "chibios": None,
     # issue 1346 — bare metal, but its threads still get their OWN stacks:
     # `threadx_hooks.c` carves each one out of the shared byte pool with
     # `tx_byte_allocate`, so the floor is the port's `stack_bytes` and

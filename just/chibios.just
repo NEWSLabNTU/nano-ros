@@ -19,7 +19,7 @@ setup:
 # Build the platform conformance image (fixture row `chibios-platform-conformance`).
 [group("examples")]
 build-conformance:
-    bash scripts/build/workspace-fixtures-build.sh chibios rust --id chibios-platform-conformance
+    bash scripts/build/workspace-fixtures-build.sh chibios rust
 
 # Run the conformance image in the Renode twin: every check, in order.
 [group("main")]

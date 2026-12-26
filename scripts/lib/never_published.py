@@ -56,7 +56,11 @@ def roots(root: Path = ROOT) -> list[str]:
     found: set[str] = set()
     manifest = root / "examples" / "fixtures.toml"
     if manifest.is_file():
-        doc = tomllib.loads(manifest.read_text())
+        # Imported here: a throwaway repo with no manifest (fixture-shards.sh's
+        # self-test) need not carry the reader.
+        from fixture_rows import load_manifest
+
+        doc = load_manifest(manifest)
         for rows in doc.values():
             if not isinstance(rows, list):
                 continue

@@ -150,6 +150,9 @@ READS_ENV = {
     # `option_env!` (`Context::baked`, fed by `nros_zephyr_build`), and a test
     # may override it at run time (`-testargs --nros-locator`).
     "zephyr": (True, ["packages/api/nros"]),
+    # GitHub #7726 -- ChibiOS: no transport yet (the serial zenoh link is #7694
+    # step b), so the board reads no locator from anywhere.
+    "chibios": (False, ["packages/boards/nros-board-nucleo-h753zi-chibios"]),
 }
 
 
@@ -159,6 +162,13 @@ OVERLAY_ELSEWHERE = {
     "zephyr": (
         "the image's locator is a Kconfig value the entry's build renders from "
         "system.toml, read through `nros::Context::baked`, not a DeployOverlay"
+    ),
+    # GitHub #7726 -- no road at all yet: the board has no transport, so no
+    # image of it opens a session. The serial zenoh link (#7694 step b) brings
+    # the overlay with it; until then its only image is in NO_ROUTER.
+    "chibios": (
+        "no session road yet: the board has no transport, and its only image "
+        "(the conformance self-test) dials nothing"
     ),
 }
 
@@ -197,6 +207,10 @@ NO_ROUTER = {
     ),
     "packages/testing/nros-tests/bins/condvar-contract-threadx-linux": (
         "no-session `run_bare` contract check — opens no Executor and dials nothing"
+    ),
+    # GitHub #7726 — the platform conformance image calls the platform ABI only.
+    "packages/testing/nros-tests/bins/chibios-platform-conformance": (
+        "no-session conformance check on the platform ABI — opens no Executor and dials nothing"
     ),
     # Issue 2745 — the hosted ThreadX interrupt-wake image drives the platform
     # wake object from the port's timer interrupt.

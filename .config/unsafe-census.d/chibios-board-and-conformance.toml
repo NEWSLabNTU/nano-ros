@@ -1,0 +1,37 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-board-nucleo-h753zi-chibios"
+kind = "block"
+from = 0
+delta = 6
+reason = "GitHub #7726: the ChibiOS board crate calls its C glue (kernel/HAL init, console write, system-time preset) through extern \"C\", and the platform conformance crate calls the nros_platform_* C ABI it exists to check, over static storage it hands to the platform (an UnsafeCell wrapper marked Sync)"
+
+[[change]]
+crate = "nros-board-nucleo-h753zi-chibios"
+kind = "extern"
+from = 0
+delta = 1
+reason = "GitHub #7726: the ChibiOS board crate calls its C glue (kernel/HAL init, console write, system-time preset) through extern \"C\", and the platform conformance crate calls the nros_platform_* C ABI it exists to check, over static storage it hands to the platform (an UnsafeCell wrapper marked Sync)"
+
+[[change]]
+crate = "nros-platform-conformance"
+kind = "block"
+from = 0
+delta = 19
+reason = "GitHub #7726: the ChibiOS board crate calls its C glue (kernel/HAL init, console write, system-time preset) through extern \"C\", and the platform conformance crate calls the nros_platform_* C ABI it exists to check, over static storage it hands to the platform (an UnsafeCell wrapper marked Sync)"
+
+[[change]]
+crate = "nros-platform-conformance"
+kind = "impl"
+from = 0
+delta = 1
+reason = "GitHub #7726: the ChibiOS board crate calls its C glue (kernel/HAL init, console write, system-time preset) through extern \"C\", and the platform conformance crate calls the nros_platform_* C ABI it exists to check, over static storage it hands to the platform (an UnsafeCell wrapper marked Sync)"
+
+[[change]]
+crate = "nros-platform-conformance"
+kind = "extern"
+from = 0
+delta = 1
+reason = "GitHub #7726: the ChibiOS board crate calls its C glue (kernel/HAL init, console write, system-time preset) through extern \"C\", and the platform conformance crate calls the nros_platform_* C ABI it exists to check, over static storage it hands to the platform (an UnsafeCell wrapper marked Sync)"

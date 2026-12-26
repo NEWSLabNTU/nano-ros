@@ -1,0 +1,6 @@
+{
+  "_comment": "CI jobs that run a tier needing an artifact the job does not build (phase-396 W5). Each line is a required check that cannot pass on a clean runner. Refresh with --update and say why in the commit.",
+  "findings": [
+    "[report] nightly.yml:chibios-twin runs `chibios::test-conformance` -> `chibios_twin_platform_conformance` needs RUNTIME fixture (build_chibios_platform_conformance)"
+  ]
+}

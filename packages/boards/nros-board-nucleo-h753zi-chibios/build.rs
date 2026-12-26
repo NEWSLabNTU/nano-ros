@@ -68,6 +68,27 @@ fn chibios_lists(chibios: &Path, confdir: &Path, mk: &Path) -> Lists {
     lists
 }
 
+/// The CPU and ABI flags for this target, from the ChibiOS platform's
+/// `[arch.*]` profile: the one answer the rest of the tree reads too.
+fn arch_cflags() -> Vec<String> {
+    use nros_board_build::arch_flags;
+    let target = env::var("TARGET").expect("cargo sets TARGET");
+    let roots = arch_flags::platform_search_path()
+        .expect("nros-board-nucleo-h753zi-chibios: no nano-ros platform descriptor root above it");
+    for file in nros_board_build::platform_config::platform_descriptor_files(&roots) {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    match arch_flags::cflags_for_target(&roots, "chibios", &target) {
+        Ok(Some(flags)) => flags,
+        Ok(None) => panic!(
+            "nros-board-nucleo-h753zi-chibios: no [arch.*] profile of platform `chibios` \
+             admits TARGET=`{target}` (declared: {})",
+            arch_flags::describe_profiles(&roots, "chibios")
+        ),
+        Err(e) => panic!("nros-board-nucleo-h753zi-chibios: reading arch profiles: {e}"),
+    }
+}
+
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let confdir = manifest.join("config");
@@ -95,20 +116,20 @@ fn main() {
         .files(&lists.csrc)
         .files(&lists.asm)
         .file(&shim)
-        .flag("-mcpu=cortex-m7")
-        .flag("-mthumb")
-        .flag("-mfloat-abi=hard")
-        .flag("-mfpu=fpv5-d16")
-        .flag("-ffunction-sections")
-        .flag("-fdata-sections")
         .flag("-fomit-frame-pointer")
         .define("CORTEX_USE_FPU", "TRUE")
         .opt_level_str("2")
         .warnings(false);
+    for flag in arch_cflags() {
+        build.flag(&flag);
+    }
+    nros_cc_flags::header_deps::track_header_deps(&mut build);
     // The ChibiOS platform port (`nros-platform-chibios`), compiled against
     // this board's kernel config like the kernel itself.
     nros_board_build::chibios_sources::add_nros_platform_chibios_build(&mut build);
-    build.compile("nros_board_chibios");
+    // No CAN backend on this board: the weak fail-loud defaults, naming it.
+    nros_board_build::can_unsupported::add_defaults(&mut build, "nucleo-h753zi-chibios");
+    nros_cc_flags::compile_commands::compile(&mut build, "nros_board_chibios");
     nros_cc_flags::header_deps::emit_header_deps(&PathBuf::from(
         env::var("OUT_DIR").expect("cargo sets OUT_DIR"),
     ));

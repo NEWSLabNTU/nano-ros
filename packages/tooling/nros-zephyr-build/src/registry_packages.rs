@@ -52,6 +52,7 @@ pub const RETIRING_OWNERS: &[&str] = &[
 /// `nros-sdk-index.toml` (RFC-0103 D6), sorted: no setting may take one
 /// (RFC-0140 D3 N8).
 pub const RESOURCE_ENV_VARS: &[&str] = &[
+    "CHIBIOS_DIR",
     "CYCLONEDDS_SOURCE_DIR",
     "FREERTOS_DIR",
     "LWIP_DIR",

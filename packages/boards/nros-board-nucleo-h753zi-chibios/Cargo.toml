@@ -1,3 +1,7 @@
+# Its own cargo root: a cross-only board (thumbv7em-none-eabihf, ChibiOS's own
+# linker script), excluded from the host workspace.
+[workspace]
+
 [package]
 name = "nros-board-nucleo-h753zi-chibios"
 version = "0.4.0"
