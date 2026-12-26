@@ -237,6 +237,8 @@ static NATIVE_WORKSPACE_RUST_SERVICE_INPROCESS_ENTRY_BINARY: OnceCell<PathBuf> =
 /// GitHub #7614 — cached path to the lone-peer-session loopback entry.
 static NATIVE_WORKSPACE_RUST_PEER_LOOPBACK_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static NATIVE_WORKSPACE_RUST_MISS_WINDOW_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_CPP_MISS_WINDOW_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+static NATIVE_WORKSPACE_C_MISS_WINDOW_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
 /// phase-263 A4 (Track D) — cached paths to the cross-process Fibonacci action entries.
 static NATIVE_WORKSPACE_RUST_ACTION_SERVER_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
@@ -3443,6 +3445,37 @@ pub fn build_native_workspace_rust_miss_window_entry() -> TestResult<&'static Pa
             build_workspace_rust_entry(
                 "workspace-rust-native-miss-window",
                 "rust",
+                "linux_miss_window_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7749.
+/// The weakly-hard timer image as a C++ component (cached): the miss window
+/// the generated C++ entry bakes from the model. `miss_window_e2e` asserts
+/// its report.
+pub fn build_native_workspace_cpp_miss_window_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_CPP_MISS_WINDOW_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-cpp-native-miss-window",
+                "violation-cpp",
+                "linux_miss_window_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+// GitHub #7749.
+/// The weakly-hard timer image as a typed C component (cached): the miss
+/// window the generated C entry bakes from the model.
+pub fn build_native_workspace_c_miss_window_entry() -> TestResult<&'static Path> {
+    NATIVE_WORKSPACE_C_MISS_WINDOW_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-c-native-miss-window",
+                "c",
                 "linux_miss_window_entry",
             )
         })

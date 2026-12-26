@@ -1340,6 +1340,114 @@ fn both_entry_packs_check_every_sched_binding() {
     );
 }
 
+// GitHub #7749.
+/// A weakly-hard callback of a node the image builds bakes its miss window,
+/// in both C and C++ entries, and the entry installs it on the executor
+/// before that node exists, so the callback's registration binds the row. A
+/// row of a node the image does not build is left out, and an image with no
+/// weakly-hard callback emits nothing.
+#[test]
+fn a_miss_window_table_is_baked_and_installed_before_the_nodes() {
+    use nros_orchestration_ir::miss_window::{MissTriggerRow, MissWindowRow};
+    let rows = vec![
+        MissWindowRow {
+            callback: "/talker/tick".to_string(),
+            node_fqn: "/talker".to_string(),
+            trigger: MissTriggerRow::TimerPeriodUs(50_000),
+            deadline_us: 10_000,
+            in_window: Some((1, 4)),
+            consecutive: Some(2),
+        },
+        MissWindowRow {
+            callback: "/talker/scan_in".to_string(),
+            node_fqn: "/talker".to_string(),
+            trigger: MissTriggerRow::Topic("/scan".to_string()),
+            deadline_us: 5_000,
+            in_window: None,
+            consecutive: Some(3),
+        },
+        MissWindowRow {
+            callback: "/elsewhere/tick".to_string(),
+            node_fqn: "/elsewhere".to_string(),
+            trigger: MissTriggerRow::TimerPeriodUs(1_000),
+            deadline_us: 1_000,
+            in_window: Some((0, 8)),
+            consecutive: None,
+        },
+    ];
+    for lang in [Lang::C, Lang::Cpp] {
+        let p = if lang == Lang::Cpp {
+            plan("linux", vec![typed_node("talker_pkg", "talker")])
+        } else {
+            plan("linux", vec![c_node("c_talker_pkg", "talker")])
+        };
+        let emit = |rows: &[MissWindowRow]| {
+            super::emit::emit_typed_image_companions_lowered(
+                lang,
+                &p,
+                &[],
+                &[],
+                None,
+                &[],
+                &super::emit::ModeSchedTask::default(),
+                &[],
+                &[],
+                &[],
+                &[],
+                rows,
+            )
+            .unwrap_or_else(|e| panic!("{lang:?}: {e}"))
+            .0
+        };
+        let src = emit(&rows);
+        let (timer, sub) = if lang == Lang::C {
+            (
+                r#"{ .callback = "/talker/tick", .topic = NULL, .timer_period_us = 50000u, .deadline_us = 10000u, .window_misses = 1u, .window_jobs = 4u, .consecutive = 2u, .has_consecutive = 1u },"#,
+                r#"{ .callback = "/talker/scan_in", .topic = "/scan", .timer_period_us = 0u, .deadline_us = 5000u, .window_misses = 0u, .window_jobs = 0u, .consecutive = 3u, .has_consecutive = 1u },"#,
+            )
+        } else {
+            (
+                r#"{ "/talker/tick", nullptr, 50000u, 10000u, 1u, 4u, 2u, 1u },"#,
+                r#"{ "/talker/scan_in", "/scan", 0u, 5000u, 0u, 0u, 3u, 1u },"#,
+            )
+        };
+        assert!(
+            src.contains("__nros_mw_rows[2] = {")
+                && src.contains(timer)
+                && src.contains(sub)
+                && src.contains("NROS_CPP_MISS_WINDOW_ROW_STORAGE"),
+            "{lang:?}: the two rows of the node this image builds are baked:\n{src}"
+        );
+        assert!(
+            !src.contains("/elsewhere/tick"),
+            "{lang:?}: a row of a node this image does not build is left out"
+        );
+        let table = src.find("__nros_mw_rows[2]").unwrap();
+        let install = src
+            .find("nros_cpp_install_miss_windows(")
+            .unwrap_or_else(|| panic!("{lang:?}: installed:\n{src}"));
+        let create = if lang == Lang::C {
+            "nros_cpp_node_create"
+        } else {
+            "::rclcpp::create_node("
+        };
+        let node = src[install..]
+            .find(create)
+            .map(|i| install + i)
+            .unwrap_or_else(|| panic!("{lang:?}: a node is created after it:\n{src}"));
+        assert!(
+            table < install && install < node,
+            "{lang:?}: table, install, then the node"
+        );
+
+        let plain = emit(&[]);
+        assert!(
+            !plain.contains("miss_window") && !plain.contains("__nros_mw_"),
+            "{lang:?}: no row, nothing emitted"
+        );
+    }
+}
+
 // GitHub #7582.
 /// An image whose contract releases a reaction on a subscription's requested
 /// deadline bakes the rows as one table, in both C and C++ entries, and
@@ -1372,6 +1480,7 @@ fn a_qos_deadline_table_is_baked_and_installed_before_the_runner() {
             &[],
             &[],
             &rows,
+            &[],
         )
         .unwrap_or_else(|e| panic!("{lang:?}: {e}"));
         assert_eq!(lowered.qos_deadlines, rows, "{lang:?}");
@@ -1406,6 +1515,7 @@ fn a_qos_deadline_table_is_baked_and_installed_before_the_runner() {
             None,
             &[],
             &super::emit::ModeSchedTask::default(),
+            &[],
             &[],
             &[],
             &[],
@@ -1450,6 +1560,7 @@ fn a_companion_table_is_baked_and_installed_before_the_runner() {
             &[],
             &rows,
             &[],
+            &[],
         )
         .unwrap_or_else(|e| panic!("{lang:?}: {e}"));
         assert_eq!(lowered.companions, rows, "{lang:?}");
@@ -1485,6 +1596,7 @@ fn a_companion_table_is_baked_and_installed_before_the_runner() {
             None,
             &[],
             &super::emit::ModeSchedTask::default(),
+            &[],
             &[],
             &[],
             &[],

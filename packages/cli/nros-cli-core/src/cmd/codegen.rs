@@ -705,6 +705,9 @@ fn run_entry(args: EntryArgs) -> Result<()> {
     // GitHub #7582 -- the subscriptions whose requested deadline the executor
     // keeps, installed by the generated entry before any entity exists.
     let mut qos_deadlines: Vec<(String, String, String, u64, u16)> = Vec::new();
+    // GitHub #7749 -- the weakly-hard callbacks' miss windows, installed by
+    // the generated entry before any entity exists.
+    let mut miss_windows: Vec<nros_orchestration_ir::miss_window::MissWindowRow> = Vec::new();
     let (monitor_rows, age_rows, hazard_model, mode_rows) = match &args.model {
         Some(model_path) => {
             let model =
@@ -730,25 +733,20 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 )
             })
             .collect();
-            // GitHub #7749 -- the Rust entry (`nros::main!`) installs a miss
-            // window per weakly-hard callback; this road's packs and their C
-            // ABI carry none yet, so the build says so for each callback it
-            // leaves unmonitored rather than imply the contract is watched.
+            // GitHub #7749 -- a miss window per weakly-hard callback of the
+            // nodes this image builds (the same rows the Rust entry bakes).
+            // A callback the executor cannot watch is said here, as the Rust
+            // entry says it, rather than implying the contract is watched.
             let miss = nros_orchestration_ir::miss_window::miss_window_rows(&model, |n| {
                 nros_orchestration_ir::overlay::placed_here(&model, n)
             });
-            for callback in miss
-                .rows
-                .iter()
-                .map(|r| &r.callback)
-                .chain(miss.unwatched.iter().map(|(c, _)| c))
-            {
+            for (callback, why) in &miss.unwatched {
                 eprintln!(
                     "nros dev codegen entry: callback '{callback}' tolerates deadline misses, but \
-                     a {lang} entry does not monitor its miss window yet (a Rust `nros::main!` \
-                     entry does)"
+                     its miss window is not monitored: {why}"
                 );
             }
+            miss_windows = miss.rows;
             companion_refusal =
                 nros_orchestration_ir::e2e_companion::refuse_unwired(&model, "PX4 module entry")
                     .err()
@@ -1074,6 +1072,13 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                      {topic}; detect it another way (`max_outage`)"
                 );
             }
+            for r in &miss_windows {
+                eprintln!(
+                    "nros dev codegen entry: callback '{}' tolerates deadline misses, but a PX4 \
+                     module entry does not monitor its miss window",
+                    r.callback
+                );
+            }
             entry_codegen::px4::emit_px4_lowered(
                 &plan,
                 main,
@@ -1089,6 +1094,8 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                     session_properties: &session_properties,
                     companions: &[],
                     qos_deadlines: &[],
+                    // The PX4 module entry installs no miss window.
+                    miss_windows: &[],
                 },
             )
             .map_err(|e| eyre!("{e}"))?
@@ -1105,6 +1112,7 @@ fn run_entry(args: EntryArgs) -> Result<()> {
                 &session_properties,
                 &companions,
                 &qos_deadlines,
+                &miss_windows,
             )
             .map_err(|e| eyre!("{e}"))?
         }

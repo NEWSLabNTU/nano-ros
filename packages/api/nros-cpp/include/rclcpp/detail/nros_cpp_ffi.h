@@ -64,6 +64,14 @@
 #define NROS_CPP_HAZARD_ROW_STORAGE (sizeof(void *) == 8 ? 112 : 80)
 
 /**
+ * Bytes of caller storage ONE miss-window row needs (its
+ * `MissWindowCell` plus its `MissWindowSpec`), the same kind of bound: 112 on
+ * a 64-bit host, 80 on a 32-bit target. `nros_cpp_install_miss_windows`
+ * checks the real requirement and refuses a short buffer.
+ */
+#define NROS_CPP_MISS_WINDOW_ROW_STORAGE (sizeof(void *) == 8 ? 112 : 80)
+
+/**
  * Bytes of caller storage ONE hazard rung needs
  * (its `RungSpec`): 48 on a 64-bit host, 32 on a 32-bit target (with
  * the level's name). Its `starts_at` members count toward
@@ -1024,6 +1032,63 @@ typedef struct nros_cpp_hazard_table_t {
   void *storage;
   size_t storage_len;
 } nros_cpp_hazard_table_t;
+
+/**
+ * One weakly-hard callback's miss window, the C spelling of
+ * `nros::monitor::MissWindowSpec`: at most `window_misses` misses in any
+ * `window_jobs` consecutive jobs, and at most `consecutive` misses in a row.
+ * Each job is judged against `deadline_us`, measured from its release; the
+ * report is the contract-monitor drain's (`miss-window-runtime`,
+ * `miss-consecutive-runtime`), and nothing else is done about it.
+ */
+typedef struct nros_cpp_miss_window_row_t {
+  /**
+   * The callback's ref, as the model names it; the reports' endpoint.
+   */
+  const char *callback;
+  /**
+   * The subscription the row judges, by its topic EXACTLY as the node
+   * passes it to the create call; NULL when the row judges a timer.
+   */
+  const char *topic;
+  /**
+   * The timer the row judges, by its period in microseconds; read only
+   * when `topic` is NULL.
+   */
+  uint64_t timer_period_us;
+  /**
+   * The deadline a job is judged against, microseconds (not 0).
+   */
+  uint32_t deadline_us;
+  /**
+   * `m`: at most this many misses in any `window_jobs` jobs.
+   */
+  uint32_t window_misses;
+  /**
+   * `K`: the window, 1 to 64 jobs; 0 = the row states no window rule.
+   */
+  uint32_t window_jobs;
+  /**
+   * `c`: at most this many consecutive misses; read only when
+   * `has_consecutive` is not 0.
+   */
+  uint32_t consecutive;
+  /**
+   * Whether the row states a consecutive rule.
+   */
+  uint8_t has_consecutive;
+} nros_cpp_miss_window_row_t;
+
+/**
+ * One install: the rows, and one static 8-aligned buffer of at least
+ * `n_rows * NROS_CPP_MISS_WINDOW_ROW_STORAGE` bytes.
+ */
+typedef struct nros_cpp_miss_window_table_t {
+  const struct nros_cpp_miss_window_row_t *rows;
+  size_t n_rows;
+  void *storage;
+  size_t storage_len;
+} nros_cpp_miss_window_table_t;
 
 /**
  * One rate/latency row of a contract MODE: the numbers that
@@ -3083,6 +3148,28 @@ nros_cpp_ret_t nros_cpp_install_monitors(void *handle,
  * NUL-terminated UTF-8.
  */
 nros_cpp_ret_t nros_cpp_install_hazards(void *handle, const struct nros_cpp_hazard_table_t *table);
+
+/**
+ * Install the baked miss-window table on this executor, before any node
+ * exists (a row binds the subscription or timer that registers after it).
+ * The executor then judges every job of each row's callback against its
+ * deadline and reports an exceeded window or run on the violation drain and
+ * through the `/diagnostics` reporter `nros_cpp_install_monitors` armed.
+ *
+ * A short or misaligned buffer is refused (`NROS_CPP_RET_FULL`); a row the
+ * executor cannot judge (no deadline, no rule, or a window outside 1 to 64
+ * jobs) is refused (`NROS_CPP_RET_INVALID_ARGUMENT`), naming it in the log.
+ * `n_rows == 0` installs an empty table.
+ *
+ * # Safety
+ * `handle` must be a live executor handle from this ABI, or NULL. `table`
+ * must point at a valid `nros_cpp_miss_window_table_t` whose rows, strings
+ * and storage all outlive the executor (statics in the generated entry).
+ * Each `callback`, and each `topic` that is not NULL, must be NUL-terminated
+ * UTF-8.
+ */
+nros_cpp_ret_t nros_cpp_install_miss_windows(void *handle,
+                                             const struct nros_cpp_miss_window_table_t *table);
 
 /**
  * Install the contract's MODE variants of the two monitor

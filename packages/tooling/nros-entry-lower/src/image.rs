@@ -426,6 +426,27 @@ pub struct MonitorTable {
     /// `__nros_sc_ids` (the single-executor sched shape), not a context id.
     #[serde(default)]
     pub deadline_sc_is_sched_task: bool,
+    /// GitHub #7749 -- the miss windows of this executor's weakly-hard
+    /// callbacks (`nros_cpp_install_miss_windows`).
+    #[serde(default)]
+    pub miss_windows: Vec<MissWindowRow>,
+}
+
+/// GitHub #7749 -- one weakly-hard callback's miss window, in the shape the
+/// C/C++ packs render (`nros_cpp_miss_window_row_t`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MissWindowRow {
+    /// The callback's ref, which the reports name.
+    pub callback: String,
+    /// The subscription's topic, or `None` for a timer.
+    pub topic: Option<String>,
+    /// The timer's period, µs; 0 for a subscription.
+    pub timer_period_us: u64,
+    pub deadline_us: u32,
+    /// `(m, K)`, or `None`.
+    pub in_window: Option<(u32, u32)>,
+    /// `c`, or `None`.
+    pub consecutive: Option<u32>,
 }
 
 /// phase-462 W4c -- one sched-context deadline in one mode
@@ -549,7 +570,7 @@ pub struct HazardMember {
 
 impl MonitorTable {
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.ages.is_empty()
+        self.rows.is_empty() && self.ages.is_empty() && self.miss_windows.is_empty()
     }
 }
 

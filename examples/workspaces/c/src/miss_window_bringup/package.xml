@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>miss_window_bringup</name>
+  <version>0.1.0</version>
+  <description>One weakly-hard C callback whose contract tolerates one missed deadline in four jobs; its image's miss window reports the node's planted overruns.</description>
+  <maintainer email="dev@example.com">Developer</maintainer>
+  <license>Apache-2.0</license>
+  <export>
+    <build_type>nros_cmake</build_type>
+  </export>
+</package>

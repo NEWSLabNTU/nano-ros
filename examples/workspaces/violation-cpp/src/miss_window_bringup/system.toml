@@ -1,0 +1,22 @@
+# GitHub #7749 - one weakly-hard C++ callback: the contract tolerates one
+# missed deadline in any four jobs, the node overruns two of every eight, and
+# the generated C++ entry's miss window reports it (`miss_window_e2e`).
+[system]
+name = "cpp_miss_window"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "miss_window.launch.xml"
+
+[[component]]
+pkg = "weakly_hard_pkg"
+class = "weakly_hard_pkg::WeaklyHard"
+name = "wh"
+
+[host.native]
+
+[image_defaults]
+rmw = "zenoh"
+
+[image.linux_miss_window]
+board = "linux"
+launch = "miss_window.launch.xml"

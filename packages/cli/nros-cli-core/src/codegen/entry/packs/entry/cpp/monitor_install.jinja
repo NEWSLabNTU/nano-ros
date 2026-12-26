@@ -56,6 +56,18 @@
         __mret = nros_cpp_install_hazards(__mexec, &__htable);
         if (__mret != NROS_CPP_RET_OK) return static_cast<int32_t>(__mret);
 {%- endif %}
+{%- if m.miss_windows %}
+        /* GitHub #7749 -- the weakly-hard callbacks' miss windows, before the
+         * nodes that register those callbacks exist. */
+        ::nros_cpp_miss_window_table_t __wtable = {
+            .rows = __nros_mw_rows,
+            .n_rows = {{ m.miss_windows | length }}u,
+            .storage = __nros_mw_storage,
+            .storage_len = sizeof(__nros_mw_storage),
+        };
+        __mret = nros_cpp_install_miss_windows(__mexec, &__wtable);
+        if (__mret != NROS_CPP_RET_OK) return static_cast<int32_t>(__mret);
+{%- endif %}
 {%- if m.modes %}
         /* phase-462 W4b -- the contract's modes, over the base rows just installed. */
         ::nros_cpp_mode_tables_t __mdtab = {

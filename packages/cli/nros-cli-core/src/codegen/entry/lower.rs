@@ -30,8 +30,9 @@ use nros_entry_lower::{
     AgeRow, ComponentKind, ComponentSeam, FactoryClass, GroupBind, HazardMember, HazardMonitor,
     HazardRow, HazardRung, LoweredBoot, LoweredBootConfig, LoweredEntry, LoweredNode, LoweredProbe,
     LoweredRunners, LoweredSched, LoweredSchedTasks, LoweredServices, LoweredTaskMemory,
-    ModeAgeRow, ModeDeadlineRow, ModeName, ModeRow, ModeVariantRows, MonitorRow, MonitorTable,
-    NodeBind, NodeIdentity, QosOverride, SchedContext, SchedTaskRow, SchedTaskSetup, SetupNode,
+    MissWindowRow, ModeAgeRow, ModeDeadlineRow, ModeName, ModeRow, ModeVariantRows, MonitorRow,
+    MonitorTable, NodeBind, NodeIdentity, QosOverride, SchedContext, SchedTaskRow, SchedTaskSetup,
+    SetupNode,
 };
 use nros_orchestration_ir::ResolvedSchedTaskTable;
 
@@ -98,6 +99,10 @@ pub struct LowerOptions<'a> {
     /// GitHub #7582 -- the image's executor-kept requested deadlines, handed
     /// to the packs as [`LoweredEntry::qos_deadlines`].
     pub qos_deadlines: &'a [(String, String, String, u64, u16)],
+    /// GitHub #7749 -- the model's weakly-hard callbacks' miss windows
+    /// (`nros_orchestration_ir::miss_window::miss_window_rows`), sliced here
+    /// per executor by their node, as `monitors` is.
+    pub miss_windows: &'a [nros_orchestration_ir::miss_window::MissWindowRow],
 }
 
 /// phase-462 W4c -- how one executor names the sched context a sched task runs
@@ -993,7 +998,30 @@ fn monitor_table(
             .map(|r| r.starts_at.len())
             .sum::<usize>();
     let hazard_rungs = hazards.iter().map(|h| h.rungs.len()).sum();
+    // GitHub #7749 -- the miss windows of the callbacks THIS executor's nodes
+    // register, so a row binds on the executor that runs its callback.
+    let miss_windows = opts
+        .miss_windows
+        .iter()
+        .filter(|r| keep(&r.node_fqn))
+        .map(|r| {
+            use nros_orchestration_ir::miss_window::MissTriggerRow;
+            let (topic, timer_period_us) = match &r.trigger {
+                MissTriggerRow::Topic(t) => (Some(t.clone()), 0),
+                MissTriggerRow::TimerPeriodUs(us) => (None, *us),
+            };
+            MissWindowRow {
+                callback: r.callback.clone(),
+                topic,
+                timer_period_us,
+                deadline_us: r.deadline_us,
+                in_window: r.in_window,
+                consecutive: r.consecutive,
+            }
+        })
+        .collect::<Vec<_>>();
     let t = MonitorTable {
+        miss_windows,
         base_deadlines: if modes.is_empty() { Vec::new() } else { dl(0) },
         deadline_sc_is_sched_task: matches!(sc, DeadlineSc::SchedTaskIndex(_)),
         modes,

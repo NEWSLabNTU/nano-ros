@@ -9,6 +9,13 @@
 //! `miss-window-runtime` for `/wh/on_step` on job 5, its log floor printing
 //! `contract violation: miss-window-runtime /wh/on_step missed=2 tolerated=1`.
 //!
+//! `linux_miss_window_entry` in `examples/workspaces/violation-cpp`
+//! (`miss_window_bringup`) is the same node as a C++ component: the generated
+//! C++ entry bakes the miss window and installs it through
+//! `nros_cpp_install_miss_windows`, and the same line is asserted. So is it
+//! for `examples/workspaces/c`'s `miss_window_bringup`, a typed C component
+//! with an rclc timer, through the generated C entry.
+//!
 //! Asserted: that line, naming the callback and the contract's `m`, after the
 //! second overrun. Not asserted: that the window stays quiet between the
 //! planted overruns. On a loaded host an ordinary job can also respond past
@@ -21,19 +28,29 @@ use std::{process::Command, time::Duration};
 
 use nros_tests::{
     fixtures::{
-        ManagedProcess, RequireFixture, ZenohRouter, build_native_workspace_rust_miss_window_entry,
-        require_zenohd, zenohd_unique,
+        ManagedProcess, RequireFixture, ZenohRouter, build_native_workspace_c_miss_window_entry,
+        build_native_workspace_cpp_miss_window_entry,
+        build_native_workspace_rust_miss_window_entry, require_zenohd, zenohd_unique,
     },
     output::{CONTRACT_VIOLATION_LOG_PREFIX, RULE_MISS_WINDOW_RUNTIME, WEAKLY_HARD_OVERRUN_PREFIX},
 };
 use rstest::rstest;
 
+type Build = fn() -> nros_tests::TestResult<&'static std::path::Path>;
+
 #[rstest]
-fn a_contract_miss_tolerance_is_monitored_on_a_generated_rust_image(zenohd_unique: ZenohRouter) {
+#[case::rust(build_native_workspace_rust_miss_window_entry as Build, "Rust")]
+#[case::cpp(build_native_workspace_cpp_miss_window_entry as Build, "C++")]
+#[case::c(build_native_workspace_c_miss_window_entry as Build, "C")]
+fn a_contract_miss_tolerance_is_monitored_on_a_generated_image(
+    zenohd_unique: ZenohRouter,
+    #[case] build: Build,
+    #[case] lang: &str,
+) {
     require_zenohd();
-    let entry = build_native_workspace_rust_miss_window_entry()
+    let entry = build()
         .map(|p| p.to_path_buf())
-        .require("weakly-hard miss window entry");
+        .require(&format!("weakly-hard miss window entry ({lang})"));
 
     let mut cmd = Command::new(entry);
     cmd.env("RUST_LOG", "info")

@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- GitHub #7749 - one node, one timer. The node `name` matches
+     system.toml [[component]].name and the `nodes:` key of
+     miss_window.contract.yaml beside this file. -->
+<launch>
+  <node pkg="weakly_hard_pkg" exec="wh" name="wh"/>
+</launch>

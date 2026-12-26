@@ -1593,7 +1593,7 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     (
         "miss_window_e2e",
         NonCell::Probe(
-            "a contract's weakly-hard miss tolerance reaches a generated Rust image and its miss window reports the planted misses (#7749)",
+            "a contract's weakly-hard miss tolerance reaches a generated Rust, C++ and C image and its miss window reports the planted misses (#7749)",
         ),
     ),
     ("mode_variants", NonCell::Static),

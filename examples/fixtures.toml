@@ -270,6 +270,34 @@ bringup = "src/miss_window_bringup"
 image = "linux_miss_window"
 target_dir = "target-fixtures"
 
+# GitHub #7749 -- the same weakly-hard step as a C++ component: `wh`, a 20 Hz
+# timer whose contract tolerates one missed 10 ms deadline in any four jobs and
+# which overruns two of every eight. The generated C++ entry bakes the miss
+# window from the model and installs it (`nros_cpp_install_miss_windows`).
+# Consumed by tests/miss_window_e2e.rs.
+[[workspace_fixture]]
+id = "workspace-cpp-native-miss-window"
+platform = "linux"
+lang = "cpp"
+rmw = "zenoh"
+dir = "examples/workspaces/violation-cpp"
+bringup = "src/miss_window_bringup"
+image = "linux_miss_window"
+codegen_out = "build-workspace-codegen/miss_window_bringup"
+
+# GitHub #7749 -- the same step as a typed C component (rclc timer); the
+# generated C entry installs the miss window the same way. Consumed by
+# tests/miss_window_e2e.rs.
+[[workspace_fixture]]
+id = "workspace-c-native-miss-window"
+platform = "linux"
+lang = "c"
+rmw = "zenoh"
+dir = "examples/workspaces/c"
+bringup = "src/miss_window_bringup"
+image = "linux_miss_window"
+codegen_out = "build-workspace-codegen/miss_window_bringup"
+
 # phase-263 A4 (Track D) — the cross-process Fibonacci action round-trip. The combined
 # showcase wires fibonacci_server + fibonacci_client into one entry, but in-process
 # node-to-node delivery does not happen (issue 0096), so the runtime round-trip runs the
