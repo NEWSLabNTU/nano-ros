@@ -658,8 +658,8 @@ fn a_response_from_the_tool_cannot_read_is_refused() {
 // GitHub #6330 -- `nros rt export`.
 
 /// Whether the `dot` first on PATH is Graphviz's, by what `dot -V` says
-/// about itself: `false` when there is no `dot` at all (the caller says NOT
-/// VERIFIED, as before), and a FAILED test when another program carries the
+/// about itself: `false` when there is no `dot` at all (the caller fails as
+/// an unmet precondition), and a FAILED test when another program carries the
 /// name (a dotfiles manager, say). Piping a graph to that program would fail
 /// over nothing about the graph, and skipping would pass a check that never
 /// ran, so the failure names what was found and the fix (GitHub #7619).
@@ -687,15 +687,13 @@ fn graphviz_dot() -> bool {
     );
 }
 
-/// Render `dot` with Graphviz when this host has it, failing the test when
-/// Graphviz refuses it or the `dot` on PATH is another program; a NOT
-/// VERIFIED line when this host has no `dot` at all, and the caller has
-/// already checked the text.
+/// Render `dot` with Graphviz, failing the test when Graphviz refuses it, when
+/// the `dot` on PATH is another program, or when this host has no `dot` at
+/// all: a test in scope never passes on a check it could not run.
 fn renders(dot: &str) {
     use std::io::Write as _;
     if !graphviz_dot() {
-        eprintln!("NOT VERIFIED: Graphviz `dot` is not installed, so the graph was not rendered");
-        return;
+        unmet_tool("Graphviz `dot`", "graphviz", "the graph cannot be rendered");
     }
     let child = std::process::Command::new("dot")
         .arg("-Tsvg")
@@ -1038,6 +1036,18 @@ fn levels_with_a_chain() -> Levels {
     Levels { tir, ..base }
 }
 
+/// Fail the calling test because a tool it needs is not on PATH. The marker is
+/// `nros_tests::unmet!`'s, spelled here because this crate does not depend on
+/// `nros-tests`: in scope and unmet is a failure, never a skip or a pass.
+/// `prereq` is the tool's `[prereq.<key>]` in `nros-sdk-index.toml`, which the
+/// CI runner image installs.
+fn unmet_tool(tool: &str, prereq: &str, consequence: &str) -> ! {
+    panic!(
+        "[UNMET PRECONDITION] {tool} is not on PATH, so {consequence}; install it \
+         (`[prereq.{prereq}]` in nros-sdk-index.toml names the package)"
+    )
+}
+
 /// The AMALTHEA XMI schema `model` is checked against by `xmllint`: its
 /// `stderr` on a refusal, `Ok` on a pass, `None` when this host has no
 /// `xmllint`. The schema is APP4MC's own file, kept unmodified under
@@ -1081,11 +1091,11 @@ fn xmllint(model: &str) -> Option<Result<(), String>> {
     })
 }
 
-/// Validate `model` against the AMALTHEA XMI schema; NOT VERIFIED when this
-/// host has no `xmllint`.
+/// Validate `model` against the AMALTHEA XMI schema; an unmet precondition
+/// when this host has no `xmllint`.
 fn validates(model: &str) {
     match xmllint(model) {
-        None => eprintln!("NOT VERIFIED: xmllint is not installed, so the model was not validated"),
+        None => unmet_tool("xmllint", "xmllint", "the model cannot be validated"),
         Some(Ok(())) => {}
         Some(Err(why)) => panic!("the model does not validate: {why}\n{model}"),
     }
@@ -1103,7 +1113,7 @@ fn the_schema_check_refuses_a_model_the_schema_does_not_allow() {
          name=\"r\"/>\n  </swModel>\n</am:Amalthea>\n"
     );
     match xmllint(&bad) {
-        None => eprintln!("NOT VERIFIED: xmllint is not installed, so the refusal was not checked"),
+        None => unmet_tool("xmllint", "xmllint", "the refusal cannot be checked"),
         Some(Ok(())) => panic!("a model the schema does not allow validated:\n{bad}"),
         Some(Err(why)) => assert!(why.contains("fails to validate"), "{why}"),
     }
