@@ -4,7 +4,7 @@ title: "End-to-end chain guarantees: a proved bound when the contract is enough,
 status: Draft
 area: build-toolchain-codegen
 since: 2026-12
-last-reviewed: 2026-12-16
+last-reviewed: 2026-12-26
 tracked-by: ["#6647"]
 amends: [0150, 0151]
 supersedes: []
@@ -520,6 +520,123 @@ timing standards, so users coming from them can read a contract: `max_latency` t
 constraint (reaction), `max_latency + max_outage` to its age constraint, `sync:` to its synchronisation constraint, triggers to
 its event-triggering constraint, with EAST-ADL TADL2 alongside. CCSL (MARTE's clock constraint language) is a
 useful reference semantics for the `sync:` policies only.
+
+### D8a — Per-build certificates: what is checked today, and what a failure does
+
+Amendment 2026-12-26, the user's approval to emit certificates and run ros-contract's Lean checker in nano-ros builds. It scopes D8's L-d to what ros-contract's checker covers at v0.3.70. It is a proposal for review; nothing is implemented yet.
+
+#### Purpose
+
+Every nano-ros build that runs the response-time analysis also writes a certificate for the bounds it claims. It then runs ros-contract's Lean checker (`rta-check`) on that certificate, and records the checker's answer next to each bound. The analysis stays the producer; the Lean checker decides which bounds are Certified. This shrinks what has to be trusted for a Certified bound to the Lean definitions, the checker, and the facts the certificate cites.
+
+#### What can be certified today
+
+| Claim | Checker | Best verdict today |
+|---|---|---|
+| A callback's response time on one core, in a priority band where it and every more urgent task have proved releases (today: timer tasks with a stated period and jitter) | `rta-check` format 5 at ros-contract v0.3.70: one `answerAll` case per core, every task claimed, `r_ends: "callback"` | Certified |
+| The same, in or below a band holding a message-released task | `rta-check` answers `unanalysable releases` (see Releases) | Analysed |
+| A callback behind a budget server (`budgeted`), one that suspends, one under nested or other unjudged locks or an unstated queue, a level with a backlog (a burster not done before its next message), or a multi-core carry-in (the format is one core) | `rta-check` answers `unanalysable` | Analysed |
+| End-to-end chain reaction time and data age (RFC-0154 D5) | none: the general certificate checker (ros-contract #30, proof plan M3) is open | Analysed |
+| Hazard and supervision bounds built on chains | none, as above | Analysed |
+
+Within one core the checker covers rank order and equal ranks, release jitter (from the nominal or the actual release), a task that waits one more pass (judged by pass count), per-task tails with the executor's tail lock (per piece or whole tail), plain locks taken on one level and ceiling locks (`ceilingIn`), and burst levels. So a Certified verdict covers per-core response times only. It never covers a chain until ros-contract #30 lands, and the report says so on every chain row.
+
+The encoder writes one case per core with a claim for every task (`check: "answerAll"`) and `r_ends: "callback"`, the event nano-ros reports deadlines at. A per-claim `answer` case cannot be used: it answers `burst` on any level whose callbacks may take several messages per dispatch, and every nano-ros subscription may.
+
+#### Verdicts
+
+Each analysed bound carries one of three verdicts:
+
+- **Certified:** `rta-check` answered `bounded` for the claim. The guarantee is conditional on the case's premises holding, and the report shows them beside the verdict (see Premises).
+- **Analysed:** the analysis bounds it, but no checker vouches for it: an out-of-scope claim (the table above), or an `unanalysable` answer (the report names the checker's `Why`).
+- **Unbounded:** the analysis gives no bound. The missing facts are named as today (RFC-0150 L7.3); no certificate is written for it.
+
+Checker outcomes map as follows:
+
+| `rta-check` output | Meaning | Verdict |
+|---|---|---|
+| `"bounded"` | the claim is proved from the case's facts | Certified |
+| `"not_shown"` | the checker refuses the analysis's claim | certificate failure: the claim is reported as refused, never silently downgraded to Analysed (see Failure behaviour) |
+| `{"unanalysable": "<Why>"}` | outside what is proved | Analysed, naming the Why |
+| an `{"id","error"}` line, or exit 1 | our encoder wrote a case the checker cannot decode | tool error: the build fails under every profile |
+
+The Rust port of the checker (`nros_orchestration_ir::rta_check`) stays differential evidence, run in nano-ros's own tests against Lean's answers. It never makes a verdict Certified: only the Lean binary's answer does.
+
+#### Where the certificate is written
+
+The analysis runs in one place on every road: the nros CLI's real-time passes (`nros-rt-passes`), which build the analysis input from the image's model and its image facts. The certificate is written there too, beside the analysis outputs in the image's build tree, as `<build>/nros/certificate/<image>.jsonl` (`rta-check` input, one case per core) and `<image>.answers.jsonl` (the checker's output). Each road reaches the passes as it does today:
+
+- cargo road: `nros build` / `nros configure`;
+- cmake road: the configure step, which runs the CLI;
+- west road: the Zephyr module's configure hook, which runs the same CLI.
+
+The encoder is new work. Today's report-only proved check (`rta::proved`) builds a small core per claim from the terms its fixed point charged; the certificate states each real core once, every task claimed. The per-claim check stays as differential evidence. No road gets a second encoder. The certificate is a build artifact: never committed, and stale exactly when the analysis input is, so it is regenerated whenever the analysis reruns.
+
+The check itself runs on the build host or in CI, never on the target.
+
+#### Format stability
+
+The certificate pins `rta-check` format 5 at ros-contract v0.3.70. From v0.3.70 on, a released format number never changes meaning, new facts get a new number, and older numbers stay decodable unless a ros-contract CHANGELOG entry refuses them. Moving nano-ros to a newer format is a normal pin bump (`RLM_REVISION`, the differential's cases and answers). No chain certificate format exists yet, and none is stable in any version.
+
+#### Releases
+
+Format 5 reads an absent `releases` as `proved`, so leaving the field out would assert that every task keeps its period and jitter. For a message-released callback that is false: nothing proves the publisher's rate. The encoder therefore states `releases` on every task:
+
+- `"proved"` only on a timer task whose period and jitter are stated (or carry a bound source);
+- `"unproved"` on every message-released task.
+
+A claim is then Certified only where its level and every more urgent level hold no unproved task: today, timer-only priority bands. Every other claim answers `unanalysable releases` and is Analysed.
+
+Whether a message-released task may also feed a separately labelled verdict that assumes the publisher's monitored rate is the user's open ruling. That ruling can add such a verdict beside these. It does not change the encoding above, which is the honest one either way.
+
+#### Provisioning the checker
+
+- **Toolchain:** Lean `leanprover/lean4:v4.37.1` via elan (`proofs/lean-toolchain`); no lake packages, no mathlib. The binary is built from the tag with `cd proofs && lake build rta-check` and lands at `.lake/build/bin/rta-check`.
+- **Size:** about 3.3 GB of toolchain on disk; the binary is about 137 MB, with the Lean runtime statically linked and dynamic glibc only.
+- **Proposed:** ros-contract attaches a prebuilt `rta-check` for x86_64 and aarch64 Linux to each tag. `nros setup` fetches the one the pin names as an SDK store entry with a sha256 in `nros-sdk-index.toml`, the same way as every other pinned tool. Building from source with elan stays the fallback, at the same pin. (Publishing those assets is an outward action in ros-contract and needs the user's approval there; until then only the source fallback exists.)
+- `nros doctor` reports whether the pinned checker is present and matches its sha256. A build whose profile needs Certified refuses to start without it, naming `nros setup`, rather than reporting every bound Analysed.
+
+#### Premises
+
+A Certified answer holds only if the case's facts hold. The certificate records the source of every fact it cites, and the report lists them per bound:
+
+| Fact | Stated by |
+|---|---|
+| Tasks, levels, ranks, thresholds, periods, jitter, locks and their protocol | the contract and the derived placement (stated) |
+| Kernel overheads, pass chores, monitor-check cost | the board's timing profile (stated by the platform file, from a measurement) |
+| Execution times | the contract, or a measurement |
+| Tail costs, sections | the analysis's derivation from stated facts |
+
+Certified is the checker's verdict and is not capped by premise kind; nearly every cost nano-ros has is measured. Instead:
+
+- the certificate lists every premise with its source (contract, platform file, measured, or bound), per ros-contract's `host-facts.md`;
+- a report may call a bound **guaranteed** only when it is Certified and every premise it rests on has a requirement, derived or analysed source (a high-water mark seen in runs is evidence, not such a source);
+- on a safety image, every bound that a hazard's FTTI check or a `fault_reaction` consumes needs a guaranteed bound; the image's other bounds may be Certified with their measured premises shown. A default image accepts Certified with measured premises, and shows those premises next to the verdict.
+
+#### Failure behaviour
+
+| Outcome | Default image | Safety image (a contract path carries `supervise:`) | Integrity-level profile (RFC-0150 7.3, proposed) |
+|---|---|---|---|
+| Certified | reported | reported | reported |
+| Certified, resting on a measured premise | reported, measured premises shown | build fails where an FTTI check or a `fault_reaction` consumes the bound | as the profile states per level |
+| Analysed (out of scope or `unanalysable`) | reported as Analysed, with the reason | reported; fails the build where an FTTI check or a `fault_reaction` consumes the bound | as the profile states per level |
+| `not_shown` (the checker refuses a claim) | warning naming the claim and the case; the bound is reported as refused | build fails | build fails |
+| Checker absent | every bound Analysed, with a note naming `nros setup` | build fails, naming `nros setup` | build fails |
+| Tool error (exit 1, undecodable case) | build fails | build fails | build fails |
+
+The default image only warns on `not_shown` because today's analysis is not yet certified everywhere, and a warning there is the signal to file a fix: when the checker shows the analysis is wrong, the fix goes in with a test.
+
+#### Not in scope
+
+- Chain, hazard and supervision certificates, until ros-contract #30.
+- Running the checker on a target.
+- Any new contract key.
+
+#### Open questions
+
+1. Do the prebuilt checker assets live in ros-contract releases (the user's decision in 241's session), or in nano-ros's SDK distribution?
+2. Should the default image fail on `not_shown` once the encoder covers every core, so that any refusal is a build failure everywhere?
+3. Rollout on safety images. An FTTI check usually consumes a chain bound, and no chain bound can be Certified until ros-contract #30. Read literally, the rule above fails every safety image with a supervised chain until then. Proposed: until #30, enforce "guaranteed" only for the per-core bounds an FTTI check or `fault_reaction` consumes directly, and report chain-consumed bounds as Analysed with the reason. This needs the user's ruling.
 
 ### D9 — Examples that exercise each rule
 
