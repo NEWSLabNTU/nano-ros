@@ -26,7 +26,8 @@ use core::{
 };
 
 use crate::{
-    NROS_PLATFORM_MUTEX_STORAGE_SIZE, nros_platform_mutex_init, nros_platform_mutex_lock,
+    NROS_PLATFORM_MUTEX_STORAGE_SIZE, nros_platform_critical_section_acquire,
+    nros_platform_critical_section_release, nros_platform_mutex_init, nros_platform_mutex_lock,
     nros_platform_mutex_storage_align, nros_platform_mutex_storage_size,
     nros_platform_mutex_unlock,
 };
@@ -72,11 +73,19 @@ impl<T> PortMutex<T> {
         if self.state.load(Ordering::Acquire) == READY {
             return;
         }
-        if self
-            .state
-            .compare_exchange(UNINIT, INITIALISING, Ordering::Acquire, Ordering::Acquire)
-            .is_ok()
-        {
+        // Claim the initialisation with a load and a store inside the port's
+        // critical section, not a compare-exchange: a target with no atomic
+        // compare-and-swap (thumbv6m, riscv32imc) has none. The init itself
+        // runs outside it, since the port's mutex init may allocate.
+        // SAFETY: the port's critical section, released just below.
+        let token = unsafe { nros_platform_critical_section_acquire() };
+        let claimed = self.state.load(Ordering::Acquire) == UNINIT;
+        if claimed {
+            self.state.store(INITIALISING, Ordering::Relaxed);
+        }
+        // SAFETY: the token `acquire` returned.
+        unsafe { nros_platform_critical_section_release(token) };
+        if claimed {
             // SAFETY: the port's own probes, no arguments.
             let (size, align) = unsafe {
                 (
@@ -90,8 +99,7 @@ impl<T> PortMutex<T> {
             );
             // SAFETY: the storage is `NROS_PLATFORM_MUTEX_STORAGE_SIZE` bytes,
             // which holds the port's mutex (checked above), aligned to 8, and
-            // this thread alone
-            // initialises it (it won the exchange).
+            // this thread alone initialises it (it claimed it above).
             let rc = unsafe { nros_platform_mutex_init(self.storage.get().cast::<c_void>()) };
             assert!(rc == 0, "the port could not initialise a mutex ({rc})");
             self.state.store(READY, Ordering::Release);

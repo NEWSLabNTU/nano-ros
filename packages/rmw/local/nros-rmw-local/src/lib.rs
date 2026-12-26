@@ -1223,6 +1223,8 @@ pub struct RegisterError(pub NrosRmwRet);
 
 /// Register the backend under the name `local`.
 pub fn register() -> Result<(), RegisterError> {
+    // The port's mutex now, at boot, before a second thread can reach it.
+    STATE.init();
     // SAFETY: a NUL-terminated literal; the adapter's vtable is a promoted const.
     let rc = unsafe { RustBackendAdapter::<LocalRmw>::register_named(c"local".as_ptr()) };
     if rc == NROS_RMW_RET_OK {
