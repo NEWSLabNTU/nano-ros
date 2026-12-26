@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>nros_viewer</name>
+  <version>0.0.0</version>
+  <description>
+    The `view` command (RFC-0151 D10, "The live design viewer"): `nros view`
+    serves a local, read-only page that draws the system being built (the
+    graph, the launch tree, the real-time views and the diagnostics) and
+    redraws it when a source file is saved. It renders the file
+    `nros dev view-data` writes and computes nothing of its own.
+
+    A command package of the same shape as a user's (RFC-0119): the
+    announcement below is what the provider scan reads, and
+    `nros-command.toml` is read only when this provider is the one selected.
+  </description>
+  <maintainer email="jerry73204@gmail.com">Lin Hsiang-Jui</maintainer>
+  <license>Apache-2.0</license>
+
+  <export>
+    <build_type>nros_cargo</build_type>
+    <nano_ros_provides kind="command" name="view"/>
+  </export>
+</package>
