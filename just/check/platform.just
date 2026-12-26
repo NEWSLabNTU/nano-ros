@@ -673,6 +673,7 @@ capability-conditionals:
 [group('needs:submodules')]
 [metadata("topic", "platforms")]
 [metadata("issue", "#7853")]
+[metadata("guideline", "none", "a regression test for one macro's shape (#7853), not a general rule")]
 lwip-debug-checks-compile:
     #!/usr/bin/env bash
     set -euo pipefail
