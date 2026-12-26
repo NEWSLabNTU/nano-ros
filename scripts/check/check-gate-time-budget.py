@@ -75,7 +75,14 @@ gate is over alone, so a clean run pays nothing for it.
          the run covered at least 90 % of the gates the total was measured
          over. Off a hosted runner the scale is `hosted_cpu_scale`: the run's
          own factor is measured from that total, so it cannot judge it.
-  cap    any gate's wall time over `wall_cap_s`, on any host.
+  cap    any gate's wall time over `wall_cap_s`, on any host, times the
+         host's contention factor (GitHub #7860): a fixed probe's wall time
+         over its CPU time, `scripts/lib/host_contention.py`, clamped to
+         [1, 4], measured once and only when a gate is over the cap. A host
+         other tenants load stretches every gate's wall while its CPU stays
+         put (957-1074 s of wall for 136-183 s of CPU, one gate, a 4-core
+         host at load 20-25); the cap is for a gate that grew, not for a
+         queue. Past the lifted cap it is refused, naming the factor.
   wall   on a GitHub-hosted runner only: a gate's wall time over
          max(3 x its median, median + 30 s), the median taken over recent
          hosted runs (.config/gate-wall-medians.tsv), CONFIRMED by running
@@ -140,6 +147,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import check_skip  # noqa: E402  the NOT VERIFIED ledger
 import commit_trailers  # noqa: E402
 import git_history  # noqa: E402
+import host_contention  # noqa: E402  GitHub #7860, the wall cap's factor
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 
 NAME = "gate-time-budget"
@@ -319,7 +327,7 @@ def measure_startup() -> dict[str, float]:
 
 def judge_run(records, b: Budgets, medians, on_hosted: bool,
               remeasure=None, machine: str | None = None,
-              startup=None) -> tuple[list[str], list[str]]:
+              startup=None, contention=None) -> tuple[list[str], list[str]]:
     """(refusals, report lines) for one run's fast-tier records.
 
     `remeasure(name)` runs one gate alone and returns its `(wall_s, cpu_s)`,
@@ -328,7 +336,12 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool,
 
     `startup()` runs the start-up probe and returns its parts (GitHub #7842);
     it is called at most once, and only for a gate still over its limit
-    alone. None (the default) judges without it."""
+    alone. None (the default) judges without it.
+
+    `contention()` returns `(factor, wall_s, cpu_s)` from
+    `host_contention.measure` (GitHub #7860); it is called at most once, and
+    only for a gate over the wall cap. None (the default) judges the cap
+    unscaled."""
     fast = {n: v for n, v in records.items() if n.startswith(TIER)}
     bad, report = [], []
     if machine is None:
@@ -341,6 +354,12 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool,
                  if on_hosted and n in medians and w > wall_limit(medians[n])]
     alone_cache: dict[str, tuple[float, float] | None] = {}
     startup_cache: list[tuple[float, dict[str, float]]] = []
+    contention_cache: list[tuple[float, float, float]] = []
+
+    def contention_factor() -> tuple[float, float, float]:
+        if not contention_cache:
+            contention_cache.append(contention() if contention is not None else (1.0, 0.0, 0.0))
+        return contention_cache[0]
 
     def startup_scale() -> tuple[float, dict[str, float]]:
         if not startup_cache:
@@ -397,8 +416,19 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool,
                 line += "; could not be re-measured alone"
             bad.append(line)
         if wall > b.wall_cap_s:
-            bad.append("  cap   %s: %.1f s wall, over the fast line's cap of %.0f s "
-                       "(cpu %.1f s)" % (name, wall, b.wall_cap_s, cpu))
+            cf, pw, pc = contention_factor()
+            lifted = b.wall_cap_s * cf
+            probe = ("host contention x%.2f (probe %.3f s wall for %.3f s of CPU)"
+                     % (cf, pw, pc)) if cf > 1.0 else ""
+            if wall <= lifted:
+                report.append("  load  %s: %.1f s wall, over the fast line's cap of %.0f s but "
+                              "inside %.0f s at %s; cpu %.1f s: not refused"
+                              % (name, wall, b.wall_cap_s, lifted, probe, cpu))
+            else:
+                bad.append("  cap   %s: %.1f s wall, over the fast line's cap of %.0f s%s "
+                           "(cpu %.1f s)" % (name, wall, b.wall_cap_s,
+                                             (" (%.0f s at %s)" % (lifted, probe)) if probe
+                                             else "", cpu))
         if name in wall_rerun:
             med = medians[name]
             line = ("  wall  %s: %.1f s wall against a hosted median of %.1f s "
@@ -499,7 +529,7 @@ def records_main(d: Path) -> int:
         print("%s: no usage records at %s (the harness wrote none)" % (NAME, d), file=sys.stderr)
         return 1
     bad, report = judge_run(read_records(d), b, medians, hosted(), remeasure_gate,
-                            startup=measure_startup)
+                            startup=measure_startup, contention=host_contention.measure)
     print("\n".join(report))
     if bad:
         print("%s: FAIL, fast-line gate(s) over budget:\n%s%s"
@@ -889,6 +919,28 @@ def self_test(quiet: bool = False) -> int:
     r = dict(ok, **{"fast::check::c": (700, 1)})
     expect("the wall cap holds on every host",
            any(x.startswith("  cap") for x in one(r, hosted_=False)))
+    # GitHub #7860: a contended host lifts the cap by its measured factor, and
+    # only that far; the probe runs once, and only when a gate is over.
+    calls = []
+
+    def contended(f):
+        def probe():
+            calls.append(f)
+            return (f, 0.4, 0.1)
+        return probe
+    bad_, rep_ = judge_run(r, b, med, False, contention=contended(1.5))
+    expect("a gate under its cap at the host's contention is reported, not refused",
+           not bad_ and any(x.startswith("  load") and "x1.50" in x for x in rep_))
+    bad_, _ = judge_run(dict(ok, **{"fast::check::c": (1000, 1)}), b, med, False,
+                        contention=contended(1.5))
+    expect("a gate over its cap even at the host's contention is refused, naming it",
+           any(x.startswith("  cap") and "x1.50" in x for x in bad_))
+    bad_, _ = judge_run(r, b, med, False, contention=contended(1.0))
+    expect("an idle host's cap is the stated cap", any(x.startswith("  cap") for x in bad_))
+    calls.clear()
+    judge_run(ok, b, med, False, contention=contended(2.0))
+    expect("no gate over the cap, no contention probe", calls == [])
+    expect("the contention probe's own self-test passes", host_contention.selftest() == 0)
     r = {k: (v[0], v[1] + 20) for k, v in ok.items()}
     expect("a total over 1.25x the baseline is refused on a hosted runner",
            any("total" in x for x in one({k: (w, c * 1.6) for k, (w, c) in r.items()}, True)))
