@@ -4,8 +4,15 @@
 //! can hold sources is watched recursively. Build output is never watched:
 //! a refresh writes there, so watching it would refresh forever, and a build
 //! tree is large enough to exhaust the host's watch limit.
+//!
+//! A source directory created at the top level while the server runs (a new
+//! package dropped into the workspace) is watched from then on: the root's
+//! own watch sees it appear.
 
-use std::path::{Component, Path};
+use std::{
+    path::{Component, Path, PathBuf},
+    sync::mpsc,
+};
 
 use eyre::{Result, WrapErr};
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -37,12 +44,30 @@ pub fn relevant(ws: &Path, path: &Path) -> bool {
     })
 }
 
+/// Whether `path`, created now, is a new top-level source directory of `ws`
+/// that needs a recursive watch of its own.
+pub fn new_source_root(ws: &Path, kind: &EventKind, path: &Path) -> bool {
+    matches!(kind, EventKind::Create(_))
+        && path.parent() == Some(ws)
+        && path.is_dir()
+        && relevant(ws, path)
+}
+
 pub fn spawn(ws: &Path, refresh: Handle) -> Result<()> {
     let root = ws.to_path_buf();
+    // notify calls the handler on its own event thread, and adding a watch
+    // from there can deadlock on that same thread: new roots go to a thread
+    // that owns the watcher instead.
+    let (add_tx, add_rx) = mpsc::channel::<PathBuf>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
         if matches!(ev.kind, EventKind::Access(_) | EventKind::Other) {
             return;
+        }
+        for p in &ev.paths {
+            if new_source_root(&root, &ev.kind, p) {
+                let _ = add_tx.send(p.clone());
+            }
         }
         if ev.paths.iter().any(|p| relevant(&root, p)) {
             refresh.request();
@@ -60,8 +85,15 @@ pub fn spawn(ws: &Path, refresh: Handle) -> Result<()> {
                 .wrap_err_with(|| format!("nros view: watching {}", p.display()))?;
         }
     }
-    // The watcher lives as long as the server.
-    std::mem::forget(watcher);
+    // The watcher lives as long as the server, on the thread that adds the
+    // roots created after start.
+    std::thread::spawn(move || {
+        for p in add_rx {
+            if let Err(e) = watcher.watch(&p, RecursiveMode::Recursive) {
+                eprintln!("nros view: watching {}: {e}", p.display());
+            }
+        }
+    });
     Ok(())
 }
 
@@ -88,5 +120,51 @@ mod tests {
         assert!(!relevant(ws, Path::new("/w/src/pkg/.main.cpp.swp")));
         assert!(!relevant(ws, Path::new("/w/src/pkg/main.cpp~")));
         assert!(!relevant(ws, Path::new("/elsewhere/a.cpp")));
+    }
+
+    #[test]
+    fn only_a_created_top_level_source_dir_is_a_new_root() {
+        let ws = tempfile::tempdir().unwrap();
+        let w = ws.path();
+        for d in ["pkg", "build", "pkg/sub"] {
+            std::fs::create_dir_all(w.join(d)).unwrap();
+        }
+        std::fs::write(w.join("file.txt"), "").unwrap();
+        let create = EventKind::Create(notify::event::CreateKind::Folder);
+        assert!(new_source_root(w, &create, &w.join("pkg")));
+        assert!(
+            !new_source_root(w, &create, &w.join("build")),
+            "build output"
+        );
+        assert!(
+            !new_source_root(w, &create, &w.join("pkg/sub")),
+            "already under a watch"
+        );
+        assert!(!new_source_root(w, &create, &w.join("file.txt")), "a file");
+        let modify = EventKind::Modify(notify::event::ModifyKind::Any);
+        assert!(
+            !new_source_root(w, &modify, &w.join("pkg")),
+            "not a creation"
+        );
+    }
+
+    /// A package dropped into the workspace after start is watched: a save
+    /// inside it asks for a refresh.
+    #[tokio::test]
+    async fn a_dir_created_after_start_is_watched() {
+        let ws = tempfile::tempdir().unwrap();
+        let w = ws.path().canonicalize().unwrap();
+        let (handle, mut rx) = Handle::channel();
+        spawn(&w, handle).unwrap();
+        std::fs::create_dir(w.join("newpkg")).unwrap();
+        // The creation itself asks for a refresh; wait for the watch to land.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        while rx.try_recv().is_ok() {}
+        std::fs::write(w.join("newpkg/a.cpp"), "int x;").unwrap();
+        let got = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
+        assert!(
+            matches!(got, Ok(Some(()))),
+            "no refresh for a file in a new package"
+        );
     }
 }

@@ -18,6 +18,14 @@ const SETTLE: Duration = Duration::from_millis(300);
 pub struct Handle(mpsc::Sender<()>);
 
 impl Handle {
+    /// A handle and the receiving end it feeds, for a caller (a test) that
+    /// drains requests itself.
+    #[cfg(test)]
+    pub fn channel() -> (Handle, mpsc::Receiver<()>) {
+        let (tx, rx) = mpsc::channel(1);
+        (Handle(tx), rx)
+    }
+
     pub fn request(&self) {
         // Full means a refresh is already queued, which covers this one.
         let _ = self.0.try_send(());
