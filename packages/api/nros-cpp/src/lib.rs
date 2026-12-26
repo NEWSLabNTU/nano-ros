@@ -11714,6 +11714,9 @@ mod census_funnel_tests {
     /// census run. Unset, empty and a shipping backend's name are all boots.
     #[test]
     fn only_the_recorder_selector_is_a_census_run() {
+        // GitHub #7825 -- an earlier test in this process armed the recorder,
+        // which marks the process a recording run; start from a boot.
+        nros_node::executor::registration_observer::clear_recording_run_for_test();
         // SAFETY: as above.
         unsafe { env::remove_var("NROS_RMW") };
         assert!(!nros::census_hooks::recording_run(), "unset");

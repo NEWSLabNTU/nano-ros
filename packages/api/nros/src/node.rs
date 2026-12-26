@@ -988,11 +988,14 @@ impl<'a> NodeContext<'a> {
     pub fn param(&self, name: &str) -> Option<&'a str> {
         // Issue 2589: the census sees the read, so a contract row for it is
         // not called a phantom.
+        // GitHub #7825 -- a production run holds no reads for a census.
         #[cfg(feature = "metadata-mode")]
-        if self.node_created.get() {
-            crate::census_hooks::on_param_read(name);
-        } else {
-            self.pending_reads.borrow_mut().push(name.into());
+        if crate::census_hooks::recording_run() {
+            if self.node_created.get() {
+                crate::census_hooks::on_param_read(name);
+            } else {
+                self.pending_reads.borrow_mut().push(name.into());
+            }
         }
         self.params.get(name)
     }
@@ -4113,12 +4116,25 @@ pub fn register_node<C: Component>(
 /// pairs): `ctx.param()` reads them, and the component's first node holds
 /// them before it declares anything when the executor already has a
 /// parameter store, as on a board.
+// GitHub #7825.
+/// The recorder entry points below are the metadata probe's: mark this process
+/// a recording run, so code that behaves differently for the recorder (the
+/// executor's deadline refusal) knows it is one. A production run never
+/// reaches them.
+#[cfg(feature = "rmw-cffi")]
+#[inline]
+fn mark_probe_run() {
+    #[cfg(any(feature = "metadata-mode", feature = "probe-param-watch"))]
+    nros_node::executor::registration_observer::mark_recording_run();
+}
+
 #[cfg(feature = "rmw-cffi")]
 pub(crate) fn register_node_seeded<C: Component>(
     recorder: &mut dyn NodeRuntime,
     executor: &mut crate::Executor<'static>,
     seeds: &[(&str, &str)],
 ) -> NodeResult<()> {
+    mark_probe_run();
     let mut sink = RecordSink {
         recorder,
         launch_params: LaunchParams::Pairs(seeds),
@@ -4141,6 +4157,7 @@ pub fn __record_with_context<T>(
     executor: &mut crate::Executor<'static>,
     f: impl FnOnce(&mut NodeContext<'_>) -> T,
 ) -> T {
+    mark_probe_run();
     let mut sink = RecordSink {
         recorder,
         launch_params: LaunchParams::EMPTY,

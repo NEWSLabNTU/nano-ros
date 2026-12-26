@@ -53,12 +53,44 @@
 //!
 //! # Not compiled unless a probe asks for it
 //!
-//! Behind `registration-observer`, which only `nros`'s `metadata-mode` turns
-//! on. A shipped image carries neither the global nor the call.
+//! Behind `registration-observer`, which `nros`'s `metadata-mode` turns on.
+//! Every generated host image carries it, because the image is its own census
+//! producer, so having the feature does not make a process a census run:
+//! [`recording_run`] says whether this one is.
 //!
 //! [path]: https://docs.rs/nros-sizing-descriptor
 
+// GitHub #7825; the image as its own census producer is issue 1419.
+
+use core::sync::atomic::{AtomicBool, Ordering};
 use nros_rmw::sync::Mutex;
+
+// GitHub #7825.
+static RECORDING_RUN: AtomicBool = AtomicBool::new(false);
+
+/// Mark this process as a recording run: a census run, or the metadata probe.
+/// Set once, before anything is registered, by whatever arms the recorder
+/// (`nros_metadata::metadata_mode::listen_for_registrations`, the probe
+/// harness). Never cleared in a real process.
+pub fn mark_recording_run() {
+    RECORDING_RUN.store(true, Ordering::Release);
+}
+
+/// Is this process a recording run (a census run or the metadata probe)?
+///
+/// The question a code path that behaves differently for the recorder must
+/// ask, instead of whether the feature is compiled in: a production run of a
+/// generated host image has the feature and must behave as any other image.
+#[must_use]
+pub fn recording_run() -> bool {
+    RECORDING_RUN.load(Ordering::Acquire)
+}
+
+/// Test support: make this process a production run again.
+#[doc(hidden)]
+pub fn clear_recording_run_for_test() {
+    RECORDING_RUN.store(false, Ordering::Release);
+}
 
 /// What one registration reports about itself.
 ///

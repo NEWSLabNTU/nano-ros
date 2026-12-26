@@ -28228,12 +28228,19 @@ fn deadlines_that_disagree_or_are_missing_are_refused() {
 
 private_test_clock!(c_deadline_probe_clock);
 
+// GitHub #7825 -- the two tests below set and clear the process's
+// recording-run mark, so they run one at a time.
+#[cfg(feature = "registration-observer")]
+static RECORDING_RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// GitHub #7645 -- the metadata probe runs a component without its generated
 /// entry, so the contract's table is never installed: a handler that takes its
 /// deadline from the contract alone is recorded there, not refused.
 #[test]
 #[cfg(feature = "registration-observer")]
 fn the_metadata_probe_records_a_handler_with_no_deadline_in_scope() {
+    let _serial = RECORDING_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    super::registration_observer::mark_recording_run();
     c_deadline_probe_clock::claim_at_us(1_000_000);
     let mut exec = executor_with_clock_fn(MockSession::new(), c_deadline_probe_clock::now_us);
     let (nid, sub) = c_deadline_subscription(&mut exec, "c_probe");
@@ -28243,9 +28250,34 @@ fn the_metadata_probe_records_a_handler_with_no_deadline_in_scope() {
         context: core::ptr::null_mut(),
         capture_drop: None,
     };
+    let armed = exec.arm_subscription_deadline_c(Some(nid), "/heartbeat", sub, None, Some(handler));
+    super::registration_observer::clear_recording_run_for_test();
+    assert!(matches!(armed, Ok(None)));
+}
+
+private_test_clock!(c_deadline_production_clock);
+
+/// GitHub #7825 -- a production run of an image built with
+/// `registration-observer` (every generated host image) is no probe: a handler
+/// with no deadline in its QoS or the contract is refused there, as in any
+/// other image.
+#[test]
+#[cfg(feature = "registration-observer")]
+fn a_production_run_with_the_observer_built_in_still_refuses_a_handler_with_no_deadline() {
+    let _serial = RECORDING_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    super::registration_observer::clear_recording_run_for_test();
+    c_deadline_production_clock::claim_at_us(1_000_000);
+    let mut exec = executor_with_clock_fn(MockSession::new(), c_deadline_production_clock::now_us);
+    let (nid, sub) = c_deadline_subscription(&mut exec, "c_production");
+    let handler = super::spin::SubscriptionDeadlineHandlerC {
+        callback: c_deadline_handler,
+        capture: None,
+        context: core::ptr::null_mut(),
+        capture_drop: None,
+    };
     assert!(matches!(
         exec.arm_subscription_deadline_c(Some(nid), "/heartbeat", sub, None, Some(handler)),
-        Ok(None)
+        Err(NodeError::Transport(TransportError::InvalidArgument))
     ));
 }
 

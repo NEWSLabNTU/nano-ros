@@ -14969,7 +14969,11 @@ impl<'s> Executor<'s> {
             // deadline anywhere" is no evidence of a fault: a handler that
             // takes its deadline from the contract alone is recorded, not
             // refused. A running image always has its entry's table.
-            if handler.is_some() && cfg!(feature = "registration-observer") {
+            //
+            // GitHub #7825: asked of the RUN, not of the feature. Every
+            // generated host image has `registration-observer`, and keying on
+            // it dropped this refusal in all of them.
+            if handler.is_some() && recording_run() {
                 return Ok(None);
             }
             if handler.is_some() {
@@ -23899,4 +23903,19 @@ fn next_callback_slot_seq() -> usize {
 fn next_device_seq() -> usize {
     static SEQ: portable_atomic::AtomicUsize = portable_atomic::AtomicUsize::new(0);
     SEQ.fetch_add(1, portable_atomic::Ordering::Relaxed)
+}
+
+// GitHub #7825.
+/// Is this process a recording run (a census run or the metadata probe)?
+/// Always `false` without `registration-observer`, where nothing records.
+#[inline]
+fn recording_run() -> bool {
+    #[cfg(feature = "registration-observer")]
+    {
+        super::registration_observer::recording_run()
+    }
+    #[cfg(not(feature = "registration-observer"))]
+    {
+        false
+    }
 }
