@@ -1,0 +1,5 @@
+{
+  "key": "cpp:set_timing_cycle_reader",
+  "verdict": "extension",
+  "why": "GitHub #7830 -- `rclcpp::set_timing_cycle_reader(reader, clock_hz)`, the C++ spelling of `c:set_timing_cycle_reader`. rclcpp has no executor timing probe."
+}
