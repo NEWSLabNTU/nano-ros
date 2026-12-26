@@ -1,0 +1,1 @@
+On ARMv8-R (Cortex-R52: S32Z2, mps3-an536) the FreeRTOS platform clock now reads the generic timer, `CNTPCT` at `CNTFRQ` (25 ns on S32Z2), instead of the 1 ms tick. Timer releases, callback timing and contract-monitor latencies are no longer tick-resolution there. Cortex-M (SysTick) and ARMv7-R are unchanged, and `NROS_PLATFORM_FREERTOS_NO_SUBTICK` keeps the tick.

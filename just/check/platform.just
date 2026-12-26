@@ -705,6 +705,20 @@ lwip-debug-checks-compile:
 freertos-fpu-slot:
     @bash tests/freertos-fpu-slot-tests.sh
 
+# GitHub #7851 -- on ARMv8-R the FreeRTOS platform clock reads the generic
+# timer (`CNTPCT` at `CNTFRQ`) instead of the 1 ms tick. Checks the
+# counter-to-nanoseconds conversion it uses on the host, against a 128-bit
+# reference: exact, monotonic, one resolution per count, at frequencies that
+# divide 1e9 and ones that do not, and ~290 years in. Its negative control
+# (the naive `count * 1e9 / freq`) must fail first. Compiles one small C
+# program; ~1 s.
+[private]
+[group('needs:cc')]
+[metadata("topic", "platforms")]
+[metadata("issue", "#7851")]
+freertos-counter-ns:
+    @bash tests/freertos-counter-ns-tests.sh
+
 # phase-500 W1 — the host board is `linux` (it builds on Linux only): no
 # descriptor, selector, deploy list, cmake DEPLOY or sdk-index key names it
 # `native` (every general-purpose host) or `posix` (the platform). See
