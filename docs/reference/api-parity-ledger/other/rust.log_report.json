@@ -1,0 +1,6 @@
+{
+  "key": "rust:log_report",
+  "unextracted": "behind the `pass-timing-probe` feature, which the extraction does not enable",
+  "verdict": "extension",
+  "why": "GitHub #7905 -- `nros::pass_probe::log_report()`, the Rust spelling of `c:print_timing_report`. rclrs has no executor timing probe."
+}

@@ -7662,12 +7662,12 @@ pub extern "C" fn nros_cpp_trace_marker(id: u32, arg: u32) -> nros_cpp_ret_t {
 }
 
 /// Install `reader` as the counter the executor's timing probe reads,
-/// counting at `clock_hz`; `NULL` goes back to the platform clock. Answers
-/// `NROS_CPP_RET_OK` when the probe is built in (`pass-timing-probe`) and
-/// `NROS_CPP_RET_NOT_ALLOWED` when it is not (the call then does nothing).
-/// The C spelling is `rclc_set_timing_cycle_reader()`, whose documentation
-/// carries a Cortex-R52 PMCCNTR example; this is the same call on the C++
-/// ABI, wrapped by `rclcpp::set_timing_cycle_reader()`.
+/// counting at `clock_hz` and `bits` wide; `NULL` goes back to the platform
+/// clock. Answers `NROS_CPP_RET_OK` when the probe is built in
+/// (`pass-timing-probe`) and `NROS_CPP_RET_NOT_ALLOWED` when it is not (the
+/// call then does nothing). The C spelling is `rclc_set_timing_cycle_reader()`,
+/// whose documentation carries a Cortex-R52 PMCCNTR example; this is the same
+/// call on the C++ ABI, wrapped by `rclcpp::set_timing_cycle_reader()`.
 ///
 /// # Safety
 /// `reader` must be a valid function pointer with this C ABI, or `NULL`;
@@ -7676,15 +7676,33 @@ pub extern "C" fn nros_cpp_trace_marker(id: u32, arg: u32) -> nros_cpp_ret_t {
 pub unsafe extern "C" fn nros_cpp_set_timing_cycle_reader(
     reader: Option<unsafe extern "C" fn() -> u64>,
     clock_hz: u64,
+    bits: u32,
 ) -> nros_cpp_ret_t {
     #[cfg(all(feature = "pass-timing-probe", feature = "rmw-cffi"))]
     {
-        nros_node::executor::pass_probe::set_cycle_reader(reader.map(|f| (f, clock_hz)));
+        nros_node::executor::pass_probe::set_cycle_reader(reader.map(|f| (f, clock_hz, bits)));
         NROS_CPP_RET_OK
     }
     #[cfg(not(all(feature = "pass-timing-probe", feature = "rmw-cffi")))]
     {
-        let _ = (reader, clock_hz);
+        let _ = (reader, clock_hz, bits);
+        NROS_CPP_RET_NOT_ALLOWED
+    }
+}
+
+/// Print the timing probe's table now, through the `nros` logger, without
+/// resetting it; safe from any task. Answers `NROS_CPP_RET_OK` when the probe
+/// is built in and `NROS_CPP_RET_NOT_ALLOWED` when it is not. The C spelling
+/// is `rclc_print_timing_report()`; wrapped by `rclcpp::print_timing_report()`.
+#[unsafe(no_mangle)]
+pub extern "C" fn nros_cpp_print_timing_report() -> nros_cpp_ret_t {
+    #[cfg(all(feature = "pass-timing-probe", feature = "rmw-cffi"))]
+    {
+        nros_node::executor::pass_probe::log_report();
+        NROS_CPP_RET_OK
+    }
+    #[cfg(not(all(feature = "pass-timing-probe", feature = "rmw-cffi")))]
+    {
         NROS_CPP_RET_NOT_ALLOWED
     }
 }

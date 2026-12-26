@@ -1,5 +1,5 @@
 {
   "key": "c:set_timing_cycle_reader",
   "verdict": "extension",
-  "why": "GitHub #7830 -- `rclc_set_timing_cycle_reader(reader, clock_hz)`: the counter the executor's own timing probe (`pass-timing-probe`) reads when it measures the contract-monitor check and the end-of-pass chores for the board's timing profile. rclc has no executor timing probe; ungated, answering 0 when the probe is not built in."
+  "why": "GitHub #7830 -- `rclc_set_timing_cycle_reader(reader, clock_hz, bits)`: the counter the executor's own timing probe (`pass-timing-probe`) reads when it measures the contract-monitor check and the end-of-pass chores for the board's timing profile. rclc has no executor timing probe; ungated, answering 0 when the probe is not built in."
 }

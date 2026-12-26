@@ -1,0 +1,5 @@
+{
+  "key": "cpp:print_timing_report",
+  "verdict": "extension",
+  "why": "GitHub #7905 -- `rclcpp::print_timing_report()`, the C++ spelling of `c:print_timing_report`. rclcpp has no executor timing probe."
+}
