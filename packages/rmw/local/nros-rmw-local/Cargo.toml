@@ -16,6 +16,8 @@ nros-rmw-cffi = { path = "../../cffi", default-features = false, features = ["al
 # The executor test opens the backend by name through `nros`, as an image does.
 nros = { path = "../../../api/nros", default-features = false, features = ["alloc", "rmw-cffi"] }
 nros-platform-cffi = { path = "../../../platform/nros-platform-cffi", features = ["posix-c-port"] }
+# `tests/build_sizing.rs` includes `build_sizing.rs`, which reads a descriptor.
+nros-sizing-descriptor = { path = "../../../tooling/nros-sizing-descriptor" }
 
 [build-dependencies]
 nros-sizing-descriptor = { path = "../../../tooling/nros-sizing-descriptor" }

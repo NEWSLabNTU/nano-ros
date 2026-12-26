@@ -310,6 +310,12 @@ pub struct LeafSystem {
     /// a standalone leaf's `system.toml`, where the census goes on a
     /// `[[component]]`.
     pub system_entities_census: bool,
+    /// `[system] entities = []` in a workspace BRINGUP: the image's program
+    /// (an owned entry; the bringup declares no `[[component]]`) registers no
+    /// ROS entity, so every count is zero by statement and no census is
+    /// taken. Refused in a standalone leaf, whose components carry it.
+    // GitHub #7847.
+    pub system_entities_none: bool,
     /// `[image.<id>] env` — the APP rung of the board-configuration hierarchy,
     /// stated per image.
     ///
@@ -452,6 +458,7 @@ impl LeafSystem {
     /// by default.
     pub fn states_entities(&self) -> bool {
         self.system_entities_defaults
+            || self.system_entities_none
             || self
                 .components
                 .iter()
@@ -886,21 +893,49 @@ fn entities_key(t: &toml::Table, file: &Path) -> Result<EntitiesKey, String> {
     })
 }
 
-/// `[system] entities`, as `(defaults, census)`: absent, or
-/// [`ENTITIES_DEFAULTS`] (Ruling R29), or -- in a workspace BRINGUP only --
-/// [`ENTITIES_FROM_CENSUS`], the opt-in that sizes a host image's owned entry
-/// by its census (user ruling 2026-12-02). In a standalone leaf a list or
-/// `"census"` belongs on a `[[component]]`, and the census is already the
-/// default for a C/C++ cross leaf, so nothing else is accepted there.
+/// `[system] entities`, read: at most one field is set.
+#[derive(Default)]
+struct SystemEntitiesKey {
+    defaults: bool,
+    census: bool,
+    none: bool,
+}
+
+/// `[system] entities`: absent, or [`ENTITIES_DEFAULTS`] (Ruling R29), or --
+/// in a workspace BRINGUP only -- [`ENTITIES_FROM_CENSUS`], the opt-in that
+/// sizes a host image's owned entry by its census (user ruling 2026-12-02),
+/// or the empty list, the statement that the owned entry's program registers
+/// no ROS entity. In a standalone leaf a list or `"census"` belongs on a
+/// `[[component]]`, and the census is already the default for a C/C++ cross
+/// leaf, so nothing else is accepted there. A NON-empty list is refused
+/// everywhere: entities are declared on the component that creates them.
 fn system_entities_key(
     system: Option<&toml::Table>,
     file: &Path,
     bringup: bool,
-) -> Result<(bool, bool), String> {
+) -> Result<SystemEntitiesKey, String> {
+    let empty_list = |v: &toml::Value| v.as_array().is_some_and(Vec::is_empty);
     match system.and_then(|s| s.get("entities")) {
-        None => Ok((false, false)),
-        Some(v) if v.as_str() == Some(ENTITIES_DEFAULTS) => Ok((true, false)),
-        Some(v) if bringup && v.as_str() == Some(ENTITIES_FROM_CENSUS) => Ok((false, true)),
+        None => Ok(SystemEntitiesKey::default()),
+        Some(v) if v.as_str() == Some(ENTITIES_DEFAULTS) => Ok(SystemEntitiesKey {
+            defaults: true,
+            ..SystemEntitiesKey::default()
+        }),
+        Some(v) if bringup && v.as_str() == Some(ENTITIES_FROM_CENSUS) => Ok(SystemEntitiesKey {
+            census: true,
+            ..SystemEntitiesKey::default()
+        }),
+        // GitHub #7847.
+        Some(v) if bringup && empty_list(v) => Ok(SystemEntitiesKey {
+            none: true,
+            ..SystemEntitiesKey::default()
+        }),
+        Some(v) if bringup => Err(format!(
+            "{}: `[system] entities = {v}` -- a bringup's `[system]` takes \"{ENTITIES_DEFAULTS}\", \
+             \"{ENTITIES_FROM_CENSUS}\" or `[]` (its owned entry's program registers no ROS \
+             entity); a list of entities goes on the `[[component]]` that creates them",
+            file.display()
+        )),
         Some(v) => Err(format!(
             "{}: `[system] entities = {v}` -- only \"{ENTITIES_DEFAULTS}\" is accepted there (the \
              crate defaults, written down); a list or \"{ENTITIES_FROM_CENSUS}\" goes on a \
@@ -1038,8 +1073,11 @@ fn image_system(
     origin: Origin,
 ) -> Result<LeafSystem, String> {
     let system = as_table(doc.get("system"));
-    let (system_entities_defaults, system_entities_census) =
-        system_entities_key(system, path, matches!(origin, Origin::Bringup(_)))?;
+    let SystemEntitiesKey {
+        defaults: system_entities_defaults,
+        census: system_entities_census,
+        none: system_entities_none,
+    } = system_entities_key(system, path, matches!(origin, Origin::Bringup(_)))?;
     let defaults = as_table(doc.get("image_defaults"));
     let image = as_table(doc.get("image")).and_then(|t| as_table(t.get(id)));
     // `[image.<id>]` over `[image_defaults]` — the one overlay RFC-0065 D5.1
@@ -1302,6 +1340,7 @@ fn image_system(
         components,
         system_entities_defaults,
         system_entities_census,
+        system_entities_none,
         env,
         knobs,
         features,
@@ -2722,6 +2761,33 @@ domain_id = 4
         let leaf_dir = leaf(&[
             ("Cargo.toml", CARGO),
             ("system.toml", &body("entities = \"census\"")),
+        ]);
+        assert!(read_image(leaf_dir.path(), "a").is_err());
+    }
+
+    /// GitHub #7847 -- a bringup's `[system] entities = []` states that its
+    /// owned entry registers no ROS entity; a non-empty list is refused,
+    /// naming the component, and a standalone leaf refuses even the empty one.
+    #[test]
+    fn a_bringup_may_state_that_it_registers_no_entity() {
+        let body = |entities: &str| {
+            format!(
+                "[system]\nname = \"t\"\nrmw = \"local\"\n{entities}\n[image.a]\nboard = \"x\"\n"
+            )
+        };
+        let d = leaf(&[("system.toml", &body("entities = []"))]);
+        let l = read_image(d.path(), "a").unwrap().unwrap();
+        assert!(l.system_entities_none);
+        assert!(!l.system_entities_census && !l.system_entities_defaults);
+        assert!(l.states_entities());
+
+        std::fs::write(d.path().join(SYSTEM_TOML), body("entities = [\"timer\"]")).unwrap();
+        let e = read_image(d.path(), "a").unwrap_err();
+        assert!(e.contains("[[component]]"), "{e}");
+
+        let leaf_dir = leaf(&[
+            ("Cargo.toml", CARGO),
+            ("system.toml", &body("entities = []")),
         ]);
         assert!(read_image(leaf_dir.path(), "a").is_err());
     }

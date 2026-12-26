@@ -2045,12 +2045,18 @@ impl SystemHeader {
     }
 }
 
-/// `[system] entities`: the words a system table takes.
+/// `[system] entities`: the words a system table takes, or the empty list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(try_from = "SystemEntitiesSpelling", into = "SystemEntitiesSpelling")]
 pub enum SystemEntities {
     /// The crate defaults, written down (Ruling R29).
     Defaults,
+    /// `entities = []`: the image's program registers no ROS entity at all,
+    /// so every count is zero by statement, and no census is taken. Only an
+    /// OWNED entry in a bringup with no `[[component]]` can say it; a
+    /// component that creates nothing writes `entities = []` on its own row.
+    // GitHub #7847.
+    None,
     /// User ruling 2026-12-02 -- a host image whose program is the bringup's
     /// OWNED entry, and whose bringup declares no `[[component]]`, is sized by
     /// that entry's census (issue 2433's road), as a cross image is. Without
@@ -2058,6 +2064,49 @@ pub enum SystemEntities {
     /// bringup declares (issue 2904). A cross image's owned entry is counted
     /// by its census either way.
     Census,
+}
+
+/// How `[system] entities` is written: a word, or a list (which must be
+/// empty there).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum SystemEntitiesSpelling {
+    Word(SystemEntitiesWord),
+    List(Vec<String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SystemEntitiesWord {
+    Defaults,
+    Census,
+}
+
+impl TryFrom<SystemEntitiesSpelling> for SystemEntities {
+    type Error = String;
+    fn try_from(s: SystemEntitiesSpelling) -> Result<Self, String> {
+        match s {
+            SystemEntitiesSpelling::Word(SystemEntitiesWord::Defaults) => Ok(Self::Defaults),
+            SystemEntitiesSpelling::Word(SystemEntitiesWord::Census) => Ok(Self::Census),
+            SystemEntitiesSpelling::List(l) if l.is_empty() => Ok(Self::None),
+            SystemEntitiesSpelling::List(_) => Err(
+                "`[system] entities` takes \"defaults\", \"census\" or the empty list `[]` \
+                 (the program registers no ROS entity); a list of entities goes on the \
+                 `[[component]]` that creates them"
+                    .to_string(),
+            ),
+        }
+    }
+}
+
+impl From<SystemEntities> for SystemEntitiesSpelling {
+    fn from(e: SystemEntities) -> Self {
+        match e {
+            SystemEntities::Defaults => Self::Word(SystemEntitiesWord::Defaults),
+            SystemEntities::Census => Self::Word(SystemEntitiesWord::Census),
+            SystemEntities::None => Self::List(Vec::new()),
+        }
+    }
 }
 
 impl SystemHeader {
@@ -3052,6 +3101,18 @@ crc = false
             Some(SystemEntities::Census)
         );
         assert!(parse("everything").is_err());
+        // GitHub #7847 -- the empty list states no entity; a non-empty one
+        // belongs on a component.
+        let list = |items: &str| {
+            toml::from_str::<SystemToml>(&format!(
+                "[system]\nname = \"s\"\nrmw = \"local\"\ndomain_id = 0\nentities = [{items}]\n"
+            ))
+        };
+        let none = list("").unwrap();
+        assert_eq!(none.system.entities, Some(SystemEntities::None));
+        assert!(toml::to_string(&none).unwrap().contains("entities = []"));
+        let err = list("\"timer\"").unwrap_err().to_string();
+        assert!(err.contains("[[component]]"), "{err}");
     }
 
     #[test]
