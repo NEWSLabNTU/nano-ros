@@ -14,7 +14,7 @@ halves alike and reads 1. The CPU side of that class is the start-up probe in
 
 Readers: `scripts/check-hook-repo-side-effects.sh` scales its per-probe and gate
 budgets by it, and `check-gate-time-budget.py` lifts the fast line's wall cap
-by it. Both print the factor beside the verdict, and a scaled budget is still
+by it. Both name the factor in the verdicts it decides, and a scaled budget is still
 finite, so a probe that hangs is still killed and reported.
 
     python3 scripts/lib/host_contention.py    # prints `<factor> <wall_s> <cpu_s>`
