@@ -81,6 +81,11 @@ cpu_s = 14
 reason = "already this slow when the budget landed; lower it as it is fixed"
 
 [[gate]]
+name = "fast::check::cmake-ament-surface"
+cpu_s = 30
+reason = "GitHub #7863: about 25 CMake configures, each a process start-up (16 s of the 28 s measured alone on newslab-118 is system time). 27.7 s with main's script alone, 28.3 s with the installed-SDK case; already over the 20 s default on main since the step-aside cases. Lower it by sharing configures between cases"
+
+[[gate]]
 name = "fast::check::comment-names"
 cpu_s = 13
 reason = "already this slow when the budget landed; lower it as it is fixed"

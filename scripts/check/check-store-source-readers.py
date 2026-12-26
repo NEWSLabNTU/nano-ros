@@ -91,6 +91,10 @@ ALLOWED = {
     # index. Nothing reads a tree through it.
     "packages/rmw/xrce/nros-rmw-xrce/nros-rmw.toml": "describes: the gitlink a profile was read against",
     "packages/rmw/xrce/nros-rmw-xrce/nros-link.toml": "describes: the gitlink a profile was read against",
+    # GitHub #7863 -- a ported library's record of the gitlink it carries,
+    # which `check-ported-upstream` compares with the submodule pin. Nothing
+    # reads a tree through it.
+    "packages/api/nros-eigen3/UPSTREAM.toml": "describes: the gitlink a ported library carries",
     "packages/cli/nros-cli-core/src/orchestration/metadata_build.rs": "test fixture: a build-script panic text",
     "packages/cli/nros-cli-core/src/orchestration/metadata_refresh.rs": "test fixture: a build-script panic text (issue 2097)",
     "scripts/check-c-array-guard-probe.py": "skip text naming the submodule",

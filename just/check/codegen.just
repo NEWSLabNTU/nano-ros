@@ -1000,10 +1000,13 @@ lane-arg-spelling:
 # `needs:submodules`: its find_package(Eigen3) case reads third-party/eigen/eigen,
 # the [[provision.submodule]] row whose `reads` names this gate. A lane that
 # provisions no submodules (the self-hosted runner's) leaves it to one that does.
+# `needs:sources`: its installed-SDK case (GitHub #7863) finds Eigen in the
+# store, which the `sources` claim provisions (scripts/lib/claim-provision.sh).
 [private]
 [group('needs:cli')]
 [group('needs:cmake')]
 [group('needs:submodules')]
+[group('needs:sources')]
 [metadata("topic", "codegen")]
 cmake-ament-surface:
     #!/usr/bin/env bash

@@ -2027,7 +2027,9 @@ eigen-embedded:
         exit 1
     fi
     bin="$(dirname "$gcc")"
-    test -f third-party/eigen/eigen/Eigen/Core || { echo "ERROR: the Eigen submodule is not checked out (git submodule update --init third-party/eigen/eigen)." >&2; exit 1; }
+    # GitHub #7863 -- `[source.eigen]` is store-first: the tree is located.
+    _eigen="$(nros_locate_source eigen)" || _eigen=""
+    test -n "$_eigen" && test -f "$_eigen/Eigen/Core" || { echo "ERROR: no Eigen source tree (nros setup --source eigen)." >&2; exit 1; }
     out="$(nros_scoped_target_dir check-eigen-embedded)"
     mkdir -p "$out"
     # `grep -c`, not `-q`: -q exits at the first match, nm takes SIGPIPE, and
@@ -2068,7 +2070,7 @@ eigen-embedded:
     "$bin/arm-none-eabi-g++" -std=c++17 -Os -fno-exceptions -fno-rtti -mcpu=cortex-m3 -mthumb \
         -include packages/api/nros-eigen3/config/nros_eigen_embedded_defaults.h \
         -Ipackages/api/nros-tf2/include -Ipackages/api/nros-tf2-eigen/include \
-        -Ipackages/api/nros-cpp/tests/compile/tf2-msgs -isystem third-party/eigen/eigen \
+        -Ipackages/api/nros-cpp/tests/compile/tf2-msgs -isystem "$_eigen" \
         -c -o "$out/tf2_eigen_m3.o" packages/api/nros-cpp/tests/compile/tf2_eigen_port_runtime.cpp \
         || { echo "ERROR: tf2_eigen does not compile for Cortex-M3 with the embedded defaults." >&2; exit 1; }
     echo "  - tf2_eigen compiles for Cortex-M3 with the embedded defaults (GitHub #7070)"
@@ -2466,14 +2468,16 @@ eigen-embedded-qemu:
     # shellcheck source=scripts/lib/deadline.sh
     . scripts/lib/deadline.sh
     bin="$(dirname "$gcc")"
-    test -f third-party/eigen/eigen/Eigen/Core || { echo "ERROR: the Eigen submodule is not checked out (git submodule update --init third-party/eigen/eigen)." >&2; exit 1; }
+    # GitHub #7863 -- `[source.eigen]` is store-first: the tree is located.
+    _eigen="$(nros_locate_source eigen)" || _eigen=""
+    test -n "$_eigen" && test -f "$_eigen/Eigen/Core" || { echo "ERROR: no Eigen source tree (nros setup --source eigen)." >&2; exit 1; }
     out="$(nros_scoped_target_dir check-eigen-embedded)"
     mkdir -p "$out"
     "$bin/arm-none-eabi-gcc" -mcpu=cortex-m3 -mthumb -c -o "$out/vectors.o" \
         packages/api/nros-cpp/tests/compile/eigen_mps2_vectors.c
     "$bin/arm-none-eabi-g++" -std=c++17 -Os -fno-exceptions -fno-rtti -mcpu=cortex-m3 -mthumb \
         -include packages/api/nros-eigen3/config/nros_eigen_embedded_defaults.h \
-        -isystem third-party/eigen/eigen -specs=rdimon.specs -Wl,--section-start=.vectors=0x0 \
+        -isystem "$_eigen" -specs=rdimon.specs -Wl,--section-start=.vectors=0x0 \
         -o "$out/eigen-mps2.elf" packages/api/nros-cpp/tests/compile/eigen_port_runtime.cpp \
         "$out/vectors.o" -lm
     rc=0
@@ -3791,11 +3795,13 @@ cpp-runtime:
     # defaults, then the embedded configuration with assertions ON, where
     # EIGEN_NO_MALLOC turns any heap allocation into a failed assertion.
     test -f packages/api/nros-cpp/tests/compile/eigen_port_runtime.cpp || { echo "ERROR: eigen_port_runtime.cpp is MISSING -- this check would pass on absence." >&2; exit 1; }
-    test -f third-party/eigen/eigen/Eigen/Core || { echo "ERROR: the Eigen submodule is not checked out (git submodule update --init third-party/eigen/eigen)." >&2; exit 1; }
+    # GitHub #7863 -- `[source.eigen]` is store-first: the tree is located.
+    _eigen="$(nros_locate_source eigen)" || _eigen=""
+    test -n "$_eigen" && test -f "$_eigen/Eigen/Core" || { echo "ERROR: no Eigen source tree (nros setup --source eigen)." >&2; exit 1; }
     echo "  - Eigen 3.4.0 computes the expected values, and allocates nothing in fixed-size use (GitHub #7074)"
     for _e3_defs in "" "-DEIGEN_NO_MALLOC -DEIGEN_DONT_VECTORIZE -DEIGEN_NO_IO"; do
         # shellcheck disable=SC2086 # the defines are words
-        "$_cxx" -std=c++17 -O2 -Wall -Wextra -Werror $_e3_defs -isystem third-party/eigen/eigen \
+        "$_cxx" -std=c++17 -O2 -Wall -Wextra -Werror $_e3_defs -isystem "$_eigen" \
             -o "$gen/nros-cpp-tests-runtime/eigen_port_runtime" \
             packages/api/nros-cpp/tests/compile/eigen_port_runtime.cpp
         "$gen/nros-cpp-tests-runtime/eigen_port_runtime"
@@ -3807,7 +3813,7 @@ cpp-runtime:
     test -f packages/api/nros-cpp/tests/compile/tf2_eigen_port_runtime.cpp || { echo "ERROR: tf2_eigen_port_runtime.cpp is MISSING -- this check would pass on absence." >&2; exit 1; }
     echo "  - nano-ros's tf2_eigen computes upstream's values at Autoware's call sites (GitHub #7070)"
     _tfe_inc=(-Ipackages/api/nros-tf2/include -Ipackages/api/nros-tf2-eigen/include
-        -Ipackages/api/nros-cpp/tests/compile/tf2-msgs -isystem third-party/eigen/eigen)
+        -Ipackages/api/nros-cpp/tests/compile/tf2-msgs -isystem "$_eigen")
     for _e3_defs in "" "-DEIGEN_NO_MALLOC -DEIGEN_DONT_VECTORIZE -DEIGEN_NO_IO"; do
         # shellcheck disable=SC2086 # the defines are words
         "$_cxx" -std=c++17 -O2 -Wall -Wextra -Werror $_e3_defs "${_tfe_inc[@]}" \
