@@ -136,18 +136,35 @@ pub const RECORDER_RMW: &str = "metadata";
 /// inventory already counts (`EntityInventory::contract_reporters`), and a run
 /// that never spins can never publish a violation through it.
 ///
-/// Keyed on the selector because that is how every census funnel picks the
-/// recorder (they set `$NROS_RMW` to [`RECORDER_RMW`] before the executor
-/// opens), so the answer is the same on every road. `false` in any build
-/// without `metadata-mode` (no recorder is linked, so no run can be one) or
-/// without `env` (no census funnel exists there).
+/// True once anything armed the recorder (`metadata_mode::listen_for_registrations`,
+/// `metadata_mode::reset`, the metadata probe's harness), and also when the
+/// selector names the recorder, which is how every census funnel picks it
+/// (they set `$NROS_RMW` to [`RECORDER_RMW`] before the executor opens), so
+/// the answer is the same on every road, even before the backend's session
+/// opens. `false` in any build without `metadata-mode` (no recorder is
+/// linked, so no run can be one).
+///
+/// Every generated host image links `metadata-mode` (it is its own census
+/// producer), so the feature never answers this, and every hook below returns
+/// at once in a production run.
+// GitHub #7825; the image as its own census producer is issue 1419.
 #[inline]
 pub fn recording_run() -> bool {
-    #[cfg(all(feature = "metadata-mode", feature = "env"))]
+    #[cfg(feature = "metadata-mode")]
     {
-        nros_env::get(&nros_env::NROS_RMW).is_some_and(|s| s == RECORDER_RMW)
+        if nros_node::executor::registration_observer::recording_run() {
+            return true;
+        }
+        #[cfg(feature = "env")]
+        {
+            nros_env::get(&nros_env::NROS_RMW).is_some_and(|s| s == RECORDER_RMW)
+        }
+        #[cfg(not(feature = "env"))]
+        {
+            false
+        }
     }
-    #[cfg(not(all(feature = "metadata-mode", feature = "env")))]
+    #[cfg(not(feature = "metadata-mode"))]
     {
         false
     }
@@ -159,6 +176,10 @@ pub fn on_node_create(_name: &str, _namespace: &str, _domain_id: u32) {
     profile::set_current_node(&node_fqn(_name, _namespace));
     #[cfg(feature = "metadata-mode")]
     {
+        // GitHub #7825 -- a production run records nothing.
+        if !recording_run() {
+            return;
+        }
         // A refused begin would silently drop every entity after it, so say so
         // rather than produce a census that under-counts. The recorder grows
         // under `alloc` (issue 2166) and a repeated node is re-opened (issue
@@ -239,21 +260,21 @@ pub(crate) fn on_callback_slot(
 pub fn on_polling_subscription(_written_name: &str, _type_name: &str, _rx_bound_stated: bool) {
     #[cfg(feature = "metadata-mode")]
     {
+        // GitHub #7825 -- a production run records nothing.
+        if !recording_run() {
+            return;
+        }
         let buffered = if _rx_bound_stated {
             crate::node_metadata::BufferedRow::TypedBound
         } else {
             crate::node_metadata::BufferedRow::Unbounded
         };
-        // A miss is news only in a census run, as for the executor's
-        // registrations: every host image links `metadata-mode`, and a normal
-        // boot records no subscription rows to join onto.
         if !crate::metadata_mode::record_subscription_registration(
             _written_name,
             _type_name,
             false,
             buffered,
-        ) && recording_run()
-        {
+        ) {
             nros_log::log_warn!(
                 nros_log::get_logger("nros::census_hooks"),
                 "polling subscription `{}` ({}) matched no recorded subscription row; its \
@@ -275,6 +296,10 @@ pub fn on_polling_subscription(_written_name: &str, _type_name: &str, _rx_bound_
 pub fn on_param_declare(_name: &str, _value: &crate::ParameterValue) {
     #[cfg(feature = "metadata-mode")]
     {
+        // GitHub #7825 -- a production run records nothing.
+        if !recording_run() {
+            return;
+        }
         ensure_scope();
         if !crate::metadata_mode::record_parameter(_name, _value) {
             panic!(
@@ -292,6 +317,10 @@ pub fn on_param_declare(_name: &str, _value: &crate::ParameterValue) {
 pub fn on_param_read(_name: &str) {
     #[cfg(feature = "metadata-mode")]
     {
+        // GitHub #7825 -- a production run records nothing.
+        if !recording_run() {
+            return;
+        }
         ensure_scope();
         if !crate::metadata_mode::record_parameter_read(_name) {
             panic!(

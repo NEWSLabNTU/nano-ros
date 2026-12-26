@@ -71,6 +71,16 @@ ffi-size-markers = []
 # executor tells this recorder what each subscription registration says about
 # its own delivery shape. That is the only producer of the feature: a firmware
 # image never names it and never carries the global.
+#
+# GitHub #7825 -- "host probe only" stopped being true with issue 1419: every
+# generated host image links this feature (`nros-board-linux/census`), because
+# the image is its own census producer. So the feature never says "this is a
+# census run"; `census_hooks::recording_run()` (and nros-node's
+# `registration_observer::recording_run()`) does, and a production run of such
+# an image records nothing. `nros-rmw/sync-spin` stays: without it
+# `nros_rmw::sync::Mutex` is a `RefCell`, not a lock, and these globals are
+# reached from several threads of a hosted image (`profile-mode` turns it on
+# for the same reason).
 metadata-mode = ["nros-metadata/metadata-mode", "nros-rmw/sync-spin", "nros-node/registration-observer", "nros-rmw-cffi?/recorder-slot"]
 # Issue 2650 -- the Rust source-metadata harness (the CLI's generated
 # `render_harness_main`) records into its OWN recorder, not `metadata_mode`'s

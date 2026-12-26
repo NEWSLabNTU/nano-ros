@@ -112,6 +112,8 @@ fn intern(s: &str) -> &'static str {
 
 /// Discard everything recorded so far. For tests; a probe records once.
 pub fn reset() {
+    // GitHub #7825 -- a fresh recorder is a recording run's.
+    nros_node::executor::registration_observer::mark_recording_run();
     state().with(|st| {
         st.recorder = MetadataRecorder::new();
         st.current_node = None;
@@ -516,6 +518,10 @@ pub fn record_parameter_read(name: &str) -> bool {
 ///
 /// [cap]: https://docs.rs/nros-node
 pub fn listen_for_registrations() {
+    // GitHub #7825 -- arming the recorder is what makes this process a
+    // recording run; every census funnel and the backend's session open reach
+    // here before anything registers.
+    nros_node::executor::registration_observer::mark_recording_run();
     #[cfg(feature = "lifecycle-services")]
     listen_for_lifecycle_registrations();
     #[cfg(feature = "param-store")]
@@ -925,6 +931,43 @@ mod tests {
             "pkg", "comp",
         ))
         .unwrap()
+    }
+
+    // GitHub #7825.
+    /// A production run of an image built with `metadata-mode` (every generated
+    /// host image) records nothing, arms nothing, and boots with names the
+    /// recorder would refuse; once something arms the recorder, the same hooks
+    /// record.
+    #[test]
+    fn a_production_run_records_nothing_and_a_long_node_name_boots() {
+        use crate::census_hooks as hooks;
+        use nros_node::executor::registration_observer as obs;
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        obs::clear_recording_run_for_test();
+        if cfg!(feature = "env") && hooks::recording_run() {
+            panic!("this test needs a process whose $NROS_RMW is not the recorder");
+        }
+        let long = "n".repeat(crate::node_metadata::METADATA_STRING_CAPACITY + 8);
+        // Each of these panicked in a production run before the fix.
+        hooks::on_node_create(&long, "/", 0);
+        hooks::on_param_declare(&long, &crate::ParameterValue::Bool(true));
+        hooks::on_param_read(&long);
+        hooks::on_polling_subscription("/chatter", "std_msgs/msg/String", false);
+        assert_eq!(entity_count(), 0, "a production run recorded an entity");
+        assert!(
+            !has_current_node(),
+            "a production run opened a recorded node"
+        );
+        assert!(
+            !hooks::recording_run(),
+            "a production run armed the recorder (and its registration observers)"
+        );
+        // Armed, the same hook records.
+        listen_for_registrations();
+        hooks::on_node_create("talker", "/", 0);
+        assert!(has_current_node(), "an armed run did not record its node");
+        reset();
     }
 
     // GitHub #7731.
