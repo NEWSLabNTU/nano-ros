@@ -696,6 +696,14 @@ jobs:
           test -f "$stage/share/nano-ros/prebuilt/px4-posix/lib/libnros_platform_posix.a"
           test -x "$stage/share/nros/packages/nros_runner_qemu/bin/nros-runner-qemu"
           test -x "$stage/share/nros/packages/nros_runner_native/bin/nros-runner-native"
+          # GitHub #7850 -- `nros view` serves play_launch's vendored JavaScript
+          # from its own bytes, so the licence notice for those files ships
+          # beside the binary (the page also serves it, under
+          # `/assets/js/vendor/THIRD_PARTY_LICENSES`), and the SBOM below lists
+          # each library from the same notice.
+          test -x "$stage/share/nros/packages/nros_viewer/bin/nros-viewer"
+          cp packages/cli/third-party/play_launch/src/play_launch/src/web/assets/js/vendor/THIRD_PARTY_LICENSES \
+              "$stage/share/nros/packages/nros_viewer/THIRD_PARTY_LICENSES"
           # issue 2329 — the SBOM, over every cargo build above that ships a
           # binary or an archive: the same packages, the same host target, and
           # for the PX4 archives the module's own feature set, read from its one
@@ -707,6 +715,7 @@ jobs:
           python3 scripts/release/gen-sbom.py \
               --version '${{ inputs.version }}' --commit "$(git rev-parse HEAD)" \
               --out "$stage/share/nros/sbom.cdx.json" \
+              --vendored-js packages/cli/third-party/play_launch/src/play_launch/src/web/assets/js/vendor:nros_viewer \
               packages/cli/Cargo.toml:nros-cli \
               packages/cli/nros-launch-resolve/Cargo.toml:nros-launch-resolve \
               Cargo.toml:nros-build-profile \
