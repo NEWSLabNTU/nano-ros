@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "block"
+from = 414
+delta = 2
+reason = "GitHub #7351: the companion verification this layer runs for a backend that refuses companion subscriptions. One extern block declares nros_platform_time_now_ns (the port's wall clock, against which a frame's sender stamp is aged) and one unsafe block calls it; the second block is the retried create_subscription vtable call."
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "extern"
+from = 235
+delta = 1
+reason = "GitHub #7351: the companion verification this layer runs for a backend that refuses companion subscriptions. One extern block declares nros_platform_time_now_ns (the port's wall clock, against which a frame's sender stamp is aged) and one unsafe block calls it; the second block is the retried create_subscription vtable call."

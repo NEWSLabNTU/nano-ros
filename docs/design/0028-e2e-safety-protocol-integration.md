@@ -537,7 +537,9 @@ caller's buffer, so the executor deserialises T and calls the application's
 callback on T: application code does not change. A validated (`.safety()`)
 subscription gets the verdict in its `IntegrityStatus`; a plain one gets the
 message. On zenoh this is in `ZenohSubscriber`; a companion subscription has
-no in-place dispatch. Other backends are not wired yet (Cyclone is next).
+no in-place dispatch. A backend that does not verify frames itself gets the
+same verifier one layer up (see "Companion frames on a backend that does not
+verify them" below).
 
 **No silent drop.** A frame with no message to deliver (the four refusals) is
 counted per subscription, logged (the first, then every 64th) and passed to
@@ -606,9 +608,43 @@ publish the topic alone, and so does a build without `safety-e2e` (or, on
 zenoh, without `alloc`) and an on-demand publisher.
 
 **Not done yet.** The companion type's hash under Jazzy (the key expression
-names it; Humble's is `TypeHashNotSupported`); Cyclone; carrier `native`
+names it; Humble's is `TypeHashNotSupported`); carrier `native`
 with the contract's Data ID; sending companion frames from a backend other
 than zenoh; receive sizing from T's stated bound in the sizing descriptor.
+
+### Companion frames on a backend that does not verify them (2026-12-26)
+
+Receiving companion frames needs no CRC carrier on the wire: a frame is an
+ordinary `UInt8MultiArray` sample on the companion topic. So the verifier runs
+in the C-backend layer (`nros-rmw-cffi`) for a backend that does not verify
+frames itself. Such a backend refuses a subscription created with the
+companion option (`NROS_RMW_RET_UNSUPPORTED`, as `rmw_entity.h` obliges it
+to). The layer then re-creates the subscription as an ordinary one of the
+companion topic and runs `CompanionReceiver` on every take path, with the
+in-place and borrow paths turned off for it. A backend that verifies natively
+(zenoh) is untouched. Cyclone DDS carries the companion message type as its
+own descriptor, beside the graph type, so an image that never names
+`std_msgs` still resolves it. That descriptor's symbol is renamed so that it
+cannot collide with an image's own `std_msgs`.
+
+That made a second capability necessary, because `safety` means "this
+image's backend carries the CRC", and issue 2487 refuses it on a backend that
+does not:
+
+| Capability | Lowers to | Backend half | Refused when |
+| --- | --- | --- | --- |
+| `safety` | the umbrella's `safety-e2e`, and the backend's own feature named in `[rmw.capabilities] safety` | the CRC attach and check on every endpoint; for zenoh, also companion frames | the image's backend declares no `safety` (issue 2487) |
+| `e2e-companion` | the umbrella's `safety-e2e` only | none: the C-backend layer verifies companion frames for any backend | never on its own. It does not stand in for `safety`: an image that declares both on a backend with no CRC carrier is still refused |
+
+`e2e-companion` claims nothing about the image's native endpoints. A
+validated subscription of a topic that is not a companion topic still reports
+`crc_valid = None` on such a backend, because nothing checked it. The image
+asked only for its companion frames to be checked, and they are. Both roads
+lower it from one registry row (`capability_resolver::CAPABILITIES`): the
+cargo road through the entry's `nros` features, and the cmake and Zephyr roads
+through `nros_capability_features` and `_nros_cap_suffix`. It has no cmake
+knob, so it never sets `NROS_SAFETY_E2E`, which those roads turn back into
+`safety`.
 
 ### Feature wiring
 

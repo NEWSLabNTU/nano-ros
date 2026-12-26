@@ -145,6 +145,15 @@ function(nros_lower_system_features features)
         elseif(_feat STREQUAL "safety")
             set(NROS_SAFETY_E2E ON CACHE BOOL
                 "nano-ros: E2E message-integrity (CRC) — from [system].features" FORCE)
+        elseif(_feat STREQUAL "e2e-companion")
+            # GitHub #7351 — companion frames verified by the runtime, on any
+            # backend. Known axis, no CMake knob: `nros_capability_features`
+            # reads the name from the list and gives the umbrella `safety-e2e`
+            # with no backend check. It must NOT set `NROS_SAFETY_E2E`: the
+            # nros-c / nros-cpp lists turn that back into `safety`, which a
+            # backend with no CRC carrier refuses. Directory-wide define for
+            # 0745's reason.
+            add_compile_definitions(NROS_SYSTEM_E2E_COMPANION)
         elseif(_feat STREQUAL "param_services")
             # Known axis, no CMake OPTION. Issue 0745 — the define is a
             # directory-wide compile definition (not just system_config.h),
@@ -209,7 +218,7 @@ function(nros_lower_system_features features)
         else()
             message(FATAL_ERROR
                 "nros_lower_system_features: unknown capability '${_feat}' in "
-                "NROS_FEATURES (known axes: safety, param_services, params, lifecycle, rosout, sim_time)")
+                "NROS_FEATURES (known axes: safety, e2e-companion, param_services, params, lifecycle, rosout, sim_time)")
         endif()
     endforeach()
 endfunction()

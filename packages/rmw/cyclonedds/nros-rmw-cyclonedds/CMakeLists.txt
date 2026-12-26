@@ -119,6 +119,17 @@ nros_rmw_cyclonedds_idlc_compile(_NROS_GRAPH_DESC_SRCS
     OUTPUT_DIR "${_NROS_GRAPH_TYPES_DIR}"
     TYPE_NAME  "rmw_dds_common::msg::dds_::ParticipantEntitiesInfo_")
 
+# GitHub #7351 -- the E2E companion message type, the backend's own copy:
+# every companion topic carries it and the runtime subscribes to it whatever
+# types the image declares. Renamed so an image whose std_msgs registers the
+# same type links both (the IDL's header says why that is safe).
+nros_rmw_cyclonedds_idlc_compile(_NROS_COMPANION_DESC_SRCS
+    IDL_FILE   "${CMAKE_CURRENT_SOURCE_DIR}/src/idl/std_msgs_uint8_multi_array.idl"
+    OUTPUT_DIR "${_NROS_GRAPH_TYPES_DIR}"
+    TYPE_NAME  "std_msgs::msg::dds_::UInt8MultiArray_")
+set_source_files_properties(${_NROS_COMPANION_DESC_SRCS} PROPERTIES COMPILE_DEFINITIONS
+    "std_msgs_msg_dds__UInt8MultiArray__desc=nros_rmw_cyclonedds_companion_desc")
+
 # Phase 117.X.3: service request-id correlation now uses an in-payload
 # `cdds_request_header_t` (writer_guid[16] + sequence_number) injected
 # at IDL-codegen time by `msg_to_cyclone_idl.py` for every `.srv`
@@ -144,6 +155,7 @@ add_library(nros_rmw_cyclonedds STATIC
     # TU's body needs to change at that point.
     bridge/dynamic_type_builder.cpp
     ${_NROS_GRAPH_DESC_SRCS}
+    ${_NROS_COMPANION_DESC_SRCS}
 )
 add_library(NrosRmwCyclonedds::NrosRmwCyclonedds ALIAS nros_rmw_cyclonedds)
 

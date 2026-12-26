@@ -855,6 +855,11 @@ if(CONFIG_NROS_CPP_API)
     if("safety" IN_LIST NROS_FEATURES AND CONFIG_NROS_RMW_ZENOH)
         string(APPEND _nros_cap_suffix ",safety-e2e")
     endif()
+    # GitHub #7351 — companion frames verified by the runtime, on any RMW.
+    if("e2e-companion" IN_LIST NROS_FEATURES
+       AND NOT ("safety" IN_LIST NROS_FEATURES AND CONFIG_NROS_RMW_ZENOH))
+        string(APPEND _nros_cap_suffix ",safety-e2e")
+    endif()
 endif()
 # Issue 2487 — `safety` on a backend with no CRC carrier is REFUSED, for every
 # API, not only C++. This warned and built on, so the image had no integrity

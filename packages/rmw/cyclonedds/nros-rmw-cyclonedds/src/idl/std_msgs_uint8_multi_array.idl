@@ -1,0 +1,47 @@
+// GitHub #7351 -- the E2E companion message type, `std_msgs/msg/UInt8MultiArray`.
+//
+// Every companion topic carries it, and the runtime opens a companion
+// subscription on it whatever message types the image declares, so the backend
+// registers its descriptor itself, like the graph type beside it: an image
+// that never names `std_msgs/UInt8MultiArray` still has the type its companion
+// subscriptions are created with.
+//
+// Hand-written in the `dds_::<Type>_` mangling stock `rmw_cyclonedds_cpp`
+// emits (the `.msg`->IDL convention of `nros-msg-to-idl`), so the on-the-wire
+// type name is `std_msgs::msg::dds_::UInt8MultiArray_`. Field order and types
+// mirror std_msgs/msg/{MultiArrayDimension,MultiArrayLayout,UInt8MultiArray}.msg
+// exactly: CDR is positional with type-info off, so a stock ROS 2 publisher's
+// samples deserialize here.
+//
+// An image whose own std_msgs registers the same type is harmless twice over:
+// - registration under one key is idempotent, so the first one held wins and
+//   both describe the same wire type;
+// - the two descriptor OBJECTS do not collide at link. The layout and
+//   dimension structs are `@nested`, so idlc emits a descriptor for
+//   `UInt8MultiArray_` alone, and every road compiles this file and its
+//   register TU with `-Dstd_msgs_msg_dds__UInt8MultiArray__desc=
+//   nros_rmw_cyclonedds_companion_desc`, so the backend's copy has its own
+//   symbol.
+module std_msgs {
+  module msg {
+    module dds_ {
+
+      @nested struct MultiArrayDimension_ {
+        string label;
+        uint32 size;
+        uint32 stride;
+      };
+
+      @nested struct MultiArrayLayout_ {
+        sequence<std_msgs::msg::dds_::MultiArrayDimension_> dim;
+        uint32 data_offset;
+      };
+
+      struct UInt8MultiArray_ {
+        std_msgs::msg::dds_::MultiArrayLayout_ layout;
+        sequence<uint8> data;
+      };
+
+    };
+  };
+};

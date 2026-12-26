@@ -620,6 +620,15 @@ function(nros_capability_features out_var)
                     "nros-rmw.toml [rmw.capabilities] declares 'safety', or drop "
                     "'safety' from the features.")
             endif()
+        elseif(_cap STREQUAL "e2e-companion")
+            # GitHub #7351 — E2E companion frames verified by the RUNTIME: the
+            # umbrella's `safety-e2e` alone. The cffi layer verifies each frame
+            # for a backend that does not (it refuses a companion subscription
+            # and gets an ordinary one of the companion topic), so no backend
+            # carrier is asked for and none is refused. It claims no CRC on the
+            # image's native endpoints: `safety` beside it on a backend without
+            # one is still refused above (issue 2487).
+            list(APPEND _feats safety-e2e)
         elseif(_cap STREQUAL "link-tls")
             # Issue 2423 — Rust-only, refused BY NAME (as
             # `nros_lower_system_features` does): no C/C++ crate has a TLS link,
@@ -631,7 +640,7 @@ function(nros_capability_features out_var)
         else()
             message(FATAL_ERROR
                 "nros_feature_set: unknown capability '${_cap}' "
-                "(known: param_services, params, lifecycle, safety, rosout, sim_time)")
+                "(known: param_services, params, lifecycle, safety, e2e-companion, rosout, sim_time)")
         endif()
     endforeach()
 

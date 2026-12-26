@@ -371,6 +371,24 @@ nros_rmw_cyclonedds_add_test(
     COMMAND nros_rmw_cyclonedds_data_roundtrip
 )
 
+# GitHub #7351 — the E2E companion message type is the backend's own: a
+# companion subscription is refused, the same one opened as an ordinary
+# subscription resolves its type with nothing registered by the test, and a
+# sample round-trips.
+add_executable(nros_rmw_cyclonedds_companion_type companion_type.cpp)
+target_link_libraries(nros_rmw_cyclonedds_companion_type
+    PRIVATE
+        nros_rmw_cyclonedds
+)
+target_include_directories(nros_rmw_cyclonedds_companion_type
+    PRIVATE
+        ${NROS_RMW_CFFI_DIR}
+)
+nros_rmw_cyclonedds_add_test(
+    NAME nros_rmw_cyclonedds_companion_type
+    COMMAND nros_rmw_cyclonedds_companion_type
+)
+
 # Issue 0971 — the batch drain reports the count it earned, and the NEXT take
 # reports why it stopped. First coverage `take_sequence` has in this backend.
 add_executable(nros_rmw_cyclonedds_take_sequence_pending_status
@@ -925,6 +943,7 @@ set_tests_properties(
     nros_rmw_cyclonedds_entity_wake
     nros_rmw_cyclonedds_entity_wake_late
     nros_rmw_cyclonedds_data_roundtrip
+    nros_rmw_cyclonedds_companion_type
     nros_rmw_cyclonedds_take_sequence_pending_status
     PROPERTIES
         ENVIRONMENT "${_nros_rmw_test_env}"

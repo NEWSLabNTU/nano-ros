@@ -84,6 +84,24 @@ pub const CAPABILITIES: &[Capability] = &[
         c_define: Some("NROS_SYSTEM_SAFETY_E2E"),
         cmake_token: Some("NROS_SAFETY_E2E"),
     },
+    // GitHub #7351 -- E2E companion frames VERIFIED BY THE RUNTIME, on any
+    // backend. Lowers to the umbrella's `safety-e2e` only: the cffi layer
+    // verifies each frame for a backend that does not (it refuses a companion
+    // subscription and gets an ordinary one of the companion topic), so no
+    // backend carrier is needed and none is refused. It is NOT `safety`: it
+    // adds no CRC to the image's native endpoints, and an image that also
+    // declares `safety` on a backend without a CRC carrier is still refused
+    // (issue 2487).
+    Capability {
+        declared: "e2e-companion",
+        nros_feature: Some("safety-e2e"),
+        backend_feature: None,
+        c_define: Some("NROS_SYSTEM_E2E_COMPANION"),
+        // No knob: the C/C++ roads read the name from the feature list
+        // (`nros_capability_features`), so `NROS_SAFETY_E2E` -- which those
+        // roads turn back into `safety`, and refuse -- is never set for it.
+        cmake_token: None,
+    },
     // The external ROS 2 parameter SERVER. Entry-umbrella-only — the runtime
     // registers the services; there is no backend wire feature.
     Capability {
@@ -178,6 +196,20 @@ mod tests {
         assert_eq!(c.backend_feature, Some("link-tls"));
         assert_eq!(c.c_define, None);
         assert_eq!(c.cmake_token, None);
+    }
+
+    /// GitHub #7351 -- `e2e-companion` is the umbrella's `safety-e2e` alone:
+    /// no backend feature, so every backend serves it, Cyclone DDS (which
+    /// carries no CRC) included; `safety` on Cyclone DDS stays refused.
+    #[test]
+    fn e2e_companion_needs_no_backend_carrier_and_safety_still_does() {
+        let c = capability("e2e-companion").expect("e2e-companion axis");
+        assert_eq!(c.nros_feature, Some("safety-e2e"));
+        assert_eq!(c.backend_feature, None);
+        assert_eq!(c.cmake_token, None);
+        let cyclone = backend("cyclonedds");
+        assert!(!c.backend_supports(&cyclone), "no backend half to forward");
+        assert!(!capability("safety").unwrap().backend_supports(&cyclone));
     }
 
     fn backend(name: &str) -> std::sync::Arc<crate::rmw_resolver::ResolvedRmwIn> {

@@ -7,8 +7,9 @@
 
 use nros_tests::fixtures::{
     ManagedProcess, RequireFixture, Rmw, ZenohRouter, build_c_companion_listener,
-    build_cpp_companion_listener, build_message_info_observer, build_native_c_example_rmw,
-    build_native_cpp_example_rmw, build_native_declarative_safety_listener,
+    build_c_companion_listener_cyclonedds, build_cpp_companion_listener,
+    build_message_info_observer, build_native_c_example_rmw, build_native_cpp_example_rmw,
+    build_native_declarative_safety_listener, build_native_e2e_companion_talker_cyclonedds,
     build_native_e2e_fault_talker, build_native_listener_safety, build_native_talker_safety,
     build_native_workspace_c_deadline_entry, build_native_workspace_cpp_companion_entry,
     build_native_workspace_cpp_deadline_entry, build_native_workspace_cpp_entry_param_deadline,
@@ -970,6 +971,29 @@ fn c_and_cpp_listeners_see_refused_companion_frames_in_order(
     );
 }
 
+// GitHub #7351.
+/// The C companion listener over Cyclone DDS, against the same frames sent
+/// over Cyclone: the backend refuses a companion subscription, so the cffi
+/// layer above it opens the companion topic as an ordinary subscription and
+/// verifies each frame. Each broken frame must still be refused at exactly
+/// its place among the messages for data 9 to 17, and the replay of frame 17
+/// reported as judged repeated.
+#[test]
+fn c_listener_over_cyclonedds_sees_refused_companion_frames_in_order() {
+    use std::process::Command;
+    let listener_path = build_c_companion_listener_cyclonedds().require("c companion listener");
+    let talker_path =
+        build_native_e2e_companion_talker_cyclonedds().require("e2e companion talker");
+    let domain = nros_tests::unique_ros_domain_id().to_string();
+    let mut listener_cmd = Command::new(listener_path);
+    let mut talker_cmd = Command::new(talker_path);
+    for cmd in [&mut listener_cmd, &mut talker_cmd] {
+        cmd.env("ROS_DOMAIN_ID", &domain);
+        nros_tests::dds_isolation::apply_to_command(cmd);
+    }
+    companion_frames_in_order(listener_cmd, talker_cmd, "c-cyclonedds", true);
+}
+
 /// Start `listener_cmd` and `e2e-fault-talker companion` on `router`, and
 /// assert the listener's callbacks for data 9 to 17: each intact frame's
 /// message, and each broken frame's refusal with its reason and count, in
@@ -983,8 +1007,21 @@ fn refused_companion_frames_arrive_in_order(
     use std::process::Command;
     let talker_path = build_native_e2e_fault_talker().require("e2e fault talker");
     let locator = router.locator();
-
     listener_cmd.env("NROS_LOCATOR", &locator);
+    let mut talker_cmd = Command::new(talker_path);
+    talker_cmd.env("NROS_LOCATOR", &locator);
+    companion_frames_in_order(listener_cmd, talker_cmd, what, sink);
+}
+
+/// Start `listener_cmd`, then `talker_cmd companion` (both already pointed at
+/// one bus), and assert the listener's callbacks for data 9 to 17 as
+/// [`refused_companion_frames_arrive_in_order`] describes.
+fn companion_frames_in_order(
+    listener_cmd: std::process::Command,
+    mut talker_cmd: std::process::Command,
+    what: &str,
+    sink: bool,
+) {
     let mut listener =
         ManagedProcess::spawn_image(listener_cmd, format!("{what}-companion-listener"))
             .expect("start the companion listener");
@@ -994,11 +1031,7 @@ fn refused_companion_frames_arrive_in_order(
             Duration::from_secs(10),
         )
         .unwrap_or_else(|e| panic!("[{what}] companion listener did not start: {e:?}"));
-    let mut talker_cmd = Command::new(talker_path);
-    talker_cmd
-        .arg("companion")
-        .env("NROS_LOCATOR", &locator)
-        .env("RUST_LOG", "info");
+    talker_cmd.arg("companion").env("RUST_LOG", "info");
     let _talker = ManagedProcess::spawn_image(talker_cmd, "e2e-companion-talker")
         .expect("start the companion talker");
 
@@ -1085,6 +1118,7 @@ fn cases_bound_to_matrix_cells() {
             (P::Linux, L::Rust, R::Zenoh, W::Safety, K::Example),
             (P::Linux, L::C, R::Zenoh, W::Safety, K::Example),
             (P::Linux, L::Cpp, R::Zenoh, W::Safety, K::Example),
+            (P::Linux, L::C, R::Cyclonedds, W::Safety, K::Example),
         ],
     );
 }

@@ -340,6 +340,17 @@ impl FixtureVariant {
         self.0.env = e.join(",");
         self
     }
+
+    /// Add the row's authored cargo `features`, with its default features
+    /// off: a leaf that chooses its backend by feature, such as the E2E
+    /// talker's `cyclonedds` build (GitHub #7351).
+    pub fn with_features_only(mut self, features: &[&str]) -> Self {
+        let mut f: Vec<&str> = features.to_vec();
+        f.sort_unstable();
+        self.0.features = f.join(",");
+        self.0.no_default_features = true;
+        self
+    }
 }
 
 /// Selects by leaf dir and configuration rather than by a hand-spelled path —

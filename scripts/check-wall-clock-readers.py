@@ -63,6 +63,8 @@ WALL_CLOCK_READERS = {
         "received_timestamp, a stamp",
     "packages/rmw/xrce/nros-rmw-xrce/tests/received_timestamp.c":
         "tests that stamp",
+    "packages/rmw/cffi/src/lib.rs":
+        "a companion frame's age, judged against the sender's wall-clock stamp (GitHub #7351)",
     "packages/rmw/zenoh/nros-rmw-zenoh/src/shim/mod.rs":
         "received_timestamp, a stamp",
     "packages/rmw/zenoh/nros-rmw-zenoh/tests/zenoh_integration.rs":

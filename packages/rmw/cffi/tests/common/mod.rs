@@ -19,6 +19,11 @@
 
 use std::sync::{Mutex, MutexGuard};
 
+// GitHub #7351 -- the platform port. With `safety-e2e` this crate's take paths
+// read the port's wall clock to judge a companion frame's age, and an rlib
+// nothing names is dropped from the link, so every test binary names it here.
+use nros_platform_cffi as _;
+
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// Hold this for the whole test. A test that panics while holding it poisons

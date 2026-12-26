@@ -6,7 +6,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
-description = "E2E fault-injection talker fixture: publishes std_msgs/Int32 on /chatter every 200 ms with the zenoh backend's safety-e2e attach, and arms the fault named on its command line (corrupt, repeat, reorder or loss) for the sample with data 10, or (companion) publishes each sample only as an E2E companion frame, four of them broken. Cross-process publisher for tests/safety_e2e.rs, paired with safety-chatter-listener over zenohd."
+description = "E2E fault-injection talker fixture (zenoh, or Cyclone DDS for companion mode): publishes std_msgs/Int32 on /chatter every 200 ms with the zenoh backend's safety-e2e attach, and arms the fault named on its command line (corrupt, repeat, reorder or loss) for the sample with data 10, or (companion) publishes each sample only as an E2E companion frame, four of them broken. Cross-process publisher for tests/safety_e2e.rs, paired with safety-chatter-listener over zenohd."
 
 [[bin]]
 name = "e2e-fault-talker"
@@ -20,7 +20,7 @@ nros = { path = "../../../../api/nros", default-features = false, features = [
     "safety-e2e",
 ] }
 nros-platform-cffi = { path = "../../../../platform/nros-platform-cffi", features = ["posix-c-port"] }
-nros-rmw-zenoh = { path = "../../../../rmw/zenoh/nros-rmw-zenoh", default-features = false, features = [
+nros-rmw-zenoh = { path = "../../../../rmw/zenoh/nros-rmw-zenoh", optional = true, default-features = false, features = [
     "std",
     "platform-posix",
     "ros-humble",
@@ -31,11 +31,24 @@ nros-rmw-zenoh = { path = "../../../../rmw/zenoh/nros-rmw-zenoh", default-featur
     # Test fixture only: the fault hook (`nros_rmw_zenoh::e2e_fault`).
     "e2e-fault-injection",
 ] }
+# GitHub #7351 -- `companion` mode over Cyclone DDS (feature `cyclonedds`).
+nros-rmw-cyclonedds-sys = { path = "../../../../rmw/cyclonedds/nros-rmw-cyclonedds-sys", optional = true, features = [
+    "platform-posix",
+    "ros-humble",
+] }
 # The companion frame header (`companion` mode).
 nros-rmw = { path = "../../../../core/nros-rmw", default-features = false, features = ["safety-e2e"] }
 std_msgs = { path = "generated/std_msgs", default-features = false }  # nros-managed
 log = "0.4"
 env_logger = "0.11"
+
+[features]
+# The backend the talker publishes over. `zenoh` serves every mode; with
+# `cyclonedds` (GitHub #7351) only `companion` runs, since the fault modes
+# arm the zenoh backend's own injection hook.
+default = ["zenoh"]
+zenoh = ["dep:nros-rmw-zenoh"]
+cyclonedds = ["dep:nros-rmw-cyclonedds-sys"]
 
 [patch.crates-io]
 nros-core = { path = "../../../../core/nros-core" }

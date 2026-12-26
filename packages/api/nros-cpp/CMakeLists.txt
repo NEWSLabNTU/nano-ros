@@ -375,7 +375,10 @@ endif()
 # its `nros-rmw.toml` `[rmw.capabilities]`, and `nros_rmw_dispatch` reports the
 # set as `NROS_RMW_CAPABILITIES` — so a third-party backend offering `safety`
 # gets the define with no edit here.
-if(NROS_SAFETY_E2E AND "safety" IN_LIST NROS_RMW_CAPABILITIES)
+# GitHub #7351 — `e2e-companion` builds the same API on any backend: the
+# companion receiver runs in the runtime, so no backend carrier is asked for.
+if((NROS_SAFETY_E2E AND "safety" IN_LIST NROS_RMW_CAPABILITIES)
+   OR "e2e-companion" IN_LIST NROS_FEATURES)
     target_compile_definitions(nros-cpp-headers INTERFACE NROS_SAFETY_E2E)
 endif()
 

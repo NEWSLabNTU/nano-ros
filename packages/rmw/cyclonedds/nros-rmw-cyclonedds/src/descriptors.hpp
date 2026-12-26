@@ -9,13 +9,16 @@ namespace nros_rmw_cyclonedds {
 
 /**
  * The descriptor types the backend registers ON ITS OWN, whatever the image
- * declares: `graph.cpp`'s `ros_discovery_info` type. The table holds these on
+ * declares: `graph.cpp`'s `ros_discovery_info` type, and (GitHub #7351) the
+ * E2E companion message every companion topic carries, which the runtime
+ * subscribes to whatever types the image names. The table holds these on
  * top of `NROS_CYCLONEDDS_MAX_DESCRIPTOR_TYPES` (the image's types), and
  * `graph.cpp` looks its type up by this name, so a backend-owned type added
  * here is a row added to the table in the same edit.
  */
 constexpr const char *kBackendOwnDescriptorTypes[] = {
     "rmw_dds_common::msg::dds_::ParticipantEntitiesInfo_",
+    "std_msgs::msg::dds_::UInt8MultiArray_",
 };
 
 /**

@@ -1112,6 +1112,14 @@ status = 'Runtime'
 
 [[cell]]
 comment = '''
+// GitHub #7351 -- the C listener over Cyclone DDS, whose backend refuses
+// companion subscriptions: the C-backend layer verifies each frame.
+'''
+at = ["Linux", "C", "Cyclonedds", "Safety", "Example"]
+status = 'Runtime'
+
+[[cell]]
+comment = '''
 // A5 — `logging_smoke`. The RTOS smoke images open no executor, so the
 // RMW is nominal; their fixture rows record zenoh and the cells match.
 '''
