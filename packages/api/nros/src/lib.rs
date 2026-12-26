@@ -187,6 +187,11 @@ pub mod node;
 // `nros-metadata`, so the recording backend depends down on them rather than
 // up on this facade (GL-0016). Re-exported at their old paths.
 pub use nros_metadata::node_metadata;
+// The one seam for companion packages (RFC-0139 Q2): not a user API, and
+// not a general escape hatch. See the module's own documentation.
+#[cfg(feature = "rmw-cffi")]
+#[doc(hidden)]
+pub mod extension;
 /// Executor-backed component runtime.
 ///
 /// Binds [`Node`] / [`ExecutableNode`] to a live

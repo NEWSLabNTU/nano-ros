@@ -410,6 +410,7 @@ fn node_impl(input: TokenStream) -> TokenStream {
             { <#node_ty as ::nros::Component>::ENTITY_BOUNDS.action_servers },
             { <#node_ty as ::nros::Component>::ENTITY_BOUNDS.service_servers },
             { <#node_ty as ::nros::Component>::ENTITY_BOUNDS.timers },
+            { <#node_ty as ::nros::Component>::ENTITY_BOUNDS.extensions },
         > = ::nros::ComponentSlotStorage::new();
 
         // issue 2568 -- `params` / `n_params` carry the node's launch

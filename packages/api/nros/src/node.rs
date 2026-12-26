@@ -172,6 +172,11 @@ pub enum NodeDeclError {
     /// inventory missed this action; re-run `nros configure` so the metadata probe
     /// sees it.
     ActionsNotBuilt,
+    /// A callback name `on_callback` could not tell apart: an empty one handed
+    /// to a companion package, or a name a companion's entity (a device stage)
+    /// and another entity of the component both use, whichever registered
+    /// first.
+    InvalidCallbackName,
 }
 
 impl NodeDeclError {
@@ -230,6 +235,11 @@ impl NodeDeclError {
             Self::ExecutorFull => {
                 "executor callback table full — raise NROS_EXECUTOR_MAX_CBS \
                  (build-time, default 4)"
+            }
+            Self::InvalidCallbackName => {
+                "the callback name is empty, or another entity of this component \
+                 already uses it (a companion's entity, such as a device stage, and the \
+                 component's own entities may not share a name); give each its own"
             }
             Self::CellRegistryFull => {
                 "component cell registry full — raise the class's ENTITY_BOUNDS, \
@@ -343,6 +353,13 @@ pub struct EntityBounds {
     /// timer past this bound still registers and fires, it just cannot be
     /// controlled, and naming it answers [`NodeDeclError::UnknownTimer`].
     pub timers: usize,
+    /// Named entries a companion package files for this component, one per
+    /// entity it opens (a device stage, say). Sizes a small table (about
+    /// 64 B a row). 0 unless the class states it
+    /// ([`with_extensions`](Self::with_extensions)), in both
+    /// [`knob_caps`](Self::knob_caps) and [`exact`](Self::exact); one past the
+    /// bound is a loud registration error.
+    pub extensions: usize,
 }
 
 impl EntityBounds {
@@ -355,6 +372,9 @@ impl EntityBounds {
             action_clients: crate::config::MAX_CELL_ENTITIES,
             action_servers: crate::config::MAX_CELL_ENTITIES,
             timers: crate::config::MAX_CELL_ENTITIES,
+            // A class states its extensions: a table nothing uses would
+            // cost every image that never opens a device stage.
+            extensions: 0,
         }
     }
 
@@ -379,6 +399,7 @@ impl EntityBounds {
             action_clients,
             action_servers,
             timers: 0,
+            extensions: 0,
         }
     }
 
@@ -391,6 +412,18 @@ impl EntityBounds {
     /// ```
     pub const fn with_timers(self, timers: usize) -> Self {
         Self { timers, ..self }
+    }
+
+    /// These bounds with room for `extensions` companion entries: how many
+    /// entities a companion package opens for this component (each device
+    /// stage is one). [`exact`](Self::exact) states 0.
+    ///
+    /// ```ignore
+    /// const ENTITY_BOUNDS: nros::EntityBounds =
+    ///     nros::EntityBounds::exact(1, 0, 0, 0, 0).with_extensions(1);
+    /// ```
+    pub const fn with_extensions(self, extensions: usize) -> Self {
+        Self { extensions, ..self }
     }
 }
 
@@ -551,6 +584,18 @@ pub(crate) trait FrameSink {
         kind: CallbackEffectKind,
         entity_id: EntityId<'_>,
     ) -> NodeResult<()>;
+
+    /// The component's cell, for the extension seam (`crate::extension`).
+    /// `None` for a sink that runs nothing (the metadata probe).
+    fn extension_cell(&self) -> Option<&dyn crate::extension::ExtensionView>;
+
+    /// The component's cell for a `Copy` dispatcher, which holds it by
+    /// `'static` reference: only a cell placed in static storage has one.
+    fn extension_dispatch_cell(&self) -> NodeResult<&'static dyn crate::extension::ExtensionView>;
+
+    /// Declare an entity a companion package's event source stands for (a
+    /// device callback slot), for the metadata alone.
+    fn declare_extension_entity(&mut self, metadata: &mut EntityMetadata) -> NodeResult<()>;
 }
 
 /// The most nodes one component registration may create. A component
@@ -573,6 +618,78 @@ struct FrameNode {
 pub(crate) struct ComponentFrame<'a> {
     pub(crate) sink: &'a mut dyn FrameSink,
     nodes: Vec<FrameNode, MAX_FRAME_NODES>,
+    /// Every name an entity of this component declared, one [`NameRow`]
+    /// each: its own id and its callback name. The extension seam refuses a
+    /// callback name another entity uses.
+    names: Vec<NameRow, MAX_FRAME_NAMES>,
+    /// More names were declared than `names` holds, so a name check cannot be
+    /// answered.
+    names_overflowed: bool,
+}
+
+/// The most `(entity, name)` pairs one registration remembers for the
+/// extension seam's name check: 8 B each, on the stack of every component
+/// install for the length of `register`. An entity notes its id and its
+/// callback name, so 32 covers 16 entities with a callback name each, or 32
+/// whose callback name is their id. Past it, a stage's names cannot be
+/// checked and the stage is refused (logged, naming this bound); a component
+/// with no stage never asks.
+#[cfg(feature = "rmw-cffi")]
+pub(crate) const MAX_FRAME_NAMES: usize = 32;
+
+/// A name's 32-bit key for the frame's name check (FNV-1a 64, folded).
+#[cfg(feature = "rmw-cffi")]
+fn frame_name_key(name: &str) -> u32 {
+    let h = crate::node_runtime::timer_key(name);
+    (h ^ (h >> 32)) as u32
+}
+
+/// One `(owner entity, name, opened by a companion)` row of the frame's name
+/// table, packed into a `u64`: the owner's 32-bit key above, the name's key
+/// cut to 31 bits, and the companion bit at the bottom.
+#[cfg(feature = "rmw-cffi")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NameRow(u64);
+
+#[cfg(feature = "rmw-cffi")]
+impl NameRow {
+    const NAME_MASK: u32 = 0x7FFF_FFFF;
+
+    fn new(owner: u32, name: u32, extension: bool) -> Self {
+        Self(
+            (u64::from(owner) << 32)
+                | (u64::from(name & Self::NAME_MASK) << 1)
+                | u64::from(extension),
+        )
+    }
+
+    fn owner(self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+
+    /// Whether this row's name is `name`'s key (compared on its 31 bits).
+    fn names(self, name: u32) -> bool {
+        ((self.0 >> 1) as u32 & Self::NAME_MASK) == (name & Self::NAME_MASK)
+    }
+
+    fn extension(self) -> bool {
+        self.0 & 1 == 1
+    }
+}
+
+/// The frame could not remember every name, so a check of `entity`'s names
+/// cannot be answered: logged, naming the bound, and refused.
+#[cfg(feature = "rmw-cffi")]
+fn names_full(entity: &str) -> NodeDeclError {
+    nros_log::log_error!(
+        nros_log::get_logger("nros"),
+        "the names of `{}` cannot be checked: this component declared more names than \
+         one registration remembers ({} id and callback names). Declare fewer entities \
+         in this component, or split it.",
+        entity,
+        MAX_FRAME_NAMES
+    );
+    NodeDeclError::Metadata(NodeMetadataError::Capacity)
 }
 
 #[cfg(feature = "rmw-cffi")]
@@ -581,10 +698,88 @@ impl<'a> ComponentFrame<'a> {
         Self {
             sink,
             nodes: Vec::new(),
+            names: Vec::new(),
+            names_overflowed: false,
         }
     }
 
-    fn push(&mut self, exec_id: nros_node::executor::NodeId, stable: &str) -> NodeResult<()> {
+    /// Remember that the declared entity `id` uses its own id and, when it
+    /// has one, `callback` as names.
+    pub(crate) fn note_entity(&mut self, id: &str, callback: Option<&str>) {
+        self.note(id, callback, false);
+    }
+
+    /// [`note_entity`](Self::note_entity) for an entity a companion package
+    /// opened through the extension seam, which may name it more than once
+    /// (a dispatcher, then its metadata).
+    pub(crate) fn note_extension(&mut self, id: &str, callback: &str) {
+        self.note(id, Some(callback), true);
+    }
+
+    fn note(&mut self, id: &str, callback: Option<&str>, extension: bool) {
+        let owner = frame_name_key(id);
+        for name in core::iter::once(id).chain(callback) {
+            let row = NameRow::new(owner, frame_name_key(name), extension);
+            if !self.names.contains(&row) && self.names.push(row).is_err() {
+                self.names_overflowed = true;
+            }
+        }
+    }
+
+    /// Whether `id` names an entity the component declared itself, which a
+    /// companion's entity may not reuse. `Err` when the frame could not
+    /// remember every name, which a check must not guess at.
+    pub(crate) fn entity_declared(&self, id: &str) -> NodeResult<bool> {
+        if self.names_overflowed {
+            return Err(names_full(id));
+        }
+        let key = frame_name_key(id);
+        Ok(self
+            .names
+            .iter()
+            .any(|&r| r.owner() == key && r.names(key) && !r.extension()))
+    }
+
+    /// Refuse a component entity whose id or callback name a companion's
+    /// entity already claimed through the extension seam, so the check holds
+    /// whichever of the two registers first.
+    pub(crate) fn admit_entity(&self, id: &str, callback: Option<&str>) -> NodeResult<()> {
+        let claimed = |name: &str| {
+            let key = frame_name_key(name);
+            self.names.iter().any(|&r| r.extension() && r.names(key))
+        };
+        if claimed(id) || callback.is_some_and(claimed) {
+            return Err(NodeDeclError::InvalidCallbackName);
+        }
+        Ok(())
+    }
+
+    /// Whether an entity other than `owner` uses `name`. `Err` as
+    /// [`entity_declared`](Self::entity_declared).
+    pub(crate) fn name_used_by_other(&self, owner: &str, name: &str) -> NodeResult<bool> {
+        if self.names_overflowed {
+            return Err(names_full(owner));
+        }
+        let (owner, name) = (frame_name_key(owner), frame_name_key(name));
+        Ok(self
+            .names
+            .iter()
+            .any(|&r| r.names(name) && r.owner() != owner))
+    }
+
+    /// The stable id of the node this registration created last.
+    pub(crate) fn last_node_id(&self) -> NodeResult<MetadataString> {
+        self.nodes
+            .last()
+            .map(|n| n.stable.clone())
+            .ok_or(NodeDeclError::Metadata(NodeMetadataError::UnknownNode))
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        exec_id: nros_node::executor::NodeId,
+        stable: &str,
+    ) -> NodeResult<()> {
         self.nodes
             .push(FrameNode {
                 exec_id,
@@ -713,6 +908,18 @@ impl FrameSink for RecordSink<'_> {
     ) -> NodeResult<()> {
         self.recorder
             .record_callback_effect(callback_id, kind, entity_id)
+    }
+
+    fn extension_cell(&self) -> Option<&dyn crate::extension::ExtensionView> {
+        None
+    }
+
+    fn extension_dispatch_cell(&self) -> NodeResult<&'static dyn crate::extension::ExtensionView> {
+        Err(NodeDeclError::Runtime)
+    }
+
+    fn declare_extension_entity(&mut self, metadata: &mut EntityMetadata) -> NodeResult<()> {
+        self.recorder.create_entity(metadata.clone())
     }
 }
 
@@ -1050,6 +1257,16 @@ impl<'a> NodeContext<'a> {
         CallbackEffects {
             executor: self.executor,
             id,
+        }
+    }
+
+    /// The registration side of the one seam for companion packages
+    /// (`nros::extension`), not a user API and not a general escape hatch.
+    #[doc(hidden)]
+    pub fn __extension(&mut self) -> crate::extension::Registrar<'_> {
+        match frame_mut(self.executor) {
+            Ok(frame) => crate::extension::Registrar::from_frame(Some(&mut *self.executor), frame),
+            Err(_) => crate::extension::Registrar::none(Some(&mut *self.executor)),
         }
     }
 }
@@ -2315,7 +2532,16 @@ impl DeclarativeNode for crate::Node<'_, 'static> {
         if metadata.callback_group.is_none() {
             metadata.callback_group = frame.group_of(exec_id);
         }
-        frame.sink.create_entity(executor, metadata)
+        frame.admit_entity(
+            metadata.id.as_str(),
+            metadata.callback_id.as_ref().map(|c| c.as_str()),
+        )?;
+        frame.sink.create_entity(executor, metadata)?;
+        frame.note_entity(
+            metadata.id.as_str(),
+            metadata.callback_id.as_ref().map(|c| c.as_str()),
+        );
+        Ok(())
     }
 
     fn __executor_mut(&mut self) -> &mut crate::Executor<'static> {
@@ -2483,6 +2709,15 @@ pub trait PublisherResolver {
         let _ = (entity_id, request_cdr);
         Err(NodeDeclError::Runtime)
     }
+
+    /// The component cell, for the extension seam (`nros::extension`). The
+    /// default answers `None`: a resolver that is not a component cell has
+    /// no entries and runs no extension dispatch.
+    #[cfg(feature = "rmw-cffi")]
+    #[doc(hidden)]
+    fn __extension(&self) -> Option<crate::extension::CellRef<'_>> {
+        None
+    }
 }
 
 /// Why a service client's reply callback runs with no reply.
@@ -2637,9 +2872,41 @@ pub struct CallbackCtx<'a> {
     /// [`message_info`](Self::message_info). A reference, so a context that
     /// carries none costs one pointer.
     message_info: Option<&'a crate::MessageInfo>,
+    /// The opaque value an extension dispatch carries (`nros::extension`);
+    /// `None` for every other callback.
+    #[cfg(feature = "rmw-cffi")]
+    extension_payload: Option<crate::extension::Payload>,
+    /// Whether the callback read `extension_payload`.
+    #[cfg(feature = "rmw-cffi")]
+    extension_read: core::cell::Cell<bool>,
 }
 
 impl<'a> CallbackCtx<'a> {
+    /// The callback side of the one seam for companion packages
+    /// (`nros::extension`), not a user API and not a general escape hatch.
+    #[cfg(feature = "rmw-cffi")]
+    #[doc(hidden)]
+    pub fn __extension(&mut self) -> crate::extension::Call<'_> {
+        crate::extension::Call::new(
+            self.publishers.__extension(),
+            self.extension_payload,
+            Some(&self.extension_read),
+        )
+    }
+
+    /// Attach an extension dispatch's payload, unread.
+    #[cfg(feature = "rmw-cffi")]
+    pub(crate) fn set_extension_payload(&mut self, payload: crate::extension::Payload) {
+        self.extension_payload = Some(payload);
+        self.extension_read.set(false);
+    }
+
+    /// Whether the callback read the extension payload.
+    #[cfg(feature = "rmw-cffi")]
+    pub(crate) fn extension_payload_read(&self) -> bool {
+        self.extension_read.get()
+    }
+
     /// Build a callback context with no reply sink (timer / subscription).
     /// `payload` is the entity's raw CDR (empty slice for timers).
     pub fn new(payload: &'a [u8], publishers: &'a dyn PublisherResolver) -> Self {
@@ -2665,6 +2932,10 @@ impl<'a> CallbackCtx<'a> {
             action_result: None,
             no_reply: None,
             message_info: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_payload: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_read: core::cell::Cell::new(false),
         }
     }
 
@@ -2724,6 +2995,10 @@ impl<'a> CallbackCtx<'a> {
             action_result: None,
             no_reply: None,
             message_info: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_payload: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_read: core::cell::Cell::new(false),
         }
     }
 
@@ -2751,6 +3026,10 @@ impl<'a> CallbackCtx<'a> {
             deadline_missed: None,
             action_result: None,
             message_info: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_payload: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_read: core::cell::Cell::new(false),
             no_reply: None,
         }
     }
@@ -2790,6 +3069,10 @@ impl<'a> CallbackCtx<'a> {
             action_result: None,
             no_reply: None,
             message_info: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_payload: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_read: core::cell::Cell::new(false),
         }
     }
 
@@ -2823,6 +3106,10 @@ impl<'a> CallbackCtx<'a> {
             action_result: None,
             no_reply: None,
             message_info: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_payload: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_read: core::cell::Cell::new(false),
         }
     }
 
@@ -2855,6 +3142,10 @@ impl<'a> CallbackCtx<'a> {
             action_result: None,
             no_reply: None,
             message_info: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_payload: None,
+            #[cfg(feature = "rmw-cffi")]
+            extension_read: core::cell::Cell::new(false),
         }
     }
 
@@ -3629,6 +3920,15 @@ impl<'a> TickCtx<'a> {
 
     graph_query_forwarders!(graph_query);
 
+    /// The tick side of the one seam for companion packages
+    /// (`nros::extension`), not a user API and not a general escape hatch. A
+    /// tick carries no payload.
+    #[cfg(feature = "rmw-cffi")]
+    #[doc(hidden)]
+    pub fn __extension(&mut self) -> crate::extension::Call<'_> {
+        crate::extension::Call::new(self.publishers.__extension(), None, None)
+    }
+
     /// Thread the executor's volatile parameter store in (the tick
     /// driver holds the executor directly). No-op-equivalent when `None`.
     #[cfg(feature = "param-store")]
@@ -4312,6 +4612,21 @@ pub fn record_node_metadata_seeded_watching_prose<C: Component>(
 mod tests {
     use super::*;
     use crate::{CdrReader, CdrWriter, DeserError, SerError};
+
+    /// Every component install builds a frame on the stack, stage or not:
+    /// the name table it carries for the extension seam stays small.
+    #[cfg(feature = "rmw-cffi")]
+    #[test]
+    fn a_component_frame_stays_small() {
+        let frame = core::mem::size_of::<ComponentFrame<'static>>();
+        let nodes = core::mem::size_of::<Vec<FrameNode, MAX_FRAME_NODES>>();
+        let names = frame - nodes;
+        assert!(
+            names <= 8 * MAX_FRAME_NAMES + 48,
+            "the frame's name table costs {names} B (frame {frame} B): a row should be one u64"
+        );
+        const { assert!(MAX_FRAME_NAMES <= 32, "at most 32 rows") };
+    }
 
     #[derive(Debug, Clone, Copy, Default)]
     struct TestMsg;
