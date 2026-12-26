@@ -3715,8 +3715,8 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.zephyr_module_fixtures == 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    # Longest successful run measured 2026-12-26: 57 min (n=2: 33 and 57 min,
-    # runs 51935085552 and 51935768042). Twice that, so a stalled runner still
+    # Longest successful run measured 2026-12-26: 57 min (n=3: 33, 42 and 57 min,
+    # runs 51935085552, 51940057717 rerun, 51935768042). Twice that, so a stalled runner still
     # fails, while a cold run is not cut off: at 60 min run 51940057717 was
     # cancelled mid-build. Of the 57: 9 min the CLI, 8 min `just setup
     # zephyr`, 14 min `nros configure` of examples/workspaces/cpp, 6 min
