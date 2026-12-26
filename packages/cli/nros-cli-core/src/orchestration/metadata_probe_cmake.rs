@@ -1506,8 +1506,8 @@ fn components_last_announced<'a>(
 ) -> Vec<(&'a CmakeProbeOptions, Option<String>)> {
     let Some(pkg) = output
         .lines()
-        .filter_map(|l| l.split_once(PROBE_PACKAGE_MARKER).map(|(_, p)| p.trim()))
-        .last()
+        .rev()
+        .find_map(|l| l.split_once(PROBE_PACKAGE_MARKER).map(|(_, p)| p.trim()))
     else {
         return Vec::new();
     };
