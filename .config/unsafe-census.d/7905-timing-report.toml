@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 1
+reason = "The timing probe test adds a second fake cycle reader, a 32-bit one (an unsafe extern C fn, as the CycleReader type requires), to cover a counter that wraps inside a bracket."

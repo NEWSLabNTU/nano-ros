@@ -1,0 +1,5 @@
+{
+  "key": "c:print_timing_report",
+  "verdict": "extension",
+  "why": "GitHub #7905 -- `rclc_print_timing_report()`: prints the executor timing probe's table (`pass-timing-probe`) on demand, for an image that never stops its executor; it reads without resetting and is safe from any task. rclc has no executor timing probe; ungated, answering 0 when the probe is not built in."
+}

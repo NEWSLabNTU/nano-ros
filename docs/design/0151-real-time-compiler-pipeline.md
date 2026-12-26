@@ -380,9 +380,11 @@ The two executor overheads, the contract-monitor check (`monitor_check_us`) and 
 (`[pass_chores]`), are measured by the executor itself rather than by a separate benchmark, because their cost
 depends on what the executor holds. With the `pass-timing-probe` feature (on `nros`, `nros-c` and `nros-cpp`), every
 pass brackets both with a counter: the platform clock, or a cycle counter the board installs through
-`nros::pass_probe::set_cycle_reader`. The probe keeps the least and greatest reading per executor shape, and
-prints them as `NROS_TIMING_V1` lines when the executor closes. The same writer
-(`scripts/bench/timing-log-to-profile.py`) turns them into the profile's terms (GitHub #7830).
+`nros::pass_probe::set_cycle_reader`, stating its width so that a narrow counter's differences are taken
+modulo its wrap. The probe keeps the least and greatest reading per executor shape, and prints them as
+`NROS_TIMING_V1` lines when the executor closes, or on demand (`rclc_print_timing_report`), for an image that
+never stops its executor. The same writer (`scripts/bench/timing-log-to-profile.py`) turns them into the
+profile's terms (GitHub #7830, #7905).
 
 ### D10 — Inspection and visualisation, in the views real-time engineers already use
 

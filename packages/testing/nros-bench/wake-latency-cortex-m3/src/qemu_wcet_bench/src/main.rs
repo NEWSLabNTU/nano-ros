@@ -29,7 +29,8 @@ use qemu_wcet_bench::{
 use nros_board_mps2_an385_freertos::{Mps2An385, println};
 
 /// DWT-backed cycle reader exposed via `extern "C"` so the probe's
-/// `set_cycle_reader` install accepts it; widened to `u64` for uniform storage.
+/// `set_cycle_reader` install accepts it; the raw 32-bit count, widened to
+/// `u64` (the probe takes deltas modulo 2^32).
 unsafe extern "C" fn dwt_cycle_reader() -> u64 {
     clock_cycles() as u64
 }
@@ -42,7 +43,7 @@ extern "C" fn main() -> ! {
     CycleCounter::enable();
     // Phase 141.B.2 — install the cycle reader so the probe's on_wake /
     // on_dispatch hooks have a time source.
-    wake_probe::set_cycle_reader(Some(dwt_cycle_reader));
+    wake_probe::set_cycle_reader(Some((dwt_cycle_reader, SYSTEM_CORE_CLOCK_HZ as u64, 32)));
 
     // Phase 313 (#0243/#0317) — no-session boot wrapper (scheduler + bringup, no
     // board `Executor::open`); this image opens its OWN executor below.

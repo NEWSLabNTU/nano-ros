@@ -2,5 +2,5 @@
   "key": "rust:set_cycle_reader",
   "unextracted": "behind the `pass-timing-probe` feature, which the extraction does not enable",
   "verdict": "extension",
-  "why": "GitHub #7830 -- `nros::pass_probe::set_cycle_reader(Some((reader, clock_hz)))`, the Rust spelling of `c:set_timing_cycle_reader`. rclrs has no executor timing probe."
+  "why": "GitHub #7830 -- `nros::pass_probe::set_cycle_reader(Some((reader, clock_hz, bits)))`, the Rust spelling of `c:set_timing_cycle_reader`. rclrs has no executor timing probe."
 }

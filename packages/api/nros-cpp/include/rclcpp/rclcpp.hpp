@@ -148,14 +148,25 @@ inline Result trace_marker(uint32_t id, uint32_t arg) {
 }
 
 /// Give the executor's timing probe a cycle counter: `reader` counts at
-/// `clock_hz`; `nullptr` goes back to the platform clock. Call before the
-/// executor spins. On a tick-based kernel (FreeRTOS at 1 kHz) the platform
-/// clock reads 0 or one tick, so install the CPU's counter; on a Cortex-R52
-/// that is PMCCNTR at the core clock (see `rclc_set_timing_cycle_reader` for
-/// the enable sequence). Returns `ErrorCode::NotAllowed` in a build without
-/// the `pass-timing-probe` feature, where it does nothing.
-inline Result set_timing_cycle_reader(uint64_t (*reader)(void), uint64_t clock_hz) {
-    return Result(nros_cpp_set_timing_cycle_reader(reader, clock_hz));
+/// `clock_hz` and is `bits` wide (it returns its raw count; the probe takes
+/// differences modulo 2^bits); `nullptr` goes back to the platform clock.
+/// Call before the executor spins. On a tick-based kernel (FreeRTOS at 1 kHz)
+/// the platform clock reads 0 or one tick, so install the CPU's counter; on a
+/// Cortex-R52 that is the 32-bit PMCCNTR at the core clock (see
+/// `rclc_set_timing_cycle_reader` for the enable sequence). Returns
+/// `ErrorCode::NotAllowed` in a build without the `pass-timing-probe`
+/// feature, where it does nothing.
+inline Result set_timing_cycle_reader(uint64_t (*reader)(void), uint64_t clock_hz, uint32_t bits) {
+    return Result(nros_cpp_set_timing_cycle_reader(reader, clock_hz, bits));
+}
+
+/// Print the timing probe's table now, through the `nros` logger, for an
+/// image that never stops its executor (it also prints when the first
+/// executor closes). Safe from any task; it reads the counters and does not
+/// reset them. Returns `ErrorCode::NotAllowed` in a build without the
+/// `pass-timing-probe` feature, where it does nothing.
+inline Result print_timing_report() {
+    return Result(nros_cpp_print_timing_report());
 }
 
 /// Register a callback to run BEFORE the global session's entities are torn

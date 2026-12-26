@@ -71,15 +71,45 @@ pub type CycleReader = unsafe extern "C" fn() -> u64;
 /// store as `*mut ()` and `transmute` on read.
 static CYCLE_READER: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
-/// Install the cycle reader. Call once at app startup before
-/// any wake fires. Passing `None` disables the probe (probe
-/// hooks become no-ops on the next call).
-pub fn set_cycle_reader(reader: Option<CycleReader>) {
+/// `2^bits - 1` of the installed reader.
+static CYCLE_MASK: AtomicU64 = AtomicU64::new(u64::MAX);
+/// The installed reader's rate, Hz.
+static CYCLE_HZ: AtomicU64 = AtomicU64::new(0);
+
+/// Install the cycle reader, counting at `clock_hz` and `bits` wide: the
+/// same shape as `pass_probe::set_cycle_reader`, so one board counter feeds
+/// both probes. A narrow reader returns its raw count and each delta is
+/// taken modulo `2^bits` (`bits` of 0 or 64 and above mean 64); a delta must
+/// be shorter than one wrap of the counter (`2^bits / clock_hz` seconds).
+/// Call once at app startup before any wake fires. Passing `None` disables
+/// the probe (probe hooks become no-ops on the next call).
+pub fn set_cycle_reader(reader: Option<(CycleReader, u64, u32)>) {
     let ptr = match reader {
-        Some(f) => f as *mut (),
+        Some((f, hz, bits)) => {
+            CYCLE_HZ.store(hz, Ordering::Relaxed);
+            CYCLE_MASK.store(
+                if bits == 0 || bits >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << bits) - 1
+                },
+                Ordering::Relaxed,
+            );
+            f as *mut ()
+        }
         None => core::ptr::null_mut(),
     };
     CYCLE_READER.store(ptr, Ordering::Release);
+}
+
+/// The installed reader's rate, Hz (0 when none is installed), for
+/// converting the drained deltas.
+pub fn reader_hz() -> u64 {
+    if CYCLE_READER.load(Ordering::Acquire).is_null() {
+        0
+    } else {
+        CYCLE_HZ.load(Ordering::Relaxed)
+    }
 }
 
 #[inline]
@@ -131,12 +161,10 @@ pub fn on_dispatch() {
     if t0 == 0 {
         return;
     }
-    // wrapping_sub handles the 32-bit DWT CYCCNT wrap when the
-    // reader is `clock_cycles`. For ns / u64-monotonic readers
-    // the wrap is irrelevant (u64 never wraps on practical
-    // runs). Either way, the resulting delta is unsigned by
-    // contract.
-    let delta = t1.wrapping_sub(t0);
+    // Modulo the reader's width: a 32-bit DWT CYCCNT that wraps between
+    // the two reads still gives the right delta. A 64-bit wrapping_sub
+    // alone does not (it would read a wrap as ~2^64).
+    let delta = t1.wrapping_sub(t0) & CYCLE_MASK.load(Ordering::Relaxed);
     let idx = WRITE_IDX.fetch_add(1, Ordering::Relaxed) as usize % PROBE_SAMPLE_CAP;
     SAMPLES[idx].store(delta, Ordering::Relaxed);
 }

@@ -17,7 +17,8 @@ reads those lines plus the run record the harness wrote, and writes
 # Log lines (tab-separated)
 
     NROS_TIMING_V1  condition  <key>  <value>     key: cpu, clock_hz, kernel,
-                                                  counter_valid (0/1), tick_us
+                                                  counter_valid (0/1), tick_us,
+                                                  counter_bits, wrap_safe (0/1)
     NROS_TIMING_V1  term  <term>  <min_cycles>  <max_cycles>  <iterations>
 
 `<term>` is one of the profile's overheads: release, scheduling,
@@ -51,6 +52,9 @@ seen, never a fit through the middle.
   * **A dead counter** (`counter_valid 0`): zero is the most optimistic value
     an overhead can take, so a counter that never advanced must not read as
     "free".
+  * **A reading near the counter's wrap** (`wrap_safe 0`): a narrow counter's
+    differences are taken modulo its wrap, so a bracket longer than one wrap
+    reads as a short one, and a reading past half a wrap cannot be trusted.
   * **No clock rate:** cycles convert to microseconds only through one, and
     inventing a plausible rate manufactures the fact.
   * **No measured term**, a malformed line, an unknown term or condition, or
@@ -83,7 +87,7 @@ TERMS = (
     # realized FTTI check charges it to a detection. Not a kernel overhead.
     "monitor_check",
 )
-CONDITIONS = ("cpu", "clock_hz", "kernel", "counter_valid", "tick_us")
+CONDITIONS = ("cpu", "clock_hz", "kernel", "counter_valid", "tick_us", "counter_bits", "wrap_safe")
 RUN_FIELDS = ("run", "board", "runner", "commit", "build", "load")
 
 # The profile the self-test writes, parsed by the Rust profile type's own test
@@ -221,6 +225,11 @@ def build(conditions, terms, record, name):
         )
     if conditions.get("counter_valid") != "1":
         raise Refused("the cycle counter did not advance (`counter_valid` is not 1)")
+    if conditions.get("wrap_safe") == "0":
+        raise Refused(
+            "a reading is past half the counter's wrap (`wrap_safe 0`): a bracket longer "
+            "than one wrap reads as a short one, so the readings are not trusted"
+        )
     try:
         clock_hz = int(conditions.get("clock_hz", ""))
     except ValueError:
@@ -359,6 +368,8 @@ def self_test(quiet=False):
             "a dead counter")
     refused(SAMPLE_LOG.replace("clock_hz\t25000000", "clock_hz\t0"), SAMPLE_RECORD,
             "no clock rate")
+    refused(SAMPLE_LOG + f"\n{MARKER}\tcondition\twrap_safe\t0", SAMPLE_RECORD,
+            "a reading near the counter's wrap")
     refused("\n".join(l for l in SAMPLE_LOG.splitlines() if "\tterm\t" not in l),
             SAMPLE_RECORD, "no measured term")
     for f in RUN_FIELDS:
@@ -375,6 +386,8 @@ def self_test(quiet=False):
     probe_log = "\n".join([
         f"{MARKER}\tcondition\tclock_hz\t1000000000",
         f"{MARKER}\tcondition\tcounter_valid\t1",
+        f"{MARKER}\tcondition\tcounter_bits\t64",
+        f"{MARKER}\tcondition\twrap_safe\t1",
         f"{MARKER}\tterm\tmonitor_check\t300\t2500\t900",
         f"{MARKER}\tshape\tmonitor_check\t0\t300\t400\t300",
         f"{MARKER}\tshape\tmonitor_check\t4\t900\t2500\t600",

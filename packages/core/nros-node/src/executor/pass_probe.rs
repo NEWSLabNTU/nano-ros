@@ -23,6 +23,18 @@
 //! the platform clock are worth is per port: on a port whose clock is the
 //! kernel tick, install a cycle counter, or every reading is 0 or one tick.
 //!
+//! A reader may be narrower than 64 bits (a 32-bit PMCCNTR or DWT CYCCNT):
+//! its width is installed with it, and every difference is taken modulo
+//! 2^width, so a raw narrow count needs no extension in software. That is
+//! correct only while a bracket is shorter than one wrap of the counter
+//! (`2^width / clock_hz`: 4.29 s for 32 bits at 1 GHz), and a bracket
+//! longer than that reads as a short one. The report therefore states the
+//! counter's width, and `wrap_safe 0` when any reading exceeds half a wrap,
+//! which the profile writer refuses.
+//!
+//! The table prints when the first executor closes, or on demand with
+//! [`log_report`] (an image that never stops its executor), from any task.
+//!
 //! A reading is a high-water mark over the passes the run made, not a bound.
 //! Off by default: without the feature the hooks compile out.
 
@@ -44,6 +56,9 @@ pub const MAX_SHAPES: usize = 8;
 
 static READER: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 static CLOCK_HZ: AtomicU64 = AtomicU64::new(0);
+/// `2^width - 1` of the installed reader; all ones for a 64-bit one and
+/// for the platform clock.
+static MASK: AtomicU64 = AtomicU64::new(u64::MAX);
 static REPORTED: AtomicBool = AtomicBool::new(false);
 static DROPPED_SHAPES: AtomicU64 = AtomicU64::new(0);
 
@@ -92,20 +107,38 @@ static MONITOR: [Stat; MAX_ROWS + 1] = [const { Stat::new() }; MAX_ROWS + 1];
 static SHAPE_KEYS: [AtomicU64; MAX_SHAPES] = [const { AtomicU64::new(0) }; MAX_SHAPES];
 static CHORES: [Stat; MAX_SHAPES] = [const { Stat::new() }; MAX_SHAPES];
 
-/// Install a cycle counter counting at `clock_hz`, in place of the platform
-/// clock. Call before the executor spins. `None` goes back to the platform
-/// clock.
-pub fn set_cycle_reader(reader: Option<(CycleReader, u64)>) {
+/// Install a cycle counter counting at `clock_hz`, `bits` wide, in place of
+/// the platform clock. Call before the executor spins. A reader narrower
+/// than 64 bits returns its raw count; the probe takes each difference
+/// modulo `2^bits` (`bits` of 0 or 64 and above mean 64). `None` goes back to
+/// the platform clock.
+pub fn set_cycle_reader(reader: Option<(CycleReader, u64, u32)>) {
     match reader {
-        Some((f, hz)) => {
+        Some((f, hz, bits)) => {
             CLOCK_HZ.store(hz, Ordering::Relaxed);
+            MASK.store(width_mask(bits), Ordering::Relaxed);
             READER.store(f as *mut (), Ordering::Release);
         }
         None => {
             READER.store(core::ptr::null_mut(), Ordering::Release);
             CLOCK_HZ.store(0, Ordering::Relaxed);
+            MASK.store(u64::MAX, Ordering::Relaxed);
         }
     }
+}
+
+fn width_mask(bits: u32) -> u64 {
+    if bits == 0 || bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    }
+}
+
+/// The time between two readings, modulo the reader's width.
+#[inline]
+fn elapsed(t0: u64, t1: u64) -> u64 {
+    t1.wrapping_sub(t0) & MASK.load(Ordering::Relaxed)
 }
 
 #[cfg(feature = "rmw-cffi")]
@@ -152,7 +185,7 @@ pub(crate) fn now() -> Option<u64> {
 #[inline]
 pub(crate) fn monitor_done(t0: Option<u64>, rows: usize) {
     if let (Some(t0), Some(t1)) = (t0, now()) {
-        MONITOR[rows.min(MAX_ROWS)].record(t1.wrapping_sub(t0));
+        MONITOR[rows.min(MAX_ROWS)].record(elapsed(t0, t1));
     }
 }
 
@@ -167,17 +200,17 @@ pub(crate) fn chores_done(t0: Option<u64>, entries: usize, capacity: usize) {
     for (slot, stat) in SHAPE_KEYS.iter().zip(CHORES.iter()) {
         let k = slot.load(Ordering::Acquire);
         if k == key {
-            stat.record(t1.wrapping_sub(t0));
+            stat.record(elapsed(t0, t1));
             return;
         }
         if k == 0 {
             match slot.compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => {
-                    stat.record(t1.wrapping_sub(t0));
+                    stat.record(elapsed(t0, t1));
                     return;
                 }
                 Err(other) if other == key => {
-                    stat.record(t1.wrapping_sub(t0));
+                    stat.record(elapsed(t0, t1));
                     return;
                 }
                 Err(_) => continue,
@@ -195,6 +228,8 @@ pub const MARKER: &str = "NROS_TIMING_V1";
 /// ```text
 /// NROS_TIMING_V1  condition  clock_hz       <hz>
 /// NROS_TIMING_V1  condition  counter_valid  0|1
+/// NROS_TIMING_V1  condition  counter_bits   <bits>
+/// NROS_TIMING_V1  condition  wrap_safe      0|1
 /// NROS_TIMING_V1  term       monitor_check  <min> <max> <n>        (over every row count)
 /// NROS_TIMING_V1  shape      monitor_check  <rows> <min> <max> <n>
 /// NROS_TIMING_V1  shape      pass_chores    <entries> <capacity> <min> <max> <n>
@@ -202,7 +237,9 @@ pub const MARKER: &str = "NROS_TIMING_V1";
 ///
 /// Fields are tab-separated, counts in counter units. `counter_valid` is 0
 /// when the counter never moved across any bracket, so a dead counter cannot
-/// read as free. Prints nothing when nothing was measured.
+/// read as free. `wrap_safe` is 0 when a reading exceeds half the counter's
+/// wrap, where a bracket longer than a wrap cannot be told from a short one.
+/// Prints nothing when nothing was measured.
 pub fn report(mut emit: impl FnMut(core::fmt::Arguments<'_>)) {
     let Some(hz) = clock_hz() else { return };
     let rows: heapless::Vec<(usize, (u64, u64, u64)), { MAX_ROWS + 1 }> = MONITOR
@@ -226,6 +263,20 @@ pub fn report(mut emit: impl FnMut(core::fmt::Arguments<'_>)) {
     emit(format_args!(
         "{MARKER}\tcondition\tcounter_valid\t{}",
         u8::from(moved)
+    ));
+    let mask = MASK.load(Ordering::Relaxed);
+    let bits = 64 - mask.leading_zeros();
+    let worst = rows
+        .iter()
+        .map(|(_, v)| v.1)
+        .chain(shapes.iter().map(|(_, v)| v.1))
+        .max()
+        .unwrap_or(0);
+    let wrap_safe = worst <= mask / 2;
+    emit(format_args!("{MARKER}\tcondition\tcounter_bits\t{bits}"));
+    emit(format_args!(
+        "{MARKER}\tcondition\twrap_safe\t{}",
+        u8::from(wrap_safe)
     ));
     if let Some((mn, mx, n)) = rows
         .iter()
@@ -251,6 +302,12 @@ pub fn report(mut emit: impl FnMut(core::fmt::Arguments<'_>)) {
             "{MARKER}\tshape\tpass_chores\t{entries}\t{capacity}\t{mn}\t{mx}\t{n}"
         ));
     }
+    if !wrap_safe {
+        emit(format_args!(
+            "pass-timing-probe: a reading of {worst} counts is more than half the {bits}-bit counter's wrap ({} counts at {hz} Hz); a bracket longer than one wrap reads as a short one, so these readings are not trusted",
+            mask as u128 + 1
+        ));
+    }
     let dropped = DROPPED_SHAPES.load(Ordering::Relaxed);
     if dropped > 0 {
         emit(format_args!(
@@ -259,16 +316,23 @@ pub fn report(mut emit: impl FnMut(core::fmt::Arguments<'_>)) {
     }
 }
 
-/// [`report`] through the `nros` logger, once per process: the first
-/// executor to close prints, so an image with several does not print the
-/// same table twice.
+/// [`report`] through the `nros` logger, now. For an image that never
+/// stops its executor. Safe from any task: it only reads the probe's atomic
+/// counters, and it does not reset them, so readings stay high-water marks
+/// over the whole run and the report at close still prints.
+pub fn log_report() {
+    report(|line| {
+        nros_log::log_info!(nros_log::get_logger("nros"), "{line}");
+    });
+}
+
+/// [`log_report`], once per process: the first executor to close prints, so
+/// an image with several does not print the same table twice.
 pub(crate) fn report_once() {
     if REPORTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    report(|line| {
-        nros_log::log_info!(nros_log::get_logger("nros"), "{line}");
-    });
+    log_report();
 }
 
 /// Forget every reading and allow the next [`report_once`]. For tests.
@@ -295,6 +359,10 @@ mod tests {
     unsafe extern "C" fn fake() -> u64 {
         FAKE.load(Ordering::Relaxed)
     }
+    // A 32-bit counter: the low word of the fake one.
+    unsafe extern "C" fn fake32() -> u64 {
+        FAKE.load(Ordering::Relaxed) & 0xffff_ffff
+    }
 
     fn bracket(cost: u64, f: impl FnOnce(Option<u64>)) {
         let t0 = now();
@@ -313,7 +381,7 @@ mod tests {
     #[test]
     fn the_probe_keeps_each_shapes_least_and_greatest_reading_and_prints_them() {
         clear_for_test();
-        set_cycle_reader(Some((fake, 25_000_000)));
+        set_cycle_reader(Some((fake, 25_000_000, 64)));
         assert!(lines().is_empty(), "nothing measured prints nothing");
 
         for cost in [40, 90, 60] {
@@ -329,6 +397,8 @@ mod tests {
         let want = [
             "NROS_TIMING_V1\tcondition\tclock_hz\t25000000",
             "NROS_TIMING_V1\tcondition\tcounter_valid\t1",
+            "NROS_TIMING_V1\tcondition\tcounter_bits\t64",
+            "NROS_TIMING_V1\tcondition\twrap_safe\t1",
             "NROS_TIMING_V1\tterm\tmonitor_check\t40\t500\t4",
             "NROS_TIMING_V1\tshape\tmonitor_check\t2\t40\t90\t3",
             // Rows past the table fold into its last bucket.
@@ -361,9 +431,47 @@ mod tests {
             "{out:?}"
         );
 
-        // `report_once` prints for the first executor to close only.
+        // A raw 32-bit counter that wraps inside a bracket still reads the
+        // bracket's length: the difference is taken modulo 2^32.
         clear_for_test();
-        assert!(!REPORTED.load(Ordering::Relaxed));
+        set_cycle_reader(Some((fake32, 800_000_000, 32)));
+        FAKE.store((1u64 << 32) - 100, Ordering::Relaxed);
+        bracket(250, |t0| chores_done(t0, 1, 4));
+        assert!(
+            lines().contains(&String::from(
+                "NROS_TIMING_V1\tshape\tpass_chores\t1\t4\t250\t250\t1"
+            )),
+            "{:?}",
+            lines()
+        );
+        assert!(lines().contains(&String::from("NROS_TIMING_V1\tcondition\tcounter_bits\t32")));
+        // A reading past half the wrap is flagged: a longer bracket would
+        // read as a short one.
+        bracket(1u64 << 31 | 5, |t0| chores_done(t0, 2, 4));
+        let out = lines();
+        assert!(
+            out.contains(&String::from("NROS_TIMING_V1\tcondition\twrap_safe\t0")),
+            "{out:?}"
+        );
+        assert!(out.iter().any(|l| l.contains("not trusted")), "{out:?}");
+        set_cycle_reader(Some((fake, 25_000_000, 64)));
+
+        // The on-demand report reads without resetting and leaves the
+        // report at close to print; `report_once` prints for the first
+        // executor to close only.
+        clear_for_test();
+        bracket(30, |t0| monitor_done(t0, 1));
+        log_report();
+        assert!(
+            !REPORTED.load(Ordering::Relaxed),
+            "on demand is not the close report"
+        );
+        assert!(
+            lines().contains(&String::from(
+                "NROS_TIMING_V1\tshape\tmonitor_check\t1\t30\t30\t1"
+            )),
+            "the on-demand report reset nothing"
+        );
         report_once();
         assert!(REPORTED.load(Ordering::Relaxed));
         set_cycle_reader(None);

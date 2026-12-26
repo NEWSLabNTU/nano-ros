@@ -4760,29 +4760,21 @@ NROS_PUBLIC void rclc_trace_set_timer_every(uint8_t handle, uint16_t every);
 NROS_PUBLIC rcl_ret_t rclc_trace_marker(uint32_t id, uint32_t arg);
 
 /**
- * Install `reader` as the counter the executor's timing probe reads, counting
- * at `clock_hz`; `NULL` goes back to the platform clock.
+ * Install `reader` as the counter the executor's timing probe reads,
+ * counting at `clock_hz` and `bits` wide; `NULL` goes back to the platform
+ * clock.
  *
  * Without a reader the probe reads the platform clock
  * (`nros_platform_clock_ns`). On a port whose clock is the kernel tick, such
  * as FreeRTOS at 1 kHz, every reading is then 0 or one tick, so install the
  * CPU's cycle counter instead, before the executor spins. On a Cortex-R52 the
- * counter is PMCCNTR, counting at the CPU clock:
+ * counter is PMCCNTR, 32 bits, counting at the CPU clock:
  *
  * ```c
- * // Extend the 32-bit PMCCNTR to 64 bits: the probe subtracts 64-bit
- * // readings, so a reader must not wrap inside one bracket. Called only
- * // from the executor's thread; a wrap missed while idle shifts the high
- * // word between brackets, never inside one.
  * static uint64_t read_pmccntr(void) {
- *     static uint32_t last, high;
  *     uint32_t c;
  *     __asm__ volatile("mrc p15, 0, %0, c9, c13, 0" : "=r"(c)); // PMCCNTR
- *     if (c < last) {
- *         high++;
- *     }
- *     last = c;
- *     return ((uint64_t)high << 32) | c;
+ *     return c;
  * }
  *
  * static void enable_pmccntr(void) {
@@ -4793,12 +4785,16 @@ NROS_PUBLIC rcl_ret_t rclc_trace_marker(uint32_t id, uint32_t arg);
  * }
  *
  * enable_pmccntr();
- * rclc_set_timing_cycle_reader(read_pmccntr, 800000000u); // the core's Hz
+ * rclc_set_timing_cycle_reader(read_pmccntr, 800000000u, 32); // Hz, bits
  * ```
  *
- * The reader must return a count that does not wrap within one reading:
- * a 64-bit counter, or a narrower one extended in software as above. A
- * 32-bit PMCCNTR wraps about every 5 s at 800 MHz.
+ * A reader returns its raw count: the probe takes each difference modulo
+ * `2^bits`, so a 32-bit counter needs no extension in software (`bits` of 0
+ * or 64 and above mean 64). That is correct only while a reading spans
+ * less than one wrap (`2^bits / clock_hz`; a 32-bit PMCCNTR wraps about
+ * every 5.4 s at 800 MHz), since a longer one reads as a short one. The
+ * report states the counter's width, and `wrap_safe 0` when a reading
+ * passes half a wrap, which the profile writer refuses.
  *
  * Returns 1 when the probe is built in (`pass-timing-probe`), 0 when it is
  * not, in which case the call does nothing.
@@ -4806,10 +4802,28 @@ NROS_PUBLIC rcl_ret_t rclc_trace_marker(uint32_t id, uint32_t arg);
  * # Safety
  * `reader` must be a valid function pointer with this C ABI, or `NULL`. It
  * is called on every pass of every executor, from each executor's own
- * thread, so it must be re-entrant, must not block and must not unwind. It
+ * task, so it must be re-entrant, must not block and must not unwind. It
  * must remain valid until it is replaced or cleared.
  */
-NROS_PUBLIC int32_t rclc_set_timing_cycle_reader(uint64_t (*reader)(void), uint64_t clock_hz);
+NROS_PUBLIC
+int32_t rclc_set_timing_cycle_reader(uint64_t (*reader)(void),
+                                     uint64_t clock_hz,
+                                     uint32_t bits);
+
+/**
+ * Print the timing probe's table now, through the `nros` logger, as the
+ * `NROS_TIMING_V1` lines `scripts/bench/timing-log-to-profile.py` reads.
+ *
+ * The table also prints when the first executor closes; this is for an
+ * image that never stops its executor. Safe to call from any task: it only
+ * reads the probe's counters, and it does not reset them, so readings stay
+ * high-water marks over the whole run and the report at close still prints.
+ * Prints nothing while nothing has been measured.
+ *
+ * Returns 1 when the probe is built in (`pass-timing-probe`), 0 when it is
+ * not, in which case the call does nothing.
+ */
+NROS_PUBLIC int32_t rclc_print_timing_report(void);
 
 /**
  * Register a custom transport vtable.
