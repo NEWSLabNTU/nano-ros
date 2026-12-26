@@ -22,6 +22,10 @@
 //! - **Using a device** (a node): open a [`Worker`] on an executor, then a
 //!   [`Stage`] that submits jobs to it and receives their results, or a
 //!   [`Source`] that delivers each item the device produces.
+//! - **Using a device from a component** (`nros::Component`): open the worker
+//!   with [`worker`] and a named stage with [`stage`] in `register`, read each
+//!   result in `on_callback` with [`result`], and submit by stage name with
+//!   [`submit_for_name`] from a callback or `tick`.
 //!
 //! # What this crate keeps
 //!
@@ -34,6 +38,7 @@
 //! [`conformance`] checks the rules every port keeps, against any handle.
 #![no_std]
 
+mod component;
 pub mod conformance;
 mod error;
 mod handle;
@@ -41,6 +46,9 @@ pub mod mock;
 mod port;
 mod runtime;
 
+#[doc(hidden)]
+pub use component::__unread_results;
+pub use component::{result, stage, submit_for_name, worker};
 pub use error::DeviceError;
 pub use handle::{SourceHandle, WorkerHandle};
 pub use nros_node::executor::{Completion, CompletionCell};

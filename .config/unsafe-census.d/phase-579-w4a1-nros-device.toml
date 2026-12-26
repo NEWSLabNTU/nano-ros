@@ -5,8 +5,8 @@
 crate = "nros-device"
 kind = "block"
 from = 0
-delta = 29
-reason = "phase-579 W4a-1: the new nros-device crate (device handle, port and runtime)"
+delta = 33
+reason = "phase-579 W4a-1: the new nros-device crate (device handle, port and runtime). Four of the blocks are RFC-0139 R2's component stage route (nros_device::{stage, result, submit_for_name}): the stage's closure calls the extension Dispatcher::dispatch, and it is registered on the executor Registrar::executor returned and runs only from that executor's spin, so the component cell is alive, and its payload is a KIND_DEVICE_RESULT pointing at its own Delivery, which lives for the dispatch (dispatch's contract reserves that kind for this Delivery); result reads a KIND_DEVICE_RESULT payload as that Delivery, which the contract makes the only thing that kind may point at; submit_for_name rebuilds the stage from its filed record, the &'static WorkerHandle<C> it opened (matched to C by class key) and its Completion, whose executor is alive while a callback or tick context exists."
 
 [[change]]
 crate = "nros-device"
