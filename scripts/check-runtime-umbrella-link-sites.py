@@ -41,6 +41,17 @@ WHAT IS ENFORCED
     The count is pinned so a NEW private site has to come here and read that,
     rather than being copied from a neighbour.
 
+  * GitHub #7870 -- a PLATFORM module (`cmake/platform/*.cmake`) that links
+    the runtime back into its own archive must name the runtime ARCHIVE
+    (`nros_link_runtime_umbrella(<t> <scope> CANDIDATES nros_runtime_archive)`),
+    never the default umbrella. The umbrella also carries a `cmake`-strategy
+    RMW backend, as a whole-archive flag and an `add_dependencies` edge, and
+    CMake hands an INTERFACE library's utility dependencies to every target
+    linking it as STRONG edges. The backend, `ddsc` and every type-support
+    library link the platform archive, so the FreeRTOS TLSF back edge gave each
+    a strong edge to `nros_rmw_cyclonedds` (the backend one to itself) and
+    every cross Cyclone FreeRTOS configure stopped on a cycle.
+
 WHAT IS OUT OF SCOPE, and why
 
   * `examples/**`, `packages/testing/**/fixtures/**`, `integrations/**` — a
@@ -113,6 +124,9 @@ PUBLIC_LINK = re.compile(r"\bnros_link_public_dependency\s*\(([^()]*)\)", re.DOT
 PROP_WRITE = re.compile(
     r"(?:set_property|set_target_properties)\s*\(([^()]*)\)", re.DOTALL
 )
+
+
+RESOLVED_LINK = re.compile(r"\bnros_link_runtime_umbrella\s*\(([^()]*)\)", re.S)
 
 
 def _strip_comments(text: str) -> str:
@@ -200,6 +214,20 @@ def scan_text(rel: str, raw: str) -> tuple[list[str], int]:
             f"GUARDED) so the consuming binary can decline it (issue 1467)."
         )
 
+    if rel.startswith("cmake/platform/") or rel == "selftest-platform.cmake":
+        for m in RESOLVED_LINK.finditer(text):
+            body = m.group(1)
+            if not re.search(r"\bCANDIDATES\s+nros_runtime_archive\b", body):
+                violations.append(
+                    f"{rel}:{_line_of(text, m.start())}: a platform module links "
+                    f"the default runtime umbrella, which carries the RMW "
+                    f"backend: every target linking this platform archive "
+                    f"(the backend itself among them) gets a strong build edge "
+                    f"to it, and the configure stops on a cycle (GitHub #7870). "
+                    f"Pass CANDIDATES nros_runtime_archive, the runtime archive "
+                    f"alone."
+                )
+
     return violations, private
 
 
@@ -284,8 +312,38 @@ SELF_TEST_CASES: list[tuple[str, str, int, int]] = [
 ]
 
 
+# (name, rel path, cmake text, expected violations) -- the platform-module
+# rule, which depends on where the file lives.
+PLATFORM_SELF_TEST_CASES: list[tuple[str, str, str, int]] = [
+    (
+        "a platform module linking the default umbrella -- the reported class",
+        "selftest-platform.cmake",
+        "nros_link_runtime_umbrella(nros_platform_freertos INTERFACE)\n",
+        1,
+    ),
+    (
+        "a platform module linking the runtime archive alone",
+        "selftest-platform.cmake",
+        "nros_link_runtime_umbrella(${_k} INTERFACE\n    CANDIDATES nros_runtime_archive)\n",
+        0,
+    ),
+    (
+        "outside a platform module the default umbrella is the right answer",
+        "selftest.cmake",
+        "nros_link_runtime_umbrella(${_lib_target} PUBLIC)\n",
+        0,
+    ),
+]
+
+
 def self_test(quiet: bool = False) -> int:
     failures = []
+    for name, rel, text, want_v in PLATFORM_SELF_TEST_CASES:
+        got_v, _ = scan_text(rel, text)
+        if len(got_v) != want_v:
+            failures.append(
+                f"  {name}: expected {want_v} violation(s), got {len(got_v)}"
+            )
     for name, text, want_v, want_p in SELF_TEST_CASES:
         got_v, got_p = scan_text("selftest.cmake", text)
         if len(got_v) != want_v or got_p != want_p:
@@ -301,7 +359,7 @@ def self_test(quiet: bool = False) -> int:
     if not quiet:
         print(
             f"check-runtime-umbrella-link-sites --self-test: OK "
-            f"({len(SELF_TEST_CASES)} controls)"
+            f"({len(SELF_TEST_CASES) + len(PLATFORM_SELF_TEST_CASES)} controls)"
         )
     return 0
 

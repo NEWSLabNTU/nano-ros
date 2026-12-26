@@ -458,6 +458,17 @@ nros_stack_floor_cargo_env(nros_ws_runtime-static)
         else()
             target_link_libraries(nros-cpp-headers INTERFACE nros_ws_runtime-static)
         endif()
+        # GitHub #7870 -- the platform archives' back edge names this
+        # archive through `nros_runtime_archive` (nano-ros-freertos.cmake),
+        # never through the umbrella; re-point it the same way.
+        if(TARGET nros_runtime_archive)
+            get_target_property(_rt_links nros_runtime_archive INTERFACE_LINK_LIBRARIES)
+            if(_rt_links)
+                list(TRANSFORM _rt_links REPLACE "^nros_cpp-static$" "nros_ws_runtime-static")
+                set_target_properties(nros_runtime_archive PROPERTIES
+                    INTERFACE_LINK_LIBRARIES "${_rt_links}")
+            endif()
+        endif()
         # GitHub #7706 -- the platform archives that call back into the
         # runtime (the FreeRTOS TLSF heap) stated their edge on the archive
         # this one replaces (cmake/platform/nano-ros-freertos.cmake); without
