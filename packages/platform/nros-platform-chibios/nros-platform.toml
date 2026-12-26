@@ -1,0 +1,18 @@
+# RFC-0049 -- per-platform-package configuration for ChibiOS/RT (GitHub #7725,
+# tracked by #7694). Schema + loader:
+# packages/tooling/nros-platform-config/src/platform_config.rs.
+#
+# The names this platform answers to (RFC-0072); names[0] is canonical and
+# must equal package.xml's `nano_ros_provides` (check-provider-announcements).
+names = ["chibios"]
+
+# The C-build half (`arch_profiles`, `compile`, `required_env`) is not here
+# yet: it states what a vendored C build on a ChibiOS BOARD needs (the kernel
+# tree, chconf.h, the CPU flags), and arrives with the first board package and
+# the zenoh `[port.chibios]` row (#7726). Nothing builds this platform before
+# then, so a row here would be a fact no build reads.
+
+# Software-stack facts (RFC-0086, open vocabulary).
+[capabilities]
+clock = true          # exports nros_platform_clock_ns (src/platform.c)
+task_identity = true  # exports nros_platform_current_task_id (src/platform.c)

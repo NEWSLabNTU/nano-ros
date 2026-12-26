@@ -58,6 +58,7 @@ pub mod policy;
 /// The stack a board's build states, for `nros build`'s check.
 pub mod stack_stated;
 
+pub mod chibios_sources;
 pub mod threadx_qemu_riscv64_build;
 pub mod threadx_sources;
 

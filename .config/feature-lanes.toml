@@ -117,6 +117,10 @@ reason = "builds the pure-C posix platform port the C-port tests exercise"
 class = "harness"
 reason = "builds the C stub platform/transport the stub tests exercise"
 
+[feature.chibios-helpers]
+class = "harness"
+reason = "builds the ChibiOS port's pure helpers against a host stand-in for <ch.h>, for their host test (GitHub #7725)"
+
 [feature.unix-mock]
 class = "harness"
 reason = "the nvidia-ivc unix-socket mock its loopback test runs against"
@@ -520,6 +524,14 @@ runner = "required-features-tests"
 crate = "nros-platform-cffi"
 features = ["c-stub-test"]
 targets = ["c_stub_platform"]
+
+# GitHub #7725 -- the ChibiOS RT port's wrap extension and priority map, on the
+# host. The port itself needs the kernel; these two helpers do not.
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-platform-cffi"
+features = ["chibios-helpers"]
+targets = ["c_port_chibios_helpers"]
 
 [[lane]]
 runner = "required-features-tests"

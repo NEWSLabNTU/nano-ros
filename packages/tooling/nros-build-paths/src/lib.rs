@@ -869,6 +869,14 @@ pub fn nros_platform_freertos_src() -> PathBuf {
     )
 }
 
+/// The ChibiOS/RT port's sources (`nros-platform-chibios/src`), in this
+/// checkout. No environment override: a host firmware outside the tree builds
+/// the port its own way (ArduPilot's waf, the CMake road), not through a board
+/// build script.
+pub fn nros_platform_chibios_src() -> PathBuf {
+    repo_root().join("packages/platform/nros-platform-chibios/src")
+}
+
 pub fn nros_platform_threadx_src() -> PathBuf {
     env_or_repo_path(
         "NROS_PLATFORM_THREADX_SRC",

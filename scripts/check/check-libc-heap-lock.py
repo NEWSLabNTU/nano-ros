@@ -57,6 +57,11 @@ PORTS: dict[str, Lock | Exempt] = {
     "packages/platform/nros-platform-api": Exempt(NOT_A_PORT),
     "packages/platform/nros-platform-cffi": Exempt(NOT_A_PORT),
     "packages/platform/nros-platform-critical-section": Exempt(NOT_A_PORT),
+    "packages/platform/nros-platform-chibios": Exempt(
+        "the board picks the C library and its malloc (ArduPilot brings its own), "
+        "so the board owns the lock; the port allocates only through "
+        "chHeapAlloc or the board's hook"
+    ),
     "packages/platform/nros-platform-freertos": Lock(
         "packages/platform/nros-platform-freertos/src/platform.c",
         ("__malloc_lock", "__malloc_unlock"),

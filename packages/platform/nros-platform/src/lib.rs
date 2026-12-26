@@ -68,6 +68,7 @@ pub use resolve::{NET_ENDPOINT_ALIGN, NET_ENDPOINT_SIZE, NET_SOCKET_ALIGN, NET_S
     feature = "platform-nuttx",
     feature = "platform-freertos",
     feature = "platform-threadx",
+    feature = "platform-chibios",
     feature = "platform-zephyr",
 ))]
 pub use resolve::ConcretePlatform;
@@ -97,6 +98,7 @@ pub use resolve::ConcretePlatform;
     feature = "platform-nuttx",
     feature = "platform-freertos",
     feature = "platform-threadx",
+    feature = "platform-chibios",
     feature = "platform-zephyr",
 ))]
 pub use nros_platform_cffi::log;
