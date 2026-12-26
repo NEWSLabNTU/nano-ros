@@ -541,7 +541,10 @@ build_checkout() {
 # probes were killed at 120 s that pass in seconds idle. The factor is measured
 # at the start and again before a probe once a minute has passed, and a
 # budget only grows with it. Scaled, a budget is still finite: a probe that
-# hangs is still killed, and every verdict line names the factor it ran at.
+# hangs is still killed. The factor is named on the opening line, on every
+# TIMEOUT (the factor that probe's budget ran at), and on the final OK or
+# FAILED (the largest any pass reached); a CLEAN or DIRTY probe line does not
+# carry it, since its budget did not decide it.
 # The gate's scaled budget never passes `NROS_HOOK_GATE_BUDGET_MAX` (2100 s),
 # so it stays inside a CI job's 40-minute limit.
 PROBE_TIMEOUT="${NROS_HOOK_PROBE_TIMEOUT:-120}"
@@ -589,6 +592,19 @@ measure_contention() {
     [ "$budget" -lt "$GATE_BUDGET" ] && budget="$GATE_BUDGET"
     GATE_BUDGET_SCALED="$budget"
     GATE_DEADLINE_MS=$(( GATE_START_MS + budget * 1000 ))
+}
+# record_contention -- a pass runs in a background subshell, so the factor
+# it reached is lost when it ends; it leaves it here for the final verdict.
+record_contention() { echo "$CONTENTION_PCT" > "$HOOK_GATE_SCRATCH/contention.$BASHPID"; }
+# contention_reached -- the largest factor any pass reached, into
+# CONTENTION_PCT, for the final verdict.
+contention_reached() {
+    local f pct
+    for f in "$HOOK_GATE_SCRATCH"/contention.*; do
+        [ -f "$f" ] || continue
+        read -r pct < "$f" || continue
+        [ "$pct" -gt "$CONTENTION_PCT" ] && CONTENTION_PCT="$pct"
+    done
 }
 # contention -- `x2.35`, for a verdict line.
 contention() { printf 'x%d.%02d' "$(( CONTENTION_PCT / 100 ))" "$(( CONTENTION_PCT % 100 ))"; }
@@ -1139,6 +1155,7 @@ $(printf '%s\n' "$verdict" | tail -n +2)" ;;
     done
     [ -n "$TMPDIR_PROBE_REUSE" ] && rm -rf "$TMPDIR_PROBE_REUSE"
     rm -f "$PROBE_LOG" "$PROBE_RC_FILE" "$PROBE_TIME_FILE"
+    record_contention
     return "$fail"
 }
 tmpdir_out="$(mktemp)"
@@ -1174,6 +1191,7 @@ $(printf '%s\n' "$verdict" | tail -n +2)" ;;
         esac
     done
     rm -f "$PROBE_LOG" "$PROBE_RC_FILE" "$PROBE_TIME_FILE"
+    record_contention
     return "$fail"
 }
 explicit_out="$(mktemp)"
@@ -1406,8 +1424,9 @@ $(sed 's/^/          /' "$t/fixed.log" | head -8)"
 }
 read_side_probe
 
+contention_reached
 if [ "$fail" -ne 0 ]; then
-    echo "check-hook-repo-side-effects: FAILED" >&2
+    echo "check-hook-repo-side-effects: FAILED (budgets at host contention up to $(contention))" >&2
     exit 1
 fi
-echo "check-hook-repo-side-effects: OK"
+echo "check-hook-repo-side-effects: OK (budgets at host contention up to $(contention))"
