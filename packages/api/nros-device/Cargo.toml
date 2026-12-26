@@ -22,8 +22,10 @@ nros-node = { workspace = true, default-features = false, features = ["rmw-cffi"
 nros-rmw-cffi = { workspace = true, default-features = false }
 # The census hook a Rust registration calls, so the census and the metadata
 # probe count a device's callback slot.
-nros = { path = "../nros", default-features = false }
+nros = { path = "../nros", default-features = false, features = ["rmw-cffi"] }
 portable-atomic = { version = "1", default-features = false }
+# Registration refusals and other diagnostics; never std stdio.
+nros-log = { workspace = true }
 
 [dev-dependencies]
 nros-node = { workspace = true, default-features = false, features = ["rmw-cffi", "alloc"] }

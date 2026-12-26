@@ -139,7 +139,7 @@ impl Item {
 /// A worker device, opened for an executor's stages. A device has one owner:
 /// opening it a second time is refused.
 pub struct Worker<C: JobClass> {
-    handle: &'static WorkerHandle<C>,
+    pub(crate) handle: &'static WorkerHandle<C>,
 }
 
 // Copy whatever the class is: `C` is a marker, and the derive would ask it
@@ -173,9 +173,9 @@ impl<C: JobClass> Worker<C> {
 /// One job runs at a time on a worker; a submit while it is busy returns
 /// [`DeviceError::Busy`].
 pub struct Stage<C: JobClass> {
-    worker: &'static WorkerHandle<C>,
-    done: Completion,
-    handle: HandleId,
+    pub(crate) worker: &'static WorkerHandle<C>,
+    pub(crate) done: Completion,
+    pub(crate) handle: HandleId,
 }
 
 // Copy whatever the class is: `C` is a marker, and the derive would ask it

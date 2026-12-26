@@ -1422,6 +1422,7 @@ name = "nros-device"
 version = "0.6.0"
 dependencies = [
  "nros",
+ "nros-log",
  "nros-node",
  "nros-platform-cffi",
  "nros-rmw-cffi",

@@ -199,6 +199,11 @@ fn device_ret(e: DeviceError) -> rcl_ret_t {
         DeviceError::Busy => RCLC_RET_TRY_AGAIN,
         DeviceError::AlreadyClaimed => RCLC_RET_ALREADY_EXISTS,
         DeviceError::Registration => RCLC_RET_BAD_SEQUENCE,
+        // The Rust component tier's refusals. The C stage and source here
+        // never return them; mapped so a new one is a compile error, not a
+        // silent catch-all.
+        DeviceError::UnknownStage | DeviceError::WrongClass => RCL_RET_INVALID_ARGUMENT,
+        DeviceError::NotAStageResult | DeviceError::NoComponent => RCLC_RET_BAD_SEQUENCE,
     }
 }
 

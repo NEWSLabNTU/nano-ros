@@ -22,15 +22,28 @@ pub enum DeviceError {
     /// The executor refused the registration: its callback table is full, or
     /// it has already started spinning.
     Registration,
+    /// The component has no stage of this name.
+    UnknownStage,
+    /// The callback running is not a stage result.
+    NotAStageResult,
+    /// The context has no component behind it, so there is no stage to reach.
+    NoComponent,
+    /// The stage, or the result, is of another job class than the one named.
+    WrongClass,
 }
 
 impl DeviceError {
     /// The port ABI's code for this error.
     pub const fn to_ret(self) -> sys::nros_device_ret_t {
         match self {
-            Self::Rejected | Self::Busy | Self::AlreadyClaimed | Self::Registration => {
-                sys::NROS_DEVICE_RET_REJECTED
-            }
+            Self::Rejected
+            | Self::Busy
+            | Self::AlreadyClaimed
+            | Self::Registration
+            | Self::UnknownStage
+            | Self::NotAStageResult
+            | Self::NoComponent
+            | Self::WrongClass => sys::NROS_DEVICE_RET_REJECTED,
             Self::Fault => sys::NROS_DEVICE_RET_FAULT,
             Self::Timeout => sys::NROS_DEVICE_RET_TIMEOUT,
             Self::Unsupported => sys::NROS_DEVICE_RET_UNSUPPORTED,

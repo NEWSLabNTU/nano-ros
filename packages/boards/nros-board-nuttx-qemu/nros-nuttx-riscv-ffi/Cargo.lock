@@ -405,6 +405,7 @@ name = "nros-device"
 version = "0.6.0"
 dependencies = [
  "nros",
+ "nros-log",
  "nros-node",
  "nros-rmw-cffi",
  "portable-atomic",
