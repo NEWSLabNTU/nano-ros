@@ -868,10 +868,11 @@ unsafe extern "C" fn relay_chunk(
 /// Two callbacks: `size_cb` reports the total payload length once,
 /// `chunk_cb` fills the slot in chunks. Backends that support
 /// streaming land each chunk directly in their outbound buffer.
-/// For a backend that doesn't, the message is staged in a frame of the
-/// image's message buffer (the one a typed publish serialises into) and
-/// sent with a single `publish_raw`; a message longer than that buffer is
-/// refused before any chunk is asked for, never truncated.
+/// For a backend that doesn't, the message is staged in the image's
+/// publish stage (`executor.publish_stage_bytes`, by default the largest
+/// type the image publishes) and sent with a single `publish_raw`; a
+/// message longer than the stage is refused before any chunk is asked for,
+/// never truncated.
 ///
 /// # Parameters
 /// * `publisher` — initialized publisher
@@ -889,7 +890,7 @@ unsafe extern "C" fn relay_chunk(
 /// * `RCLC_RET_EXCEEDS_BOUND` if the type states a bound and the total
 ///   is past it
 /// * `RCLC_RET_FULL` if the payload is too large for the backend or, on
-///   a backend that doesn't stream, for the image's message buffer; and
+///   a backend that doesn't stream, for the image's publish stage; and
 ///   for a `chunk_cb` that reports 0 written before `*out_total_len`
 ///   bytes have been produced. Both causes share one code; for this entry
 ///   point that is tolerable, since the caller sized the payload it

@@ -98,6 +98,9 @@ config NROS_EXECUTOR_MEASURE_WHOLE_TAIL
 config NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES
     int "Parameter service request/reply buffer size (bytes) (-1 = derive)"
 
+config NROS_EXECUTOR_PUBLISH_STAGE_BYTES
+    int "Publish stage for a streamed publish without a native stream, in bytes (-1 = derive)"
+
 config NROS_EXECUTOR_RUNTIME_REMAPS
     int "Runtime remap-table slots per executor (-1 = derive)"
 

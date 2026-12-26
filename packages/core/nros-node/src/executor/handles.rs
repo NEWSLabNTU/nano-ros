@@ -265,10 +265,11 @@ impl<M: RosMessage> EmbeddedPublisher<M> {
     /// was handed a ~~`StreamWriter`~~ with `write` / `extend` /
     /// ~~`reserve_total`~~ before.)
     ///
-    /// A backend without a native stream has the message staged in a frame
-    /// of the image's message buffer (the one a typed publish serialises
-    /// into) and sent with a single `publish_raw`; a message longer than
-    /// that buffer is refused (`MessageTooLarge`), never truncated.
+    /// A backend without a native stream has the message staged in the
+    /// image's publish stage (`executor.publish_stage_bytes`, by default the
+    /// largest type the image publishes) and sent with a single
+    /// `publish_raw`; a message longer than the stage is refused
+    /// (`MessageTooLarge`), never truncated.
     pub fn publish_streamed<F>(&self, total_len: usize, writer: F) -> Result<(), NodeError>
     where
         F: FnMut(&mut [u8]) -> usize,

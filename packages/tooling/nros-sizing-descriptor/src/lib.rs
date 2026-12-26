@@ -194,6 +194,41 @@ pub fn max_subscription_depth(desc: &SizingDescriptor) -> Fact<usize> {
     }
 }
 
+/// The publish stage a streamed publish to a backend with no native stream
+/// stages in: the largest wire bound over this image's PUBLISHER rows.
+///
+/// Its own fact, never the subscription buffer: an image whose large data is
+/// inbound (a 32-64 KiB receive buffer for a trajectory) publishes small
+/// messages, and a stage the size of the receive buffer would take a task
+/// stack that size on every publish.
+///
+/// * `None` — no publisher rows: nothing to read, the consumer keeps its
+///   builtin.
+/// * `Some(n)` — the largest stated bound; when some publisher's type states
+///   none (an unbounded sequence), `fallback` is the floor, so the stated
+///   types still fit and the unbounded one gets the small fixed stage. A
+///   message past the stage is refused at the publish call, never truncated.
+pub fn publish_stage_bound(desc: &SizingDescriptor, fallback: usize) -> Option<usize> {
+    let mut max: Option<usize> = None;
+    let mut unbounded = false;
+    for e in desc
+        .endpoints
+        .iter()
+        .filter(|e| e.kind == EndpointKind::Publisher)
+    {
+        match e.wire_bound_bytes() {
+            Fact::Stated(b) => max = Some(max.map_or(b, |m| m.max(b))),
+            _ => unbounded = true,
+        }
+    }
+    match (max, unbounded) {
+        (None, false) => None,
+        (None, true) => Some(fallback),
+        (Some(m), false) => Some(m),
+        (Some(m), true) => Some(m.max(fallback)),
+    }
+}
+
 /// One row of the [`transient_local_publishers`] rule.
 ///
 /// Issue 1378 — the rule needed a SECOND caller, and the descriptor is not it.
@@ -843,6 +878,45 @@ mod tests {
         }
         d.image.set_subscription_entities(entities);
         d
+    }
+
+    /// The publish stage is sized from the PUBLISHER rows alone: an image
+    /// whose subscription is a 64 KiB trajectory and whose publishers are
+    /// 150 B controls stages 150 B, never the receive buffer. One unbounded
+    /// published type floors it at the fallback; no publishers reads absent.
+    #[test]
+    fn the_publish_stage_ignores_a_large_subscription() {
+        let mut d = subs_desc(&[Some(65_536)], Some(1));
+        d.types.set_max_wire_bound_bytes(Some(65_536));
+        for (topic, bound) in [("/ctrl", 150usize), ("/cmd", 120)] {
+            let mut p = Endpoint::new(EndpointKind::Publisher, "p/msg/C", topic);
+            p.set_wire_bound_bytes(Some(bound));
+            d.endpoints.push(p);
+        }
+        assert_eq!(publish_stage_bound(&d, 1024), Some(150));
+
+        let mut traj = Endpoint::new(EndpointKind::Publisher, "p/msg/Traj", "/test_traj");
+        traj.set_wire_bound_bytes(None);
+        d.endpoints.push(traj);
+        assert_eq!(
+            publish_stage_bound(&d, 1024),
+            Some(1024),
+            "an unbounded published type gets the fallback, not the receive buffer"
+        );
+
+        let mut big = Endpoint::new(EndpointKind::Publisher, "p/msg/Big", "/big");
+        big.set_wire_bound_bytes(Some(2000));
+        d.endpoints.push(big);
+        assert_eq!(
+            publish_stage_bound(&d, 1024),
+            Some(2000),
+            "a stated published type past the fallback still fits"
+        );
+
+        assert_eq!(
+            publish_stage_bound(&subs_desc(&[Some(65_536)], Some(1)), 1024),
+            None
+        );
     }
 
     /// Issue 2732 -- the spawned sched tasks' stacks survive the file: a

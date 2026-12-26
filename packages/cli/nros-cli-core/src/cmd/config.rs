@@ -344,6 +344,9 @@ pub fn ladder_for(
         ("max_shutdown_cbs", 2),
         ("subscription_buffer_bytes", 1024),
         ("param_service_buffer_bytes", 4096),
+        // The streamed-publish stage; build.rs derives it from the largest
+        // published type, and 1024 is its builtin.
+        ("publish_stage_bytes", 1024),
     ];
     let resolved = tree
         .resolve_executor(

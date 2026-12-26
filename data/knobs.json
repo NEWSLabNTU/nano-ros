@@ -1681,6 +1681,36 @@
       "prompt": "Parameter service request/reply buffer size (bytes) (-1 = derive)"
     },
     {
+      "id": "EXECUTOR_PUBLISH_STAGE_BYTES",
+      "name": "executor.publish_stage_bytes",
+      "table": "executor",
+      "field": "publish_stage_bytes",
+      "surface": "[image.<id>.knobs.executor] publish_stage_bytes",
+      "env": "NROS_EXECUTOR_PUBLISH_STAGE_BYTES",
+      "kconfig": "CONFIG_NROS_EXECUTOR_PUBLISH_STAGE_BYTES",
+      "cmake_override": "NROS_OVERRIDE_EXECUTOR_PUBLISH_STAGE_BYTES",
+      "board_key": "executor.publish_stage_bytes",
+      "type": "int",
+      "range": null,
+      "unit": "bytes",
+      "choices": [],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "-1",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "Publish stage for a streamed publish without a native stream, in bytes (-1 = derive)"
+    },
+    {
       "id": "EXECUTOR_RUNTIME_REMAPS",
       "name": "executor.runtime_remaps",
       "table": "executor",

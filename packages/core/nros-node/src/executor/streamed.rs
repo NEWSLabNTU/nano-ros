@@ -4,12 +4,17 @@
 //! message straight into its outbound buffer. One without (the trait default,
 //! and a C backend whose vtable leaves the slot empty) answers `Unsupported`
 //! before either callback runs, and the message is staged here instead: in a
-//! frame of the image's message buffer, the one a typed publish serialises
-//! into, chosen by the message's size and kept out of the native path's frame.
+//! frame of the image's PUBLISH stage (`PUBLISH_STAGE_BYTES`, the largest
+//! type the image publishes), chosen by the message's size and kept out of
+//! the native path's frame. Never the subscription buffer: an image whose
+//! large data is inbound would stage a receive-buffer-sized frame on every
+//! publish.
 
 use nros_rmw::{Publisher, TransportError, publish_staged_stream};
 
-use super::types::DEFAULT_TX_BUF;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use crate::config::PUBLISH_STAGE_BYTES;
 
 /// The small staging class: a message this short never needs a frame of the
 /// whole image buffer.
@@ -27,15 +32,14 @@ pub type StreamChunkCb = unsafe extern "C" fn(
 );
 
 /// Publish a streamed message: natively when the backend streams, otherwise
-/// staged in a buffer of this image's message size.
+/// staged in this image's publish stage.
 ///
-/// The staged form carries a message up to the image's message buffer: the
-/// size a typed publish serialises into, which the build derives from the
-/// largest wire bound among the image's declared types (a stated
-/// `NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES` wins; 1024 B only when no bound
-/// is stated, e.g. an unbounded sequence). A longer one is refused with
-/// `MessageTooLarge` before `chunk_cb` runs, never truncated. A backend with a
-/// native stream sets its own limit.
+/// The staged form carries a message up to `PUBLISH_STAGE_BYTES`: the largest
+/// wire bound among the types the image publishes, 1024 B when a published
+/// type states none (an unbounded sequence), and a stated
+/// `executor.publish_stage_bytes` knob wins. A longer one is refused with
+/// `MessageTooLarge` before `chunk_cb` runs, logged once naming that knob,
+/// and never truncated. A backend with a native stream sets its own limit.
 ///
 /// # Safety
 ///
@@ -52,12 +56,11 @@ where
     P: Publisher<Error = TransportError> + ?Sized,
 {
     // SAFETY: the caller's contract is this function's.
-    unsafe { stream_or_stage::<P, DEFAULT_TX_BUF>(publisher, size_cb, chunk_cb, user_ctx) }
+    unsafe { stream_or_stage::<P, PUBLISH_STAGE_BYTES>(publisher, size_cb, chunk_cb, user_ctx) }
 }
 
-/// [`publish_streamed_or_stage`] with the image buffer `BUF` named: the
-/// build answers it from the image's declared largest message
-/// (`DEFAULT_TX_BUF`); a test names a size of its own.
+/// [`publish_streamed_or_stage`] with the stage `BUF` named: the build
+/// answers it (`PUBLISH_STAGE_BYTES`); a test names a size of its own.
 ///
 /// # Safety
 ///
@@ -81,6 +84,10 @@ where
     let mut total = 0usize;
     // SAFETY: the caller's contract on `size_cb` and `user_ctx`.
     unsafe { size_cb(&mut total, user_ctx) };
+    if total > BUF {
+        report_past_stage(total, BUF);
+        return Err(TransportError::MessageTooLarge);
+    }
     // SAFETY: as above, for `chunk_cb`.
     unsafe {
         if total <= SMALL_STAGE && SMALL_STAGE < BUF {
@@ -88,6 +95,23 @@ where
         } else {
             stage::<P, BUF>(publisher, total, chunk_cb, user_ctx)
         }
+    }
+}
+
+/// Say once, naming the knob to raise, that a streamed publish was refused
+/// for not fitting the publish stage. The refusal itself reaches the caller
+/// as `MessageTooLarge` every time.
+fn report_past_stage(total: usize, stage: usize) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        nros_log::log_error!(
+            nros_log::get_logger("nros"),
+            "a streamed publish of {} B was refused: this backend does not stream, and the \
+             image's publish stage is {} B. Raise knobs.executor.publish_stage_bytes \
+             (NROS_EXECUTOR_PUBLISH_STAGE_BYTES), or give the published type a bound.",
+            total,
+            stage
+        );
     }
 }
 
@@ -212,18 +236,18 @@ mod tests {
     }
 
     #[test]
-    fn a_message_of_the_whole_image_buffer_is_staged() {
+    fn a_message_of_the_whole_publish_stage_is_staged() {
         let p = staged();
-        let mut s = src(DEFAULT_TX_BUF);
+        let mut s = src(PUBLISH_STAGE_BYTES);
         publish(&p, &mut s).unwrap();
         assert_eq!(*p.sent.borrow(), s.bytes);
         assert_eq!(s.size_calls, 1);
     }
 
     #[test]
-    fn a_message_past_the_image_buffer_is_refused_not_truncated() {
+    fn a_message_past_the_publish_stage_is_refused_not_truncated() {
         let p = staged();
-        let mut s = src(DEFAULT_TX_BUF + 1);
+        let mut s = src(PUBLISH_STAGE_BYTES + 1);
         assert_eq!(publish(&p, &mut s), Err(TransportError::MessageTooLarge));
         assert_eq!(p.raw_calls.get(), 0, "nothing is published");
         assert_eq!(s.chunk_calls, 0, "refused before any chunk is asked for");
@@ -247,10 +271,10 @@ mod tests {
         assert_eq!(p.raw_calls.get(), 0);
     }
 
-    /// An image that declares a message past the old fixed 4096 B stage (an
-    /// 8 KiB buffer here, as `DEFAULT_TX_BUF` is derived from the largest
-    /// declared type) sends a 6000 B message whole, and refuses one past its
-    /// buffer.
+    /// An image that publishes a type past the old fixed 4096 B stage (an
+    /// 8 KiB stage here, as `PUBLISH_STAGE_BYTES` is derived from the largest
+    /// published type) sends a 6000 B message whole, and refuses one past its
+    /// stage.
     #[test]
     fn a_declared_message_past_4_kib_is_staged_whole() {
         const DECLARED: usize = 8192;
@@ -295,7 +319,7 @@ mod tests {
             }
         }
         let p = Native(Cell::new(0));
-        let mut s = src(DEFAULT_TX_BUF + 1);
+        let mut s = src(PUBLISH_STAGE_BYTES + 1);
         let ctx = core::ptr::from_mut(&mut s).cast();
         unsafe { publish_streamed_or_stage(&p, size, chunk, ctx) }.unwrap();
         assert_eq!(p.0.get(), 1);

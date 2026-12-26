@@ -781,8 +781,8 @@ typedef struct nros_rmw_vtable_t {
      *  `EmbeddedPublisher::publish` serialises into a per-CALL STACK
      *  array of `DEFAULT_TX_BUF` (= `NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES`,
      *  1024 by default), and the runtime's own NULL-slot fallback
-     *  stages into a frame of that same image buffer and refuses
-     *  anything larger.
+     *  stages into a frame of the image's publish stage
+     *  (`executor.publish_stage_bytes`) and refuses anything larger.
      *  The saving is real and it is STACK — which on an MCU with
      *  small per-task stacks is the tighter budget of the two — but a
      *  reason has to name the thing it is about.
@@ -806,9 +806,9 @@ typedef struct nros_rmw_vtable_t {
      *
      *  NULL function pointer = backend doesn't stream; the runtime
      *  stages the message on the CALLER's stack, in a frame of the
-     *  image's message buffer (the one a typed publish serialises
-     *  into), and then `publish`es it, refusing a total larger than
-     *  that buffer before any chunk is asked for. A slot that returns
+     *  image's publish stage (`executor.publish_stage_bytes`, by default
+     *  the largest type the image publishes), and then `publish`es it,
+     *  refusing a total larger than that before any chunk is asked for. A slot that returns
      *  `NROS_RMW_RET_UNSUPPORTED` must not have invoked either callback,
      *  so the runtime can stage instead. This used to be a fixed 4 KiB
      *  buffer the runtime held on its own stack, past the embedded frame
