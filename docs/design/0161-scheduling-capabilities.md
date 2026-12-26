@@ -212,9 +212,11 @@ void   nros_board_wake_cancel(uint8_t slot);
     bound. On ChibiOS a wake may be wired only to a kernel-aware interrupt
     (`CH_IRQ_PROLOGUE`/`EPILOGUE`): a "fast" interrupt above the kernel's mask can call
     nothing, and the seam refuses it.
-- **Cycle reader.** `nros::pass_probe::set_cycle_reader` and the C
-  `rclc_set_timing_cycle_reader` (#7830) become this seam's runtime override. The board's
-  counter is the default.
+- **Cycle reader.** Two executor probes take a cycle reader today: the wake probe
+  (`executor::wake_probe::set_cycle_reader`) and the pass-timing probe
+  (`nros::pass_probe::set_cycle_reader`, and the C `rclc_set_timing_cycle_reader`, #7830).
+  Both become this seam's runtime override, so one counter feeds both. The board's counter
+  is the default.
 - **One reader of each register.** Where the platform clock and the cycle counter are the
   same register (CNTPCT on ARMv8-R, which #7857 makes the FreeRTOS clock), the platform
   clock uses the board's counter when the board declares one. The conformance check
