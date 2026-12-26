@@ -716,6 +716,7 @@ freertos-fpu-slot:
 [group('needs:cc')]
 [metadata("topic", "platforms")]
 [metadata("issue", "#7851")]
+[metadata("guideline", "none", "a unit test of one conversion (#7851), not a general rule")]
 freertos-counter-ns:
     @bash tests/freertos-counter-ns-tests.sh
 

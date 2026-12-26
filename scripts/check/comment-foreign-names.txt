@@ -315,7 +315,9 @@ qemu_net_queue
 # Arm: CMSIS, semihosting, instructions, the STM32 reference manual
 MSPLIM
 ADP_Stopped_ApplicationExit
+CNTPCT
 CPS
+EL1PCEN
 SYS_EXIT
 SYS_EXIT_EXTENDED
 SYS_OPEN
