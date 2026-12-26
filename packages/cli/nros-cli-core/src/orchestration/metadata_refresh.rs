@@ -2578,39 +2578,10 @@ fn first_error_line(why: &str) -> String {
             .map(str::to_string)
     })
     .unwrap_or_default();
-    elide_keeping_cause(&with_cmake_message(why, pick), CAP)
-}
-
-/// A CMake error is a HEADER (`CMake Error at <file>:<line> (message):`) whose
-/// text is on the indented lines below it, so keeping the header alone records
-/// where it failed and not why. The record of a probe refused for a
-/// `project()` that did not match its `package.xml` read only
-/// `CMake Error at …/NanoRosPackageXml.cmake:96 (message):`. Append those
-/// lines, joined, up to the first unindented one (`Call Stack …`, `-- …`, the
-/// next header). A blank line inside the block is a paragraph break, not its
-/// end.
-// #6364 -- stopping at the first blank line cut a message whose interpolated
-// part was empty (`"…rmw '${rmw}'.\n${_err}\n…"` with no `_err`) right after
-// its first sentence, and dropped the rest, which said what to check.
-fn with_cmake_message(why: &str, pick: String) -> String {
-    if !pick.to_ascii_lowercase().starts_with("cmake error") {
-        return pick;
-    }
-    let lines: Vec<&str> = why.lines().collect();
-    let Some(at) = lines.iter().position(|l| l.trim() == pick) else {
-        return pick;
-    };
-    let body: Vec<&str> = lines[at + 1..]
-        .iter()
-        .take_while(|l| l.trim().is_empty() || l.starts_with(char::is_whitespace))
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty())
-        .collect();
-    if body.is_empty() {
-        pick
-    } else {
-        format!("{pick} {}", body.join(" "))
-    }
+    // A CMake error's message is joined on by `first_error_with_cause`
+    // (`diagnostic::with_cmake_message`), and no cargo chain is appended to it
+    // (GitHub #7865).
+    elide_keeping_cause(&pick, CAP)
 }
 
 /// Issue 2097 -- the source or tool a probe failure says to provision, `None`
@@ -4646,6 +4617,42 @@ mod tests {
             got.contains("undefined reference to `__nros_c_component_p_create'"),
             "{got}"
         );
+        // GitHub #7865 -- the shape a user project's probe printed: a CMake
+        // error from a find module, then the offline-cargo warning
+        // `NanoRosCli.cmake` prints. The record is the CMake error and its
+        // message; the warning's `Caused by:` is not its root cause, either
+        // for the component itself or quoted through a dependency's blame.
+        let offline = "metadata probe configure failed for `workspace` (exit 1):\n\
+            CMake Error at /sdk/share/nano-ros/cmake/find/FindEigen3.cmake:74 (message):\n  \
+            nano-ros: Eigen3 is not available for Linux: its source is not provisioned.\n\
+            Call Stack (most recent call first):\n  \
+            /ws/src/traj/CMakeLists.txt:9 (find_package)\n\
+            \n\
+            CMake Warning at /sdk/share/nano-ros/cmake/NanoRosCli.cmake:335 (message):\n  \
+            cargo metadata failed:\n  \
+            error: failed to get `x` as a dependency of package `y`\n\
+            \n  \
+            Caused by:\n    \
+            attempting to make an HTTP request, but --offline was specified\n";
+        let own = first_error_line(offline);
+        assert!(
+            own.starts_with("CMake Error at /sdk/share/nano-ros/cmake/find/FindEigen3.cmake:74")
+                && own.contains("Eigen3 is not available for Linux"),
+            "{own}"
+        );
+        assert!(
+            !own.contains("--offline") && !own.contains("root cause"),
+            "{own}"
+        );
+        let via_dep = first_error_line(&crate::orchestration::metadata_probe_cmake::blame_reason(
+            Some("geom_libs"),
+            offline,
+        ));
+        assert!(
+            via_dep.contains("geom_libs") && via_dep.contains("Eigen3 is not available"),
+            "{via_dep}"
+        );
+        assert!(!via_dep.contains("--offline"), "{via_dep}");
         // A CMake error keeps its message, not only its `at <file>:<line>` header.
         let cm = "metadata probe configure failed for `ws` (exit 1):\n\
             CMake Error at /x/cmake/NanoRosPackageXml.cmake:96 (message):\n  \

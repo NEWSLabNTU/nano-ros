@@ -31,6 +31,20 @@
 /// shorten an excerpt keeps everything from here on ([`elide_keeping_cause`]).
 pub const ROOT_CAUSE: &str = " (root cause: ";
 
+/// GitHub #7865 -- how a line quotes a CMake error inside a sentence of its
+/// own; such a line has its cause and gets no cargo chain appended.
+pub const CMAKE_ERROR_QUOTED: &str = ": CMake Error at ";
+
+/// GitHub #7865 -- the first `CMake Error` of `text` with its indented
+/// message, on one line; `None` when there is none.
+pub fn first_cmake_error(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.trim().starts_with("CMake Error"))?;
+    Some(with_cmake_message(lines[at].trim(), &lines[at + 1..]))
+}
+
 /// The first line of `text` (trimmed) that `pick` accepts, with the root cause
 /// of its `Caused by:` chain appended — or the line alone when it has no chain.
 /// `None` when no line matches.
@@ -44,10 +58,45 @@ pub fn first_error_with_cause(text: &str, pick: impl Fn(&str) -> bool) -> Option
     if line.contains(ROOT_CAUSE) {
         return Some(line.to_string());
     }
+    // GitHub #7865 -- a CMake error is not a cargo error: its cause is the
+    // message CMake prints indented beneath it, not a `Caused by:` chain. The
+    // chain walk below ran on past it into a LATER cargo warning (the offline
+    // `cargo metadata` note `NanoRosCli.cmake` prints), appended that as the
+    // "root cause", and the shortener then kept the cause and cut the CMake
+    // error's own file, line and message.
+    if line.starts_with("CMake Error") {
+        return Some(with_cmake_message(line, &lines[at + 1..]));
+    }
+    // A line that QUOTES a CMake error (a probe's "workspace dependency `x`
+    // ... cannot configure: CMake Error at ...") carries its cause already.
+    if line.contains(CMAKE_ERROR_QUOTED) {
+        return Some(line.to_string());
+    }
     Some(match root_cause_after(&lines[at + 1..]) {
         Some(cause) => format!("{line}{ROOT_CAUSE}{cause})"),
         None => line.to_string(),
     })
+}
+
+/// `CMake Error at <file>:<line> (<cmd>):` with the message CMake prints
+/// indented beneath it, joined onto one line: the lines up to the first
+/// unindented one (`Call Stack …`, `-- …`, the next header). A blank line
+/// inside the block is a paragraph break, not its end (#6364: a message whose
+/// interpolated part was empty lost everything after its first sentence).
+/// Moved here from the probe's `first_error_line` (GitHub #7865), so the
+/// excerpt rule and the probe agree on one reading of a CMake error.
+pub fn with_cmake_message(head: &str, rest: &[&str]) -> String {
+    let words: Vec<&str> = rest
+        .iter()
+        .take_while(|l| l.trim().is_empty() || l.starts_with(char::is_whitespace))
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if words.is_empty() {
+        head.to_string()
+    } else {
+        format!("{head} {}", words.join(" "))
+    }
 }
 
 /// The root cause of the FIRST cargo error in `text`: the first line of the
@@ -123,6 +172,44 @@ pub fn elide_keeping_cause(line: &str, cap: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub #7865 -- the probe output a user project saw: a CMake error
+    /// from a find module, then (later in the same configure) the offline
+    /// cargo warning `NanoRosCli.cmake` prints, whose `Caused by:` chain used
+    /// to be appended as the CMake error's "root cause".
+    #[test]
+    fn a_cmake_error_keeps_its_own_message_not_a_later_cargo_cause() {
+        let text = "\
+metadata probe configure failed for `workspace` (exit 1):
+CMake Error at /sdk/share/nano-ros/cmake/find/FindEigen3.cmake:74 (message):
+  nano-ros: Eigen3 is not available for Linux (nano-ros platform posix): its
+  source is not provisioned.
+Call Stack (most recent call first):
+  /ws/src/traj/CMakeLists.txt:9 (find_package)
+
+
+CMake Warning at /sdk/share/nano-ros/cmake/NanoRosCli.cmake:335 (message):
+  cargo metadata failed:
+  error: failed to get `x` as a dependency of package `y`
+
+  Caused by:
+    attempting to make an HTTP request, but --offline was specified
+";
+        let got = first_error_with_cause(text, |l| {
+            l.starts_with("CMake Error") || l.starts_with("error")
+        })
+        .unwrap();
+        assert_eq!(
+            got,
+            "CMake Error at /sdk/share/nano-ros/cmake/find/FindEigen3.cmake:74 (message): \
+             nano-ros: Eigen3 is not available for Linux (nano-ros platform posix): its \
+             source is not provisioned."
+        );
+        assert!(
+            !got.contains(ROOT_CAUSE),
+            "no cargo cause attributed: {got}"
+        );
+    }
 
     /// The shape the 2026-10-14 tier-2 nightly printed, with the chain cargo
     /// writes beneath it (git dependency, name resolution down).

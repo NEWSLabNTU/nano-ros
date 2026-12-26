@@ -1507,11 +1507,10 @@ pub fn blame_reason(via: Option<&str>, why: &str) -> String {
     match via {
         None => format!("cannot configure in the probe project: {why}"),
         Some(dep) => {
-            let cmake = why
-                .lines()
-                .map(str::trim)
-                .find(|l| l.starts_with("CMake Error"))
-                .unwrap_or("its CMakeLists.txt failed");
+            // GitHub #7865 -- CMake's error WITH its message, not the bare
+            // `CMake Error at <file>:<line>` head.
+            let cmake = nros_cargo_profile::diagnostic::first_cmake_error(why)
+                .unwrap_or_else(|| "its CMakeLists.txt failed".to_string());
             format!(
                 "error: workspace dependency `{dep}`, which the probe adds before this \
                  component, cannot configure: {cmake}\n{why}"
