@@ -596,6 +596,7 @@ pub fn backend_rows(
                     period_us: arrival.period_us,
                     jitter_us: arrival.jitter_us + suspended,
                 },
+                periodic: matches!(s.work.release, WorkRelease::Periodic { .. }),
             })
         })
         .collect()

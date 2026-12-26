@@ -28,12 +28,19 @@
 //! Nothing here changes a verdict.
 
 use super::{
-    Arrival, Core, Load, Outcome, Service, Suspension, Task, Verdict, finish_after, holder_level,
-    response_bound,
+    Arrival, Core, Load, Outcome, ReleaseBasis, Service, Suspension, Task, Verdict, finish_after,
+    holder_level, response_bound,
 };
 use crate::rta_check::{
-    Answer, CheckError, CoreFacts, Found, Origin, TaskFacts, TaskTail, Why, answer, answer_own_tail,
+    Answer, CheckError, CoreFacts, Found, Origin, TaskFacts, TaskTail, Why, answer,
+    answer_own_tail, with_releases,
 };
+
+/// The label of the second result: the same check with the monitored rates
+/// (a subscription's or an interrupt's arrivals, checked at run time) taken
+/// as proved, and nothing else (the user's rulings of 2026-12-26). It is
+/// never a certified bound.
+pub const ASSUMING_MONITORED_RATE: &str = "assuming the monitored publisher and interrupt rates";
 
 /// The reason a callback on the waiting path is not checked.
 pub(super) const NOT_CHECKED_WAITING: &str = "waiting path";
@@ -111,6 +118,22 @@ pub struct ProvedRow {
     /// that work charged on each job's finish too (`R'`), which rlm was
     /// asked to show in its place.
     pub r_own_us: Option<u64>,
+    // The user's ruling of 2026-12-26.
+    /// When a task's releases are not proved (a message-released callback,
+    /// packet-released RMW work, an interrupt from outside), the check is
+    /// `unanalysable releases`; this is the same check with the monitored
+    /// rates taken as proved, reported under [`ASSUMING_MONITORED_RATE`] and
+    /// never as a certified answer. `None` when the releases change nothing,
+    /// or no unproved rate is monitored.
+    pub assuming_monitored_rate: Option<AssumedCheck>,
+}
+
+/// The check with every release taken as proved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssumedCheck {
+    pub check: ProvedCheck,
+    pub cause: Option<ProvedCause>,
+    pub r_own_us: Option<u64>,
 }
 
 impl ProvedRow {
@@ -141,6 +164,9 @@ pub(super) struct DirectTerms<'a> {
     /// piece, a pass's own work): every load from here on is a tail.
     pub tail_from: usize,
     pub before_suspends: &'a [Option<bool>],
+    /// For each of `before`, what its releases rest on (format 5's
+    /// `releases`).
+    pub before_proved: &'a [ReleaseBasis],
     /// For each preempting load, its index in `before`.
     pub preempt_of: &'a [usize],
     /// How many preempting loads the analysis charged.
@@ -156,6 +182,8 @@ pub(super) struct DirectTerms<'a> {
 #[derive(Clone, Debug)]
 pub(super) struct DirectClaim {
     facts: CoreFacts,
+    /// What each task's releases rest on, in `facts.tasks` order.
+    releases: Vec<ReleaseBasis>,
     found: Found,
     r: u64,
     arrival: Arrival,
@@ -219,6 +247,13 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
         debug_assert!(false, "the proved check's load bookkeeping is out of step");
         return Claim::NotChecked(NOT_CHECKED_MISALIGNED);
     };
+    if t.before_proved.len() != t.before.len() {
+        debug_assert!(
+            false,
+            "the proved check's release bookkeeping is out of step"
+        );
+        return Claim::NotChecked(NOT_CHECKED_MISALIGNED);
+    }
     if t.before.iter().any(|l| l.carry_in > 0) {
         return Claim::Skipped(SKIP_CARRY_IN);
     }
@@ -253,6 +288,11 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
         waits: Some(false),
         bursts: Some(me.bursts),
     }];
+    // The callback's own releases: proved only when a timer releases it.
+    // Message-released callbacks are `unproved` until the route rule of
+    // ros-contract #140 (feed-forward from proved timers) is wired in.
+    let mut releases = vec![ReleaseBasis::of(me)];
+    releases.extend_from_slice(t.before_proved);
     for (k, ((l, u), s)) in t
         .before
         .iter()
@@ -298,6 +338,9 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
             waits: Some(false),
             bursts: Some(false),
         });
+        // A stand-in for the charged blocking, which no single release
+        // drives: nothing establishes its releases, so they are not claimed.
+        releases.push(ReleaseBasis::Unproved);
     }
     let slot = Some((0..tasks.len() as u64).collect());
     // The blocker, when there is one, causes no tail: its cost is the whole
@@ -314,6 +357,7 @@ pub(super) fn direct_claim(t: DirectTerms<'_>) -> Claim {
             lock_facts: Vec::new(),
             nested: None,
         },
+        releases,
         found: Found {
             blocking: found.blocking,
             length: found.length,
@@ -370,8 +414,59 @@ fn with_own_on_finish(d: &DirectClaim) -> Option<(u64, Found)> {
     Some((r, found))
 }
 
-/// Check one mapped claim: the answer, why a bound was not shown, and `R'`.
-fn check(d: &DirectClaim) -> (ProvedCheck, Option<ProvedCause>, Option<u64>) {
+/// Check one mapped claim with its releases as stated (format 5), and, when
+/// a release is not proved, the same check with every release taken as
+/// proved, for [`ASSUMING_MONITORED_RATE`].
+fn check(
+    d: &DirectClaim,
+) -> (
+    ProvedCheck,
+    Option<ProvedCause>,
+    Option<u64>,
+    Option<AssumedCheck>,
+) {
+    let (plain, cause, r_own) = check_all_proved(d);
+    let ProvedCheck::Answered(a) = &plain else {
+        return (plain, cause, r_own, None);
+    };
+    let proved: Vec<bool> = d
+        .releases
+        .iter()
+        .map(|b| *b == ReleaseBasis::Proved)
+        .collect();
+    let stated = with_releases(&d.facts, &proved, 0, *a);
+    if stated == *a {
+        return (plain, cause, r_own, None);
+    }
+    // No monitored rate to assume: there is no second result.
+    if !d.releases.contains(&ReleaseBasis::Monitored) {
+        return (ProvedCheck::Answered(stated), None, None, None);
+    }
+    // The labelled result takes the monitored rates as proved and nothing
+    // else: an interrupt or a request nothing watches stays `unproved`.
+    let monitored: Vec<bool> = d
+        .releases
+        .iter()
+        .map(|b| *b != ReleaseBasis::Unproved)
+        .collect();
+    let assumed = match with_releases(&d.facts, &monitored, 0, *a) {
+        m if m == *a => AssumedCheck {
+            check: plain,
+            cause,
+            r_own_us: r_own,
+        },
+        m => AssumedCheck {
+            check: ProvedCheck::Answered(m),
+            cause: None,
+            r_own_us: None,
+        },
+    };
+    (ProvedCheck::Answered(stated), None, None, Some(assumed))
+}
+
+/// The check as format 4 had it: every release proved. The answer, why a
+/// bound was not shown, and `R'`.
+fn check_all_proved(d: &DirectClaim) -> (ProvedCheck, Option<ProvedCause>, Option<u64>) {
     if let Some(tc) = &d.tc {
         // Format 4 charges the callback's own work only where the analysis
         // does, so a bound it does not show is a real disagreement.
@@ -429,12 +524,13 @@ pub(super) fn row(v: &Verdict, claim: Claim) -> ProvedRow {
         cause: None,
         r_us: None,
         r_own_us: None,
+        assuming_monitored_rate: None,
     };
     match claim {
         Claim::NotChecked(why) => row.check = ProvedCheck::NotChecked(why),
         Claim::Skipped(why) => row.check = ProvedCheck::Skipped(why),
         Claim::Direct(d) => {
-            let (check, cause, r_own) = check(&d);
+            let (check, cause, r_own, assumed) = check(&d);
             // The verdict's bound, when it states one, must be the bound
             // checked; a bound the later passes withdrew is reported apart.
             let mismatch = row.verdict_r_us.is_some_and(|r| r != d.r);
@@ -445,6 +541,14 @@ pub(super) fn row(v: &Verdict, claim: Claim) -> ProvedRow {
             row.check = check;
             row.r_us = Some(d.r);
             row.r_own_us = r_own;
+            row.assuming_monitored_rate = assumed.map(|mut a| {
+                if let ProvedCheck::Answered(Answer::Bounded) = a.check
+                    && mismatch
+                {
+                    a.cause = Some(ProvedCause::Mismatch);
+                }
+                a
+            });
         }
     }
     row
@@ -468,7 +572,39 @@ pub fn proved_summary(rows: &[ProvedRow]) -> String {
     let mut errors: BTreeMap<String, usize> = BTreeMap::new();
     let mut skipped: BTreeMap<&'static str, Vec<&str>> = BTreeMap::new();
     let mut unchecked: BTreeMap<&'static str, usize> = BTreeMap::new();
+    // The second result, for the rows refused only for their releases.
+    let mut assumed_agree: Vec<&str> = Vec::new();
+    let mut assumed_not_shown: Vec<String> = Vec::new();
+    let mut assumed_other: BTreeMap<String, usize> = BTreeMap::new();
     for r in rows {
+        if let Some(a) = &r.assuming_monitored_rate {
+            match (&a.check, a.cause) {
+                (ProvedCheck::Answered(Answer::Bounded), None) if r.bounded => {
+                    assumed_agree.push(&r.callback);
+                }
+                (ProvedCheck::Answered(Answer::NotShown), cause) => {
+                    assumed_not_shown.push(format!(
+                        "{} (cause {})",
+                        r.callback,
+                        cause.unwrap_or(ProvedCause::Arithmetic).name()
+                    ))
+                }
+                (other, cause) => {
+                    let k = match (other, cause) {
+                        (_, Some(c)) => format!("rlm bounded, cause {}", c.name()),
+                        (ProvedCheck::Answered(Answer::Unanalysable(w)), _) => {
+                            format!("unanalysable {}", why_name(*w))
+                        }
+                        (ProvedCheck::Answered(Answer::Bounded), _) => {
+                            "rlm bounded, bound withdrawn by a later pass".to_string()
+                        }
+                        (ProvedCheck::Error(e), _) => format!("error {e}"),
+                        _ => "other".to_string(),
+                    };
+                    *assumed_other.entry(k).or_default() += 1;
+                }
+            }
+        }
         match &r.check {
             ProvedCheck::Answered(a) => {
                 fed += 1;
@@ -556,6 +692,26 @@ pub fn proved_summary(rows: &[ProvedRow]) -> String {
     let _ = writeln!(s, "not checked: {}", unchecked.values().sum::<usize>());
     for (c, n) in &unchecked {
         let _ = writeln!(s, "  {c}: {n}");
+    }
+    let assumed =
+        assumed_agree.len() + assumed_not_shown.len() + assumed_other.values().sum::<usize>();
+    if assumed > 0 {
+        let _ = writeln!(
+            s,
+            "{ASSUMING_MONITORED_RATE} (not certified): {assumed} of the rows above refused for \
+             their releases"
+        );
+        let _ = writeln!(s, "  agree: {}", assumed_agree.len());
+        for n in &assumed_agree {
+            let _ = writeln!(s, "    {n}");
+        }
+        let _ = writeln!(s, "  rlm not_shown: {}", assumed_not_shown.len());
+        for n in &assumed_not_shown {
+            let _ = writeln!(s, "    {n}");
+        }
+        for (k, n) in &assumed_other {
+            let _ = writeln!(s, "  {k}: {n}");
+        }
     }
     s
 }

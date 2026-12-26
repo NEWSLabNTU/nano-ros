@@ -1,11 +1,20 @@
 use super::{
     super::{
-        Core, Evidence, LevelPiece, PieceKind, Responses, TailPiece, analyse, analyse_proved,
+        BackendTask, Core, Evidence, IrqSource, LevelPiece, PieceKind, Responses, TailPiece,
+        Weakest, analyse, analyse_proved,
         test_support::{core, task},
         verdict_and_claim,
     },
     *,
 };
+
+/// A callback a kernel timer releases: its releases are proved (format 5).
+fn timer(name: &str, level: usize, rank: usize, c: u64, t: u64, d: u64) -> Task {
+    Task {
+        tick_released: true,
+        ..task(name, level, rank, c, t, d)
+    }
+}
 
 fn row_of<'a>(rows: &'a [ProvedRow], name: &str) -> &'a ProvedRow {
     rows.iter().find(|r| r.callback == name).expect(name)
@@ -26,9 +35,9 @@ fn claim_of(c: &Core, name: &str) -> DirectClaim {
 /// a blocker.
 fn plain() -> Core {
     core(vec![
-        task("hi", 0, 0, 2, 10, 10),
-        task("a", 1, 0, 1, 20, 20),
-        task("b", 1, 1, 3, 40, 40),
+        timer("hi", 0, 0, 2, 10, 10),
+        timer("a", 1, 0, 1, 20, 20),
+        timer("b", 1, 1, 3, 40, 40),
     ])
 }
 
@@ -36,9 +45,9 @@ fn plain() -> Core {
 /// µs and is released by `/n/a` alone.
 fn ticking() -> Core {
     let mut c = core(vec![
-        task("/n/a", 0, 0, 10, 10_000, 10_000),
-        task("/n/b", 0, 0, 10, 20_000, 20_000),
-        task("lo", 1, 0, 10, 1_000_000, 1_000_000),
+        timer("/n/a", 0, 0, 10, 10_000, 10_000),
+        timer("/n/b", 0, 0, 10, 20_000, 20_000),
+        timer("lo", 1, 0, 10, 1_000_000, 1_000_000),
     ]);
     c.tail_pieces = vec![LevelPiece {
         level: Some(0),
@@ -114,13 +123,15 @@ fn a_tail_claim_with_a_start_one_earlier_is_not_shown() {
     let q = d.found.starts.iter().position(|&s| s > 0).expect("a start");
     d.found.starts[q] -= 1;
     assert_eq!(
-        check(&d),
+        check_all_proved(&d),
         (
             ProvedCheck::Answered(Answer::NotShown),
             Some(ProvedCause::Arithmetic),
             None
         )
     );
+    // The tick releases every task, so format 5 changes nothing.
+    assert_eq!(check(&d).3, None);
 }
 
 // The own-demand rule owner's comparison (2026-12-24): with the callback's
@@ -138,7 +149,7 @@ fn own_work_on_the_finish_is_its_own_bucket() {
     d.tc = None;
     d.facts.tail = Some(false);
     d.facts.tasks[0].task.cost += d.own;
-    let (check, cause, r_own) = check(&d);
+    let (check, cause, r_own) = check_all_proved(&d);
     assert_eq!(check, ProvedCheck::Answered(Answer::NotShown));
     assert_eq!(cause, Some(ProvedCause::OwnDemand));
     let gap = r_own.expect("R' computed") - d.r;
@@ -155,7 +166,7 @@ fn own_work_on_the_finish_is_its_own_bucket() {
 fn a_not_shown_bound_with_no_own_work_is_arithmetic() {
     let mut d = claim_of(&plain(), "a");
     d.r -= 1;
-    let (check, cause, r_own) = check(&d);
+    let (check, cause, r_own) = check_all_proved(&d);
     assert_eq!(check, ProvedCheck::Answered(Answer::NotShown));
     assert_eq!(cause, Some(ProvedCause::Arithmetic));
     assert_eq!(r_own, None);
@@ -255,4 +266,153 @@ fn a_bound_a_later_pass_withdrew_is_reported_apart_from_the_claims_answer() {
         s.contains("rlm not_shown, cause arithmetic: 1\n  b (verdict: unbounded)\n"),
         "{s}"
     );
+}
+
+// Format 5, 241's ruling of 2026-12-26: a release is proved when it is a
+// fact of the image's own configuration, and a claim on a level where (or
+// below where) one is not is `unanalysable releases`.
+#[test]
+fn a_subscription_refuses_its_level_and_no_rate_is_assumed_while_nothing_watches_it() {
+    let mut c = plain();
+    // `a` is a subscription: another node sets its rate, and no in-image
+    // check watches the ceiling of its arrivals.
+    c.tasks[1].tick_released = false;
+    c.tasks[1].bursts = true;
+    let rows = analyse_proved(&c).1;
+    // `hi` is more urgent than `a`: its claim does not depend on `a`.
+    let hi = row_of(&rows, "hi");
+    assert_eq!(hi.check, ProvedCheck::Answered(Answer::Bounded), "{hi:?}");
+    // `a` itself, and `b` behind it on the same level, are refused, with no
+    // labelled result: nothing it could assume is monitored.
+    for name in ["a", "b"] {
+        let r = row_of(&rows, name);
+        assert_eq!(
+            r.check,
+            ProvedCheck::Answered(Answer::Unanalysable(Why::Releases)),
+            "{r:?}"
+        );
+        assert_eq!(r.cause, None);
+        assert_eq!(r.assuming_monitored_rate, None, "{r:?}");
+    }
+    let s = proved_summary(&rows);
+    assert!(s.contains("agree: 1\n"), "{s}");
+    assert!(s.contains("unanalysable: 2\n  releases: 2\n"), "{s}");
+    assert!(!s.contains(ASSUMING_MONITORED_RATE), "{s}");
+}
+
+// The labelled result, for the day a rate is monitored: the same check with
+// the monitored rates (and nothing else) taken as proved.
+#[test]
+fn a_monitored_rate_is_assumed_only_under_its_label() {
+    let mut d = claim_of(&plain(), "b");
+    // `a` (the same-level load ahead of `b`) monitored.
+    d.releases[1] = ReleaseBasis::Monitored;
+    let (stated, cause, _, assumed) = check(&d);
+    assert_eq!(
+        stated,
+        ProvedCheck::Answered(Answer::Unanalysable(Why::Releases))
+    );
+    assert_eq!(cause, None);
+    let assumed = assumed.expect("the labelled result");
+    assert_eq!(assumed.check, ProvedCheck::Answered(Answer::Bounded));
+    // An unproved rate beside it is not assumed.
+    d.releases[0] = ReleaseBasis::Unproved;
+    let (_, _, _, assumed) = check(&d);
+    assert_eq!(
+        assumed.expect("the labelled result").check,
+        ProvedCheck::Answered(Answer::Unanalysable(Why::Releases))
+    );
+    // The summary reports it under the label, never as agreement.
+    let mut d = claim_of(&plain(), "b");
+    d.releases[1] = ReleaseBasis::Monitored;
+    let r = ProvedRow {
+        callback: "b".into(),
+        outcome: "meets",
+        bounded: true,
+        verdict_r_us: Some(d.r),
+        check: ProvedCheck::Answered(Answer::Unanalysable(Why::Releases)),
+        cause: None,
+        r_us: Some(d.r),
+        r_own_us: None,
+        assuming_monitored_rate: check(&d).3,
+    };
+    let s = proved_summary(&[r]);
+    assert!(s.contains("agree: 0\n"), "{s}");
+    assert!(
+        s.contains(&format!(
+            "{ASSUMING_MONITORED_RATE} (not certified): 1 of the rows above refused for their \
+             releases\n  agree: 1\n    b\n"
+        )),
+        "{s}"
+    );
+}
+
+#[test]
+fn an_interrupt_with_only_a_stated_rate_refuses_every_claim_on_its_core() {
+    let mut c = plain();
+    c.interrupts = Some(vec![IrqSource {
+        name: "eth-rx".into(),
+        c_us: 1,
+        evidence: Evidence::Measured,
+        arrival: Some(Arrival {
+            period_us: 1_000,
+            jitter_us: 0,
+        }),
+    }]);
+    let rows = analyse_proved(&c).1;
+    for name in ["hi", "a", "b"] {
+        let r = row_of(&rows, name);
+        assert_eq!(
+            r.check,
+            ProvedCheck::Answered(Answer::Unanalysable(Why::Releases)),
+            "{r:?}"
+        );
+        assert_eq!(r.assuming_monitored_rate, None, "{r:?}");
+    }
+}
+
+#[test]
+fn periodic_backend_work_is_proved_and_per_message_work_is_not() {
+    for (periodic, want) in [
+        (true, Answer::Bounded),
+        (false, Answer::Unanalysable(Why::Releases)),
+    ] {
+        let mut c = plain();
+        c.backend = Some(vec![BackendTask {
+            name: "zpico_exec".into(),
+            level: 0,
+            c_us: 1,
+            evidence: Evidence::Measured,
+            run: None,
+            source: Weakest::Unnamed,
+            arrival: Arrival {
+                period_us: 1_000,
+                jitter_us: 0,
+            },
+            periodic,
+        }]);
+        let rows = analyse_proved(&c).1;
+        let hi = row_of(&rows, "hi");
+        assert_eq!(
+            hi.check,
+            ProvedCheck::Answered(want),
+            "periodic = {periodic}"
+        );
+        assert_eq!(hi.assuming_monitored_rate, None);
+    }
+}
+
+#[test]
+fn a_service_request_is_unproved() {
+    let mut c = plain();
+    // `a` is neither timer- nor message-released (a service server).
+    c.tasks[1].tick_released = false;
+    let rows = analyse_proved(&c).1;
+    let a = row_of(&rows, "a");
+    assert_eq!(
+        a.check,
+        ProvedCheck::Answered(Answer::Unanalysable(Why::Releases)),
+        "{a:?}"
+    );
+    assert_eq!(a.assuming_monitored_rate, None);
 }

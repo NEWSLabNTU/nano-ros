@@ -360,6 +360,12 @@ pub(super) struct PieceLoad {
     /// `before`, because a callback that waits for the rest of a pass is
     /// charged it once per pass instead ([`one_tail`]).
     pub rides: Vec<Load>,
+    // GitHub #7830 follow-up (format 5).
+    /// For each of `before` and of `rides`, whether its releases are a fact
+    /// of this image's configuration: a timer-released callback's piece is;
+    /// a service request's is not (a client outside the image sends it).
+    pub before_proved: Vec<super::ReleaseBasis>,
+    pub rides_proved: Vec<super::ReleaseBasis>,
     pub evidence: Option<Evidence>,
     /// The measuring runs of the overheads it charged.
     pub runs: Vec<String>,
@@ -380,20 +386,22 @@ pub(super) struct PieceLoad {
 }
 
 impl PieceLoad {
-    fn push(&mut self, load: Load, more_urgent: bool) {
+    fn push(&mut self, load: Load, more_urgent: bool, proved: super::ReleaseBasis) {
         if more_urgent {
             self.preempt_of.push(self.before.len());
             self.preempt.push(load.clone());
         }
         self.before.push(load);
+        self.before_proved.push(proved);
     }
 
     /// Work a callback's release causes, in the callback's own pass.
-    fn push_ride(&mut self, load: Load, more_urgent: bool) {
+    fn push_ride(&mut self, load: Load, more_urgent: bool, proved: super::ReleaseBasis) {
         if more_urgent {
-            self.push(load, true);
+            self.push(load, true, proved);
         } else {
             self.rides.push(load);
+            self.rides_proved.push(proved);
         }
     }
 }
@@ -468,7 +476,7 @@ pub(super) fn piece_loads(
                                 arrival: a,
                                 carry_in: 0,
                             };
-                            out.push_ride(load, more_urgent);
+                            out.push_ride(load, more_urgent, super::ReleaseBasis::of(t));
                         }
                     }
                     (super::Service::Direct, Some(_)) => {
@@ -506,7 +514,7 @@ pub(super) fn piece_loads(
                             },
                             carry_in: 0,
                         };
-                        out.push(load, more_urgent);
+                        out.push(load, more_urgent, super::ReleaseBasis::Unproved);
                     }
                 }
                 _ => unstated.push(r.service.as_str()),
@@ -615,6 +623,7 @@ pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, R
                                 carry_in: 0,
                             },
                             more_urgent,
+                            super::ReleaseBasis::of(t),
                         );
                     }
                 }
@@ -652,6 +661,7 @@ pub(super) fn pass_overhead_loads(core: &Core, me: &Task) -> Result<PieceLoad, R
                             carry_in: 0,
                         },
                         more_urgent,
+                        super::ReleaseBasis::Unproved,
                     ),
                     _ => unstated.push(r.service.as_str()),
                 }
