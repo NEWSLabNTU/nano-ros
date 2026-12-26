@@ -55,6 +55,22 @@ measurement is over too; one that passes alone is reported as over only
 under load. A real regression costs the same CPU alone, so it is still
 refused. At most MAX_REMEASURE gates are re-run: past that the host or the
 tree is slow as a whole, which the total and the host factor judge.
+
+GitHub #7842: a host can also be slow at one KIND of work while fast at the
+rest. `zenoh-feature-off-compile` is about 680 compiler start-ups; on an
+i5-7600K running a PREEMPT_RT kernel inside a distrobox it took 24.2 s of
+CPU alone against a 24.0 s limit, while that host's mean CPU per gate was
+below the budgets' (factor x1.00). The run's mean cannot see a host whose
+process and compiler start-up costs more, because most gates are not
+start-up bound. So a gate still over its limit ALONE is judged once more
+against the host's measured start-up cost: a fixed probe (`measure_startup`:
+N runs of `python3 -S -c pass` and of `cc -fsyntax-only` on a libc-header
+TU, the minimum of three rounds) against the reference numbers in
+`[fast.startup_probe]`. The larger of the two ratios, clamped like the host
+factor, scales that gate's limit. A runaway gate costs the same CPU whatever
+the start-up price, so it is still refused; the probe only lifts the limit by
+what this host's start-ups cost over the reference's. It runs only when some
+gate is over alone, so a clean run pays nothing for it.
   total  the tier's summed CPU over `total_cpu_s` x 1.25 (x the scale), when
          the run covered at least 90 % of the gates the total was measured
          over. Off a hosted runner the scale is `hosted_cpu_scale`: the run's
@@ -87,7 +103,8 @@ The budgets file is a ratchet (`--ratchet`, a fast-line gate of its own):
 against the branch's base, an entry may be removed or lowered, never added
 or raised, unless a commit that changes files carries
 `Gate-Budget: <gate> <why>` (or `Gate-Budget: default|total|cap|scale <why>`,
-or `Gate-Budget: arch:<machine> <why>` for an architecture's floor).
+or `Gate-Budget: arch:<machine> <why>` for an architecture's floor, or
+`Gate-Budget: startup <why>` for a lowered start-up probe reference).
 
 Usage:
   check-gate-time-budget.py --records <dir>        judge one run
@@ -95,6 +112,7 @@ Usage:
   check-gate-time-budget.py --write-budgets <dir>   seed from one measured run
   check-gate-time-budget.py --write-wall-medians <run.txt>...
                        (each file: `<seconds> <test name>` lines, one run)
+  check-gate-time-budget.py --startup-probe       this host's start-up probe numbers
   check-gate-time-budget.py --self-test
 """
 
@@ -103,6 +121,7 @@ from __future__ import annotations
 import os
 import platform
 import resource
+import shutil
 import statistics
 import subprocess
 import sys
@@ -138,6 +157,12 @@ TOTAL_FACTOR, TOTAL_COVERAGE = 1.25, 0.9
 WALL_FACTOR, WALL_SLACK_S = 3.0, 30.0
 SCALARS = ("default_cpu_s", "total_cpu_s", "wall_cap_s", "hosted_cpu_scale")
 SCALAR_KEYS = ("default", "total", "cap", "scale")
+# GitHub #7842: the start-up probe's two parts, and how many runs each.
+STARTUP_PARTS = ("python_cpu_s", "cc_cpu_s")
+STARTUP_RUNS, STARTUP_ROUNDS = 40, 3
+STARTUP_TU = ("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+              "#include <stdint.h>\n#include <pthread.h>\n#include <errno.h>\n"
+              "int main(void) { return 0; }\n")
 
 
 @dataclass
@@ -154,6 +179,9 @@ class Budgets:
     # GitHub #7275: a floor under the host factor per CPU architecture
     # (`platform.machine()`), from `[fast.arch_cpu_scale]`.
     arch_cpu_scale: dict[str, float] = field(default_factory=dict)
+    # GitHub #7842: the start-up probe's reference CPU seconds, from
+    # `[fast.startup_probe]` (`python_cpu_s`, `cc_cpu_s`); empty = no probe.
+    startup_ref: dict[str, float] = field(default_factory=dict)
 
 
 def parse_budgets(text: str) -> Budgets:
@@ -169,6 +197,15 @@ def parse_budgets(text: str) -> Budgets:
         if f < 1:
             raise ValueError("arch_cpu_scale.%s is %g, below 1" % (arch, f))
         b.arch_cpu_scale[arch] = f
+    probe = fast.get("startup_probe") or {}
+    for key in STARTUP_PARTS:
+        if key in probe:
+            v = float(probe[key])
+            if v <= 0:
+                raise ValueError("startup_probe.%s is %g, not above 0" % (key, v))
+            b.startup_ref[key] = v
+    if probe and not str(probe.get("measured", "")).strip():
+        raise ValueError("startup_probe does not say where it was measured")
     for g in doc.get("gate", []):
         name = g["name"]
         if name in b.gates:
@@ -231,13 +268,67 @@ def host_factor(fast: dict, b: Budgets, machine: str = "") -> float:
     return min(max(mean / basis, floor, 1.0), max(b.hosted_cpu_scale, floor))
 
 
+def startup_factor(measured: dict[str, float], b: Budgets, machine: str = "") -> float:
+    """This host's start-up cost over the reference's (GitHub #7842): the
+    larger ratio of the probe parts both sides measured, clamped like the host
+    factor, to [1, max(hosted_cpu_scale, the architecture's floor)]. 1 when
+    nothing comparable was measured."""
+    ratios = [measured[k] / b.startup_ref[k] for k in STARTUP_PARTS
+              if k in measured and k in b.startup_ref]
+    if not ratios:
+        return 1.0
+    floor = b.arch_cpu_scale.get(machine, 1.0)
+    return min(max(max(ratios), 1.0), max(b.hosted_cpu_scale, floor))
+
+
+def measure_startup() -> dict[str, float]:
+    """Run the start-up probe (GitHub #7842): CPU seconds for STARTUP_RUNS
+    runs of `python3 -S -c pass`, and of the C compiler on STARTUP_TU with
+    `-fsyntax-only`, each the minimum of STARTUP_ROUNDS rounds so load from
+    other tenants inflates it as little as it can. A part that cannot run
+    (no compiler) is left out."""
+    def part(cmd: list[str]) -> float | None:
+        best = None
+        for _ in range(STARTUP_ROUNDS):
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
+            try:
+                for _ in range(STARTUP_RUNS):
+                    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.CalledProcessError):
+                return None
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            spent = (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime)
+            best = spent if best is None else min(best, spent)
+        return best
+
+    out: dict[str, float] = {}
+    py = part([sys.executable, "-S", "-c", "pass"])
+    if py is not None:
+        out["python_cpu_s"] = py
+    cc = next((c for c in (os.environ.get("CC"), "gcc", "cc") if c and shutil.which(c)), None)
+    if cc is not None:
+        with tempfile.TemporaryDirectory(prefix="nros-budget-startup-") as tmp:
+            tu = Path(tmp) / "probe.c"
+            tu.write_text(STARTUP_TU)
+            got = part([cc, "-fsyntax-only", str(tu)])
+        if got is not None:
+            out["cc_cpu_s"] = got
+    return out
+
+
 def judge_run(records, b: Budgets, medians, on_hosted: bool,
-              remeasure=None, machine: str | None = None) -> tuple[list[str], list[str]]:
+              remeasure=None, machine: str | None = None,
+              startup=None) -> tuple[list[str], list[str]]:
     """(refusals, report lines) for one run's fast-tier records.
 
     `remeasure(name)` runs one gate alone and returns its `(wall_s, cpu_s)`,
     or None if it could not be measured; None (the default) refuses on the
-    run alone. Each gate is re-run at most once, whichever rules ask."""
+    run alone. Each gate is re-run at most once, whichever rules ask.
+
+    `startup()` runs the start-up probe and returns its parts (GitHub #7842);
+    it is called at most once, and only for a gate still over its limit
+    alone. None (the default) judges without it."""
     fast = {n: v for n, v in records.items() if n.startswith(TIER)}
     bad, report = [], []
     if machine is None:
@@ -249,6 +340,13 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool,
     wall_over = [n for n, (w, _) in fast.items()
                  if on_hosted and n in medians and w > wall_limit(medians[n])]
     alone_cache: dict[str, tuple[float, float] | None] = {}
+    startup_cache: list[tuple[float, dict[str, float]]] = []
+
+    def startup_scale() -> tuple[float, dict[str, float]]:
+        if not startup_cache:
+            got = startup() if startup is not None and b.startup_ref else {}
+            startup_cache.append((startup_factor(got, b, machine), got))
+        return startup_cache[0]
 
     def measured_alone(name: str) -> tuple[float, float] | None:
         if name not in alone_cache:
@@ -276,6 +374,20 @@ def judge_run(records, b: Budgets, medians, on_hosted: bool,
                               "above %.1f s): over only under load, not refused"
                               % (name, cpu, alone, limit))
                 continue
+            if alone is not None and not on_hosted:
+                sf, parts = startup_scale()
+                lifted = cpu_limit(b.gates.get(name, b.default_cpu_s) * max(scale, sf))
+                probe = ", ".join("%s %.3f s against %.3f s" % (k, parts[k], b.startup_ref[k])
+                                  for k in STARTUP_PARTS if k in parts and k in b.startup_ref)
+                if sf > scale and alone <= lifted:
+                    report.append("  start %s: %.1f s of CPU alone, over %.1f s but inside "
+                                  "%.1f s at this host's start-up cost x%.2f (%s): not refused"
+                                  % (name, alone, limit, lifted, sf, probe))
+                    continue
+                if sf > scale:
+                    bad.append(line + "; %.1f s alone too, over %.1f s even at this host's "
+                               "start-up cost x%.2f (%s)" % (alone, lifted, sf, probe))
+                    continue
             if alone is not None:
                 line += "; %.1f s alone too" % alone
             elif remeasure is not None and not confirm:
@@ -386,7 +498,8 @@ def records_main(d: Path) -> int:
     if not d.is_dir():
         print("%s: no usage records at %s (the harness wrote none)" % (NAME, d), file=sys.stderr)
         return 1
-    bad, report = judge_run(read_records(d), b, medians, hosted(), remeasure_gate)
+    bad, report = judge_run(read_records(d), b, medians, hosted(), remeasure_gate,
+                            startup=measure_startup)
     print("\n".join(report))
     if bad:
         print("%s: FAIL, fast-line gate(s) over budget:\n%s%s"
@@ -414,6 +527,11 @@ def raised(old: Budgets | None, new: Budgets) -> list[str]:
     for arch, f in new.arch_cpu_scale.items():
         if f > old.arch_cpu_scale.get(arch, 1.0):
             keys.append("arch:" + arch)
+    # GitHub #7842: a LOWER start-up reference makes every host look slower
+    # and lifts its limits, and so does a reference where there was none.
+    if any(k in new.startup_ref and new.startup_ref[k] < old.startup_ref.get(k, float("inf"))
+           for k in STARTUP_PARTS):
+        keys.append("startup")
     return keys
 
 
@@ -653,6 +771,64 @@ def self_test(quiet: bool = False) -> int:
     expect("a floor above hosted_cpu_scale is that architecture's, and lifts its cap",
            host_factor({}, high, "aarch64") == 2.8
            and host_factor({}, high, "x86_64") == 1.0)
+    # GitHub #7842: a host slow only at start-ups. wtf's numbers in miniature:
+    # the run's mean leaves the factor at 1, and one start-up-bound gate is
+    # just over its limit ALONE. The probe says this host's compiler start-up
+    # costs 1.5x the reference's, so the gate's limit is lifted by that much.
+    probed = parse_budgets(SAMPLE.replace(
+        "hosted_cpu_scale = 1.6\n",
+        "hosted_cpu_scale = 1.6\n[fast.startup_probe]\npython_cpu_s = 0.2\n"
+        "cc_cpu_s = 0.4\nmeasured = \"a reference host\"\n"))
+    calls = []
+
+    def probe(py, cc=None):
+        def f():
+            calls.append(1)
+            return {k: v for k, v in (("python_cpu_s", py), ("cc_cpu_s", cc)) if v is not None}
+        return f
+
+    r = dict(ok, **{"fast::check::b": (21, 21)})
+    bad, rep_ = judge_run(r, probed, med, False, alone(20.5), "x86_64", probe(0.2, 0.6))
+    expect("a gate over alone on a host with dear start-ups passes at its measured cost",
+           not bad and any(x.startswith("  start fast::check::b: 20.5 s") and "x1.50" in x
+                           for x in rep_))
+    calls.clear()
+    bad, _ = judge_run(r, probed, med, False, alone(20.5), "x86_64", probe(0.2, 0.4))
+    expect("...and the same gate on a host with the reference's start-ups is refused",
+           any("cpu   fast::check::b:" in x and "20.5 s alone too" in x for x in bad)
+           and calls == [1])
+    bad, _ = judge_run(dict(ok, **{"fast::check::b": (75, 73)}), probed, med, False,
+                       alone(73.0), "x86_64", probe(0.2, 0.6))
+    expect("...and a runaway gate is refused even at the dearer start-up cost",
+           any("cpu   fast::check::b:" in x and "even at this host's start-up cost x1.50" in x
+               for x in bad))
+    calls.clear()
+    bad, _ = judge_run(dict(ok, **{"fast::check::b": (25, 25)}), probed, med, False,
+                       alone(12.0), "x86_64", probe(0.2, 0.6))
+    expect("...and a gate over only under load never runs the probe", not bad and not calls)
+    judge_run(ok, probed, med, False, alone(1.0), "x86_64", probe(0.2, 0.6))
+    expect("...and a clean run never runs the probe", not calls)
+    bad, _ = judge_run(r, b, med, False, alone(20.5), "x86_64", probe(0.2, 0.6))
+    expect("...and a budgets file with no probe reference judges without it",
+           any("cpu   fast::check::b:" in x for x in bad) and not calls)
+    expect("the start-up factor is clamped to the hosted ceiling",
+           startup_factor({"cc_cpu_s": 4.0}, probed) == probed.hosted_cpu_scale)
+    expect("...never drops below 1, and takes the dearer part",
+           startup_factor({"python_cpu_s": 0.1, "cc_cpu_s": 0.2}, probed) == 1.0
+           and abs(startup_factor({"python_cpu_s": 0.3, "cc_cpu_s": 0.4}, probed) - 1.5) < 1e-9)
+    expect("...and is 1 with nothing comparable measured", startup_factor({}, probed) == 1.0)
+    expect("a probe reference that does not say where it was measured does not parse",
+           _refuses(SAMPLE.replace("hosted_cpu_scale = 1.6\n",
+                                   "hosted_cpu_scale = 1.6\n[fast.startup_probe]\ncc_cpu_s = 0.4\n")))
+    expect("a new probe reference is a raise a trailer must name",
+           raised(b, probed) == ["startup"])
+    lowered = parse_budgets(SAMPLE.replace(
+        "hosted_cpu_scale = 1.6\n",
+        "hosted_cpu_scale = 1.6\n[fast.startup_probe]\npython_cpu_s = 0.2\n"
+        "cc_cpu_s = 0.3\nmeasured = \"a reference host\"\n"))
+    expect("...and so is a lowered one, while a raised one or none is not",
+           raised(probed, lowered) == ["startup"] and raised(lowered, probed) == []
+           and raised(probed, b) == [])
     expect("a new architecture floor is a raise a trailer must name",
            raised(b, arch) == ["arch:aarch64"])
     expect("removing the floor raises nothing", raised(arch, b) == [])
@@ -837,6 +1013,12 @@ def main(argv) -> int:
         return self_test(quiet=True) or records_main(Path(argv[1]))
     if argv[:1] == ["--ratchet"]:
         return self_test(quiet=True) or ratchet_main(argv)
+    if argv[:1] == ["--startup-probe"]:
+        got = measure_startup()
+        print("  ".join("%s = %.3f" % (k, got[k]) for k in STARTUP_PARTS if k in got)
+              + "   (%d runs, min of %d rounds; %s)"
+              % (STARTUP_RUNS, STARTUP_ROUNDS, platform.machine()))
+        return 0
     if argv[:1] == ["--write-budgets"] and len(argv) == 2:
         return write_budgets(Path(argv[1]))
     if argv[:1] == ["--write-wall-medians"] and len(argv) > 1:
