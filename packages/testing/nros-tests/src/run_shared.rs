@@ -37,6 +37,38 @@ use std::{
     process::{Command, ExitStatus, Output},
 };
 
+/// GitHub #7903 -- a phase of a test's fixture resolution that took longer
+/// than this is reported on stderr ([`SLOW_PHASE`]), so a test that times out
+/// says what it was waiting on. Two of them timed out at 60 s in a loaded
+/// gate while each takes under a second alone and beside a 52-runnable load,
+/// and only the fixture-resolving tests of that run stretched.
+pub const SLOW_PHASE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The prefix of a slow-phase line, for whoever greps a lane log for them.
+pub const SLOW_PHASE: &str = "nros-tests: slow phase:";
+
+/// Report `phase` on stderr when it took longer than [`SLOW_PHASE_AFTER`].
+pub fn note_slow_phase(phase: &str, took: std::time::Duration, detail: impl FnOnce() -> String) {
+    if took >= SLOW_PHASE_AFTER {
+        eprintln!(
+            "{SLOW_PHASE} {phase} took {:.1} s (pid {}): {}",
+            took.as_secs_f64(),
+            std::process::id(),
+            detail()
+        );
+    }
+}
+
+/// The invocation, short, for a slow-phase line.
+fn describe(cmd: &Command) -> String {
+    let mut out = cmd.get_program().to_string_lossy().into_owned();
+    for a in cmd.get_args() {
+        out.push(' ');
+        out.push_str(&a.to_string_lossy());
+    }
+    out
+}
+
 /// Run dirs older than this are a previous run's, and are removed.
 const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
@@ -85,7 +117,6 @@ fn key(cmd: &Command) -> String {
 
 #[cfg(unix)]
 fn shared(cmd: &mut Command, dir: &Path) -> io::Result<Output> {
-    use std::os::unix::io::AsRawFd;
     let key = key(cmd);
     let stored = dir.join(format!("{key}.out"));
     let Ok(lock) = std::fs::OpenOptions::new()
@@ -96,23 +127,32 @@ fn shared(cmd: &mut Command, dir: &Path) -> io::Result<Output> {
     else {
         return cmd.output();
     };
-    // `std::fs::File::lock` would do, but it is stable since 1.89 and this
-    // crate's MSRV is 1.87; the same `flock(2)` call `claim_domain` makes.
-    loop {
-        // SAFETY: flock(2) on a descriptor this function owns; the kernel
-        // releases it when `lock` is dropped, however this process ends.
-        let rc = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) };
-        if rc == 0 {
-            break;
-        }
-        if io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-            return cmd.output();
-        }
-    }
+    let holder_path = dir.join(format!("{key}.holder"));
+    let Some((waited, holder)) = acquire(&lock, &holder_path) else {
+        return cmd.output();
+    };
+    note_slow_phase("run_shared wait", waited, || {
+        format!(
+            "key {key} held by {} for `{}`",
+            holder
+                .as_deref()
+                .map_or_else(|| "an unknown process".to_string(), |h| format!("pid {h}")),
+            describe(cmd)
+        )
+    });
+    let _ = std::fs::write(&holder_path, format!("{}\n", std::process::id()));
     if let Some(out) = std::fs::read(&stored).ok().and_then(|b| decode(&b)) {
         return Ok(out);
     }
+    let ran = std::time::Instant::now();
     let out = cmd.output()?;
+    note_slow_phase("run_shared command", ran.elapsed(), || {
+        format!(
+            "key {key}: `{}` (exit {:?})",
+            describe(cmd),
+            out.status.code()
+        )
+    });
     if out.status.success() {
         let tmp = dir.join(format!("{key}.{}.tmp", std::process::id()));
         if std::fs::write(&tmp, encode(&out)).is_ok() {
@@ -120,6 +160,40 @@ fn shared(cmd: &mut Command, dir: &Path) -> io::Result<Output> {
         }
     }
     Ok(out)
+}
+
+/// Take `lock` exclusively: how long it took, and which process held it
+/// when this one had to wait (GitHub #7903). The holder writes its pid to
+/// `holder_path` once it has the lock; it is read BEFORE the blocking wait,
+/// so a slow wait names the process it waited on. `None` when the lock cannot
+/// be taken at all.
+#[cfg(unix)]
+fn acquire(
+    lock: &std::fs::File,
+    holder_path: &Path,
+) -> Option<(std::time::Duration, Option<String>)> {
+    use std::os::unix::io::AsRawFd;
+    // `std::fs::File::lock` would do, but it is stable since 1.89 and this
+    // crate's MSRV is 1.87; the same `flock(2)` call `claim_domain` makes.
+    // SAFETY: flock(2) on a descriptor the caller owns; the kernel releases
+    // it when the file is dropped, however the process ends.
+    let flock = |op| unsafe { libc::flock(lock.as_raw_fd(), op) };
+    let start = std::time::Instant::now();
+    if flock(libc::LOCK_EX | libc::LOCK_NB) == 0 {
+        return Some((start.elapsed(), None));
+    }
+    let holder = std::fs::read_to_string(holder_path)
+        .ok()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty());
+    loop {
+        if flock(libc::LOCK_EX) == 0 {
+            return Some((start.elapsed(), holder));
+        }
+        if io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            return None;
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -233,6 +307,49 @@ mod tests {
         ] {
             assert!(!is_run_id(name), "{name:?}");
         }
+    }
+
+    /// GitHub #7903 -- a process that waits on a held key learns who holds
+    /// it, and the holder is recorded beside the lock once it has it.
+    #[test]
+    fn a_waiter_names_the_holder_and_the_holder_records_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(dir.path().join("k.lock"))
+                .unwrap()
+        };
+        let holder_path = dir.path().join("k.holder");
+        let held = open();
+        acquire(&held, &holder_path).expect("the first taker gets it");
+        std::fs::write(&holder_path, "4242\n").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        let (waited, holder) = acquire(&open(), &holder_path).expect("acquired");
+        release.join().unwrap();
+        assert_eq!(holder.as_deref(), Some("4242"), "names the holder");
+        assert!(
+            waited >= std::time::Duration::from_millis(150),
+            "{waited:?}"
+        );
+        let (_, none) = acquire(&open(), &holder_path).expect("free");
+        assert_eq!(none, None, "a free lock waited on nobody");
+
+        let script = "echo answer";
+        shared(&mut sh(script), dir.path()).unwrap();
+        let key = key(&sh(script));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(format!("{key}.holder")))
+                .unwrap()
+                .trim(),
+            std::process::id().to_string(),
+            "the holder records its pid"
+        );
     }
 
     #[test]

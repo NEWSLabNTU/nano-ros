@@ -1092,7 +1092,12 @@ fn probe_prebuilt_binary_fresh(binary_path: &Path) -> TestResult<PathBuf> {
     // keeps it while the probe uses the resolved one.
     let authored = binary_path;
     let binary_path: &Path = &resolved;
-    if let Some(newer) = dep_info_newer_source(binary_path) {
+    let probed = std::time::Instant::now();
+    let newer = dep_info_newer_source(binary_path);
+    crate::run_shared::note_slow_phase("staleness probe", probed.elapsed(), || {
+        binary_path.display().to_string()
+    });
+    if let Some(newer) = newer {
         return Err(staleness::stale_error(
             "Test fixture",
             binary_path,
