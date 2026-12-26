@@ -31,5 +31,10 @@ nros-cargo-profile = { path = "../nros-cargo-profile" }
 # spelling of "where is the repo"; do not re-implement the walk here.
 nros-build-paths = { path = "../nros-build-paths" }
 
+[dev-dependencies]
+# The gate that every featureful dependency of `nros` publishes its features
+# reads their manifests.
+toml = "0.8"
+
 [lints]
 workspace = true

@@ -58,6 +58,8 @@ fn main() {
 
     refuse_size_markers_outside_the_probe();
 
+    publish_probe_features();
+
     // phase-427 W9 — `Context::baked()` (`src/init.rs`) reads
     // `option_env!("NROS_ENTRY_LOCATOR")` / `option_env!("NROS_ENTRY_DOMAIN_ID")` in THIS
     // crate, so this crate's build has to carry them. A leaf's `cargo:rustc-env`
@@ -234,6 +236,43 @@ fn described_cell_entities() -> Option<usize> {
 /// so nowhere.)
 fn env_usize(name: &str, rung: Option<usize>, default: usize) -> usize {
     nros_zephyr_build::knob(name).rung(rung).resolve(default)
+}
+
+/// Hand the size probe the features this build resolved, for this crate and
+/// for each direct dependency that publishes its own (`DEP_<LINKS>_FEATURES`).
+///
+/// `nros-c` and `nros-cpp` size their opaque buffers with a probe that builds
+/// this crate again in a nested cargo (`nros-sizes-build`). The features their
+/// own manifests name miss what feature unification adds: another crate in the
+/// same graph, a dev-dependency included, can turn on `rosout` here or
+/// `safety-e2e` in `nros-rmw-cffi`, and the linked types then outgrow the
+/// probed ones. Only a crate's own build script sees its unified features, so
+/// each dependency publishes them as `links` metadata and this script joins
+/// them, as `feat` for this crate and `<dependency>/feat` for a dependency,
+/// into `DEP_NROS_PROBE_FEATURES` for the probe to read. A dependency's links
+/// key is its crate name with `-` spelled `_`.
+fn publish_probe_features() {
+    let mut out: Vec<String> = Vec::new();
+    for (key, value) in env::vars() {
+        if let Some(feature) = key.strip_prefix("CARGO_FEATURE_") {
+            if value == "1" {
+                out.push(feature.to_ascii_lowercase());
+            }
+        } else if let Some(dep) = key
+            .strip_prefix("DEP_")
+            .and_then(|rest| rest.strip_suffix("_FEATURES"))
+        {
+            let krate = dep.to_ascii_lowercase().replace('_', "-");
+            out.extend(
+                value
+                    .split(',')
+                    .filter(|f| !f.is_empty())
+                    .map(|f| format!("{krate}/{f}")),
+            );
+        }
+    }
+    out.sort();
+    println!("cargo:probe_features={}", out.join(","));
 }
 
 /// The variable the size probe's nested cargo sets, and nothing else does.

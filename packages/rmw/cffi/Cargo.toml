@@ -1,5 +1,8 @@
 [package]
 name = "nros-rmw-cffi"
+# The size probe reads this crate's resolved features through `links`
+# metadata; see build.rs.
+links = "nros_rmw_cffi"
 version.workspace = true
 publish = false
 edition.workspace = true
