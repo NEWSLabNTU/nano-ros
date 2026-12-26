@@ -385,7 +385,7 @@ serde_json = "1"
 # this crate's `min_rate` monitor (`executor::monitor`'s unit tests), so the
 # monitor is held to the definition rlm's own judge applies. The same tag as
 # every other ros-launch-manifest dependency in the tree.
-ros-launch-manifest-check = { git = "https://github.com/nano-ros-project/ros-launch-manifest.git", tag = "v0.3.69", default-features = false }
+ros-launch-manifest-check = { git = "https://github.com/nano-ros-project/ros-launch-manifest.git", tag = "v0.3.71", default-features = false }
 # Phase 248 (C2) — the `nros-rmw-cyclonedds[bridge-stub]` dev-dep was
 # removed along with the cyclone smoke test. That test moved into the
 # Cyclone crate itself (`nros-rmw-cyclonedds::seam_tests`), which

@@ -817,6 +817,22 @@ pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
                 );
                 carries.insert((key.clone(), key.clone()));
             }
+            EffectiveTrigger::E2eVerdict(_) => {
+                // An E2E-verdict path (ros-contract v0.3.70, #7776) is
+                // released by a refused or reported frame, never by a take,
+                // and S1 has no release rule for it yet, so it degrades as
+                // the QoS-event path does: unanalysable, carried by itself.
+                built.insert(
+                    key.clone(),
+                    Built {
+                        kind: CallbackKind::External,
+                        rule: Rule::S1R10,
+                        release: Release::unanalysable(None, "an E2E verdict trigger".to_string()),
+                        inherited_from: Vec::new(),
+                    },
+                );
+                carries.insert((key.clone(), key.clone()));
+            }
         }
     }
 

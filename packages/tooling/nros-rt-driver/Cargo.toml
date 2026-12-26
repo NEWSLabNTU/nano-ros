@@ -21,7 +21,7 @@ serde_json = "1"
 
 [dev-dependencies]
 indexmap = "2"
-ros-launch-manifest-sched = { git = "https://github.com/nano-ros-project/ros-launch-manifest.git", tag = "v0.3.69" }
+ros-launch-manifest-sched = { git = "https://github.com/nano-ros-project/ros-launch-manifest.git", tag = "v0.3.71" }
 syn = { version = "2", features = ["full"] }
 
 [lints]

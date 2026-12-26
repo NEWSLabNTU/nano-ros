@@ -28,6 +28,9 @@ pub enum Trigger {
     Input(Vec<String>),
     Once,
     Aperiodic,
+    /// Released by an E2E verdict on every protected topic (ros-contract
+    /// v0.3.70).
+    E2eVerdict,
     Unclassified,
 }
 
@@ -411,6 +414,16 @@ impl ModelSpec {
                     ),
                     Trigger::Once => (EffectiveTrigger::Once, None, Vec::new()),
                     Trigger::Aperiodic => (EffectiveTrigger::Aperiodic, None, Vec::new()),
+                    Trigger::E2eVerdict => (
+                        EffectiveTrigger::E2eVerdict(
+                            ros_launch_manifest_types::E2eVerdictTrigger {
+                                topics: ros_launch_manifest_types::VerdictTopics::All,
+                                depth: 1,
+                            },
+                        ),
+                        None,
+                        Vec::new(),
+                    ),
                     Trigger::Unclassified => (EffectiveTrigger::Unclassified, None, Vec::new()),
                 };
                 m.contracts.node_paths.insert(
