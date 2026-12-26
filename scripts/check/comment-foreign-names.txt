@@ -115,6 +115,7 @@ xSemaphoreHandle
 xTimerPendFunctionCall
 
 # lwIP
+LWIP_ASSERT
 MEMP_NETDB
 memp_free
 sys_arch_netconn_sem_get

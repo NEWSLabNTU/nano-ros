@@ -36,8 +36,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LWIP = ROOT / "third-party/freertos/lwip"
-KERNEL = ROOT / "third-party/freertos/kernel"
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import source_locate  # noqa: E402  the one source ladder (RFC-0103 D5)
+
 FAMILY = ROOT / "packages/boards/nros-board-freertos/config"
 BOARD = ROOT / "packages/boards/nros-board-mps2-an385-freertos/config"
 TUS = ("src/core/mem.c", "src/core/memp.c")
@@ -57,10 +58,10 @@ def compiler() -> str | None:
     return None
 
 
-def includes(opts_dir: Path) -> list[str]:
+def includes(opts_dir: Path, lwip: Path, kernel: Path) -> list[str]:
     return ["-I%s" % d for d in (
-        opts_dir, BOARD, FAMILY, LWIP / "src/include", LWIP / "contrib/ports/freertos/include",
-        KERNEL / "include", KERNEL / "portable/GCC/ARM_CM3")]
+        opts_dir, BOARD, FAMILY, lwip / "src/include", lwip / "contrib/ports/freertos/include",
+        kernel / "include", kernel / "portable/GCC/ARM_CM3")]
 
 
 def run(cc: str, args: list[str]) -> tuple[bool, str]:
@@ -71,11 +72,11 @@ def run(cc: str, args: list[str]) -> tuple[bool, str]:
     return r.returncode == 0, (r.stderr or r.stdout).strip()
 
 
-def self_test(cc: str, tmp: Path) -> list[str]:
+def self_test(cc: str, tmp: Path, inc: list[str]) -> list[str]:
     bad = []
     probe = tmp / "non_literal.c"
     probe.write_text(NON_LITERAL)
-    ok, err = run(cc, [*includes(tmp), str(probe)])
+    ok, err = run(cc, [*inc, str(probe)])
     if not ok:
         bad.append("a non-literal assert message does not compile through the family "
                    "header:\n" + err)
@@ -87,7 +88,7 @@ def self_test(cc: str, tmp: Path) -> list[str]:
     end = family_cc.index("while (0)", start) + len("while (0)")
     (old / "nros_freertos_family_cc.h").write_text(
         family_cc[:start] + PASTED + family_cc[end:])
-    ok, _ = run(cc, ["-I%s" % old, *includes(tmp), str(probe)])
+    ok, _ = run(cc, ["-I%s" % old, *inc, str(probe)])
     if ok:
         bad.append("the self-test's negative control compiled: a pasted-literal "
                    "LWIP_PLATFORM_ASSERT accepted a variable, so this check cannot see "
@@ -96,12 +97,14 @@ def self_test(cc: str, tmp: Path) -> list[str]:
 
 
 def main() -> int:
-    missing = [str(p.relative_to(ROOT)) for p in (LWIP / TUS[0], KERNEL / "include/FreeRTOS.h")
-               if not p.is_file()]
+    lwip = source_locate.source_dir("lwip")
+    kernel = source_locate.source_dir("freertos-kernel")
+    missing = [name for name, tree, marker in (("lwip", lwip, TUS[0]),
+                                                ("freertos-kernel", kernel, "include/FreeRTOS.h"))
+               if tree is None or not (tree / marker).is_file()]
     if missing:
-        print("lwip-debug-checks-compile: no source here (%s); run `git submodule update "
-              "--init third-party/freertos/lwip third-party/freertos/kernel`"
-              % ", ".join(missing))
+        print("lwip-debug-checks-compile: source not provisioned here (%s); `nros locate "
+              "<name> --why` says where it is looked for" % ", ".join(missing))
         return 78
     cc = compiler()
     if cc is None:
@@ -112,9 +115,10 @@ def main() -> int:
         opts = "".join("#undef %s\n#define %s %s\n" % (k, k, v) for k, v in DEBUG_CHECKS.items())
         (tmp / "lwipopts.h").write_text(
             '#include "%s"\n%s' % (BOARD / "lwipopts.h", opts))
-        problems = self_test(cc, tmp)
+        inc = includes(tmp, lwip, kernel)
+        problems = self_test(cc, tmp, inc)
         for tu in TUS:
-            ok, err = run(cc, [*includes(tmp), str(LWIP / tu)])
+            ok, err = run(cc, [*inc, str(lwip / tu)])
             if not ok:
                 problems.append("%s with %s:\n%s" % (
                     tu, ", ".join("%s %s" % kv for kv in DEBUG_CHECKS.items()), err))
