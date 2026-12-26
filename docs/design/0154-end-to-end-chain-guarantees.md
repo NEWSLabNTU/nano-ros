@@ -587,7 +587,7 @@ Format 5 reads an absent `releases` as `proved`, so leaving the field out would 
 
 A claim is then Certified only where its level and every more urgent level hold no unproved task: today, timer-only priority bands. Every other claim answers `unanalysable releases` and is Analysed.
 
-Whether a message-released task may also feed a separately labelled verdict that assumes the publisher's monitored rate is the user's open ruling. That ruling can add such a verdict beside these. It does not change the encoding above, which is the honest one either way.
+**Ruling (user, 2026-12-26).** A subscription's release rate that is stated and monitored at run time, but not proved, goes to the checker as `"unproved"`: those claims stay refused (`unanalysable releases`). The same claims are also reported in a second, separately labelled result, checked with the stated rate as the release: **"assuming the monitored publisher rate"**. User-facing output uses exactly that wording. The labelled result is never Certified and never counts toward a guaranteed bound. It says what the bound would be if the run-time monitor's rate holds, which the monitor detects when it does not. The report-only proved check (`rta::proved`) takes the same shape when it moves to format 5.
 
 #### Provisioning the checker
 
@@ -611,15 +611,17 @@ Certified is the checker's verdict and is not capped by premise kind; nearly eve
 
 - the certificate lists every premise with its source (contract, platform file, measured, or bound), per ros-contract's `host-facts.md`;
 - a report may call a bound **guaranteed** only when it is Certified and every premise it rests on has a requirement, derived or analysed source (a high-water mark seen in runs is evidence, not such a source);
-- on a safety image, every bound that a hazard's FTTI check or a `fault_reaction` consumes needs a guaranteed bound; the image's other bounds may be Certified with their measured premises shown. A default image accepts Certified with measured premises, and shows those premises next to the verdict.
+- on a safety image, every bound that a hazard's FTTI check or a `fault_reaction` consumes needs a guaranteed bound (with the interim rule below while chain bounds cannot be Certified); the image's other bounds may be Certified with their measured premises shown. A default image accepts Certified with measured premises, and shows those premises next to the verdict.
+
+**Ruling (user, 2026-12-26): the interim rule for safety images.** Until ros-contract can certify chain bounds (ros-contract #30), a safety image enforces "guaranteed" only for the per-core bounds an FTTI check or a `fault_reaction` consumes directly. A chain-consumed bound is reported as "analysed, not certified", with the reason (no checker for chains yet), and does not fail the build. When #30 lands and nano-ros pins a ros-contract version with the chain certificate checker, chain-consumed bounds come under the full rule: they too must be guaranteed, or the safety image's build fails.
 
 #### Failure behaviour
 
 | Outcome | Default image | Safety image (a contract path carries `supervise:`) | Integrity-level profile (RFC-0150 7.3, proposed) |
 |---|---|---|---|
 | Certified | reported | reported | reported |
-| Certified, resting on a measured premise | reported, measured premises shown | build fails where an FTTI check or a `fault_reaction` consumes the bound | as the profile states per level |
-| Analysed (out of scope or `unanalysable`) | reported as Analysed, with the reason | reported; fails the build where an FTTI check or a `fault_reaction` consumes the bound | as the profile states per level |
+| Certified, resting on a measured premise | reported, measured premises shown | build fails where an FTTI check or a `fault_reaction` consumes the bound directly (per-core); a chain-consumed bound is reported "analysed, not certified" until ros-contract #30 | as the profile states per level |
+| Analysed (out of scope or `unanalysable`) | reported as Analysed, with the reason | reported; fails the build where an FTTI check or a `fault_reaction` consumes the bound directly (per-core); a chain-consumed bound is reported "analysed, not certified" until ros-contract #30 | as the profile states per level |
 | `not_shown` (the checker refuses a claim) | warning naming the claim and the case; the bound is reported as refused | build fails | build fails |
 | Checker absent | every bound Analysed, with a note naming `nros setup` | build fails, naming `nros setup` | build fails |
 | Tool error (exit 1, undecodable case) | build fails | build fails | build fails |
@@ -636,7 +638,6 @@ The default image only warns on `not_shown` because today's analysis is not yet 
 
 1. Do the prebuilt checker assets live in ros-contract releases (the user's decision in 241's session), or in nano-ros's SDK distribution?
 2. Should the default image fail on `not_shown` once the encoder covers every core, so that any refusal is a build failure everywhere?
-3. Rollout on safety images. An FTTI check usually consumes a chain bound, and no chain bound can be Certified until ros-contract #30. Read literally, the rule above fails every safety image with a supervised chain until then. Proposed: until #30, enforce "guaranteed" only for the per-core bounds an FTTI check or `fault_reaction` consumes directly, and report chain-consumed bounds as Analysed with the reason. This needs the user's ruling.
 
 ### D9 — Examples that exercise each rule
 
