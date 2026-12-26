@@ -1422,11 +1422,21 @@ name = "nros-device"
 version = "0.6.0"
 dependencies = [
  "nros",
+ "nros-device-c-fixture",
  "nros-log",
  "nros-node",
  "nros-platform-cffi",
  "nros-rmw-cffi",
  "portable-atomic",
+]
+
+[[package]]
+name = "nros-device-c-fixture"
+version = "0.6.0"
+dependencies = [
+ "cc",
+ "nros-cc-flags",
+ "nros-node",
 ]
 
 [[package]]
@@ -1798,6 +1808,7 @@ name = "nros-rmw-metadata"
 version = "0.6.0"
 dependencies = [
  "nros",
+ "nros-device",
  "nros-metadata",
  "nros-node",
  "nros-platform-cffi",

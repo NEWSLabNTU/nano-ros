@@ -36,6 +36,9 @@ nros = { path = "../../api/nros", default-features = false, features = ["metadat
 nros-serdes = { path = "../../core/nros-serdes", default-features = false }
 nros-node = { path = "../../core/nros-node", default-features = false }
 nros-platform-cffi = { path = "../../platform/nros-platform-cffi", features = ["posix-c-port"] }
+# A component's device stages, counted once each by the census
+# (`tests/device_stage_census.rs`).
+nros-device = { path = "../../api/nros-device" }
 
 # Issue 2670 -- the imperative-parameter census test needs a parameter store.
 # Behind a test-only feature, not on the dev-dependency: `test-targets` runs

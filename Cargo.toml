@@ -162,6 +162,8 @@ members = [
     "packages/api/nros-cpp",
     # Device ports: accelerators, cameras and other job devices (phase-579)
     "packages/api/nros-device",
+    # Its acceptance test's worker port, written in C (host only).
+    "packages/api/nros-device/tests/c",
     # LAN9118 Ethernet driver for smoltcp
     "packages/drivers/net/lan9118-smoltcp",
     # NVIDIA Tegra IVC driver (Orin SPE — Phase 100). Default build is

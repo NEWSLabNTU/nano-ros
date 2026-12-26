@@ -32,6 +32,9 @@ nros-node = { workspace = true, default-features = false, features = ["rmw-cffi"
 # A test binary links no platform port of its own: `posix-c-port` is the host
 # port every real consumer links.
 nros-platform-cffi = { workspace = true, features = ["posix-c-port"] }
+# A worker port written in C (`tests/c/fake_adapter.c`), the acceptance test's
+# adapter. A dev-dependency, so only the host that runs the tests compiles C.
+nros-device-c-fixture = { path = "tests/c" }
 
 [lints]
 workspace = true

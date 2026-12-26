@@ -963,3 +963,107 @@ fn a_context_without_a_component_is_refused() {
     );
     assert_eq!(nros_device::__unread_results(&mut ctx), 0);
 }
+
+// ------------------------------------------------------------ a C adapter
+
+unsafe extern "C" {
+    /// The operation table of `tests/c/fake_adapter.c`, linked through the
+    /// `nros-device-c-fixture` dev-dependency.
+    static nros_device_fake_adapter_ops: sys::nros_worker_port_ops_t;
+}
+
+extern crate nros_device_c_fixture as _;
+
+/// A Rust component drives a worker port written in C, through the same
+/// stage: the adapter answers a 12-byte job with status OK and the input's
+/// length, and `result` hands that over whole.
+#[test]
+fn a_rust_component_drives_a_c_adapter() {
+    // SAFETY: a complete operation table, defined in C for the process.
+    static FAKE0: WorkerHandle<Raw> =
+        unsafe { WorkerHandle::from_c(&nros_device_fake_adapter_ops) };
+    start::<11>(Plan {
+        device: &FAKE0,
+        input: b"twelve bytes",
+        callback: "on_result",
+        first: First::Tick,
+        on_result: OnResult::Read,
+        twice: false,
+        other: None,
+    });
+    let mut ex = executor();
+    assert_eq!(install!(ex, Comp<11>), 0, "install the component");
+    spin_until(&mut ex, "the result", || !results(11).is_empty());
+    spin_some(&mut ex);
+
+    assert_eq!(submits(11), [Ok(())]);
+    let got = results(11);
+    assert_eq!(got.len(), 1, "one job, one result");
+    assert_eq!(
+        sans_output(&got[0]),
+        Ok(Got {
+            length: 12,
+            bytes: *b"twel",
+            ..expected(Ok(()))
+        }),
+        "status OK, the input's length, the input copied, the job's capture"
+    );
+    assert_ne!(got[0].unwrap().output, 0, "the job's own output buffer");
+}
+
+// ------------------------------------------------------------ the metadata probe
+
+/// Under the metadata probe, `register` records the stage as a device
+/// callback (the entity `detector`, called back as `on_result`) and opens
+/// nothing: the device is still free for the live install that follows.
+#[test]
+fn the_metadata_probe_records_the_stage_as_a_device_callback() {
+    use nros::node_metadata::{EntityKind, MetadataRecorder, TimerKind};
+
+    static CTRL: MockControl = MockControl::new(MockMode::Immediate);
+    static NPU: PortCell<MockWorker> = PortCell::new(MockWorker::new(&CTRL));
+    static NPU0: WorkerHandle<Raw> = WorkerHandle::new(&NPU);
+    start::<12>(Plan {
+        device: &NPU0,
+        input: b"abcd",
+        callback: "on_result",
+        first: First::Tick,
+        on_result: OnResult::Read,
+        twice: false,
+        other: None,
+    });
+
+    let mut recorder: MetadataRecorder = MetadataRecorder::new();
+    let mut probe = executor();
+    nros::__macro::record_node_metadata::<Comp<12>>(&mut recorder, &mut probe)
+        .expect("the probe records the component");
+
+    let devices: Vec<_> = recorder
+        .entities()
+        .iter()
+        .filter(|e| e.timer_kind == TimerKind::Device)
+        .collect();
+    assert_eq!(
+        devices.len(),
+        1,
+        "one device callback: {:?}",
+        recorder.entities()
+    );
+    let row = devices[0];
+    assert_eq!(row.id.as_str(), "detector");
+    assert_eq!(row.kind, EntityKind::Timer);
+    assert_eq!(row.node_id.as_str(), "stage_probe");
+    assert_eq!(
+        row.callback_id.as_ref().map(|c| c.as_str()),
+        Some("on_result")
+    );
+    assert_eq!(row.period_ms, None, "a device callback has no period");
+    assert_eq!(CTRL.submitted(), 0, "the probe runs no device");
+
+    // The probe opened no worker: the live install opens the same device and
+    // its stage runs.
+    let mut ex = executor();
+    assert_eq!(install!(ex, Comp<12>), 0, "install the component");
+    spin_until(&mut ex, "the result", || !results(12).is_empty());
+    assert_eq!(sans_output(&results(12)[0]), Ok(expected(Ok(()))));
+}

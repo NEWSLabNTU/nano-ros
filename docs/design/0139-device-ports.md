@@ -566,6 +566,16 @@ impl ExecutableNode for Perception {
 - **Options** are consts with the C++ spellings: `StageOptions::critical(device
   time, max age)` / `::normal` / `::best_effort`, and `SourceOptions::keep_latest(max
   age)` / `::fifo(depth, max age)`.
+- **First cut.** The Rust component route ships first with stages only, and
+  `stage` takes no options: `nros_device::stage::<C>(ctx, worker, "name",
+  "on_cb")`. `StageOptions` arrives with the per-stage timeout that enforces
+  it, and then sits between the stage name and the callback name as above.
+  Sources and the C++ counterpart follow. Two further differences from the
+  sketch above: `worker` returns a `Worker<C>` (`Copy`, holding the device's
+  `'static` handle), not a `WorkerId`; and `submit_for_name` borrows the job
+  (`&C::Job`) and hands back no slots on `Err`, until R4's `Slot` gives a
+  refused job something to return. In a context with no component behind
+  it, `result` answers `NotAStageResult`.
 
 ### R3 — The node API, closure tier (Q1)
 
