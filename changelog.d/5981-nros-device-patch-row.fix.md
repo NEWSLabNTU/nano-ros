@@ -1,0 +1,1 @@
+A Rust leaf can now name `nros-device = "*"`: `nros configure` writes a `[patch.crates-io]` row for it into that leaf's own config, as it does for `nros-c`. Before, it skipped the crate as unknown, and the leaf failed with `no matching package named 'nros-device'`. The central `nros-patch.toml` is unchanged; it still lists only `nros`, `nros-core` and `nros-serdes`.
