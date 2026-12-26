@@ -9053,7 +9053,8 @@ struct ResolvedImage {
     inventory: Option<crate::entity_inventory::EntityInventory>,
     /// The resolved model the inventory was composed from -- issue 1594's
     /// observation join needs its contract and its remaps. `Some` exactly when
-    /// `inventory` is.
+    /// `inventory` is, except for an inventory the bringup stated empty
+    /// (`[system] entities = []`), which has no model.
     model: Option<nros_orchestration_ir::overlay::LoadedModel>,
     /// The bringup's `[census.waive]` rows, which the observation join
     /// honours for an endpoint this boot never creates (#6615).
@@ -9171,7 +9172,13 @@ fn resolve_image(
     // it. `ensure_model` resolves from `system.toml` + the launch file when no
     // build has produced one, so this needs no build system to have run.
     // The model rides beside the inventory for issue 1594's observation join.
-    type Composed = (EntityInventory, nros_orchestration_ir::overlay::LoadedModel);
+    // The model is `None` only for an image whose bringup states its program
+    // registers no entity (`[system] entities = []`): it has no model, and
+    // its statement is the inventory.
+    type Composed = (
+        EntityInventory,
+        Option<nros_orchestration_ir::overlay::LoadedModel>,
+    );
     let mut store_infra = None;
     // phase-439 W7 -- set exactly when the composition below ran over the
     // registered population, which is what lets the configure read it.
@@ -9239,7 +9246,39 @@ fn resolve_image(
              nano-ros. Remove the line from `[image.{image_id}]`."
         );
     }
+    // GitHub #7847 -- `[system] entities = []`: the bringup states that its
+    // owned entry's program registers no ROS entity. That is a statement
+    // about a program the bringup does not describe, so it is refused
+    // anywhere else, as the census word is.
+    let states_no_entities = crate::cmd::entity_census::bringup_states_no_entities(bringup_dir);
+    if states_no_entities
+        && !crate::cmd::entity_census::owned_entry_without_model(bringup_dir, image)
+    {
+        eyre::bail!(
+            "`{image_id}`: `[system] entities = []` states that the image's program registers \
+             no ROS entity, and this image's program is not the bringup's own: it needs \
+             `entry = \"<package>\"` naming a package with its own `main`, in a bringup that \
+             declares no `[[component]]` and authors no launch. A component that creates \
+             nothing writes `entities = []` on its own row. Remove the line from `[system]`, \
+             or give the image an owned entry."
+        );
+    }
     let inventory: Result<Composed, NotDerived> = (|| {
+        // GitHub #7847 -- the statement IS the inventory: empty, with every
+        // count zero. The runtime's node interfaces (parameter services,
+        // `/rosout`, `/clock`) are a node's, and the program has no node, so
+        // no family is priced either.
+        if states_no_entities {
+            let infra = crate::entity_inventory::InfraServices::default();
+            let mut inv =
+                EntityInventory::new(bringup_dir.join("system.toml").display().to_string());
+            inv.set_stated_empty();
+            inv.set_infra(infra);
+            // No entity, so no contract monitor watches one.
+            inv.set_monitor_rows(0, 0);
+            store_infra = Some(infra);
+            return Ok((inv, None));
+        }
         if leaf_road {
             return Err(NotDerived::LeafRoad(
                 "this standalone leaf writes no `[[component]]`, so it has no SystemModel; its \
@@ -9352,7 +9391,7 @@ fn resolve_image(
                     )
                     .map_err(|e| format!("{e:#}"))?;
                     entity_inputs = Some(inputs);
-                    return Ok((inv, model.clone()));
+                    return Ok((inv, Some(model.clone())));
                 }
                 Err(why) => eprintln!(
                     "nros build:   entity inventory composed from the model alone ({why}); \
@@ -9388,7 +9427,7 @@ fn resolve_image(
             // `c`. Not CHECKED here (this phase cannot fail a build): the
             // descriptor producer checks, and refuses.
             inv.set_board_rx_cost(rx_cost);
-            (inv, model.clone())
+            (inv, Some(model.clone()))
         })
         .ok_or_else(|| {
             // issue 1436.
@@ -9544,7 +9583,7 @@ fn resolve_image(
                 waivers: crate::cmd::entity_census::census_waivers(Some(
                     &bringup_dir.join("system.toml"),
                 ))?,
-                model: composed.as_ref().map(|(_, m)| m.clone()),
+                model: composed.as_ref().and_then(|(_, m)| m.clone()),
                 inventory: composed.map(|(i, _)| i),
                 store_infra,
                 nodes_unknown,
@@ -9617,6 +9656,36 @@ fn compose_image_descriptor(
             None => crate::sizing_descriptor::ModelHorizon::new(target.road),
         },
     };
+    // GitHub #7847 -- an inventory with no model is one the bringup STATED
+    // empty (`[system] entities = []`): no probe sidecar or contract can
+    // describe a program the bringup does not, so there is nothing to join,
+    // and the descriptor states the inventory's zeros.
+    if let Some(inv) = resolved.and_then(|r| r.model.is_none().then_some(r.inventory.as_ref())?) {
+        let bound_tables = crate::leaf_payload_classes::generated_bound_tables(root);
+        return match crate::sizing_descriptor::write_for_model_with_task_stacks(
+            &crate::sizing_descriptor::ModelImage {
+                bound_inventories: &bound_tables,
+                ..image_for(crate::sizing_descriptor::Wiring::Composed(inv))
+            },
+            task_stacks,
+        ) {
+            Ok(Some(written)) => {
+                crate::build_notes::detail(format!(
+                    "nros build:   sizing descriptor (no entity, stated) → {}",
+                    written.path.display()
+                ));
+                Some((written, true))
+            }
+            Ok(None) => None,
+            Err(e) => {
+                eprintln!(
+                    "nros build: warning: `{image_id}`'s sizing descriptor was not written \
+                     ({e}); every consumer keeps its own defaults"
+                );
+                None
+            }
+        };
+    }
     if let Some((inv, model)) = resolved.and_then(|r| r.inventory.as_ref().zip(r.model.as_ref())) {
         // issue 1594 -- the probe sidecars' per-subscription registration
         // observation, joined by the contract join's own rule. Not fatal: an
@@ -18996,6 +19065,105 @@ mod not_derived_verdict_tests {
             ..Default::default()
         };
         (ws, bringup, image)
+    }
+
+    // GitHub #7847.
+    /// The sizing descriptor `nros build` writes for the image `resolve`
+    /// returned, read back.
+    fn descriptor_of(
+        ws: &Path,
+        resolved: Option<&ResolvedImage>,
+    ) -> Option<nros_sizing_descriptor::SizingDescriptor> {
+        let build_dir = ws.join("build/img");
+        let target = DescriptorTarget {
+            build_dir: &build_dir,
+            target_triple: None,
+            host_build: true,
+            heap_budget_bytes: None,
+            rmw: Some("local".into()),
+            road: "test",
+            closure_wire_bound_refused: None,
+        };
+        write_image_descriptor(ws, resolved, "img", &target, None, None)
+            .unwrap()
+            .map(|(w, _)| w.desc)
+    }
+
+    /// An owned entry in a bringup that states `[system] entities = []` (its
+    /// program registers no ROS entity): every count the local backend reads
+    /// is stated zero, and its endpoint rows are none.
+    #[test]
+    fn an_owned_entry_stating_no_entity_states_every_count_zero() {
+        use nros_sizing_descriptor::Fact;
+        let (ws, bringup, image) = nothing_declared();
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"x\"\nrmw = \"local\"\ndomain_id = 0\nentities = []\n\n\
+             [image.img]\nentry = \"demo_entry\"\nboard = \"linux\"\n",
+        )
+        .unwrap();
+        let r = resolve(ws.path(), &bringup, &image, ProbeFailurePolicy::Refuse).unwrap();
+        let d = descriptor_of(ws.path(), r.as_ref()).expect("a descriptor is written");
+        let i = &d.image;
+        for (field, f) in [
+            ("publisher_count", i.publisher_count()),
+            ("subscriber_count", i.subscriber_count()),
+            ("service_server_queryables", i.service_server_queryables()),
+            ("service_client_entities", i.service_client_entities()),
+            ("action_client_entities", i.action_client_entities()),
+            ("action_server_entities", i.action_server_entities()),
+            ("node_count", i.node_count()),
+            ("monitor_rows", i.monitor_rows()),
+        ] {
+            assert_eq!(f, Fact::Stated(0), "{field}");
+        }
+        assert!(d.endpoints.is_empty());
+        // No node, so no node interface is priced.
+        assert_eq!(
+            i.infra_families(),
+            Fact::Stated(nros_sizing_descriptor::InfraFamilies::None)
+        );
+        // Zero nodes reads as absent, the answer every consumer floors at
+        // one, and it is not refused: the count is known.
+        assert_eq!(i.model_nodes(), Fact::Absent);
+    }
+
+    /// The negative control: the same image without the statement states
+    /// none of those counts, as before.
+    #[test]
+    fn an_owned_entry_stating_nothing_states_no_count() {
+        let (ws, bringup, image) = nothing_declared();
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"x\"\nrmw = \"local\"\ndomain_id = 0\n\n\
+             [image.img]\nentry = \"demo_entry\"\nboard = \"linux\"\n\
+             features = [\"param_services\"]\n",
+        )
+        .unwrap();
+        let r = resolve(ws.path(), &bringup, &image, ProbeFailurePolicy::Refuse).unwrap();
+        let d = descriptor_of(ws.path(), r.as_ref()).expect("the families are stated");
+        assert!(!d.image.publisher_count().is_stated());
+        assert!(!d.image.subscriber_count().is_stated());
+        assert!(d.image.model_nodes().refusal().is_some());
+    }
+
+    /// The statement is about the owned entry's program, so an image whose
+    /// program the bringup describes refuses it.
+    #[test]
+    fn stating_no_entity_without_an_owned_entry_is_refused() {
+        let (ws, bringup, _) = nothing_declared();
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"x\"\nrmw = \"local\"\ndomain_id = 0\nentities = []\n",
+        )
+        .unwrap();
+        let err = refusal(resolve(
+            ws.path(),
+            &bringup,
+            &ImageBlock::default(),
+            ProbeFailurePolicy::Refuse,
+        ));
+        assert!(err.contains("entities = []"), "{err}");
     }
 
     /// A launch that names a model nothing produced: declared, and not
