@@ -29,8 +29,11 @@ pub type StreamChunkCb = unsafe extern "C" fn(
 /// Publish a streamed message: natively when the backend streams, otherwise
 /// staged in a buffer of this image's message size.
 ///
-/// The staged form carries a message up to the image's message buffer (the
-/// size a typed publish serialises into); a longer one is refused with
+/// The staged form carries a message up to the image's message buffer: the
+/// size a typed publish serialises into, which the build derives from the
+/// largest wire bound among the image's declared types (a stated
+/// `NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES` wins; 1024 B only when no bound
+/// is stated, e.g. an unbounded sequence). A longer one is refused with
 /// `MessageTooLarge` before `chunk_cb` runs, never truncated. A backend with a
 /// native stream sets its own limit.
 ///
@@ -40,6 +43,26 @@ pub type StreamChunkCb = unsafe extern "C" fn(
 /// callback invocation during this call, and both callbacks must obey their
 /// out-pointer contracts.
 pub unsafe fn publish_streamed_or_stage<P>(
+    publisher: &P,
+    size_cb: StreamSizeCb,
+    chunk_cb: StreamChunkCb,
+    user_ctx: *mut core::ffi::c_void,
+) -> Result<(), TransportError>
+where
+    P: Publisher<Error = TransportError> + ?Sized,
+{
+    // SAFETY: the caller's contract is this function's.
+    unsafe { stream_or_stage::<P, DEFAULT_TX_BUF>(publisher, size_cb, chunk_cb, user_ctx) }
+}
+
+/// [`publish_streamed_or_stage`] with the image buffer `BUF` named: the
+/// build answers it from the image's declared largest message
+/// (`DEFAULT_TX_BUF`); a test names a size of its own.
+///
+/// # Safety
+///
+/// As [`publish_streamed_or_stage`].
+unsafe fn stream_or_stage<P, const BUF: usize>(
     publisher: &P,
     size_cb: StreamSizeCb,
     chunk_cb: StreamChunkCb,
@@ -60,10 +83,10 @@ where
     unsafe { size_cb(&mut total, user_ctx) };
     // SAFETY: as above, for `chunk_cb`.
     unsafe {
-        if total <= SMALL_STAGE && SMALL_STAGE < DEFAULT_TX_BUF {
+        if total <= SMALL_STAGE && SMALL_STAGE < BUF {
             stage::<P, SMALL_STAGE>(publisher, total, chunk_cb, user_ctx)
         } else {
-            stage::<P, DEFAULT_TX_BUF>(publisher, total, chunk_cb, user_ctx)
+            stage::<P, BUF>(publisher, total, chunk_cb, user_ctx)
         }
     }
 }
@@ -221,6 +244,28 @@ mod tests {
         let ctx = core::ptr::from_mut(&mut s).cast();
         let r = unsafe { publish_streamed_or_stage(&p, size, stingy, ctx) };
         assert_eq!(r, Err(TransportError::BufferTooSmall));
+        assert_eq!(p.raw_calls.get(), 0);
+    }
+
+    /// An image that declares a message past the old fixed 4096 B stage (an
+    /// 8 KiB buffer here, as `DEFAULT_TX_BUF` is derived from the largest
+    /// declared type) sends a 6000 B message whole, and refuses one past its
+    /// buffer.
+    #[test]
+    fn a_declared_message_past_4_kib_is_staged_whole() {
+        const DECLARED: usize = 8192;
+        let p = staged();
+        let mut s = src(6000);
+        let ctx = core::ptr::from_mut(&mut s).cast();
+        unsafe { stream_or_stage::<_, DECLARED>(&p, size, chunk, ctx) }.unwrap();
+        assert_eq!(*p.sent.borrow(), s.bytes);
+        assert_eq!(p.raw_calls.get(), 1);
+
+        let p = staged();
+        let mut s = src(DECLARED + 1);
+        let ctx = core::ptr::from_mut(&mut s).cast();
+        let r = unsafe { stream_or_stage::<_, DECLARED>(&p, size, chunk, ctx) };
+        assert_eq!(r, Err(TransportError::MessageTooLarge));
         assert_eq!(p.raw_calls.get(), 0);
     }
 
