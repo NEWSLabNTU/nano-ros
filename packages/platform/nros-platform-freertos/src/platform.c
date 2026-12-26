@@ -59,7 +59,24 @@ extern int _heap_end;
  * switch as nros-board-freertos/c/nros_freertos_task_create.h, which this
  * package cannot include. */
 #if defined(nrosconfigTASK_CREATE_FPU) && (nrosconfigTASK_CREATE_FPU == 1)
-#define NROS_FREERTOS_TASK_CREATE xTaskCreateFpu
+/* GitHub #7867 -- with the scheduler suspended, as the board header's
+ * `nros_freertos_task_create_fpu` does: the port sets TLS slot 0 after
+ * `xTaskCreate` returns, from the new task's CURRENT top of stack, which a
+ * task created above its creator's priority has already moved. */
+static BaseType_t nros_platform_task_create_fpu(TaskFunction_t code, const char *name,
+                                                const configSTACK_DEPTH_TYPE depth, void *arg,
+                                                UBaseType_t prio, TaskHandle_t *created) {
+    const int running = xTaskGetSchedulerState() != taskSCHEDULER_NOT_STARTED;
+    if (running) {
+        vTaskSuspendAll();
+    }
+    BaseType_t ret = xTaskCreateFpu(code, name, depth, arg, prio, created);
+    if (running) {
+        (void)xTaskResumeAll();
+    }
+    return ret;
+}
+#define NROS_FREERTOS_TASK_CREATE nros_platform_task_create_fpu
 #else
 #define NROS_FREERTOS_TASK_CREATE xTaskCreate
 #endif

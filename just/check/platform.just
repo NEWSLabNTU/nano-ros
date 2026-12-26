@@ -691,6 +691,20 @@ lwip-debug-checks-compile:
     printf '%s\n' "$out"
     exit "$rc"
 
+# GitHub #7867 -- on NXP's ARM_CR52_GIC FreeRTOS port, nano-ros's task
+# creators set the new task's lazy-FPU save area (TLS slot 0) before the task
+# can run; the port's own creators set it after, from a stack a task created
+# above its creator's priority has already moved. Runs the header against a
+# host model of that ordering (the port is licence-gated); its negative
+# control, the unwrapped creators, must fail first. ~1 s.
+[private]
+[group('needs:cc')]
+[metadata("topic", "platforms")]
+[metadata("issue", "#7867")]
+[metadata("guideline", "none", "a unit test of one port workaround (#7867), not a general rule")]
+freertos-fpu-slot:
+    @bash tests/freertos-fpu-slot-tests.sh
+
 # phase-500 W1 — the host board is `linux` (it builds on Linux only): no
 # descriptor, selector, deploy list, cmake DEPLOY or sdk-index key names it
 # `native` (every general-purpose host) or `posix` (the platform). See
