@@ -49,7 +49,10 @@ def entries(text: str) -> set[tuple[str, str]]:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
         return set()
-    return {(str(e.get("binary", "")), str(e.get("test", "")))
+    # GitHub #7907 -- a `row` entry quarantines one row of a consolidated
+    # matrix test, and is a flake of its own, apart from its test's other rows.
+    return {(str(e.get("binary", "")),
+             str(e.get("test", "")) + (f" row {e['row']}" if e.get("row") else ""))
             for e in data.get("quarantined", []) if isinstance(e, dict)}
 
 
@@ -136,6 +139,10 @@ def self_test(quiet: bool = False) -> int:
             ("an entry kept across commits is not counted again",
              weeks[(2026, 50)]["added"] == [("b", "c")]),
             ("what is quarantined now is the last state", live == {("b", "b"), ("b", "c")}),
+            ("a row entry is its own flake (GitHub #7907)",
+             entries('[[quarantined]]\ntest = "t"\nbinary = "b"\nrow = "z/r"\n'
+                     '[[quarantined]]\ntest = "t"\nbinary = "b"\n')
+             == {("b", "t row z/r"), ("b", "t")}),
             ("--since leaves earlier weeks out",
              set(count(history(repo), datetime.date(2026, 12, 7))[0]) == {(2026, 50)}),
         ]

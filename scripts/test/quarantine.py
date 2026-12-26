@@ -96,7 +96,14 @@ def load():
 
 
 def matches(entry, classname, name):
-    """Exact test name, or an rstest case under it. Never a pattern."""
+    """Exact test name, or an rstest case under it. Never a pattern.
+
+    GitHub #7907 -- an entry with a `row` quarantines one row of a
+    consolidated matrix test, which the test's own tally reads
+    (`nros-tests/src/matrix_tally.rs`): the testcase still fails for every
+    other row, so the junit demotion never matches it."""
+    if entry.get("row"):
+        return False
     if entry.get("binary") and entry["binary"] != classname:
         return False
     t = entry.get("test", "")
@@ -171,8 +178,74 @@ def closed_after_head(num):
 
 
 def _same_entry(a, b):
-    return (a.get("test"), a.get("binary"), a.get("issue")) == \
-        (b.get("test"), b.get("binary"), b.get("issue"))
+    return (a.get("test"), a.get("binary"), a.get("issue"), a.get("row")) == \
+        (b.get("test"), b.get("binary"), b.get("issue"), b.get("row"))
+
+
+def _crate_dir(crate):
+    """The directory of the cargo package named `crate`, or None."""
+    try:
+        out = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--", "*Cargo.toml"],
+                             capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    want = re.compile(r'^name\s*=\s*"' + re.escape(crate) + r'"\s*$', re.M)
+    for rel in out.stdout.decode().split("\0"):
+        if not rel:
+            continue
+        try:
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+                head = fh.read().split("\n[", 1)[0]  # the [package] table only
+        except OSError:
+            continue
+        if want.search(head):
+            return os.path.dirname(rel)
+    return None
+
+
+def test_source(entry):
+    """The source file (repo-relative) that should define `entry`'s test, or
+    None when it cannot be named. GitHub #7907: a doctest (`<crate>::doc`)
+    names a line, not a fn, and is not checked."""
+    binary = str(entry.get("binary", ""))
+    crate, _, target = binary.partition("::")
+    if not crate or target == "doc":
+        return None
+    d = _crate_dir(crate)
+    if d is None:
+        return None
+    if target:
+        f = os.path.join(d, "tests", f"{target}.rs")
+        if os.path.exists(os.path.join(ROOT, f)):
+            return f
+    return d
+
+
+def test_defined(entry):
+    """GitHub #7907 -- whether `entry` names a test that exists: `fn <test>`
+    (the part before an rstest `::case`) in its binary's source. None when the
+    source cannot be named (not checked); a renamed or typo'd test is False,
+    where before it stayed green and quarantined nothing."""
+    src = test_source(entry)
+    if src is None:
+        return None
+    name = str(entry.get("test", "")).split("::", 1)[0]
+    if not name:
+        return False
+    out = subprocess.run(["git", "-C", ROOT, "grep", "-qE", rf"fn {re.escape(name)}\b",
+                          "--", src], capture_output=True)
+    return out.returncode == 0
+
+
+def row_reader(entry):
+    """GitHub #7907 -- whether a `row` entry's binary keeps a matrix tally,
+    the only reader of `row`. None when the source cannot be named."""
+    src = test_source(entry)
+    if src is None:
+        return None
+    out = subprocess.run(["git", "-C", ROOT, "grep", "-q", "matrix_tally::Tally", "--", src],
+                         capture_output=True)
+    return out.returncode == 0
 
 
 # The selftest exercises `check()`, and `check()` runs the selftest — so the
@@ -200,6 +273,22 @@ def check():
             v = str(e.get(field, ""))
             if v and not DATE.match(v):
                 errs.append(f"{who}: `{field}` must be YYYY-MM-DD, got {v!r}")
+
+        if str(e.get("test", "")).strip() and str(e.get("binary", "")).strip():
+            if test_defined(e) is False:
+                errs.append(
+                    f"{who}: `{e.get('binary')}` defines no `fn {who.split('::', 1)[0]}`.\n"
+                    f"      An entry for a test that does not exist quarantines nothing:\n"
+                    f"      fix the name, or delete the entry if the test is gone."
+                )
+            elif "row" in e:
+                if not str(e.get("row", "")).strip():
+                    errs.append(f"{who}: `row` is empty")
+                elif row_reader(e) is False:
+                    errs.append(
+                        f"{who}: `row = {e.get('row')!r}`, but `{e.get('binary')}` keeps no\n"
+                        f"      matrix tally, the only reader of `row`, so it would quarantine nothing."
+                    )
 
         exp = str(e.get("expires", ""))
         if DATE.match(exp):
@@ -280,7 +369,8 @@ def check():
            "each with an open issue and an unexpired review date.")
     )
     for e in entries:
-        print(f"    {e['binary']} {e['test']}  (issue {e['issue']}, expires {e['expires']})")
+        row = f" row {e['row']}" if e.get("row") else ""
+        print(f"    {e['binary']} {e['test']}{row}  (issue {e['issue']}, expires {e['expires']})")
     return 0
 
 
@@ -435,6 +525,12 @@ def _selftest_body(quiet=False):
     issue_closed_at = lambda n: None  # noqa: E731
     head_time = lambda: "2026-06-01T00:00:00+00:00"  # noqa: E731
     issue_resolver._REPORTED.add("#903")  # keep the skip ledger out of the self-test
+    # GitHub #7907 -- which tests exist is a FAKE too: `t` does, `gone` does
+    # not, and only binary `tallied` keeps a matrix tally.
+    global test_defined, row_reader
+    real_test_defined, real_row_reader = test_defined, row_reader
+    test_defined = lambda e: e.get("test") != "gone"  # noqa: E731
+    row_reader = lambda e: e.get("binary") == "tallied"  # noqa: E731
     base = {
         "test": "t", "binary": "b", "issue": "0001",
         "added": "2026-01-01", "expires": "2099-01-01",
@@ -462,6 +558,10 @@ def _selftest_body(quiet=False):
         ("an open GitHub issue passes", {"issue": "#901"}, 0),
         ("an unreadable mirror is NOT VERIFIED, not a failure", {"issue": "#903"}, 0),
         ("a well-formed entry passes", {}, 0),
+        ("an entry naming no fn fails", {"test": "gone"}, 1),
+        ("a row in a binary with no matrix tally fails", {"row": "zephyr/rust-a53"}, 1),
+        ("an empty row fails", {"row": "", "binary": "tallied"}, 1),
+        ("a row in a tallied binary passes", {"row": "zephyr/rust-a53", "binary": "tallied"}, 0),
     ]:
         e = dict(base); e.update(mutate)
         load = lambda _e=e: [_e]
@@ -580,8 +680,24 @@ def _selftest_body(quiet=False):
     ok("`parent_other` does NOT match (no prefix wildcards)",
        not matches(e2, "b", "parent_other"))
     ok("a different binary does NOT match", not matches(e2, "other", "parent"))
+    ok("a ROW entry never demotes the whole testcase (GitHub #7907)",
+       not matches({**e2, "row": "zephyr/rust-a53"}, "b", "parent"))
     load = real_load
     issue_status = real_issue_status
+    test_defined, row_reader = real_test_defined, real_row_reader
+    # GitHub #7907 -- the real existence check, on this tree.
+    (None if quiet else print("\nan entry's test is looked up in its binary's source"))
+    ok("a binary that names no crate is not checked",
+       test_defined({"binary": "no-such-crate::x", "test": "y"}) is None)
+    ok("a doctest is not checked", test_defined({"binary": "nros-tests::doc", "test": "y"}) is None)
+    lib = {"binary": "nros-tests::realtime_sched_tasks_e2e", "test": "realtime_sched_tasks"}
+    ok("a real consolidated test is found", test_defined(lib) is True)
+    ok("its rstest-style case is found by its fn",
+       test_defined({**lib, "test": "realtime_sched_tasks::case_1"}) is True)
+    ok("a made-up test in a real binary is NOT found",
+       test_defined({**lib, "test": "no_such_test_anywhere_7907"}) is False)
+    ok("a tallied binary reads rows", row_reader(lib) is True)
+
     issue_closed_at, head_time = real_issue_closed_at, real_head_time
 
     if not quiet:
