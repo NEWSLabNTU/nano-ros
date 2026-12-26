@@ -97,6 +97,9 @@ platform-nuttx = ["dep:nros-platform-cffi"]
 # minimum-ever-free figures are derived from the arena's used and peak bytes.
 platform-freertos = ["dep:nros-platform-cffi", "dep:zpico-alloc", "zpico-alloc/stats"]
 platform-threadx = ["dep:nros-platform-cffi"]
+# GitHub #7725 -- ChibiOS/RT: the C port (`nros-platform-chibios`) is compiled
+# by the board, like ThreadX, so this is the CFFI platform and nothing more.
+platform-chibios = ["dep:nros-platform-cffi"]
 # phase-412 -- `zpico-alloc/stats` is NOT optional here. It is what makes
 # `nros_platform_heap_used_bytes()`/`_peak` able to answer about the arena
 # this port actually allocates from, and NROS_MEMORY_HEAP_BYTES cannot be set

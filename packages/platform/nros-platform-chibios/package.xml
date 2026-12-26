@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>nros_platform_chibios</name>
+  <version>0.0.0</version>
+  <description>
+    ChibiOS/RT platform support for nano-ros (GitHub #7725): a pure-C
+    implementation of the canonical platform ABI over raw ChibiOS/RT 7.0.x
+    APIs, the kernel of the ChibiOS 21.11 stable line.
+
+    This file makes the platform DISCOVERABLE: the `nano_ros_provides` export
+    below is what a source-time scan reads. What the platform declares lives in
+    the sibling `nros-platform.toml` (RFC-0049), read only when this platform
+    is the one selected.
+  </description>
+  <maintainer email="dev@example.com">Developer</maintainer>
+  <license>MIT OR Apache-2.0</license>
+
+  <export>
+    <!-- RFC-0094 D3: the driver. A CMake C library implementing the platform
+         ABI (CMakeLists.txt, no Cargo.toml). -->
+    <build_type>nros_cmake</build_type>
+    <!-- Provision, not consumption: this package IS a platform. Must equal the
+         descriptor's `names` (`check-provider-announcements.py`). -->
+    <nano_ros_provides kind="platform" name="chibios"/>
+  </export>
+</package>

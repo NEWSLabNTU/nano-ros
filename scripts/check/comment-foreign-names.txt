@@ -632,3 +632,8 @@ eigen_assert
 
 # upstream message_filters (its event wrapper, which the board version replaces)
 MessageEvent
+
+# ChibiOS/RT (nros-platform-chibios quotes the kernel's API)
+chThdShouldTerminateX
+chVTGetTimeStamp
+condition_variable_t

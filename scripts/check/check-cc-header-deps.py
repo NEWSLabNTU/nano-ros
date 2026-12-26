@@ -79,6 +79,10 @@ TRACKED_BY_CONFIGURATOR = {
 # path -> reason. Tracks a build that its CALLER compiles; the caller is
 # checked by rule 1.
 TRACK_HELPERS = {
+    "packages/tooling/nros-board-build/src/chibios_sources.rs": (
+        "`add_nros_platform_chibios_build` configures the platform-port build "
+        "a ChibiOS board's build.rs compiles and emits for"
+    ),
     "packages/tooling/nros-board-build/src/threadx_sources.rs": (
         "`add_nros_platform_threadx_build` configures the platform-port build "
         "that nros-board-threadx/build.rs compiles and emits for"

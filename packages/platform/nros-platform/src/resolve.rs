@@ -36,6 +36,7 @@
     feature = "platform-nuttx",
     feature = "platform-freertos",
     feature = "platform-threadx",
+    feature = "platform-chibios",
     feature = "platform-zephyr",
 ))]
 pub type ConcretePlatform = nros_platform_cffi::CffiPlatform;

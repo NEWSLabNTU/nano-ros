@@ -17,6 +17,10 @@
 //! Both produce the same symbol set; enabling both at once would emit
 //! duplicate `#[no_mangle]` definitions. The feature gate enforces
 //! one or the other (or neither, for non-test consumers).
+//!
+//! A third, `chibios-helpers` (GitHub #7725), is not a provider: it compiles
+//! the ChibiOS port's pure helpers for `tests/c_port_chibios_helpers.rs` and
+//! defines no `nros_platform_*` symbol, so it combines with either.
 
 fn main() {
     println!("cargo:rerun-if-changed=tests/c_stubs/platform_stubs.c");
@@ -83,6 +87,32 @@ fn main() {
     nros_cc_flags::header_deps::emit_header_deps(std::path::Path::new(
         &std::env::var("OUT_DIR").expect("OUT_DIR"),
     ));
+
+    // GitHub #7725 — the ChibiOS port's pure helpers, against the host
+    // stand-in for `<ch.h>` in `tests/chibios_host`. No `nros_platform_*`
+    // symbol is defined here, so this is not a provider and needs no
+    // `abi_provider` line.
+    #[cfg(feature = "chibios-helpers")]
+    {
+        println!("cargo:rerun-if-changed=tests/chibios_host/ch.h");
+        println!("cargo:rerun-if-changed=tests/chibios_host/helpers_shim.c");
+        println!("cargo:rerun-if-changed=../nros-platform-chibios/src/chibios_context.h");
+        nros_cc_flags::compile_commands::compile(
+            nros_cc_flags::header_deps::track_header_deps(nros_cc_flags::strict_decls(
+                &mut cc::Build::new(),
+            ))
+            .file("tests/chibios_host/helpers_shim.c")
+            .include("tests/chibios_host")
+            .include("../nros-platform-chibios/src")
+            .warnings(true)
+            .extra_warnings(true)
+            .flag_if_supported("-Wpedantic"),
+            "nros_chibios_helpers",
+        );
+        nros_cc_flags::header_deps::emit_header_deps(std::path::Path::new(
+            &std::env::var("OUT_DIR").expect("OUT_DIR"),
+        ));
+    }
 
     #[cfg(feature = "posix-c-port")]
     {

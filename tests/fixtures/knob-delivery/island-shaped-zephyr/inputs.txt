@@ -104,6 +104,7 @@ packages/boards/linux/nros-board.toml
 packages/boards/nros-board-mps2-an385-freertos/nros-board.toml
 packages/boards/zephyr/nros-board.toml
 packages/core/nros-core/src/codegen_version.range
+packages/platform/nros-platform-chibios/nros-platform.toml
 packages/platform/nros-platform-freertos/nros-knobs.toml
 packages/platform/nros-platform-freertos/nros-platform.toml
 packages/platform/nros-platform-nuttx/nros-platform.toml

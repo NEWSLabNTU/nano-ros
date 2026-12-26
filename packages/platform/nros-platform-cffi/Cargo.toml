@@ -43,6 +43,11 @@ c-stub-test = ["dep:cc", "dep:nros-cc-flags"]
 # Mutually exclusive with `c-stub-test` (both would supply
 # definitions for the same symbols).
 posix-c-port = ["dep:cc", "dep:nros-cc-flags", "dep:nros-zephyr-build"]
+# GitHub #7725 — compile the ChibiOS RT port's pure helpers
+# (`nros-platform-chibios/src/chibios_context.h`) against a host stand-in for
+# `<ch.h>`, for `tests/c_port_chibios_helpers.rs`. Defines no `nros_platform_*`
+# symbol, so it combines with either provider above.
+chibios-helpers = ["dep:cc", "dep:nros-cc-flags"]
 # issue 1324 — the `log` facade's route into the platform sink, for a port whose
 # images have no other `log::Log` (Zephyr, once its Rust leaves stopped linking
 # zephyr-lang-rust's allocator and with it `zephyr::set_logger`'s full-LOG arm).
