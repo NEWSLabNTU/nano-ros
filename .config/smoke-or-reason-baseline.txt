@@ -37,6 +37,7 @@
 # --- structural: there is nothing a prefix-relative argv can run --------------
 
 corrosion: installs CMake package files and no executable — measured, the 0.6.1-nros1 prefix holds only lib/cmake/Corrosion and share/cmake. Its usability is answered at CONFIGURE time by the `nano-ros: Corrosion <ver> via <origin>` line (issue 0500), which is where a wrong version actually bites.
+picolibc-arm-none-eabi: target libraries and headers for arm-none-eabi and no host executable — measured, the 1.7.4 prefix holds only include/, lib/<multilib>/ and two .specs files. What can go wrong is the LAYOUT, and the first link against it answers that: the ChibiOS start/stop fixture links `lib/thumb/v7e-m+fp/hard/libc.a` with `-isystem include` and fails by name if either is missing.
 
 # --- debt: a probe is possible and nobody has measured one -------------------
 

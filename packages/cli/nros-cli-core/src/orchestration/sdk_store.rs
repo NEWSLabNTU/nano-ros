@@ -1184,6 +1184,17 @@ fn execute_install(
                 (ArchiveKind::Zip, None) => {
                     unzip(&archive, prefix).wrap_err("unpack prebuilt archive")?;
                 }
+                (ArchiveKind::Deb, None) => {
+                    undeb(&archive, prefix).wrap_err("unpack prebuilt package")?;
+                }
+                (ArchiveKind::Deb, Some(cmd)) => {
+                    undeb(&archive, &unpacked).wrap_err("unpack prebuilt package")?;
+                    let cmd = cmd
+                        .replace("{unpacked}", &unpacked.to_string_lossy())
+                        .replace("{prefix}", &prefix.to_string_lossy());
+                    sh(&["sh", "-c", &cmd], None)
+                        .wrap_err("unpack prebuilt package (dist install step)")?;
+                }
                 (ArchiveKind::Zip, Some(cmd)) => {
                     unzip(&archive, &unpacked).wrap_err("unpack prebuilt archive")?;
                     let cmd = cmd
@@ -2724,6 +2735,10 @@ pub(crate) enum ArchiveKind {
     TarZst,
     TarXz,
     TarGz,
+    /// A Debian package (`.deb`, an `ar` archive): its `data.tar.*` member is
+    /// taken out in-process and unpacked by `tar`. For an upstream that ships
+    /// only distribution packages (picolibc's prebuilt target libraries).
+    Deb,
 }
 
 impl ArchiveKind {
@@ -2738,6 +2753,7 @@ impl ArchiveKind {
             (".txz", ArchiveKind::TarXz),
             (".tar.gz", ArchiveKind::TarGz),
             (".tgz", ArchiveKind::TarGz),
+            (".deb", ArchiveKind::Deb),
         ]
         .into_iter()
         .find_map(|(suffix, kind)| url.ends_with(suffix).then_some(kind))
@@ -2750,6 +2766,9 @@ impl ArchiveKind {
             ArchiveKind::TarZst => &["tar", "zstd"],
             ArchiveKind::TarXz => &["tar", "xz"],
             ArchiveKind::TarGz => &["tar", "gzip"],
+            // Today's packages compress their data member with zstd (a
+            // `data.tar.xz` member would need `xz`; the unpack names it then).
+            ArchiveKind::Deb => &["tar", "zstd"],
         }
     }
 }
@@ -2766,7 +2785,9 @@ fn unpack_program_package(manager: &str, program: &str) -> String {
 /// that is not on PATH, naming its package for this host's manager.
 fn require_unpack_tools(url: &str) -> Result<ArchiveKind> {
     let Some(kind) = ArchiveKind::of(url) else {
-        bail!("nros setup cannot unpack {url}: not a .zip, .whl, .tar.zst, .tar.xz or .tar.gz");
+        bail!(
+            "nros setup cannot unpack {url}: not a .zip, .whl, .tar.zst, .tar.xz, .tar.gz or .deb"
+        );
     };
     let missing: Vec<&str> = kind
         .host_programs()
@@ -2791,6 +2812,51 @@ fn require_unpack_tools(url: &str) -> Result<ArchiveKind> {
         );
     }
     Ok(kind)
+}
+
+/// Unpack a Debian package's `data.tar.*` member into `dest`: the member is
+/// read out of the `ar` archive in-process and handed to `tar`, which reads
+/// its compression from the member's own bytes.
+fn undeb(archive: &Path, dest: &Path) -> Result<()> {
+    use object::read::archive::ArchiveFile;
+    let bytes = std::fs::read(archive).wrap_err_with(|| format!("read {}", archive.display()))?;
+    let ar = ArchiveFile::parse(bytes.as_slice())
+        .map_err(|e| eyre!("{}: not an ar archive ({e})", archive.display()))?;
+    let mut data = None;
+    for member in ar.members() {
+        let member = member.map_err(|e| eyre!("{}: {e}", archive.display()))?;
+        let name = String::from_utf8_lossy(member.name())
+            .trim_end_matches('/')
+            .to_string();
+        if name.starts_with("data.tar") {
+            let body = member
+                .data(bytes.as_slice())
+                .map_err(|e| eyre!("{}: {e}", archive.display()))?;
+            data = Some((name, body.to_vec()));
+            break;
+        }
+    }
+    let Some((name, body)) = data else {
+        bail!(
+            "{}: no data.tar member (not a Debian package?)",
+            archive.display()
+        );
+    };
+    let tarball = archive.with_extension(&name);
+    std::fs::write(&tarball, &body).wrap_err_with(|| format!("write {}", tarball.display()))?;
+    std::fs::create_dir_all(dest).wrap_err_with(|| format!("create {}", dest.display()))?;
+    let r = sh(
+        &[
+            "tar",
+            "-xf",
+            &tarball.to_string_lossy(),
+            "-C",
+            &dest.to_string_lossy(),
+        ],
+        None,
+    );
+    let _ = std::fs::remove_file(&tarball);
+    r
 }
 
 /// Unpack a zip into `dest`, in-process, keeping each entry's unix mode.
@@ -5917,6 +5983,71 @@ mod archive_kind_tests {
         assert!(kinds.contains("Zip") && kinds.len() > 1, "{kinds:?}");
     }
 
+    // GitHub #7728 -- a Debian package unpacks its `data.tar.*` member, and
+    // only that: the control member stays out of the prefix.
+    #[test]
+    fn a_debian_package_unpacks_its_data_member() {
+        fn member(name: &str, body: &[u8]) -> Vec<u8> {
+            let mut m = format!(
+                "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                name,
+                0,
+                0,
+                0,
+                "100644",
+                body.len()
+            )
+            .into_bytes();
+            m.extend_from_slice(body);
+            if body.len() % 2 == 1 {
+                m.push(b'\n');
+            }
+            m
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path().join("tree");
+        std::fs::create_dir_all(tree.join("usr/lib/picolibc")).unwrap();
+        std::fs::write(tree.join("usr/lib/picolibc/libc.a"), b"lib").unwrap();
+        let tar = |name: &str, src: &str| {
+            let out = dir.path().join(name);
+            let ok = std::process::Command::new("tar")
+                .args(["-czf"])
+                .arg(&out)
+                .arg("-C")
+                .arg(dir.path().join(src))
+                .arg(".")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "tar {name}");
+            std::fs::read(out).unwrap()
+        };
+        let data = tar("data.tar.gz", "tree");
+        std::fs::create_dir_all(dir.path().join("ctl")).unwrap();
+        std::fs::write(dir.path().join("ctl/control"), b"Package: x\n").unwrap();
+        let control = tar("control.tar.gz", "ctl");
+        let mut deb = b"!<arch>\n".to_vec();
+        deb.extend(member("debian-binary", b"2.0\n"));
+        deb.extend(member("control.tar.gz", &control));
+        deb.extend(member("data.tar.gz", &data));
+        let archive = dir.path().join("x_1.0_all.deb");
+        std::fs::write(&archive, &deb).unwrap();
+        let dest = dir.path().join("prefix");
+        undeb(&archive, &dest).expect("unpack the package");
+        assert_eq!(
+            std::fs::read(dest.join("usr/lib/picolibc/libc.a")).unwrap(),
+            b"lib"
+        );
+        assert!(
+            !dest.join("control").exists(),
+            "the control member stays out"
+        );
+        // Not a package: refused by name, never unpacked as something else.
+        std::fs::write(&archive, b"not an ar archive").unwrap();
+        let err = undeb(&archive, &dir.path().join("p2")).unwrap_err();
+        assert!(format!("{err:#}").contains("not an ar archive"), "{err:#}");
+    }
+
     #[test]
     fn archive_kind_reads_the_suffix_and_refuses_the_rest() {
         assert_eq!(
@@ -5930,6 +6061,10 @@ mod archive_kind_tests {
         assert_eq!(
             ArchiveKind::of("https://x/d.tar.zst"),
             Some(ArchiveKind::TarZst)
+        );
+        assert_eq!(
+            ArchiveKind::of("http://x/pool/p_1.7.4-1_all.deb"),
+            Some(ArchiveKind::Deb)
         );
         assert_eq!(
             ArchiveKind::of("https://x/d.tar.xz?raw=1"),
