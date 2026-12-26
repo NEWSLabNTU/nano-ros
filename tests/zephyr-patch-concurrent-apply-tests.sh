@@ -10,7 +10,13 @@
 #   * N copies at once, locked as the real per-line sets are: every one exits
 #     0 and the file carries the edit exactly once;
 #   * the same with the lock bypassed AND plain (non-atomic) writes, which is
-#     how it was: at least one fails, so the test can see the race;
+#     how it was: at least one fails, so the test can see the race. The
+#     overlap is FORCED there, not left to the scheduler (GitHub #7843: on a
+#     loaded 4-core host the 8 unlocked copies sometimes ran one after
+#     another, each finding the edit already made, and the control called the
+#     test blind). Every copy reaches the write only after all N have read
+#     past the marker check, one copy writes half the file and holds it, and
+#     the others read it then;
 #   * the Python body writes atomically: a write that fails partway leaves the
 #     original file whole, and a file's mode survives a rewrite.
 set -euo pipefail
@@ -37,9 +43,44 @@ f="$ws/zephyr/kernel/thread.c"
 if nros_grep_q 'PATCHED' "$f"; then exit 0; fi
 python3 - "$f" <<'PY'
 exec(open(__import__("os").environ["NROS_PATCH_ATOMIC_PY"]).read())  # GitHub #6881: atomic writes
-import pathlib, sys, time
+import os, pathlib, sys, time
 p = pathlib.Path(sys.argv[1])
-t = p.read_text()
+# GitHub #7843: the negative control forces the interleaving the lock and the
+# atomic writes exist to prevent, instead of hoping the scheduler makes it.
+race = os.environ.get("RACE_DIR")
+n = int(os.environ.get("RACE_N", "0"))
+
+
+def wait_for(what, cond):
+    end = time.monotonic() + 30
+    while not cond():
+        if time.monotonic() > end:
+            open(os.path.join(race, "timed-out"), "a").write(what + "\n")
+            sys.exit("race barrier: timed out waiting for " + what)
+        time.sleep(0.005)
+
+
+def count(prefix):
+    return sum(1 for e in os.listdir(race) if e.startswith(prefix))
+
+
+if race:
+    # Every copy is past the marker check before any copy writes.
+    open(os.path.join(race, "arrived.%d" % os.getpid()), "w").close()
+    wait_for("all %d copies to arrive" % n, lambda: count("arrived.") >= n)
+    try:
+        os.close(os.open(os.path.join(race, "writer"), os.O_CREAT | os.O_EXCL))
+        writer = True
+    except FileExistsError:
+        writer = False
+    if not writer:
+        # Read while the writer holds the file half written.
+        wait_for("the half-written file", lambda: os.path.exists(os.path.join(race, "half")))
+        try:
+            t = p.read_text()
+        finally:
+            open(os.path.join(race, "read.%d" % os.getpid()), "w").close()
+t = p.read_text() if not race or writer else t
 anchor = "z_check_stack_sentinel();\n"
 assert t.count(anchor) == 1, "z_check_stack_sentinel's fault is not where expected"
 new = t.replace(anchor, "/* PATCHED */\n" + anchor)
@@ -48,7 +89,11 @@ new = t.replace(anchor, "/* PATCHED */\n" + anchor)
 with open(p, "w") as fh:
     fh.write(new[: len(new) // 2])
     fh.flush()
-    time.sleep(0.3)
+    if race:
+        open(os.path.join(race, "half"), "w").close()
+        wait_for("the other copies to read", lambda: count("read.") >= n - 1)
+    else:
+        time.sleep(0.3)
     fh.write(new[len(new) // 2 :])
 PY
 EOF
@@ -87,9 +132,13 @@ fi
 ws="$tmp/ws-unlocked"
 fresh "$ws"
 : >"$tmp/no-atomic.py"
-okc="$(run_n "$ws" NROS_ZEPHYR_WS_LOCKED="$(realpath -m "$ws")" NROS_PATCH_ATOMIC_PY_OVERRIDE="$tmp/no-atomic.py")"
+mkdir "$tmp/race"
+okc="$(run_n "$ws" NROS_ZEPHYR_WS_LOCKED="$(realpath -m "$ws")" NROS_PATCH_ATOMIC_PY_OVERRIDE="$tmp/no-atomic.py" \
+    RACE_DIR="$tmp/race" RACE_N="$N")"
 edits="$(grep -c PATCHED "$ws/zephyr/kernel/thread.c" || true)"
-if [ "$okc" -lt "$N" ] || [ "$edits" -ne 1 ]; then
+if [ -e "$tmp/race/timed-out" ]; then
+    bad "negative control: the forced interleaving timed out ($(tr '\n' ' ' <"$tmp/race/timed-out")), so it proves nothing"
+elif [ "$okc" -lt "$N" ] || [ "$edits" -ne 1 ]; then
     ok "negative control: unlocked, the race shows ($okc of $N exited 0, the edit landed $edits time(s))"
 else
     bad "negative control: unlocked, $N applies all passed with one edit, so this test cannot see the race"
