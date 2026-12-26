@@ -1072,4 +1072,123 @@ add_subdirectory(src/user_angles)')" || true
 expect "18. a same-name workspace package shadows a ported library" "user_angles: the workspace's angles" "$out"
 fi  # have_cli (case 18)
 
+# 19. find_package(Eigen3) steps aside too (GitHub #7863). The workspace
+#     package `eigen` below is the shape a user project ships: header-only, an
+#     `eigen_headers` INTERFACE target, `Eigen3::Eigen` IMPORTED GLOBAL
+#     linking it only if not a target yet, `Eigen3_DIR` forced to its own
+#     `cmake/`, which holds an Eigen3Config.cmake (3.4.0) that refuses without
+#     the package's include dir. Consumers are upstream packages calling
+#     find_package(Eigen3 REQUIRED) and reading EIGEN3_INCLUDE_DIRS.
+#       - eigen configured first: its config answers (include dir, version
+#         3.4.0), said once, and nano-ros's Eigen is not loaded;
+#       - the same without the config (NO_EIGEN_CONFIG): its target answers,
+#         with the include dir of the target it links;
+#       - find_package(Eigen3) before eigen is configured: refused, naming the
+#         <depend>;
+#       - a configured eigen with no Eigen3::Eigen: refused by name;
+#       - no workspace package, an Eigen3::Eigen defined earlier: used, not
+#         shadowed by nano-ros's copy.
+if [ "$have_cli" -eq 1 ]; then
+w="$WORK/ws-step-aside-eigen"
+mkdir -p "$w/src/eigen/include/eigen3" "$w/src/eigen/cmake" "$w/src/traj" "$w/src/early"
+for p in eigen traj early; do
+    printf '<package format="3"><name>%s</name><buildtool_depend>ament_cmake</buildtool_depend></package>\n' "$p" \
+        > "$w/src/$p/package.xml"
+done
+cat > "$w/src/eigen/CMakeLists.txt" <<'CML'
+project(eigen CXX)
+find_package(ament_cmake REQUIRED)
+set(EIGEN_PATCHED_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include/eigen3" CACHE INTERNAL "")
+if(NOT NO_EIGEN_TARGET)
+    add_library(eigen_headers INTERFACE)
+    target_include_directories(eigen_headers SYSTEM INTERFACE "${EIGEN_PATCHED_INCLUDE_DIR}")
+    if(NOT TARGET Eigen3::Eigen)
+        add_library(Eigen3::Eigen INTERFACE IMPORTED GLOBAL)
+        target_link_libraries(Eigen3::Eigen INTERFACE eigen_headers)
+    endif()
+endif()
+if(NOT NO_EIGEN_CONFIG)
+    set(Eigen3_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake" CACHE PATH "" FORCE)
+endif()
+ament_package()
+CML
+cat > "$w/src/eigen/cmake/Eigen3Config.cmake" <<'CML'
+if(NOT EIGEN_PATCHED_INCLUDE_DIR)
+    message(FATAL_ERROR "eigen's Eigen3Config: EIGEN_PATCHED_INCLUDE_DIR is not set")
+endif()
+if(NOT TARGET Eigen3::Eigen)
+    add_library(Eigen3::Eigen INTERFACE IMPORTED GLOBAL)
+    target_include_directories(Eigen3::Eigen INTERFACE "${EIGEN_PATCHED_INCLUDE_DIR}")
+endif()
+set(Eigen3_FOUND TRUE)
+set(EIGEN3_FOUND TRUE)
+set(EIGEN3_INCLUDE_DIR "${EIGEN_PATCHED_INCLUDE_DIR}")
+set(EIGEN3_INCLUDE_DIRS "${EIGEN_PATCHED_INCLUDE_DIR}")
+set(EIGEN3_VERSION_STRING 3.4.0)
+CML
+cat > "$w/src/eigen/cmake/Eigen3ConfigVersion.cmake" <<'CML'
+set(PACKAGE_VERSION 3.4.0)
+if(PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)
+    set(PACKAGE_VERSION_COMPATIBLE FALSE)
+else()
+    set(PACKAGE_VERSION_COMPATIBLE TRUE)
+endif()
+CML
+for p in traj early; do
+cat > "$w/src/$p/CMakeLists.txt" <<CML
+project($p CXX)
+find_package(ament_cmake REQUIRED)
+find_package(Eigen3 3.3 REQUIRED)
+message(STATUS "$p EIGEN3_INCLUDE_DIRS=[\${EIGEN3_INCLUDE_DIRS}] version=[\${EIGEN3_VERSION_STRING}]")
+if(TARGET nros-eigen3)
+    message(STATUS "$p: nano-ros loaded its own Eigen")
+endif()
+CML
+done
+mkse() {
+    cat > "$w/CMakeLists.txt" <<CML
+cmake_minimum_required(VERSION 3.22)
+project(ws_step_aside_eigen C CXX)
+add_library(nros_runtime_stand_in INTERFACE)
+add_library(NanoRos::NanoRosCpp ALIAS nros_runtime_stand_in)
+set(NROS_INTERFACE_SEARCH_PATH "\${CMAKE_SOURCE_DIR}/src")
+include("$ROOT/cmake/NanoRosAmentSurface.cmake")
+$1
+CML
+    rm -rf "$w/b"
+    AMENT_PREFIX_PATH= cmake -S "$w" -B "$w/b" "${@:2}" 2>&1 | tr -s ' \n' '  '
+}
+inc="$w/src/eigen/include/eigen3"
+out="$(mkse 'add_subdirectory(src/eigen)
+add_subdirectory(src/traj)')" || true
+expect "19. eigen first: the workspace configures" "Generating done" "$out"
+expect "19. ...its Eigen3 config answers, with its include dir and version" \
+    "traj EIGEN3_INCLUDE_DIRS=[$inc] version=[3.4.0]" "$out"
+expect "19. ...and says so once" "find_package(Eigen3) uses the Eigen3 config at $w/src/eigen/cmake" "$out"
+refute "19. ...and loads no Eigen of its own" "traj: nano-ros loaded its own Eigen" "$out"
+out="$(mkse 'add_subdirectory(src/eigen)
+add_subdirectory(src/traj)' -DNO_EIGEN_CONFIG=ON)" || true
+expect "19. eigen without a config: its target answers, with the include dir it links" \
+    "traj EIGEN3_INCLUDE_DIRS=[$inc] version=[]" "$out"
+expect "19. ...and says so once" "find_package(Eigen3) uses this workspace's own \`eigen\` package" "$out"
+refute "19. ...and loads no Eigen of its own" "traj: nano-ros loaded its own Eigen" "$out"
+out="$(mkse 'add_subdirectory(src/early)
+add_subdirectory(src/eigen)')" || true
+expect "19. find_package(Eigen3) before eigen is configured is refused" \
+    "find_package(Eigen3) in early ran before this workspace's own \`eigen\` package was configured" "$out"
+expect "19. ...naming the <depend> that orders it first" "Add <depend>eigen</depend> to early's package.xml" "$out"
+out="$(mkse 'add_subdirectory(src/eigen)
+add_subdirectory(src/traj)' -DNO_EIGEN_TARGET=ON -DNO_EIGEN_CONFIG=ON)" || true
+expect "19. a configured eigen with no Eigen3::Eigen is refused by name" \
+    "\`eigen\` package is configured but defines no \`Eigen3::Eigen\` target" "$out"
+rm -rf "$w/src/eigen"
+out="$(mkse 'add_library(other_eigen INTERFACE)
+target_include_directories(other_eigen INTERFACE "/opt/other-eigen/include")
+add_library(Eigen3::Eigen ALIAS other_eigen)
+add_subdirectory(src/traj)')" || true
+expect "19. an Eigen3::Eigen defined earlier is used" "traj EIGEN3_INCLUDE_DIRS=[/opt/other-eigen/include]" "$out"
+expect "19. ...and said" "find_package(Eigen3) uses an \`Eigen3::Eigen\` target defined before this find" "$out"
+refute "19. ...and nano-ros's Eigen is not loaded beside it" "traj: nano-ros loaded its own Eigen" "$out"
+fi  # have_cli (case 19)
+
 [ "$fail" -eq 0 ] && echo "cmake-ament-surface: OK" || { echo "cmake-ament-surface: FAILED"; exit 1; }
