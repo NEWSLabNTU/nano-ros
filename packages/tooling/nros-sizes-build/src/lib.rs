@@ -1017,8 +1017,219 @@ fn resolved_features_for(crate_name: &str) -> Result<Vec<String>, Error> {
     // local, no second cargo invocation — and it states the rule the manifest
     // already encodes rather than inferring one from names.
     let extra = features_enabled_on_dep(&manifest_dir, crate_name).unwrap_or_default();
+    let mut forwarded = merge_forwarded(forwarded_features(), extra, &declared);
 
-    Ok(merge_forwarded(forwarded_features(), extra, &declared))
+    // And what the LINKED build unified that the caller's own features do not
+    // explain (see `foreign_features`). The probed crate publishes it as
+    // `links` metadata; a crate that does not publish it forwards as before.
+    if let Some(unified) = unified_features(crate_name) {
+        forwarded.extend(foreign_features(&unified, packages, crate_name, &forwarded));
+        forwarded.sort();
+        forwarded.dedup();
+    }
+    Ok(forwarded)
+}
+
+/// Where `nros`'s build script publishes the features the linked build
+/// unified (`cargo:probe_features`, under `links = "nros"`), as its direct
+/// dependents' build scripts see it. Cargo re-runs a dependent's build script
+/// when that dependency's build changes, so no `rerun-if-env-changed` is needed.
+const NROS_UNIFIED_FEATURES_ENV: &str = "DEP_NROS_PROBE_FEATURES";
+
+/// The probed crate's published unified features, when it publishes them.
+/// Only `nros` does; any other probed crate forwards as before.
+fn unified_features(crate_name: &str) -> Option<String> {
+    (crate_name == "nros")
+        .then(|| env::var(NROS_UNIFIED_FEATURES_ENV).ok())
+        .flatten()
+}
+
+/// A feature name as cargo spells it in `CARGO_FEATURE_*`: lowercase, `-`
+/// as `_`. Only for comparing; the probe passes the declared spelling.
+fn feature_norm(name: &str) -> String {
+    name.to_ascii_lowercase().replace('-', "_")
+}
+
+/// The features the LINKED build unified on the probed crate and its direct
+/// dependencies that the caller's own features do not explain, spelled for the
+/// probe's `--features` (`feat`, or `<dependency>/feat`).
+///
+/// `unified` is the probed crate's `links` metadata (see
+/// [`unified_features`]): its own features and, as `<crate>/feat`, those
+/// of each direct dependency that publishes them, all in `CARGO_FEATURE_*`
+/// spelling. `own` is what the caller forwards already ([`merge_forwarded`]),
+/// BEFORE the size-neutral features are dropped. `packages` is `cargo
+/// metadata`'s package list, for the feature tables.
+///
+/// Feature unification is why this exists: another crate in the same graph,
+/// a dev-dependency included, can turn on `nros/rosout` or
+/// `nros-rmw-cffi/safety-e2e`, and the linked types then outgrow what a probe
+/// built from the caller's own features measured.
+///
+/// Only the UNEXPLAINED remainder is returned. Everything the caller's own
+/// features turn on, through the probed crate's feature table and its
+/// dependencies' (the closure cargo itself takes), is left out, so a build
+/// with no foreign unification forwards exactly what it did before and keeps
+/// its probe key. That also keeps a size-neutral feature's implications (what
+/// `profile-mode` turns on in `nros-node` and `nros-rmw`) from splitting the
+/// key the neutral feature was dropped from.
+fn foreign_features(
+    unified: &str,
+    packages: &[serde_json::Value],
+    probed: &str,
+    own: &[String],
+) -> Vec<String> {
+    use std::collections::{HashMap, HashSet};
+
+    let package = |name: &str| {
+        packages
+            .iter()
+            .find(|p| p.get("name").and_then(|n| n.as_str()) == Some(name))
+    };
+    // A package's feature table, keyed by the normalized name.
+    let table = |name: &str| -> HashMap<String, (String, Vec<String>)> {
+        package(name)
+            .and_then(|p| p.get("features"))
+            .and_then(|f| f.as_object())
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| {
+                        let items = v
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|i| i.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        (feature_norm(k), (k.clone(), items))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // A package's normal dependencies: the key a feature item names
+    // (`rename`, else the crate name) → the crate name, plus what the
+    // dependency declaration itself turns on.
+    struct Dep {
+        key: String,
+        krate: String,
+        features: Vec<String>,
+        default: bool,
+    }
+    let deps = |name: &str| -> Vec<Dep> {
+        package(name)
+            .and_then(|p| p.get("dependencies"))
+            .and_then(|d| d.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter(|d| d.get("kind").is_none_or(|k| k.is_null()))
+                    .filter_map(|d| {
+                        let krate = d.get("name")?.as_str()?.to_string();
+                        let key = d
+                            .get("rename")
+                            .and_then(|r| r.as_str())
+                            .map_or_else(|| krate.clone(), str::to_string);
+                        let features = d
+                            .get("features")
+                            .and_then(|f| f.as_array())
+                            .map(|f| {
+                                f.iter()
+                                    .filter_map(|i| i.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let default = d
+                            .get("uses_default_features")
+                            .and_then(|u| u.as_bool())
+                            .unwrap_or(true);
+                        Some(Dep {
+                            key,
+                            krate,
+                            features,
+                            default,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    // What the caller's own features explain: (crate, normalized feature).
+    let mut explained: HashSet<(String, String)> = HashSet::new();
+    let mut queue: Vec<(String, String)> = own
+        .iter()
+        .map(|f| (probed.to_string(), feature_norm(f)))
+        .collect();
+    for d in deps(probed) {
+        queue.extend(
+            d.features
+                .iter()
+                .map(|f| (d.krate.clone(), feature_norm(f))),
+        );
+        if d.default {
+            queue.push((d.krate.clone(), "default".to_string()));
+        }
+    }
+    let mut tables: HashMap<String, HashMap<String, (String, Vec<String>)>> = HashMap::new();
+    while let Some((krate, feat)) = queue.pop() {
+        if !explained.insert((krate.clone(), feat.clone())) {
+            continue;
+        }
+        let items = tables
+            .entry(krate.clone())
+            .or_insert_with(|| table(&krate))
+            .get(&feat)
+            .map(|(_, items)| items.clone())
+            .unwrap_or_default();
+        for item in items {
+            if item.starts_with("dep:") {
+                continue;
+            }
+            match item.split_once('/') {
+                Some((key, f)) => {
+                    let key = key.trim_end_matches('?');
+                    let dep = deps(&krate)
+                        .into_iter()
+                        .find(|d| d.key == key)
+                        .map_or_else(|| key.to_string(), |d| d.krate);
+                    queue.push((dep, feature_norm(f)));
+                }
+                None => queue.push((krate.clone(), feature_norm(&item))),
+            }
+        }
+    }
+
+    let probed_deps = deps(probed);
+    let mut out = Vec::new();
+    for item in unified.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        let (krate, feat) = match item.split_once('/') {
+            Some((k, f)) => (k.to_string(), f),
+            None => (probed.to_string(), item),
+        };
+        let norm = feature_norm(feat);
+        if explained.contains(&(krate.clone(), norm.clone())) {
+            continue;
+        }
+        // The declared spelling; a name the crate does not declare (an implicit
+        // optional-dependency feature cargo also reports) is not forwardable.
+        let Some((declared, _)) = tables
+            .entry(krate.clone())
+            .or_insert_with(|| table(&krate))
+            .get(&norm)
+            .cloned()
+        else {
+            continue;
+        };
+        if krate == probed {
+            out.push(declared);
+        } else if let Some(d) = probed_deps.iter().find(|d| d.krate == krate) {
+            out.push(format!("{}/{declared}", d.key));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The probe's feature list — issue 0665.
@@ -2010,6 +2221,149 @@ pub fn cargo_target_dir() -> Result<PathBuf, Error> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A synthetic `cargo metadata` package list: `nros` with a `rosout`
+    /// feature that reaches `nros-node`, a size-neutral `profile-mode` that
+    /// reaches `nros-node` and `nros-rmw`, and a renamed-free dependency on
+    /// each.
+    fn unification_packages() -> Vec<serde_json::Value> {
+        serde_json::from_str(
+            r#"[
+              {"name": "nros",
+               "features": {"default": [], "alloc": ["nros-node/alloc"],
+                            "rosout": ["nros-node/rosout"],
+                            "profile-mode": ["nros-node/profile-mode", "nros-rmw/sync-spin"],
+                            "safety-e2e": ["nros-rmw-cffi?/safety-e2e"],
+                            "rmw-cffi": ["dep:nros-rmw-cffi"]},
+               "dependencies": [
+                 {"name": "nros-node", "kind": null, "rename": null,
+                  "features": ["param-store"], "uses_default_features": false},
+                 {"name": "nros-rmw", "kind": null, "rename": null,
+                  "features": [], "uses_default_features": false},
+                 {"name": "nros-rmw-cffi", "kind": null, "rename": null,
+                  "features": [], "uses_default_features": false, "optional": true},
+                 {"name": "nros-test-only", "kind": "dev", "rename": null,
+                  "features": [], "uses_default_features": true}]},
+              {"name": "nros-node",
+               "features": {"default": ["alloc"], "alloc": [], "rosout": ["nros-log/rosout"],
+                            "profile-mode": [], "param-store": [], "trace_ring": []},
+               "dependencies": []},
+              {"name": "nros-rmw",
+               "features": {"default": [], "sync-spin": [], "safety-e2e": []},
+               "dependencies": []},
+              {"name": "nros-rmw-cffi",
+               "features": {"default": [], "safety-e2e": []},
+               "dependencies": []}
+            ]"#,
+        )
+        .unwrap()
+    }
+
+    /// A build with no foreign unification forwards nothing extra, so its
+    /// probe key does not move.
+    #[test]
+    fn unified_features_the_caller_explains_add_nothing() {
+        let own = vec!["alloc".to_string(), "rosout".to_string()];
+        let unified = "alloc,rosout,nros-node/alloc,nros-node/param_store,nros-node/rosout";
+        assert!(foreign_features(unified, &unification_packages(), "nros", &own).is_empty());
+    }
+
+    /// The case that broke `nros-c`: another graph member turned `rosout` on in `nros` (and
+    /// with it in `nros-node`), which the caller's own features never named.
+    #[test]
+    fn a_feature_another_crate_unified_on_the_probed_crate_is_forwarded() {
+        let own = vec!["alloc".to_string()];
+        let unified = "alloc,rosout,nros-node/alloc,nros-node/param_store,nros-node/rosout";
+        assert_eq!(
+            foreign_features(unified, &unification_packages(), "nros", &own),
+            vec!["nros-node/rosout".to_string(), "rosout".to_string()]
+        );
+    }
+
+    /// A dependency's feature arrives in `CARGO_FEATURE_*` spelling and goes
+    /// out in the declared one, under the dependency's key.
+    #[test]
+    fn a_dependency_feature_is_forwarded_in_its_declared_spelling() {
+        let unified = "nros-node/trace_ring,nros-rmw-cffi/safety_e2e";
+        assert_eq!(
+            foreign_features(unified, &unification_packages(), "nros", &[]),
+            vec![
+                "nros-node/trace_ring".to_string(),
+                "nros-rmw-cffi/safety-e2e".to_string()
+            ]
+        );
+    }
+
+    /// What a size-neutral feature turns on stays explained after the probe
+    /// drops the feature itself, so the twin keeps sharing a probe key.
+    #[test]
+    fn a_size_neutral_features_implications_stay_explained() {
+        let own = vec!["profile-mode".to_string()];
+        let unified = "profile_mode,nros-node/profile_mode,nros-rmw/sync_spin";
+        assert!(foreign_features(unified, &unification_packages(), "nros", &own).is_empty());
+    }
+
+    /// An implicit optional-dependency feature, or any name the crate does not
+    /// declare, cannot be passed to `--features` and is not forwarded.
+    #[test]
+    fn an_undeclared_unified_name_is_not_forwarded() {
+        let unified = "nros_rmw_cffi,nros-node/not_a_feature,elsewhere/thing";
+        assert!(foreign_features(unified, &unification_packages(), "nros", &[]).is_empty());
+    }
+
+    /// Every path dependency of `nros` that declares features publishes them,
+    /// and `nros` passes them on, or a feature some other crate unified on it
+    /// reaches the linked layout and not the probe.
+    #[test]
+    fn every_featureful_dependency_of_nros_publishes_its_features() {
+        let api = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api/nros");
+        let manifest: toml::Table = std::fs::read_to_string(api.join("Cargo.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let nros_links = manifest["package"].get("links").and_then(|l| l.as_str());
+        assert_eq!(
+            nros_links,
+            Some("nros"),
+            "`nros` must declare links = \"nros\""
+        );
+        let nros_build = std::fs::read_to_string(api.join("build.rs")).unwrap();
+        assert!(
+            nros_build.contains("cargo:probe_features="),
+            "nros/build.rs must publish `probe_features`"
+        );
+        let mut problems = Vec::new();
+        for (name, dep) in manifest["dependencies"].as_table().unwrap() {
+            let Some(path) = dep.get("path").and_then(|p| p.as_str()) else {
+                continue;
+            };
+            let dir = api.join(path);
+            let dep_manifest: toml::Table = std::fs::read_to_string(dir.join("Cargo.toml"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let featureful = dep_manifest
+                .get("features")
+                .and_then(|f| f.as_table())
+                .is_some_and(|f| f.keys().any(|k| k != "default"));
+            if !featureful {
+                continue;
+            }
+            let want = name.replace('-', "_");
+            let links = dep_manifest["package"]
+                .get("links")
+                .and_then(|l| l.as_str());
+            if links != Some(want.as_str()) {
+                problems.push(format!("{name}: links = {links:?}, want \"{want}\""));
+            }
+            let build = std::fs::read_to_string(dir.join("build.rs")).unwrap_or_default();
+            if !build.contains("cargo:features=") {
+                problems.push(format!("{name}: build.rs does not publish `features`"));
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
     /// Issue 2962 -- the single-core cfg reaches the nested probe only on a
     /// target without CAS, and only when the build script's target facts say so.
     #[test]

@@ -13,6 +13,22 @@ use std::{env, path::Path};
 const STOCK_STORE_SLOTS: usize = 8;
 
 fn main() {
+    // Hand this crate's resolved features to its direct dependents as `links`
+    // metadata (`DEP_<LINKS>_FEATURES`). `nros`'s build script passes them on
+    // to the size probe, which has to build this crate with the features the
+    // linked build unified, not only those its consumer named.
+    {
+        let mut features: Vec<String> = std::env::vars()
+            .filter(|(_, v)| v == "1")
+            .filter_map(|(k, _)| {
+                k.strip_prefix("CARGO_FEATURE_")
+                    .map(str::to_ascii_lowercase)
+            })
+            .collect();
+        features.sort();
+        println!("cargo:features={}", features.join(","));
+    }
+
     let out_dir = env::var("OUT_DIR").unwrap();
 
     // phase-400 W6 — the platform and board rungs sit under the env/Kconfig

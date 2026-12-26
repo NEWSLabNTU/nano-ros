@@ -45,6 +45,22 @@ use nros_platform_config::platform_config::{BuildRungs, RmwKnobs};
 use nros_sizing_descriptor::{Fact, SizingDescriptor};
 
 fn main() {
+    // Hand this crate's resolved features to its direct dependents as `links`
+    // metadata (`DEP_<LINKS>_FEATURES`). `nros`'s build script passes them on
+    // to the size probe, which has to build this crate with the features the
+    // linked build unified, not only those its consumer named.
+    {
+        let mut features: Vec<String> = std::env::vars()
+            .filter(|(_, v)| v == "1")
+            .filter_map(|(k, _)| {
+                k.strip_prefix("CARGO_FEATURE_")
+                    .map(str::to_ascii_lowercase)
+            })
+            .collect();
+        features.sort();
+        println!("cargo:features={}", features.join(","));
+    }
+
     // phase-400 W6 — the platform/board rungs for `[knobs.rmw]`, resolved once.
     // `None` when no lane named a platform, which is every out-of-tree consumer
     // and every plain `cargo build` here; the builtins then stand.

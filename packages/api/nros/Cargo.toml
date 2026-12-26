@@ -1,5 +1,8 @@
 [package]
 name = "nros"
+# The size probe reads this crate's resolved features through `links`
+# metadata; see build.rs.
+links = "nros"
 version.workspace = true
 publish = false
 edition = "2024"
