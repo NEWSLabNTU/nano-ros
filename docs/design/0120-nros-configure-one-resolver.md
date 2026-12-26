@@ -320,6 +320,29 @@ Consequences:
     builds the image. A cross board still needs `nano_ros_add_executable`.
   - On any other host image the word is refused, never ignored: it would
     size nothing.
+- **A workspace image whose owned entry registers no ROS entity** (amended
+  2026-12-26) states that on `[system]`: `entities = []`. It is the
+  component-less spelling of a component's `entities = []`, for the same
+  kind of program (a self-test whose `main` is the test, not a node), in a
+  bringup that declares no `[[component]]` and authors no launch, so there is
+  no row to write it on. An owned entry with no component is NOT by itself
+  evidence of zero, since such programs often create their nodes in their
+  own code; the statement is what makes it zero.
+  - The image is sized from an inventory empty by statement: every count the
+    descriptor carries (nodes, publishers, subscribers, service servers and
+    clients, action servers and clients) is stated zero, its endpoint rows
+    are none, and no census is taken, on the host or on a cross board. The
+    runtime's node interfaces (parameter services, `/rosout`, `/clock`)
+    belong to a node, so with no node no family is priced either. A
+    zero node count is written as absent, as for every image: each consumer
+    floors it at one.
+  - A backend with no builtin sizes (`local`) builds from those zeros; one
+    with defaults sizes its pools from them too.
+  - A non-empty list on `[system]` is refused, naming the component row
+    where entities are declared; the empty list on an image whose program
+    the bringup describes (a generated entry, components, a launch) is
+    refused too, never ignored. A standalone leaf still writes `entities =
+    []` on its component.
 
 ### D5 — Every host configure takes one pass
 
