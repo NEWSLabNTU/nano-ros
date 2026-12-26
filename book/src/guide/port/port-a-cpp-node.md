@@ -273,6 +273,11 @@ On Zephyr, two or more programs build as one sysbuild image per program; see
 
 - **Message strings** are `rclcpp::FixedString<N>`, not `std::string`: assign
   with `message.data = s.c_str()`.
+- **Your own Eigen** wins over nano-ros's. A workspace package `eigen` (or
+  `eigen3_vendor`, `eigen_vendor`) that defines `Eigen3::Eigen` is what
+  `find_package(Eigen3)` hands out, through its `Eigen3Config.cmake` when it
+  sets `Eigen3_DIR`. A package calling it needs `<depend>eigen</depend>`, or
+  the configure stops.
 - **OSQP** (`<depend>osqp_vendor</depend>`, `find_package(osqp)`,
   `osqp::osqp`) builds unchanged: OSQP 0.6.2, as on Humble, from the store
   (`nros setup --source osqp --source qdldl`). On Linux, `osqp_setup` takes the
