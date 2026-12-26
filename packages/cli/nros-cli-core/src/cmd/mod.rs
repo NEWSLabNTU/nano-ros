@@ -111,6 +111,8 @@ pub mod trace_observed;
 pub mod update;
 pub mod user;
 pub mod version;
+/// GitHub #7848 — `nros dev view-data`, the design viewer's input.
+pub mod view_data;
 /// Issue 1662 — `nros ws west-leaf-sizing`.
 pub mod west_leaf_sizing;
 pub mod ws;

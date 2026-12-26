@@ -81,6 +81,7 @@ dev rmw
 dev runner
 dev sdk
 dev shared-build-dir-check
+dev view-data
 dev ws
 dev zephyr-toolchain
 reserved bench

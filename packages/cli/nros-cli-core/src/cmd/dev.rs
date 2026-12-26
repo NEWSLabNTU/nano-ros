@@ -105,6 +105,13 @@ pub enum Noun {
     // RFC-0132, phase-478 I53 amendment (A4). Born under `nros dev`: a
     // test-bench tool, no old spelling.
     CanGateway(CanGatewayArgs),
+    /// Write the design viewer's input: per bringup, one versioned JSON file
+    /// (`build/nros/view/<bringup>.json`) holding the graph, the launch tree,
+    /// the real-time views and the diagnostics, each element with its origin
+    /// or the reason it has none.
+    // GitHub #7848, RFC-0151 D10. Born under `nros dev`: `nros view` (#7849)
+    // asks for it through `$NROS_CLI` (RFC-0119 D7).
+    ViewData(cmd::view_data::Args),
 }
 
 /// `nros dev can-gateway`.
@@ -373,7 +380,8 @@ pub fn lower(args: Args) -> Cmd {
         | Noun::SharedBuildDirCheck(_)
         | Noun::ZephyrToolchain(_)
         | Noun::Relay(_)
-        | Noun::CanGateway(_)) => Cmd::Dev(Args { noun }),
+        | Noun::CanGateway(_)
+        | Noun::ViewData(_)) => Cmd::Dev(Args { noun }),
     }
 }
 
@@ -389,6 +397,7 @@ pub const BORN_IN_DEV: &[&str] = &[
     "dev zephyr-toolchain",
     "dev relay",
     "dev can-gateway",
+    "dev view-data",
     "dev image entity-facts",
     "dev image system-toml",
     "dev image adapter",
@@ -431,6 +440,7 @@ pub fn run_unlowered(args: Args) -> eyre::Result<()> {
         }
         Noun::Relay(a) => relay(&a.to, std::io::stdin(), std::io::stdout()),
         Noun::CanGateway(a) => crate::cmd::can_gateway::run(&a),
+        Noun::ViewData(a) => cmd::view_data::run(a),
         other => unreachable!("`nros dev` lowers {other:?}"),
     }
 }
