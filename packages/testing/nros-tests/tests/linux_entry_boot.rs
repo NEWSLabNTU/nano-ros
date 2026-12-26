@@ -77,11 +77,15 @@ fn entry_poc_boots_through_board_entry_run() -> nros_tests::TestResult<()> {
 // census producer, issue 1419), which turns on `nros/metadata-mode`, and the
 // hook used to be skipped under that feature, so no generated image ever ran
 // it. The entry-poc component logs `ENTRY_POC_SHUTDOWN_MARKER` from its
-// `on_shutdown`; both ways a hosted run ends cleanly must print it.
+// `on_shutdown`; every way a hosted run ends cleanly must print it: SIGINT,
+// SIGTERM (what a service manager sends) and a bounded run's end.
 #[rstest::rstest]
-#[case::on_sigint(true)]
-#[case::at_a_bounded_runs_end(false)]
-fn entry_poc_runs_on_shutdown_at_a_clean_stop(#[case] signal: bool) -> nros_tests::TestResult<()> {
+#[case::on_sigint(Some(libc::SIGINT))]
+#[case::on_sigterm(Some(libc::SIGTERM))]
+#[case::at_a_bounded_runs_end(None)]
+fn entry_poc_runs_on_shutdown_at_a_clean_stop(
+    #[case] signal: Option<libc::c_int>,
+) -> nros_tests::TestResult<()> {
     use std::{
         io::Read as _,
         time::{Duration, Instant},
@@ -98,16 +102,16 @@ fn entry_poc_runs_on_shutdown_at_a_clean_stop(#[case] signal: bool) -> nros_test
         .env("ROS_DOMAIN_ID", domain.to_string())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    if !signal {
+    if signal.is_none() {
         cmd.env("NROS_ENTRY_SPIN_MS", "300");
     }
     let mut child = cmd.spawn().expect("spawn entry-poc binary");
-    if signal {
+    if let Some(sig) = signal {
         // The termination guard is installed before the session opens, so the
         // signal ends the spin whenever it lands after boot starts.
         std::thread::sleep(Duration::from_millis(1500));
-        // SAFETY: SIGINT to the child this test started.
-        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) };
+        // SAFETY: a termination signal to the child this test started.
+        unsafe { libc::kill(child.id() as libc::pid_t, sig) };
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     let status = loop {

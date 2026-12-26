@@ -7,7 +7,7 @@
 use core::fmt::Write as _;
 use nros::{
     Callback, CallbackCtx, Component, DeclarativeNode, ExecutableNode, NodeContext, NodeOptions,
-    NodeResult, TimerDuration,
+    NodeResult, TickCtx, TimerDuration,
 };
 use std_msgs::msg::String as StringMsg;
 
@@ -45,6 +45,12 @@ impl ExecutableNode for Talker {
             let _ = ctx.publish_to_topic::<StringMsg, 64>("/chatter", &msg);
             log::info!("Publishing: '{}'", msg.data);
         }
+    }
+
+    // GitHub #7659 -- a start/stop image runs this when the host calls
+    // `nros_app_stop` (`nros_tests::output::START_STOP_TALKER_SHUTDOWN`).
+    fn on_shutdown(_state: &mut Self::State, _ctx: &mut TickCtx<'_>) {
+        log::info!("talker on_shutdown ran");
     }
 }
 
