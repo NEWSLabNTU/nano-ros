@@ -651,8 +651,9 @@ unified = true
 crate = "nros-rmw-cffi"
 features = ["alloc"]
 targets = ["adapter_oom", "entity_wake", "log_severity", "node_slot", "ping_session",
-           "process_in_place", "publish_streamed", "pure_functions", "refused_service_len",
-           "request_sequence", "rust_adapter", "server_available", "take_sequence"]
+           "process_in_place", "publish_streamed", "pure_functions", "refused_qos_mask",
+           "refused_service_len", "request_sequence", "rust_adapter", "server_available",
+           "take_sequence"]
 
 [[lane]]
 runner = "test-unit"

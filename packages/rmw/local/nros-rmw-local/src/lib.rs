@@ -705,9 +705,11 @@ impl Session for LocalSession {
         qos: QoSProfile,
     ) -> Result<LocalPublisher, TransportError> {
         let tl = matches!(qos.durability, QoSDurabilityPolicy::TransientLocal);
-        // A publisher holds no ring; only a transient-local one keeps a cache,
-        // whose depth its QoS may not exceed.
-        let q = grant(qos, if tl { TL_DEPTH } else { DEPTH.max(1) })?;
+        // A publisher holds no ring, so a volatile one's depth bounds nothing
+        // here and any depth is granted (GitHub #7833: the runtime's
+        // `/parameter_events` asks KEEP_LAST(1000)). Only a transient-local
+        // one keeps a cache, whose depth its QoS may not exceed.
+        let q = grant(qos, if tl { TL_DEPTH } else { u32::MAX as usize })?;
         let now = now_ms();
         with(|s| {
             let p = free_slot(&s.pubs, |e| e.used)?;
@@ -898,10 +900,17 @@ impl Publisher for LocalPublisher {
                         s.subs[q].last = now;
                     }
                 }
-            } else if data.len() > SLOT_BYTES {
-                // Unmatched, but the same refusal a matched publish would get.
-                return Err(TransportError::MessageTooLarge);
             }
+            // Unmatched: nothing holds the sample, so nothing is copied and
+            // its size refuses nothing. Deliberate, not an oversight to
+            // "fix" back (GitHub #7833): this backend has no wire, so every
+            // subscriber it could ever deliver to is in this image, which
+            // makes it a contract row, and that row's type bound sizes the
+            // slot. The runtime's own writers (`/rosout`, `/parameter_events`,
+            // `~/transition_event`) publish messages wider than any app row;
+            // refusing them here, where nobody listens, broke every image
+            // that kept the stock node interfaces. A MATCHED publish still
+            // checks the slot (`Pool::put`) and is refused when too wide.
             let ep = &mut s.pubs[p];
             ep.last = now;
             ep.dead = false;
