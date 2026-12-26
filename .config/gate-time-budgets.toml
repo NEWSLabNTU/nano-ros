@@ -37,6 +37,24 @@ hosted_cpu_scale = 2.0
 [fast.arch_cpu_scale]
 aarch64 = 2.8
 
+# GitHub #7842: what process and compiler start-up cost on a reference host,
+# for a gate still over its limit ALONE (`measure_startup` in
+# scripts/check/check-gate-time-budget.py: CPU s for 40 runs of
+# `python3 -S -c pass`, and of `cc -fsyntax-only` on a libc-header TU, the
+# minimum of three rounds). The larger ratio of a host's numbers to these
+# lifts that gate's limit, clamped like the host factor. The run's mean cannot
+# see a host that is slow only at start-ups: on an i5-7600K with a
+# PREEMPT_RT kernel, inside the ros2 distrobox (gcc 11.4), the probe read
+# python 0.29-0.30 s and cc 0.63-0.65 s, and `zenoh-feature-off-compile` (about
+# 680 compiler start-ups) took 23.0-25.0 s of CPU alone against a 24.0 s
+# limit, while that host's mean per gate left the factor at x1.00. The
+# reference measures `python3 scripts/check/check-gate-time-budget.py
+# --startup-probe`; lowering it needs `Gate-Budget: startup <why>`.
+[fast.startup_probe]
+python_cpu_s = 0.19
+cc_cpu_s = 0.44
+measured = "host 118, x86_64, Linux 6.8 generic, gcc 12.3, under load ~20, 2026-12-26; three runs read 0.193-0.195 and 0.445-0.458"
+
 [[gate]]
 name = "fast::check::board-examples"
 cpu_s = 20
