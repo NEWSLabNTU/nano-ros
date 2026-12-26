@@ -197,6 +197,10 @@ cp "$REPO_ROOT/scripts/dev/zenohd.sh" "$ctx/zenohd.sh"
 # zenohd.sh's `nros_router_alive_after` stops the router with deadline.sh's
 # `nros_stop_pid`, and finds it beside itself (issue 3105).
 cp "$REPO_ROOT/scripts/lib/deadline.sh" "$ctx/deadline.sh"
+# zenohd.sh's `nros_router_overrides` reads the router config list, and finds
+# it beside itself too (GitHub #7143 made every router read it).
+cp "$REPO_ROOT/packages/rmw/zenoh/nros-zenoh-session-config/router-overrides.txt" \
+    "$ctx/router-overrides.txt"
 
 printf '%s\n' "$PYTHON_LAYER" > "$ctx/nros-python-layer.json"
 cp "$REPO_ROOT/scripts/sdk/python-packages.py" "$ctx/python-packages.py"
@@ -279,6 +283,7 @@ ENV ROS_DISTRO=@ROS_DISTRO@
 ENV AMENT_PREFIX_PATH=/opt/ros/@ROS_DISTRO@
 COPY zenohd.sh /opt/nros-ros/zenohd.sh
 COPY deadline.sh /opt/nros-ros/deadline.sh
+COPY router-overrides.txt /opt/nros-ros/router-overrides.txt
 RUN bash -c '. /opt/nros-ros/zenohd.sh && nros_zenohd_bin \
       && nros_router_alive_after 3 \
            bash -c ". /opt/nros-ros/zenohd.sh && nros_router_exec tcp/127.0.0.1:17447"'
