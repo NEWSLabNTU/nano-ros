@@ -483,3 +483,35 @@ fn a_failed_mutex_call_reports_its_error_once() {
         lines[0]
     );
 }
+
+/// GitHub #7896 -- `PortMutex`'s first use, raced by eight threads with no
+/// prior `init`: one claims the initialisation, the rest see it claimed and
+/// wait (sleeping) until the port's mutex is ready, and every increment then
+/// lands under the lock.
+///
+/// What this cannot see on Linux is a caller that skips the wait: glibc
+/// treats a zeroed `pthread_mutex_t` as initialised, so locking before
+/// `nros_platform_mutex_init` returns happens to work here (measured: a
+/// mutant without the wait passes 8/8). On an RTOS port the storage holds a
+/// handle, and a skipped wait locks a null one. The wait is in
+/// `PortMutex::init`; backends also call `init` from registration, before a
+/// second thread exists, so the racing path is a fallback.
+#[test]
+fn port_mutex_first_use_raced_by_many_threads_initialises_once_and_counts_exactly() {
+    use std::sync::Barrier;
+    static COUNTER: nros_platform_cffi::PortMutex<u64> = nros_platform_cffi::PortMutex::new(0);
+    const THREADS: usize = 8;
+    const EACH: u64 = 10_000;
+    let start = Barrier::new(THREADS);
+    std::thread::scope(|s| {
+        for _ in 0..THREADS {
+            s.spawn(|| {
+                start.wait();
+                for _ in 0..EACH {
+                    COUNTER.with(|n| *n += 1);
+                }
+            });
+        }
+    });
+    assert_eq!(COUNTER.with(|n| *n), THREADS as u64 * EACH);
+}

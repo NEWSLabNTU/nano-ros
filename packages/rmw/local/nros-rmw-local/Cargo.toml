@@ -11,6 +11,10 @@ description = "The local-only RMW backend: every endpoint lives in this image, w
 # In place: a take borrows the pool slot (`process_raw_in_place`).
 nros-rmw = { path = "../../../core/nros-rmw", default-features = false, features = ["in-place-dispatch"] }
 nros-rmw-cffi = { path = "../../cffi", default-features = false, features = ["alloc"] }
+# The state lock is the port's mutex (`PortMutex`), never the feature-selected
+# `nros_rmw::sync::Mutex`: every publish and take reaches it, from any thread
+# (GitHub #7896).
+nros-platform-cffi = { path = "../../../platform/nros-platform-cffi" }
 
 [dev-dependencies]
 # The executor test opens the backend by name through `nros`, as an image does.

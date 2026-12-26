@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-platform-cffi"
+kind = "block"
+from = 106
+delta = 8
+reason = "the local backend, nros-c's error record and nros-node's profile table move from the feature-selected nros_rmw::sync::Mutex (a spin lock or an unsynchronised RefCell) to nros_platform_cffi::PortMutex, a static lock over the port's priority-inheriting mutex: its init (claimed under the port's critical section, for targets with no compare-and-swap; a caller that finds it claimed sleeps through the port until it is ready), lock and unlock are the port's C calls, and its Sync/Send impls rest on the mutex being held for every access to the value; the local backend's test-clock hook round-trips a fn pointer through usize"
+
+[[change]]
+crate = "nros-platform-cffi"
+kind = "impl"
+from = 4
+delta = 2
+reason = "the local backend, nros-c's error record and nros-node's profile table move from the feature-selected nros_rmw::sync::Mutex (a spin lock or an unsynchronised RefCell) to nros_platform_cffi::PortMutex, a static lock over the port's priority-inheriting mutex: its init (claimed under the port's critical section, for targets with no compare-and-swap; a caller that finds it claimed sleeps through the port until it is ready), lock and unlock are the port's C calls, and its Sync/Send impls rest on the mutex being held for every access to the value; the local backend's test-clock hook round-trips a fn pointer through usize"
+
+[[change]]
+crate = "nros-rmw-local"
+kind = "block"
+from = 0
+delta = 1
+reason = "the local backend, nros-c's error record and nros-node's profile table move from the feature-selected nros_rmw::sync::Mutex (a spin lock or an unsynchronised RefCell) to nros_platform_cffi::PortMutex, a static lock over the port's priority-inheriting mutex: its init (claimed under the port's critical section, for targets with no compare-and-swap; a caller that finds it claimed sleeps through the port until it is ready), lock and unlock are the port's C calls, and its Sync/Send impls rest on the mutex being held for every access to the value; the local backend's test-clock hook round-trips a fn pointer through usize"

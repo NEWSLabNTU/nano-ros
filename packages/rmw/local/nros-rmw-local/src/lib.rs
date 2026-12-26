@@ -30,9 +30,11 @@
 //! subscriptions match.
 //!
 //! Every size is fixed at build time from the image's sizing descriptor (see
-//! `build.rs`). All state sits behind one [`nros_rmw::sync::Mutex`], the
-//! platform layer's lock; callbacks (events, the executor's wake) and the
-//! caller's in-place closure run outside it.
+//! `build.rs`). All state sits behind one lock, the port's mutex
+//! ([`nros_platform_cffi::PortMutex`]): priority-inheriting, so two levels of a
+//! multi-level image, or a level and an application task, can both reach it.
+//! Callbacks (events, the executor's wake) and the caller's in-place closure
+//! run outside it.
 //!
 //! # Not the local-only topic mark
 //!
@@ -45,12 +47,12 @@
 
 use core::ffi::c_void;
 
+use nros_platform_cffi::PortMutex;
 use nros_rmw::{
     ClientTrait, CountStatus, EventCallback, EventKind, IncompatibleTypeStatus,
     LivelinessChangedStatus, MatchedStatus, Publisher, QoSDurabilityPolicy, QoSHistoryPolicy,
     QoSLivelinessPolicy, QoSPolicyMask, QoSProfile, QoSReliabilityPolicy, Rmw, RmwConfig,
     ServiceInfo, ServiceRequest, ServiceTrait, Session, Subscription, TopicInfo, TransportError,
-    sync::Mutex,
 };
 use nros_rmw_cffi::{NROS_RMW_RET_OK, NrosRmwRet, RustBackendAdapter};
 
@@ -79,9 +81,30 @@ const _: () = assert!(
 unsafe extern "C" {
     fn nros_platform_clock_ns() -> u64;
 }
+/// A clock that replaces the platform's, for this crate's own tests: they
+/// move time by hand (lifespan, deadline, liveliness) and link the POSIX
+/// port, whose monotonic clock they cannot redefine. `0` = the platform's.
+static TEST_CLOCK_NS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Read the backend's time from `clock` (nanoseconds) instead of the
+/// platform's monotonic clock. For this crate's tests only.
+#[doc(hidden)]
+pub fn __set_test_clock(clock: fn() -> u64) {
+    TEST_CLOCK_NS.store(clock as usize, core::sync::atomic::Ordering::Release);
+}
+
 fn now_ms() -> u32 {
-    // SAFETY: the platform layer's monotonic clock, callable from any context.
-    (unsafe { nros_platform_clock_ns() } / 1_000_000) as u32
+    let hook = TEST_CLOCK_NS.load(core::sync::atomic::Ordering::Acquire);
+    let ns = if hook == 0 {
+        // SAFETY: the platform layer's monotonic clock, callable from any context.
+        unsafe { nros_platform_clock_ns() }
+    } else {
+        // SAFETY: a non-zero value was stored from a `fn() -> u64` by
+        // `__set_test_clock`, and function pointers round-trip through usize.
+        let clock: fn() -> u64 = unsafe { core::mem::transmute(hook) };
+        clock()
+    };
+    (ns / 1_000_000) as u32
 }
 
 /// Names are compared by hash: an endpoint stores no string.
@@ -276,7 +299,7 @@ struct State {
 // callbacks they were registered with; all access is under the mutex.
 unsafe impl Send for State {}
 
-static STATE: Mutex<State> = Mutex::new(State {
+static STATE: PortMutex<State> = PortMutex::new(State {
     pool: Pool {
         s: [FREE_SLOT; POOL],
     },
@@ -1200,6 +1223,8 @@ pub struct RegisterError(pub NrosRmwRet);
 
 /// Register the backend under the name `local`.
 pub fn register() -> Result<(), RegisterError> {
+    // The port's mutex now, at boot, before a second thread can reach it.
+    STATE.init();
     // SAFETY: a NUL-terminated literal; the adapter's vtable is a promoted const.
     let rc = unsafe { RustBackendAdapter::<LocalRmw>::register_named(c"local".as_ptr()) };
     if rc == NROS_RMW_RET_OK {

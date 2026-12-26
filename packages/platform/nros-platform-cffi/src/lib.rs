@@ -74,6 +74,11 @@ pub mod can;
 // rather than a Cargo feature. See the module docs.
 pub mod log;
 
+// GitHub #7896 -- a `static` lock over the port's mutex, for state reached from
+// more than one thread. Every port defines the mutex symbols.
+mod port_mutex;
+pub use port_mutex::PortMutex;
+
 /// Board-supplied writer fn type. ONLY meaningful on platforms whose
 /// `nros_platform_log_write` impl is itself a thin dispatcher to a
 /// board-registered fn (FreeRTOS, ThreadX, bare-metal). On platforms

@@ -64,7 +64,7 @@ use alloc::{
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use nros_rmw::sync::Mutex;
+use nros_platform_cffi::PortMutex as Mutex;
 
 use super::arena::{EntryKind, TraceName};
 
