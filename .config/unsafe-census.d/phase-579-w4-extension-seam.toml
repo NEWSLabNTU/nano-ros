@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = 2
+reason = "The extension seam companion packages reach a component through (RFC-0139 Q2). nros blocks: Registrar::from_frame erases a registration frame's lifetime parameter for the registrar's own shorter borrow (the erasure frame_mut already makes for the installed frame); and the seam's unit tests call Dispatcher::dispatch over leaked cells, never dropped, with payloads no test component dereferences. nros fn: Dispatcher::dispatch is unsafe, because a Copy 'static dispatcher can outlive the component's cell, and because the payload it carries is dereferenced by its kind; its contract is to be called only while the cell has not been dropped (the executor that enrolled it lives, as inside a closure registered on that executor), with payload.ptr pointing at a value of the type its kind names, valid for the whole dispatch (KIND_DEVICE_RESULT is reserved for nros-device's stage delivery). The dynamic runtime's Arc'd cells refuse a dispatcher, so no pointer into an Arc is taken."
+
+[[change]]
+crate = "nros"
+kind = "fn"
+from = 36
+delta = 1
+reason = "The extension seam companion packages reach a component through (RFC-0139 Q2). nros blocks: Registrar::from_frame erases a registration frame's lifetime parameter for the registrar's own shorter borrow (the erasure frame_mut already makes for the installed frame); and the seam's unit tests call Dispatcher::dispatch over leaked cells, never dropped, with payloads no test component dereferences. nros fn: Dispatcher::dispatch is unsafe, because a Copy 'static dispatcher can outlive the component's cell, and because the payload it carries is dereferenced by its kind; its contract is to be called only while the cell has not been dropped (the executor that enrolled it lives, as inside a closure registered on that executor), with payload.ptr pointing at a value of the type its kind names, valid for the whole dispatch (KIND_DEVICE_RESULT is reserved for nros-device's stage delivery). The dynamic runtime's Arc'd cells refuse a dispatcher, so no pointer into an Arc is taken."

@@ -99,12 +99,25 @@ const MAX_SINK_NODES: usize = 4;
 // cell ~20 KB up front. 8 is per-component-shaped; a component declaring more
 // gets a loud registration error naming `NROS_RUNTIME_MAX_CELL_ENTITIES`.
 
+/// The extension table refused an entry: logged as well as returned, as
+/// [`cell_full`] is, and naming the bound the class has to state.
+pub(crate) fn extensions_full() -> NodeDeclError {
+    nros_log::log_error!(
+        nros_log::get_logger("nros"),
+        "component extension table full: a companion package opened more entities \
+         (device stages, ...) for this class than its ENTITY_BOUNDS.extensions holds \
+         (0 unless the class states it). Add .with_extensions(n) to the class's \
+         ENTITY_BOUNDS, n = the entities it opens."
+    );
+    NodeDeclError::CellRegistryFull
+}
+
 /// issue 1130 -- a cell registry refused an entity. ONE spelling for all six
 /// sites (four registries, three ctx slabs, minus the overlap), so none of them
 /// can go back to a bare `Runtime`. Logged as well as returned: the install
 /// seam collapses every non-`ExecutorFull` error to `NodeRegister(pkg)`, so the
 /// console line is what a board with no debugger actually shows.
-fn cell_full(kind: &str) -> NodeDeclError {
+pub(crate) fn cell_full(kind: &str) -> NodeDeclError {
     nros_log::log_error!(
         nros_log::get_logger("nros"),
         "component cell registry full: this class creates more {} than its \
@@ -237,6 +250,8 @@ pub struct ComponentSlotStorage<
     const ACTS: usize = { crate::config::MAX_CELL_ENTITIES },
     const SSRV: usize = { crate::config::MAX_CELL_ENTITIES },
     const TIMS: usize = { crate::config::MAX_CELL_ENTITIES },
+    // Extensions cost nothing unless a class states them.
+    const EXTS: usize = 0,
 > {
     slots: [UnsafeCell<MaybeUninit<TypedSlot<C>>>; N],
     /// W5-endgame step 2b (issue 0857) — the per-instance CELL lives here too,
@@ -244,7 +259,7 @@ pub struct ComponentSlotStorage<
     /// out pairwise with its slot by `take`; the cell's `slot` field then
     /// borrows the sibling region, which is sound because the two arrays are
     /// distinct `UnsafeCell`s claimed by the same monotonic index.
-    cells: [UnsafeCell<MaybeUninit<ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>>>; N],
+    cells: [UnsafeCell<MaybeUninit<ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>>>; N],
     next: AtomicUsize,
 }
 
@@ -259,7 +274,8 @@ unsafe impl<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
-> Sync for ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>
+    const EXTS: usize,
+> Sync for ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>
 {
 }
 
@@ -272,7 +288,8 @@ impl<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
-> ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>
+    const EXTS: usize,
+> ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>
 {
     /// Const constructor — the macro emits `static STORE: ... = ...::new();`.
     #[allow(clippy::new_without_default)]
@@ -297,7 +314,7 @@ impl<
         &'static self,
     ) -> Option<(
         &'static mut MaybeUninit<TypedSlot<C>>,
-        &'static mut MaybeUninit<ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>>,
+        &'static mut MaybeUninit<ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>>,
     )> {
         let i = self.next.fetch_add(1, Ordering::Relaxed);
         if i >= N {
@@ -341,7 +358,7 @@ struct TimerSlot {
 }
 
 /// Issue 2075 — the key a timer's entity id is filed under (FNV-1a 64).
-fn timer_key(entity_id: &str) -> u64 {
+pub(crate) fn timer_key(entity_id: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in entity_id.as_bytes() {
         h ^= u64::from(*b);
@@ -363,6 +380,35 @@ fn timer_key(entity_id: &str) -> u64 {
 struct CellHeader {
     callback_dispatches: AtomicUsize,
     message_dispatches: AtomicUsize,
+    /// Extension results dispatched into `on_callback` that the component
+    /// never read (`nros::extension::Dispatched::Unread`), every one counted.
+    extension_unread: AtomicUsize,
+}
+
+/// One named extension entry of a component: what a companion package filed
+/// under an entity name at registration (`nros::extension::Registrar::file`),
+/// and whether an unread result for that entity was reported yet.
+#[derive(Clone, Copy)]
+struct ExtensionRow {
+    /// FNV-1a 64 of the entity name, as [`TimerSlot::key`].
+    key: u64,
+    /// The filed bytes; `None` while only a dispatcher names the entity.
+    entry: Option<[u8; crate::extension::ENTRY_BYTES]>,
+    /// A result `on_callback` did not read was logged already.
+    warned_unread: bool,
+    /// A result dropped on a busy component was logged already.
+    warned_busy: bool,
+}
+
+impl ExtensionRow {
+    fn new(key: u64, entry: Option<[u8; crate::extension::ENTRY_BYTES]>) -> Self {
+        Self {
+            key,
+            entry,
+            warned_unread: false,
+            warned_busy: false,
+        }
+    }
 }
 
 /// Issue 1865 — the NON-GENERIC prefix of every `ComponentCell<..>`: its
@@ -414,6 +460,8 @@ struct ComponentCell<
     const ACTS: usize = { crate::config::MAX_CELL_ENTITIES },
     const SSRV: usize = { crate::config::MAX_CELL_ENTITIES },
     const TIMS: usize = { crate::config::MAX_CELL_ENTITIES },
+    // Extensions cost nothing unless a class states them.
+    const EXTS: usize = 0,
 > {
     /// W5-endgame step 2b — MUST stay first; see [`CellHeader`].
     header: CellHeader,
@@ -438,6 +486,11 @@ struct ComponentCell<
     /// Bounded by the class's `ENTITY_BOUNDS.timers`; a timer past the bound
     /// registers and fires but is not in here.
     timers: RefCell<heapless::Vec<TimerSlot, TIMS>>,
+    /// The component's named extension entries (`nros::extension`), keyed by
+    /// the FNV-1a hash of the entity name. Bounded by the class's
+    /// `ENTITY_BOUNDS.extensions`; one past the bound is a loud registration
+    /// error.
+    extensions: RefCell<heapless::Vec<ExtensionRow, EXTS>>,
     // W5-endgame ctx slabs (issue 0857) — the leaked trampoline contexts the
     // sink used to `Box::into_raw` live INSIDE the cell, sized by the class's
     // declared bounds, so the macro path allocates nothing. Monotonic
@@ -483,7 +536,8 @@ impl<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
-> Drop for ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>
+    const EXTS: usize,
+> Drop for ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>
 {
     fn drop(&mut self) {
         // phase-391 W5.3b — the slot is BORROWED from one-shot storage, so the
@@ -529,8 +583,43 @@ impl<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
-> ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>
+    const EXTS: usize,
+> ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>
 {
+    /// A cell over `slot` with empty registries. Both install paths build
+    /// their cell here: the macro path places it in static storage, the
+    /// dynamic path in an `Arc`.
+    fn new(slot: &'static mut dyn ComponentSlot) -> Self {
+        Self {
+            slot: RefCell::new(slot),
+            publishers: RefCell::new(heapless::Vec::new()),
+            service_clients: RefCell::new(heapless::Vec::new()),
+            action_clients: RefCell::new(heapless::Vec::new()),
+            action_servers: RefCell::new(heapless::Vec::new()),
+            timers: RefCell::new(heapless::Vec::new()),
+            extensions: RefCell::new(heapless::Vec::new()),
+            svc_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
+            svc_ctxs_used: core::cell::Cell::new(0),
+            svc_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
+            svc_cli_ctxs_used: core::cell::Cell::new(0),
+            act_srv_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
+            act_srv_ctxs_used: core::cell::Cell::new(0),
+            act_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
+            act_cli_ctxs_used: core::cell::Cell::new(0),
+            header: CellHeader {
+                callback_dispatches: AtomicUsize::new(0),
+                message_dispatches: AtomicUsize::new(0),
+                extension_unread: AtomicUsize::new(0),
+            },
+            // W4c — set by `apply_param_services` once the store exists.
+            #[cfg(feature = "param-store")]
+            param_server: core::cell::Cell::new(core::ptr::null()),
+            // phase-426 W3 — overwritten with the node `register()` created.
+            #[cfg(feature = "param-store")]
+            param_node: core::cell::Cell::new(0),
+        }
+    }
+
     /// Phase 264 W4c — the executor's parameter store, or `None` until
     /// `apply_param_services` threads it in. The deref is sound: single-threaded
     /// executor, param services mutate the server only outside callback dispatch.
@@ -576,7 +665,10 @@ trait CellView {
     /// Run `f` over the component slot unless it is already mutably borrowed
     /// (a re-entrant dispatch on the same cell) — in which case the dispatch
     /// is dropped, exactly as the pre-trait `try_borrow_mut` spelled it.
-    fn try_with_slot_mut(&self, f: &mut dyn FnMut(&mut dyn ComponentSlot));
+    /// `false` when it was dropped.
+    fn try_with_slot_mut(&self, f: &mut dyn FnMut(&mut dyn ComponentSlot)) -> bool;
+    /// This cell as the extension seam sees it.
+    fn extensions(&self) -> &dyn crate::extension::ExtensionView;
     /// The executor's parameter store, or `None` until `apply_param_services`
     /// threads it in.
     #[cfg(feature = "param-store")]
@@ -634,7 +726,8 @@ impl<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
-> CellView for ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>
+    const EXTS: usize,
+> CellView for ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>
 {
     fn note_dispatch(&self, message: bool) {
         self.header
@@ -794,10 +887,18 @@ impl<
         Ref::map(self.action_servers.borrow(), |v| v.as_slice())
     }
 
-    fn try_with_slot_mut(&self, f: &mut dyn FnMut(&mut dyn ComponentSlot)) {
-        if let Ok(mut slot) = self.slot.try_borrow_mut() {
-            f(*slot);
+    fn try_with_slot_mut(&self, f: &mut dyn FnMut(&mut dyn ComponentSlot)) -> bool {
+        match self.slot.try_borrow_mut() {
+            Ok(mut slot) => {
+                f(*slot);
+                true
+            }
+            Err(_) => false,
         }
+    }
+
+    fn extensions(&self) -> &dyn crate::extension::ExtensionView {
+        self
     }
 
     #[cfg(feature = "param-store")]
@@ -808,6 +909,87 @@ impl<
     #[cfg(feature = "param-store")]
     fn view_param_node(&self) -> nros_params::NodeKey {
         nros_params::NodeKey::new(self.param_node.get())
+    }
+}
+
+impl<
+    const PUBS: usize,
+    const SVCS: usize,
+    const ACTC: usize,
+    const ACTS: usize,
+    const SSRV: usize,
+    const TIMS: usize,
+    const EXTS: usize,
+> crate::extension::ExtensionView for ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>
+{
+    fn run(
+        &self,
+        callback: &str,
+        payload: crate::extension::Payload,
+    ) -> crate::extension::Dispatched {
+        dispatch_extension_into_cell(self, callback, payload)
+    }
+
+    fn claim(&self, key: u64) -> Result<(), crate::extension::FileRefusal> {
+        use crate::extension::FileRefusal;
+        let mut rows = self
+            .extensions
+            .try_borrow_mut()
+            .map_err(|_| FileRefusal::Busy)?;
+        if rows.iter().any(|r| r.key == key) {
+            return Ok(());
+        }
+        rows.push(ExtensionRow::new(key, None))
+            .map_err(|_| FileRefusal::Full)
+    }
+
+    fn file(
+        &self,
+        key: u64,
+        entry: [u8; crate::extension::ENTRY_BYTES],
+    ) -> Result<(), crate::extension::FileRefusal> {
+        use crate::extension::FileRefusal;
+        let mut rows = self
+            .extensions
+            .try_borrow_mut()
+            .map_err(|_| FileRefusal::Busy)?;
+        match rows.iter_mut().find(|r| r.key == key) {
+            Some(r) if r.entry.is_some() => Err(FileRefusal::Duplicate),
+            Some(r) => {
+                r.entry = Some(entry);
+                Ok(())
+            }
+            None => rows
+                .push(ExtensionRow::new(key, Some(entry)))
+                .map_err(|_| FileRefusal::Full),
+        }
+    }
+
+    fn entry(&self, key: u64) -> Option<[u8; crate::extension::ENTRY_BYTES]> {
+        // `try_borrow`: rows change only at registration, so a lookup never
+        // finds them borrowed; if one did, it answers "none" rather than panic.
+        let rows = self.extensions.try_borrow().ok()?;
+        rows.iter().find(|r| r.key == key).and_then(|r| r.entry)
+    }
+
+    fn note_unread(&self, key: u64, busy: bool) -> bool {
+        self.header.extension_unread.fetch_add(1, Ordering::Relaxed);
+        let Ok(mut rows) = self.extensions.try_borrow_mut() else {
+            return false;
+        };
+        let Some(row) = rows.iter_mut().find(|r| r.key == key) else {
+            return false;
+        };
+        let warned = if busy {
+            &mut row.warned_busy
+        } else {
+            &mut row.warned_unread
+        };
+        !core::mem::replace(warned, true)
+    }
+
+    fn unread(&self) -> usize {
+        self.header.extension_unread.load(Ordering::Relaxed)
     }
 }
 
@@ -889,6 +1071,10 @@ impl PublisherResolver for CellResolver<'_> {
         unsafe { core::ptr::copy_nonoverlapping(request_cdr.as_ptr(), buf, request_cdr.len()) };
         cctx.queued.set(request_cdr.len());
         Ok(())
+    }
+
+    fn __extension(&self) -> Option<crate::extension::CellRef<'_>> {
+        Some(crate::extension::CellRef(self.cell.extensions()))
     }
 }
 
@@ -1283,33 +1469,7 @@ impl ExecutorNodeRuntime {
         // uniquely owned (`next_slot` windows are disjoint); `'static` backing.
         let slot_mu: &'static mut MaybeUninit<TypedSlot<C>> =
             unsafe { &mut *(raw.as_mut_ptr() as *mut MaybeUninit<TypedSlot<C>>) };
-        let cell = Arc::new(ComponentCell {
-            slot: RefCell::new(place_slot::<C>(slot_mu)),
-            publishers: RefCell::new(heapless::Vec::new()),
-            service_clients: RefCell::new(heapless::Vec::new()),
-            action_clients: RefCell::new(heapless::Vec::new()),
-            action_servers: RefCell::new(heapless::Vec::new()),
-            timers: RefCell::new(heapless::Vec::new()),
-            svc_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
-            svc_ctxs_used: core::cell::Cell::new(0),
-            svc_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
-            svc_cli_ctxs_used: core::cell::Cell::new(0),
-            act_srv_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
-            act_srv_ctxs_used: core::cell::Cell::new(0),
-            act_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
-            act_cli_ctxs_used: core::cell::Cell::new(0),
-            header: CellHeader {
-                callback_dispatches: AtomicUsize::new(0),
-                message_dispatches: AtomicUsize::new(0),
-            },
-            // W4c — set by `apply_param_services` once the store exists.
-            #[cfg(feature = "param-store")]
-            param_server: core::cell::Cell::new(core::ptr::null()),
-            // phase-426 W3 — overwritten below with the node `register()`
-            // actually created.
-            #[cfg(feature = "param-store")]
-            param_node: core::cell::Cell::new(0),
-        });
+        let cell = Arc::new(ComponentCell::new(place_slot::<C>(slot_mu)));
         let component_idx = self.components.len();
         self.ticking |= C::HAS_TICK;
         self.components.push(cell.clone());
@@ -1640,6 +1800,7 @@ unsafe extern "C" fn component_tick_trampoline<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
+    const EXTS: usize,
 >(
     state: *mut core::ffi::c_void,
     exec_ctx: *mut core::ffi::c_void,
@@ -1647,7 +1808,8 @@ unsafe extern "C" fn component_tick_trampoline<
     // SAFETY: `state` is a live placed `ComponentCell` (kept in place until
     // the drop trampoline); this monomorphization was enrolled alongside it,
     // so the cast target is the cell's true type.
-    let cell = unsafe { &*(state as *const ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>) };
+    let cell =
+        unsafe { &*(state as *const ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>) };
     tick_one_cell(cell, exec_ctx as *mut Executor<'static>);
 }
 
@@ -1664,13 +1826,15 @@ unsafe extern "C" fn component_shutdown_trampoline<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
+    const EXTS: usize,
 >(
     state: *mut core::ffi::c_void,
     exec_ctx: *mut core::ffi::c_void,
 ) {
     // SAFETY: as `component_tick_trampoline`: the cell is live (it is dropped
     // only after this runs) and this monomorphization was enrolled with it.
-    let cell = unsafe { &*(state as *const ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>) };
+    let cell =
+        unsafe { &*(state as *const ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>) };
     shutdown_one_cell(cell, exec_ctx as *mut Executor<'static>);
 }
 
@@ -1692,13 +1856,16 @@ unsafe extern "C" fn component_drop_trampoline<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
+    const EXTS: usize,
 >(
     state: *mut core::ffi::c_void,
 ) {
     // SAFETY: enroll's contract above; dropped exactly once by the executor,
     // through the monomorphization enrolled with the cell.
     unsafe {
-        core::ptr::drop_in_place(state as *mut ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>)
+        core::ptr::drop_in_place(
+            state as *mut ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>,
+        )
     };
 }
 
@@ -2747,6 +2914,37 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
         // effect graph at spin time.
         Ok(())
     }
+
+    fn extension_cell(&self) -> Option<&dyn crate::extension::ExtensionView> {
+        Some(self.cell.view().extensions())
+    }
+
+    fn extension_dispatch_cell(&self) -> NodeResult<&'static dyn crate::extension::ExtensionView> {
+        match &self.cell {
+            CellHandle::Static(v) => Ok(v.extensions()),
+            // A dispatcher is `Copy` and holds its cell by reference; an
+            // `Arc`'d cell has no lifetime it could name, so the dynamic
+            // runtime does not serve one.
+            #[cfg(feature = "alloc")]
+            CellHandle::Pooled(_) => {
+                nros_log::log_error!(
+                    nros_log::get_logger("nros"),
+                    "a companion package's event source cannot dispatch into a component \
+                     registered on the dynamic runtime (ExecutorNodeRuntime::register_node); \
+                     install the component through nros::node! instead"
+                );
+                Err(NodeDeclError::Runtime)
+            }
+        }
+    }
+
+    fn declare_extension_entity(&mut self, _metadata: &mut EntityMetadata) -> NodeResult<()> {
+        // The live runtime records nothing: the executor counts the callback
+        // slot where the companion registers it (`register_device_on`), so a
+        // row here would count it twice, and a `Timer` declaration through
+        // `create_entity` would register a real timer.
+        Ok(())
+    }
 }
 
 /// Lower a source-recorded [`ParameterDefault`] into the executor-facing
@@ -2883,6 +3081,32 @@ fn dispatch_timer_into_cell(cell: &dyn CellView, cb_id: &str, info: &nros_node::
     #[cfg(feature = "param-store")]
     ctx.set_param_server(cell.view_param_server(), cell.view_param_node());
     cell.try_with_slot_mut(&mut |slot| slot.dispatch(cb_id, &mut ctx));
+}
+
+/// Dispatch a companion package's result into the component's `on_callback`
+/// under `cb_id`, with `payload` readable through the extension seam. Unlike
+/// the other dispatches it says what happened: whether the callback read the
+/// payload, and whether it ran at all (a re-entrant dispatch on a busy slot
+/// does not).
+fn dispatch_extension_into_cell(
+    cell: &dyn CellView,
+    cb_id: &str,
+    payload: crate::extension::Payload,
+) -> crate::extension::Dispatched {
+    use crate::extension::Dispatched;
+    cell.note_dispatch(false);
+    let resolver = CellResolver { cell };
+    let mut ctx = CallbackCtx::new(&[], &resolver);
+    ctx.set_extension_payload(payload);
+    #[cfg(feature = "param-store")]
+    ctx.set_param_server(cell.view_param_server(), cell.view_param_node());
+    if !cell.try_with_slot_mut(&mut |slot| slot.dispatch(cb_id, &mut ctx)) {
+        Dispatched::SlotBusy
+    } else if ctx.extension_payload_read() {
+        Dispatched::Read
+    } else {
+        Dispatched::Unread
+    }
 }
 
 // GitHub #7573.
@@ -3852,6 +4076,7 @@ fn register_node_borrowed<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
+    const EXTS: usize,
 >(
     executor: &mut Executor<'static>,
     params: crate::node::LaunchParams<'p>,
@@ -3859,8 +4084,8 @@ fn register_node_borrowed<
     remaps: crate::node::LaunchParams<'p>,
     qos_overrides: nros_rmw::QoSOverrideTable,
     slot_mu: &'static mut MaybeUninit<TypedSlot<C>>,
-    cell_mu: &'static mut MaybeUninit<ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>>,
-) -> NodeResult<&'static ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>>
+    cell_mu: &'static mut MaybeUninit<ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>>,
+) -> NodeResult<&'static ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>>
 where
     C::State: 'static,
 {
@@ -3870,33 +4095,8 @@ where
     // at ~17.5 KiB of heap per component. Closures and leaked ctxs hold a
     // `CellHandle::Static` copy; the executor's drop trampoline runs the
     // cell's destructor in place.
-    let cell: &'static ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS> =
-        cell_mu.write(ComponentCell {
-            slot: RefCell::new(place_slot::<C>(slot_mu)),
-            publishers: RefCell::new(heapless::Vec::new()),
-            service_clients: RefCell::new(heapless::Vec::new()),
-            action_clients: RefCell::new(heapless::Vec::new()),
-            action_servers: RefCell::new(heapless::Vec::new()),
-            timers: RefCell::new(heapless::Vec::new()),
-            svc_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
-            svc_ctxs_used: core::cell::Cell::new(0),
-            svc_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
-            svc_cli_ctxs_used: core::cell::Cell::new(0),
-            act_srv_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
-            act_srv_ctxs_used: core::cell::Cell::new(0),
-            act_cli_ctxs: [const { UnsafeCell::new(MaybeUninit::uninit()) }; _],
-            act_cli_ctxs_used: core::cell::Cell::new(0),
-            header: CellHeader {
-                callback_dispatches: AtomicUsize::new(0),
-                message_dispatches: AtomicUsize::new(0),
-            },
-            // W4c — set by `apply_param_services` once the store exists (it runs after this).
-            #[cfg(feature = "param-store")]
-            param_server: core::cell::Cell::new(core::ptr::null()),
-            // phase-426 W3 — overwritten below with the node `register()` created.
-            #[cfg(feature = "param-store")]
-            param_node: core::cell::Cell::new(0),
-        });
+    let cell: &'static ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS> =
+        cell_mu.write(ComponentCell::new(place_slot::<C>(slot_mu)));
     let mut sink = ExecutorSink {
         cell: CellHandle::Static(cell),
         nodes: heapless::Vec::new(),
@@ -3934,18 +4134,18 @@ where
     // (`MAX_NODES`) proceeds without a tick slot; the placed cell then simply
     // lives (and leaks its component state's destructor) with its storage,
     // which a monotonic `take` never re-hands out.
-    let raw =
-        cell as *const ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS> as *mut core::ffi::c_void;
+    let raw = cell as *const ComponentCell<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>
+        as *mut core::ffi::c_void;
     // SAFETY: `raw` is the freshly placed cell; the enrolled trampoline
     // monomorphizations match its exact type (borrow on tick, drop_in_place
     // on executor drop).
     let _ = unsafe {
         executor.enroll_component_with_shutdown(
             raw,
-            component_tick_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>,
-            component_drop_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>,
+            component_tick_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>,
+            component_drop_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>,
             C::HAS_TICK,
-            Some(component_shutdown_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>),
+            Some(component_shutdown_trampoline::<PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>),
         )
     };
 
@@ -4074,7 +4274,7 @@ where
     // runs (executor drop trampoline, in place), only the bytes stay.
     let cell_mu: &'static mut MaybeUninit<ComponentCell> =
         Box::leak(Box::new(MaybeUninit::uninit()));
-    match register_node_borrowed::<C, _, _, _, _, _, _>(
+    match register_node_borrowed::<C, _, _, _, _, _, _, _>(
         exec,
         crate::node::LaunchParams::Pairs(params),
         LaunchIdentity::from(node_identity),
@@ -4115,9 +4315,10 @@ pub unsafe fn install_node_typed_with_launch_in<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
+    const EXTS: usize,
 >(
     executor: *mut core::ffi::c_void,
-    store: &'static ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>,
+    store: &'static ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>,
     params: &[(&str, &str)],
     node_identity: Option<(&'static str, &'static str)>,
     remaps: &[(&str, &str)],
@@ -4187,9 +4388,10 @@ pub unsafe fn install_node_typed_with_c_params_in<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
+    const EXTS: usize,
 >(
     executor: *mut core::ffi::c_void,
-    store: &'static ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>,
+    store: &'static ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>,
     kv: *const *const core::ffi::c_char,
     n_pairs: usize,
     name: *const core::ffi::c_char,
@@ -4313,9 +4515,10 @@ unsafe fn install_in_with_launch_params<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
+    const EXTS: usize,
 >(
     executor: *mut core::ffi::c_void,
-    store: &'static ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>,
+    store: &'static ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>,
     params: crate::node::LaunchParams<'_>,
     node_identity: LaunchIdentity,
     remaps: crate::node::LaunchParams<'_>,
@@ -4335,7 +4538,7 @@ where
     let Some((slot_mu, cell_mu)) = store.take() else {
         return -3;
     };
-    match register_node_borrowed::<C, _, _, _, _, _, _>(
+    match register_node_borrowed::<C, _, _, _, _, _, _, _>(
         exec,
         params,
         node_identity,
@@ -4364,9 +4567,10 @@ pub unsafe fn install_node_typed_in<
     const ACTS: usize,
     const SSRV: usize,
     const TIMS: usize,
+    const EXTS: usize,
 >(
     executor: *mut core::ffi::c_void,
-    store: &'static ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS>,
+    store: &'static ComponentSlotStorage<C, N, PUBS, SVCS, ACTC, ACTS, SSRV, TIMS, EXTS>,
 ) -> i32
 where
     C::State: 'static,
@@ -4756,13 +4960,27 @@ mod tests {
     fn a_declared_cell_pays_for_what_it_declares() {
         use core::mem::size_of;
         const N: usize = crate::config::MAX_CLASS_INSTANCES;
-        type Zero = ComponentSlotStorage<DummyComp, N, 0, 0, 0, 0, 0, 0>;
-        type OnePub = ComponentSlotStorage<DummyComp, N, 1, 0, 0, 0, 0, 0>;
+        type Zero = ComponentSlotStorage<DummyComp, N, 0, 0, 0, 0, 0, 0, 0>;
+        type OnePub = ComponentSlotStorage<DummyComp, N, 1, 0, 0, 0, 0, 0, 0>;
         type Capped = ComponentSlotStorage<DummyComp>;
         // Issue 2075 -- a controllable-timer row is a hash and a handle, not
         // a name: at most 32 B an instance (16 B of payload plus the op and
         // padding), so the table the knob default carries is small.
-        type OneTimer = ComponentSlotStorage<DummyComp, N, 0, 0, 0, 0, 0, 1>;
+        type OneTimer = ComponentSlotStorage<DummyComp, N, 0, 0, 0, 0, 0, 1, 0>;
+        // An extension row is a hash, the filed bytes and two flags, not a name.
+        type OneExtension = ComponentSlotStorage<DummyComp, N, 0, 0, 0, 0, 0, 0, 1>;
+        // A class that states no extension bound pays for none.
+        {
+            const K: usize = crate::config::MAX_CELL_ENTITIES;
+            type CappedNoExt = ComponentSlotStorage<DummyComp, N, K, K, K, K, K, K, 0>;
+            assert_eq!(size_of::<Capped>(), size_of::<CappedNoExt>());
+        }
+        assert!(
+            size_of::<OneExtension>() - size_of::<Zero>() <= 64 * N,
+            "an extension row costs {} B for {N} instances; it should be a hash + {} B",
+            size_of::<OneExtension>() - size_of::<Zero>(),
+            crate::extension::ENTRY_BYTES
+        );
         assert!(
             size_of::<OneTimer>() - size_of::<Zero>() <= 32 * N,
             "a timer row costs {} B for {N} instances; it should be a hash + a handle",
@@ -4811,5 +5029,696 @@ mod tests {
         type State = ();
         fn init() -> Self::State {}
         fn on_callback(_s: &mut (), _cb: Callback<'_>, _ctx: &mut CallbackCtx<'_>) {}
+    }
+
+    /// The extension seam: a companion package reaches a component's
+    /// `on_callback` through a dispatcher, files an entry by name at
+    /// registration and finds it again from a callback.
+    mod extension_seam {
+        use super::*;
+        use crate::extension::{Dispatched, KIND_DEVICE_RESULT, Payload, Registrar};
+        use std::{
+            string::{String, ToString},
+            sync::Mutex,
+            vec::Vec,
+        };
+
+        /// What one test component saw. Indexed by the component's `ID`, so
+        /// tests running in one process never share a row.
+        #[derive(Default)]
+        struct Seen {
+            callbacks: Vec<String>,
+            payload: Option<(u32, usize)>,
+            entry: Option<Option<[u8; crate::extension::ENTRY_BYTES]>>,
+            missing_entry: Option<Option<[u8; crate::extension::ENTRY_BYTES]>>,
+        }
+
+        static SEEN: [Mutex<Option<Seen>>; 16] = [const { Mutex::new(None) }; 16];
+
+        fn seen<R>(id: usize, f: impl FnOnce(&mut Seen) -> R) -> R {
+            let mut row = SEEN[id].lock().unwrap();
+            f(row.get_or_insert_with(Seen::default))
+        }
+
+        /// A component that records each callback name and, when `READS`,
+        /// reads the companion payload and looks up the `detector` entry.
+        struct Probe<const ID: usize, const READS: bool>;
+        impl<const ID: usize, const READS: bool> Component for Probe<ID, READS> {
+            const NAME: &'static str = "companion_probe";
+            fn register(_ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+                Ok(())
+            }
+        }
+        impl<const ID: usize, const READS: bool> ExecutableNode for Probe<ID, READS> {
+            type State = ();
+            fn init() -> Self::State {}
+            fn on_callback(_s: &mut (), cb: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
+                seen(ID, |s| s.callbacks.push(cb.as_str().to_string()));
+                if READS {
+                    let mut call = ctx.__extension();
+                    let payload = call.payload().map(|p| (p.kind, p.ptr as usize));
+                    let entry = call.entry("detector");
+                    let missing = call.entry("nope");
+                    seen(ID, |s| {
+                        s.payload = payload;
+                        s.entry = Some(entry);
+                        s.missing_entry = Some(missing);
+                    });
+                }
+            }
+        }
+
+        /// A placed cell for `C`, leaked for the test's life, as the install
+        /// path places one in static storage.
+        const M: usize = crate::config::MAX_CELL_ENTITIES;
+        /// Room for this many extension entries in a test cell.
+        const EXT_ROWS: usize = 4;
+        type TestCell = ComponentCell<M, M, M, M, M, M, EXT_ROWS>;
+
+        /// A placed cell for `C`, leaked for the test's life, as the install
+        /// path places one in static storage. Never dropped, so a dispatcher
+        /// over it stays valid for the whole test.
+        fn leak_cell<C: ExecutableNode + 'static>() -> &'static TestCell {
+            leak_cell_sized::<C, EXT_ROWS>()
+        }
+
+        fn leak_cell_sized<C: ExecutableNode + 'static, const EXTS: usize>()
+        -> &'static ComponentCell<M, M, M, M, M, M, EXTS> {
+            let slot: &'static mut MaybeUninit<TypedSlot<C>> =
+                std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()));
+            std::boxed::Box::leak(std::boxed::Box::new(ComponentCell::new(place_slot::<C>(
+                slot,
+            ))))
+        }
+
+        /// Dispatch through `d` in a test, with a payload that points at
+        /// nothing a component reads: null, or a byte only compared by address.
+        fn dispatch(d: &crate::extension::Dispatcher, payload: Payload) -> Dispatched {
+            // SAFETY: every test cell is leaked (`leak_cell`) and never
+            // dropped, so the cell a dispatcher names is alive for the call.
+            // No test component dereferences a payload (`Probe` records its
+            // address only, `Reenters` ignores it), so the kind/pointer
+            // clause holds trivially; no nros-device code runs here.
+            unsafe { d.dispatch(payload) }
+        }
+
+        /// The live sink's cell, without the executor half: a `dyn FrameSink`
+        /// over `ExecutorSink` would link the executor, which these tests do
+        /// not open. Its extension half is `ExecutorSink`'s own.
+        struct CellSink(CellHandle);
+        impl crate::node::FrameSink for CellSink {
+            fn create_node(
+                &mut self,
+                _: &mut Executor<'static>,
+                _: MetaNodeId<'_>,
+                _: NodeOptions<'_>,
+            ) -> NodeResult<nros_node::executor::NodeId> {
+                Err(NodeDeclError::Runtime)
+            }
+            fn create_entity(
+                &mut self,
+                _: &mut Executor<'static>,
+                _: &mut EntityMetadata,
+            ) -> NodeResult<()> {
+                Err(NodeDeclError::Runtime)
+            }
+            fn record_callback_effect(
+                &mut self,
+                _: &mut Executor<'static>,
+                _: CallbackId<'_>,
+                _: CallbackEffectKind,
+                _: EntityId<'_>,
+            ) -> NodeResult<()> {
+                Ok(())
+            }
+            fn extension_cell(&self) -> Option<&dyn crate::extension::ExtensionView> {
+                Some(self.0.view().extensions())
+            }
+            fn extension_dispatch_cell(
+                &self,
+            ) -> NodeResult<&'static dyn crate::extension::ExtensionView> {
+                match &self.0 {
+                    CellHandle::Static(v) => Ok(v.extensions()),
+                    #[cfg(feature = "alloc")]
+                    CellHandle::Pooled(_) => Err(NodeDeclError::Runtime),
+                }
+            }
+            fn declare_extension_entity(&mut self, _: &mut EntityMetadata) -> NodeResult<()> {
+                Ok(())
+            }
+        }
+
+        /// The probe's sink, without its executor half, for the reason
+        /// [`CellSink`] has. Its extension half is `RecordSink`'s own.
+        struct ProbeSink<'r>(crate::node::RecordSink<'r>);
+        impl crate::node::FrameSink for ProbeSink<'_> {
+            fn create_node(
+                &mut self,
+                _: &mut Executor<'static>,
+                _: MetaNodeId<'_>,
+                _: NodeOptions<'_>,
+            ) -> NodeResult<nros_node::executor::NodeId> {
+                Err(NodeDeclError::Runtime)
+            }
+            fn create_entity(
+                &mut self,
+                _: &mut Executor<'static>,
+                _: &mut EntityMetadata,
+            ) -> NodeResult<()> {
+                Err(NodeDeclError::Runtime)
+            }
+            fn record_callback_effect(
+                &mut self,
+                _: &mut Executor<'static>,
+                _: CallbackId<'_>,
+                _: CallbackEffectKind,
+                _: EntityId<'_>,
+            ) -> NodeResult<()> {
+                Ok(())
+            }
+            fn extension_cell(&self) -> Option<&dyn crate::extension::ExtensionView> {
+                crate::node::FrameSink::extension_cell(&self.0)
+            }
+            fn extension_dispatch_cell(
+                &self,
+            ) -> NodeResult<&'static dyn crate::extension::ExtensionView> {
+                crate::node::FrameSink::extension_dispatch_cell(&self.0)
+            }
+            fn declare_extension_entity(&mut self, m: &mut EntityMetadata) -> NodeResult<()> {
+                crate::node::FrameSink::declare_extension_entity(&mut self.0, m)
+            }
+        }
+
+        fn sink_over(cell: &'static dyn CellView) -> CellSink {
+            CellSink(CellHandle::Static(cell))
+        }
+
+        /// Every log line, so a test can count the ones naming its entity.
+        struct Lines(Mutex<Vec<String>>);
+        impl nros_log::LogSink for Lines {
+            fn log(&self, record: &nros_log::Record<'_>) {
+                self.0.lock().unwrap().push(record.message.to_string());
+            }
+        }
+        static LINES: Lines = Lines(Mutex::new(Vec::new()));
+
+        /// Install the capturing sink, once per process: under nextest each
+        /// test is its own process, under `cargo test` they share one.
+        fn capture_lines() {
+            static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let installed = *INSTALLED.get_or_init(|| nros_log::add_sink(&LINES));
+            assert!(installed, "install the capturing sink");
+        }
+
+        #[test]
+        fn a_dispatcher_runs_on_callback_under_its_callback_name() {
+            let cell = leak_cell::<Probe<0, true>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            assert!(reg.executor().is_none(), "no executor in this harness");
+            let d = reg.dispatcher("detector", "on_result").unwrap();
+            let target = 0xA5u8;
+            let ptr = (&raw const target).cast::<core::ffi::c_void>();
+            let out = dispatch(
+                &d,
+                Payload {
+                    kind: KIND_DEVICE_RESULT,
+                    ptr,
+                },
+            );
+            assert_eq!(out, Dispatched::Read);
+            seen(0, |s| {
+                assert_eq!(s.callbacks, ["on_result"]);
+                assert_eq!(s.payload, Some((KIND_DEVICE_RESULT, ptr as usize)));
+            });
+        }
+
+        #[test]
+        fn an_unread_payload_is_logged_once_and_counted_each_time() {
+            capture_lines();
+            let cell = leak_cell::<Probe<1, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            let d = reg.dispatcher("unread_stage", "on_reslt").unwrap();
+            for _ in 0..3 {
+                let out = dispatch(
+                    &d,
+                    Payload {
+                        kind: KIND_DEVICE_RESULT,
+                        ptr: core::ptr::null(),
+                    },
+                );
+                assert_eq!(out, Dispatched::Unread);
+            }
+            assert_eq!(d.unread(), 3);
+            let naming = LINES
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.contains("unread_stage"))
+                .count();
+            assert_eq!(naming, 1, "one line names the entity");
+            seen(1, |s| assert_eq!(s.callbacks.len(), 3));
+        }
+
+        #[test]
+        fn a_callback_name_used_by_another_entity_is_refused() {
+            let cell = leak_cell::<Probe<2, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            // What declaring a timer `on_tick` notes for the component.
+            frame.note_entity("on_tick", Some("on_tick"));
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            assert_eq!(
+                reg.dispatcher("detector", "on_tick").err(),
+                Some(NodeDeclError::InvalidCallbackName)
+            );
+            assert_eq!(
+                reg.dispatcher("detector", "").err(),
+                Some(NodeDeclError::InvalidCallbackName)
+            );
+            let long = [b'x'; nros_node::names::MAX_RESOLVED_NAME_LEN + 1];
+            let long = core::str::from_utf8(&long).unwrap();
+            assert!(reg.dispatcher("detector", long).is_err());
+            // At the bound it fits.
+            assert!(
+                reg.dispatcher("detector", &long[..nros_node::names::MAX_RESOLVED_NAME_LEN])
+                    .is_ok()
+            );
+            // A stage's entity name may not take another entity's either.
+            assert!(reg.dispatcher("on_tick", "on_result").is_err());
+        }
+
+        #[test]
+        fn a_filed_entry_is_found_by_name_from_a_callback() {
+            let cell = leak_cell::<Probe<3, true>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            let bytes = [7u8; crate::extension::ENTRY_BYTES];
+            let d = reg.dispatcher("detector", "on_result").unwrap();
+            reg.file("detector", bytes).unwrap();
+            assert_eq!(
+                reg.file("detector", bytes).err(),
+                Some(NodeDeclError::Metadata(NodeMetadataError::DuplicateId))
+            );
+            // An entity with an entry is open: a second dispatcher for it is
+            // refused before the companion registers anything.
+            assert_eq!(
+                reg.dispatcher("detector", "on_result").err(),
+                Some(NodeDeclError::Metadata(NodeMetadataError::DuplicateId))
+            );
+            assert_eq!(
+                dispatch(
+                    &d,
+                    Payload {
+                        kind: KIND_DEVICE_RESULT,
+                        ptr: core::ptr::null(),
+                    }
+                ),
+                Dispatched::Read
+            );
+            seen(3, |s| {
+                assert_eq!(s.entry, Some(Some(bytes)));
+                assert_eq!(s.missing_entry, Some(None));
+            });
+        }
+
+        #[test]
+        fn a_full_extension_table_is_a_loud_registration_error() {
+            let cell = leak_cell::<Probe<4, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            let mut name = String::new();
+            for i in 0..EXT_ROWS {
+                name.clear();
+                name.push_str("stage");
+                name.push_str(&i.to_string());
+                reg.file(&name, [0; crate::extension::ENTRY_BYTES]).unwrap();
+            }
+            assert_eq!(
+                reg.file("one_too_many", [0; crate::extension::ENTRY_BYTES])
+                    .err(),
+                Some(NodeDeclError::CellRegistryFull)
+            );
+        }
+
+        /// A class that states no extension bound has none, and the refusal
+        /// says how to add one.
+        #[test]
+        fn a_class_without_an_extension_bound_is_told_to_add_one() {
+            assert_eq!(crate::EntityBounds::knob_caps().extensions, 0);
+            capture_lines();
+            let cell = leak_cell_sized::<Probe<7, false>, 0>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            assert_eq!(
+                reg.dispatcher("detector", "on_result").err(),
+                Some(NodeDeclError::CellRegistryFull)
+            );
+            let told = LINES
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("with_extensions"));
+            assert!(told, "the log names EntityBounds::with_extensions");
+        }
+
+        /// A stage registered first claims its callback name: a timer declared
+        /// after it under that name is refused.
+        #[test]
+        fn an_entity_declared_after_a_stage_may_not_take_its_names() {
+            let cell = leak_cell::<Probe<8, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            {
+                let mut reg = Registrar::from_frame(None, &mut frame);
+                reg.dispatcher("detector", "on_result").unwrap();
+            }
+            // What `__declare_entity` asks before it declares a timer.
+            assert_eq!(
+                frame.admit_entity("on_result", Some("on_result")).err(),
+                Some(NodeDeclError::InvalidCallbackName)
+            );
+            assert_eq!(
+                frame.admit_entity("tick", Some("on_result")).err(),
+                Some(NodeDeclError::InvalidCallbackName)
+            );
+            assert_eq!(
+                frame.admit_entity("detector", Some("on_tick")).err(),
+                Some(NodeDeclError::InvalidCallbackName)
+            );
+            assert!(frame.admit_entity("on_tick", Some("on_tick")).is_ok());
+        }
+
+        /// The dynamic runtime's cells live in an `Arc`, which a `Copy`
+        /// dispatcher cannot keep alive: it is refused there.
+        #[cfg(feature = "alloc")]
+        #[test]
+        fn a_pooled_cell_refuses_a_dispatcher() {
+            let slot: &'static mut MaybeUninit<TypedSlot<Probe<9, false>>> =
+                std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()));
+            let pooled: Arc<ComponentCell> =
+                Arc::new(ComponentCell::new(place_slot::<Probe<9, false>>(slot)));
+            // The live sink's own answer, called directly so the test links
+            // no executor.
+            let live = ExecutorSink {
+                cell: CellHandle::Pooled(pooled.clone()),
+                nodes: heapless::Vec::new(),
+                node_identity: LaunchIdentity::NONE,
+                remaps: crate::node::LaunchParams::EMPTY,
+                qos_overrides: nros_rmw::QoSOverrideTable::EMPTY,
+                launch_params: crate::node::LaunchParams::EMPTY,
+            };
+            assert_eq!(
+                crate::node::FrameSink::extension_dispatch_cell(&live).err(),
+                Some(NodeDeclError::Runtime)
+            );
+            // It still has a cell: entries and the executor are served.
+            assert!(crate::node::FrameSink::extension_cell(&live).is_some());
+            let mut sink = CellSink(CellHandle::Pooled(pooled));
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            assert_eq!(
+                reg.dispatcher("detector", "on_result").err(),
+                Some(NodeDeclError::Runtime)
+            );
+        }
+
+        #[test]
+        fn a_dispatcher_and_its_metadata_name_one_entity() {
+            let cell = leak_cell::<Probe<6, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            frame
+                .push(nros_node::executor::NodeId::from_raw(0), "cam")
+                .unwrap();
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            // The order a stage takes: metadata, dispatcher, entry.
+            reg.declare_device_callback("detector", "on_result")
+                .unwrap();
+            reg.dispatcher("detector", "on_result").unwrap();
+            reg.file("detector", [1; crate::extension::ENTRY_BYTES])
+                .unwrap();
+            // A second stage may not take the first one's callback name.
+            assert_eq!(
+                reg.dispatcher("tracker", "on_result").err(),
+                Some(NodeDeclError::InvalidCallbackName)
+            );
+            // Its own names are free.
+            assert!(reg.dispatcher("tracker", "on_track").is_ok());
+        }
+
+        // The dispatcher parked here names a leaked cell, which outlives the
+        // test, and is taken (not copied) by the one callback that uses it,
+        // inside the outer dispatch: the `dispatch` contract holds.
+        std::thread_local! {
+            static AGAIN: core::cell::Cell<Option<crate::extension::Dispatcher>> =
+                const { core::cell::Cell::new(None) };
+            static INNER: core::cell::Cell<Option<Dispatched>> =
+                const { core::cell::Cell::new(None) };
+        }
+
+        /// Dispatches again from inside its own callback; reads the payload
+        /// when `READS`.
+        struct Reenters<const READS: bool>;
+        impl<const READS: bool> Component for Reenters<READS> {
+            const NAME: &'static str = "reenters";
+            fn register(_ctx: &mut NodeContext<'_>) -> NodeResult<()> {
+                Ok(())
+            }
+        }
+        impl<const READS: bool> ExecutableNode for Reenters<READS> {
+            type State = ();
+            fn init() -> Self::State {}
+            fn on_callback(_s: &mut (), _cb: Callback<'_>, ctx: &mut CallbackCtx<'_>) {
+                if READS {
+                    let _ = ctx.__extension().payload();
+                }
+                if let Some(d) = AGAIN.with(|a| a.take()) {
+                    let inner = dispatch(
+                        &d,
+                        Payload {
+                            kind: KIND_DEVICE_RESULT,
+                            ptr: core::ptr::null(),
+                        },
+                    );
+                    INNER.with(|i| i.set(Some(inner)));
+                }
+            }
+        }
+
+        /// A result dropped because the component was busy is reported as an
+        /// unread one: counted, and logged once for the entity, naming it.
+        #[test]
+        fn a_dispatch_into_a_busy_component_is_slot_busy() {
+            capture_lines();
+            let cell = leak_cell::<Reenters<true>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            let d = reg.dispatcher("busy_stage", "on_result").unwrap();
+            for round in 1..=2 {
+                AGAIN.with(|a| a.set(Some(d)));
+                let outer = dispatch(
+                    &d,
+                    Payload {
+                        kind: KIND_DEVICE_RESULT,
+                        ptr: core::ptr::null(),
+                    },
+                );
+                assert_eq!(outer, Dispatched::Read);
+                assert_eq!(INNER.with(|i| i.take()), Some(Dispatched::SlotBusy));
+                assert_eq!(d.unread(), round, "each dropped result is counted");
+            }
+            let naming: Vec<_> = LINES
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.contains("busy_stage"))
+                .cloned()
+                .collect();
+            assert_eq!(naming.len(), 1, "one line names the entity: {naming:?}");
+            assert!(naming[0].contains("dropped"), "{naming:?}");
+        }
+
+        /// An unread result and a dropped one are two different faults: each
+        /// gets its own one line for the entity, however often either recurs.
+        #[test]
+        fn an_unread_and_a_dropped_result_each_get_a_line() {
+            capture_lines();
+            let cell = leak_cell::<Reenters<false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            let d = reg.dispatcher("both_stage", "on_result").unwrap();
+            for round in 1..=2 {
+                AGAIN.with(|a| a.set(Some(d)));
+                let outer = dispatch(
+                    &d,
+                    Payload {
+                        kind: KIND_DEVICE_RESULT,
+                        ptr: core::ptr::null(),
+                    },
+                );
+                assert_eq!(outer, Dispatched::Unread);
+                assert_eq!(INNER.with(|i| i.take()), Some(Dispatched::SlotBusy));
+                assert_eq!(d.unread(), 2 * round, "both are counted, every time");
+            }
+            let naming: Vec<_> = LINES
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.contains("both_stage"))
+                .cloned()
+                .collect();
+            assert_eq!(naming.len(), 2, "one line for each fault: {naming:?}");
+            assert_eq!(
+                naming.iter().filter(|l| l.contains("dropped")).count(),
+                1,
+                "{naming:?}"
+            );
+        }
+
+        /// An entity that already has a filed entry is open: declaring it
+        /// again is refused before anything is noted, as the probe refuses a
+        /// second row of the same id.
+        #[test]
+        fn declaring_an_open_entity_again_is_refused() {
+            let cell = leak_cell::<Probe<10, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            frame
+                .push(nros_node::executor::NodeId::from_raw(0), "cam")
+                .unwrap();
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            reg.declare_device_callback("detector", "on_result")
+                .unwrap();
+            reg.dispatcher("detector", "on_result").unwrap();
+            reg.file("detector", [1; crate::extension::ENTRY_BYTES])
+                .unwrap();
+            assert_eq!(
+                reg.declare_device_callback("detector", "on_again").err(),
+                Some(NodeDeclError::Metadata(NodeMetadataError::DuplicateId))
+            );
+            // The refused second open noted nothing: its callback name is
+            // still free for another stage.
+            assert!(reg.dispatcher("tracker", "on_again").is_ok());
+        }
+
+        /// A registration that declares more names than the frame remembers
+        /// cannot have a stage's names checked: refused, and the log names
+        /// the bound.
+        #[test]
+        fn a_full_name_table_is_refused_and_logged() {
+            capture_lines();
+            let cell = leak_cell::<Probe<11, false>>();
+            let mut sink = sink_over(cell);
+            let mut frame = crate::node::ComponentFrame::new(&mut sink);
+            let mut name = String::new();
+            for i in 0..=crate::node::MAX_FRAME_NAMES {
+                name.clear();
+                name.push_str("overflow_timer");
+                name.push_str(&i.to_string());
+                frame.note_entity(&name, None);
+            }
+            let mut reg = Registrar::from_frame(None, &mut frame);
+            assert_eq!(
+                reg.dispatcher("overflow_stage", "on_result").err(),
+                Some(NodeDeclError::Metadata(NodeMetadataError::Capacity))
+            );
+            let bound = crate::node::MAX_FRAME_NAMES.to_string();
+            let told = LINES
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("overflow_stage") && l.contains(&bound));
+            assert!(told, "the log names the stage and the name bound");
+        }
+
+        #[test]
+        fn a_context_without_a_cell_has_no_payload() {
+            struct NotACell;
+            impl PublisherResolver for NotACell {
+                fn publish_raw(&self, _: &str, _: &[u8]) -> NodeResult<()> {
+                    Err(NodeDeclError::Runtime)
+                }
+            }
+            let resolver = NotACell;
+            let mut ctx = CallbackCtx::new(&[], &resolver);
+            let mut call = ctx.__extension();
+            assert!(call.payload().is_none());
+            assert!(call.entry("detector").is_none());
+            assert!(!call.has_component());
+            assert_eq!(call.unread(), 0);
+        }
+
+        #[test]
+        fn a_device_callback_is_recorded_under_the_probe_and_not_live() {
+            use crate::node_metadata::{EntityKind, MetadataRecorder, TimerKind};
+            let mut recorder: MetadataRecorder = MetadataRecorder::new();
+            // The probe's sink records the node when the component creates it.
+            crate::node::NodeRuntime::create_node(
+                &mut recorder,
+                crate::node_metadata::NodeId::new("cam"),
+                crate::IntoNodeOptions::into_node_options("cam"),
+            )
+            .unwrap();
+            {
+                let mut sink = ProbeSink(crate::node::RecordSink {
+                    recorder: &mut recorder,
+                    launch_params: crate::node::LaunchParams::EMPTY,
+                    seeded: true,
+                });
+                let mut frame = crate::node::ComponentFrame::new(&mut sink);
+                frame
+                    .push(nros_node::executor::NodeId::from_raw(0), "cam")
+                    .unwrap();
+                let mut reg = Registrar::from_frame(None, &mut frame);
+                assert!(reg.executor().is_none());
+                reg.declare_device_callback("detector", "on_result")
+                    .unwrap();
+                assert_eq!(
+                    reg.declare_device_callback("other", "").err(),
+                    Some(NodeDeclError::InvalidCallbackName)
+                );
+            }
+            let rows: Vec<_> = recorder.entities().iter().collect();
+            assert_eq!(rows.len(), 1);
+            let row = rows[0];
+            assert_eq!(row.id.as_str(), "detector");
+            assert_eq!(row.node_id.as_str(), "cam");
+            assert_eq!(row.kind, EntityKind::Timer);
+            assert_eq!(row.timer_kind, TimerKind::Device);
+            assert_eq!(
+                row.callback_id.as_ref().map(|c| c.as_str()),
+                Some("on_result")
+            );
+            assert_eq!(row.period_ms, None);
+
+            // The live sink declares nothing: the executor counts the slot.
+            // Called directly, so the test links no executor.
+            let cell = leak_cell::<Probe<5, false>>();
+            let mut live = ExecutorSink {
+                cell: CellHandle::Static(cell),
+                nodes: heapless::Vec::new(),
+                node_identity: LaunchIdentity::NONE,
+                remaps: crate::node::LaunchParams::EMPTY,
+                qos_overrides: nros_rmw::QoSOverrideTable::EMPTY,
+                launch_params: crate::node::LaunchParams::EMPTY,
+            };
+            let mut row = row.clone();
+            crate::node::FrameSink::declare_extension_entity(&mut live, &mut row).unwrap();
+            assert!(crate::node::FrameSink::extension_cell(&live).is_some());
+        }
     }
 }

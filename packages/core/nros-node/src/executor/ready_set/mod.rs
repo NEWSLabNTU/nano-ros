@@ -2,8 +2,8 @@
 //!
 //! `ReadySet` is the queue + selection layer between `spin_once`'s
 //! readiness scan, which fills it, and its dispatch loop, which drains it.
-//! (Two more traits, ~~`Activator`~~ and ~~`Dispatcher`~~, were once defined for those two
-//! halves; they were never wired and have been deleted.)
+//! (Two more traits, ~~`Activator`~~ and a dispatcher trait, were once defined for those
+//! two halves; they were never wired and have been deleted.)
 //!
 //! The first version shipped only `FifoReadySet` (registration-order, bit-for-bit
 //! parity with the pre-refactor `spin_once`); later work adds
