@@ -219,6 +219,12 @@ pub fn resolve_rows(
 pub(super) struct TurnLoad {
     pub c: u64,
     pub arrival: Arrival,
+    // GitHub #7830 follow-up (format 5): 241's ruling of 2026-12-26.
+    /// What its releases rest on: a session deadline, or a turn at a rate
+    /// the executor states for its own timer, is the image's configuration;
+    /// a route deadline follows its trigger callbacks; link traffic is the
+    /// outside world's.
+    pub proved: super::ReleaseBasis,
     /// The level is more urgent than `me`'s: it preempts `me` once started.
     pub preempts: bool,
 }
@@ -386,6 +392,8 @@ pub(super) fn pass_wake_loads(
                             period_us: p.max(1),
                             jitter_us: 0,
                         },
+                        // The backend's own session timers.
+                        proved: super::ReleaseBasis::Proved,
                         preempts,
                     });
                 }
@@ -425,6 +433,25 @@ pub(super) fn pass_wake_loads(
             period_us: p.max(1),
             jitter_us: 0,
         });
+        // A turn's stated rate is the executor's own timer; a link's is its
+        // traffic's; a route deadline follows its trigger callbacks.
+        let proved = match (s.effect, stated.is_some()) {
+            (WakeEffect::Turn, true) => super::ReleaseBasis::Proved,
+            (WakeEffect::Link, _) => super::ReleaseBasis::Unproved,
+            _ => s
+                .trigger
+                .as_deref()
+                .and_then(|t| {
+                    let stream = format!("{t}{}", super::STREAM);
+                    super::ReleaseBasis::weakest(
+                        core.tasks
+                            .iter()
+                            .filter(|k| k.name == t || k.name.starts_with(&stream))
+                            .map(super::ReleaseBasis::of),
+                    )
+                })
+                .unwrap_or(super::ReleaseBasis::Unproved),
+        };
         // A supervised route's deadline fires a deadline after each take of
         // the callback it follows, so it is released as that callback is,
         // jitter included: two firings can come `period - jitter` apart. Over
@@ -471,6 +498,7 @@ pub(super) fn pass_wake_loads(
             out.loads.push(TurnLoad {
                 c,
                 arrival,
+                proved,
                 preempts,
             });
         }

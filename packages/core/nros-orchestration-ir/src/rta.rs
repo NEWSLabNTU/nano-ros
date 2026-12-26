@@ -345,6 +345,52 @@ pub struct BackendTask {
     /// evidence.
     pub source: Weakest,
     pub arrival: Arrival,
+    // 241's ruling of 2026-12-26 (format 5).
+    /// Released on a timer of its own (a keep-alive, a lease check): its
+    /// releases are a fact of the image's configuration. Work released per
+    /// received message is not, whatever period it states.
+    pub periodic: bool,
+}
+
+// 241's ruling of 2026-12-26 (format 5's `releases`).
+/// What a task's release premise rests on, for the proved check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReleaseBasis {
+    /// A fact of this image's own configuration or hardware: a timer, the
+    /// tick, a backend's own periodic work.
+    Proved,
+    /// A rate set outside the image (a publisher's, an interrupt's) that a
+    /// run-time check watches: `unproved`, and taken as proved only in the
+    /// result labelled "assuming the monitored publisher and interrupt
+    /// rates". Nothing earns it yet: the executor's rate rows watch a
+    /// publisher's floor, and no in-image check watches the ceiling a
+    /// release bound needs (the arrival-ceiling check is its own work item).
+    Monitored,
+    /// A rate nothing in the image bounds or watches: an interrupt from
+    /// outside, a service request, link traffic. `unproved` in both results.
+    Unproved,
+}
+
+impl ReleaseBasis {
+    /// A callback's: proved when a timer releases it. A subscription's rate
+    /// is another node's, and no in-image check watches its ceiling, so it is
+    /// unproved like any other.
+    pub(crate) fn of(t: &Task) -> Self {
+        if t.tick_released {
+            Self::Proved
+        } else {
+            Self::Unproved
+        }
+    }
+
+    /// The weakest of several (a load released by any of them).
+    pub(crate) fn weakest(it: impl IntoIterator<Item = Self>) -> Option<Self> {
+        it.into_iter().max_by_key(|b| match b {
+            Self::Proved => 0,
+            Self::Monitored => 1,
+            Self::Unproved => 2,
+        })
+    }
 }
 
 /// An interrupt source on the core (Ethernet or CAN receive, DMA
@@ -1333,11 +1379,14 @@ pub use executors::{
     ExecutorFacts, ExecutorPass, apply_executor_facts, component_key, executors_by_node,
     port_handoff_applies, with_port_handoff,
 };
+pub use proved::{
+    ASSUMING_MONITORED_RATE, AssumedCheck, PROVED_SUMMARY_HEADER, ProvedCause, ProvedCheck,
+    ProvedRow, proved_summary,
+};
 use proved::{
     Claim, DirectTerms, NOT_CHECKED_EXECUTOR_SERVER, NOT_CHECKED_KERNEL_SERVER,
     NOT_CHECKED_NO_BOUND, NOT_CHECKED_WAITING, direct_claim, rmw_locks_unaccounted, suspends_of,
 };
-pub use proved::{PROVED_SUMMARY_HEADER, ProvedCause, ProvedCheck, ProvedRow, proved_summary};
 pub use reaction::{ReactionHook, reaction_hook};
 #[cfg(test)]
 pub(crate) use tail::stated;
@@ -3545,6 +3594,9 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
     // each of `preempt` the index in `before` of the same load, so a load is
     // matched by identity, never by value.
     let mut before_suspends: Vec<Option<bool>> = Vec::new();
+    // And whether each of `before` is released by a fact of this image's own
+    // configuration (format 5's `releases`, 241's ruling of 2026-12-26).
+    let mut before_proved: Vec<ReleaseBasis> = Vec::new();
     let mut preempt_of: Vec<usize> = Vec::new();
     // Whether a callback that may block `me` waits mid-run.
     let mut blocker_suspends: Option<bool> = Some(false);
@@ -3622,6 +3674,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
             }
         } else {
             before_suspends.push(suspends_of(o));
+            before_proved.push(ReleaseBasis::of(o));
             before.push(load.clone());
             if more_urgent_level {
                 outside.push(load.clone());
@@ -3653,6 +3706,13 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
             carry_in: 0,
         };
         before_suspends.push(Some(false));
+        // Per-message work arrives with the image's messages, at a rate
+        // nothing in the image bounds.
+        before_proved.push(if b.periodic {
+            ReleaseBasis::Proved
+        } else {
+            ReleaseBasis::Unproved
+        });
         before.push(load.clone());
         outside.push(load.clone());
         preempt_of.push(before.len() - 1);
@@ -3695,6 +3755,9 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
             carry_in: 0,
         };
         before_suspends.push(Some(false));
+        // An interrupt's stated rate is the outside world's until the board
+        // states how the image paces or enforces it, which it cannot yet.
+        before_proved.push(ReleaseBasis::Unproved);
         before.push(load.clone());
         outside.push(load.clone());
         preempt_of.push(before.len() - 1);
@@ -3708,6 +3771,8 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
             carry_in: 0,
         };
         before_suspends.push(Some(false));
+        // The image's own timer drives it.
+        before_proved.push(ReleaseBasis::Proved);
         before.push(load.clone());
         outside.push(load.clone());
         preempt_of.push(before.len() - 1);
@@ -3734,6 +3799,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                     carry_in: 0,
                 };
                 before_suspends.push(Some(false));
+                before_proved.push(l.proved);
                 before.push(load.clone());
                 outside.push(load.clone());
                 if l.preempts {
@@ -3793,6 +3859,8 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                     Some(false),
                     l.before.len() + l.rides.len(),
                 ));
+                before_proved.extend(l.before_proved);
+                before_proved.extend(l.rides_proved);
                 before.extend(l.before);
                 before.extend(l.rides);
                 preempt_of.extend(l.preempt_of.iter().map(|k| base + k));
@@ -3989,6 +4057,7 @@ fn verdict_with_claim(core: &Core, me: &Task, known: &Responses, claim: &mut Cla
                         before: &before,
                         tail_from,
                         before_suspends: &before_suspends,
+                        before_proved: &before_proved,
                         preempt_of: &preempt_of,
                         preempt_len: preempt.len(),
                         blocker_suspends,
@@ -6128,6 +6197,7 @@ mod tests {
             },
             run: None,
             source: Weakest::Unnamed,
+            periodic: true,
         }]);
         c.rmw_locks = Some(vec![lock(
             "session",
@@ -6508,6 +6578,7 @@ mod tests {
             },
             run: None,
             source: Weakest::Unnamed,
+            periodic: true,
         }]);
         assert_eq!(
             holders(&c),
@@ -7273,6 +7344,7 @@ mod tests {
             },
             run: None,
             source: Weakest::Unnamed,
+            periodic: true,
         }]);
         // A: 2 + 1 overhead; the read task 1 + 1 per release.
         // R = 3 + 2 = 5 → ⌈5/5⌉ = 1 → 5.
