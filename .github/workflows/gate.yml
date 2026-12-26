@@ -2093,6 +2093,14 @@ jobs:
         run: |
           source ./activate.sh
           just check clock-board-freertos
+      # GitHub #7853 -- lwIP's memory debug checks compile through the FreeRTOS
+      # family's cc.h; needs the lwIP and kernel sources this job provisioned
+      # above, which no gate lane claims (needs:lwip, needs:freertos-kernel).
+      - name: just check lwip-debug-checks-compile (lwIP overflow checks compile)
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check lwip-debug-checks-compile
       # Issue 3034 -- both halves of the kernel-layout rule need the kernel this
       # job provisioned (needs:freertos-kernel): the config-header branch scan
       # derives its macro set from the pinned FreeRTOS.h, and the link check
