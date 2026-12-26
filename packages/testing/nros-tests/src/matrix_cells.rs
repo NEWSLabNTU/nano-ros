@@ -483,6 +483,10 @@ const CELLS_GENERATED: &[Cell] = &[
     // network stack linked (`bins/local-rmw-image`). `tests/local_rmw_image_e2e.rs`
     // runs it.
     cell(Linux, Rust, Local, Pubsub, Example, Runtime),
+    // GitHub #7695 -- the same image on the transport-less mps2-an385-freertos
+    // board: no lwIP, no LAN9118 driver, booted under QEMU with no network device.
+    // `tests/local_rmw_image_e2e.rs` runs it.
+    cell(FreertosMps2, Rust, Local, Pubsub, Example, Runtime),
     // GitHub #7388 -- the C++ publisher's upstream-shaped accessors against a
     // real backend (`bins/publisher-graph-gid-probe-cpp`): the zero-argument
     // `get_subscription_count()` of two publishers read from the zenoh graph while

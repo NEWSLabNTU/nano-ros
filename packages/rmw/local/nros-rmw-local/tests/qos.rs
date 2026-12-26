@@ -397,3 +397,114 @@ fn an_oversize_publish_is_refused_when_matched_and_stores_nothing_when_not() {
         .expect("no slot leaked to the unmatched publishes");
     assert_eq!(drain(&mut sub), vec![1]);
 }
+
+// GitHub #7832 -- the streamed publish fills a pool slot in chunks rather
+// than staging the message on the stack.
+struct Stream {
+    data: Vec<u8>,
+    at: usize,
+    /// End the stream early after this many bytes (a malformed stream).
+    stop_at: usize,
+    max_cap: usize,
+}
+unsafe extern "C" fn stream_size(out: *mut usize, ctx: *mut core::ffi::c_void) {
+    let s = unsafe { &*(ctx as *const Stream) };
+    unsafe { *out = s.data.len() };
+}
+unsafe extern "C" fn stream_chunk(
+    buf: *mut u8,
+    cap: usize,
+    written: *mut usize,
+    ctx: *mut core::ffi::c_void,
+) {
+    let s = unsafe { &mut *(ctx as *mut Stream) };
+    s.max_cap = s.max_cap.max(cap);
+    let n = cap
+        .min(s.data.len() - s.at)
+        .min(s.stop_at.saturating_sub(s.at));
+    unsafe { core::ptr::copy_nonoverlapping(s.data.as_ptr().add(s.at), buf, n) };
+    s.at += n;
+    unsafe { *written = n };
+}
+fn publish_stream(
+    p: &impl Publisher<Error = TransportError>,
+    data: Vec<u8>,
+    stop_at: usize,
+) -> (Result<(), TransportError>, usize) {
+    let mut st = Stream {
+        data,
+        at: 0,
+        stop_at,
+        max_cap: 0,
+    };
+    let r = unsafe {
+        p.publish_streamed(
+            stream_size,
+            stream_chunk,
+            &mut st as *mut Stream as *mut core::ffi::c_void,
+        )
+    };
+    (r, st.max_cap)
+}
+
+#[test]
+fn a_streamed_publish_delivers_the_whole_message_in_small_chunks() {
+    let _t = turn();
+    let mut s = session();
+    let qos = QoSProfile::QOS_PROFILE_DEFAULT;
+    let p = s.create_publisher(&topic("/streamed"), qos).unwrap();
+    let mut sub = s.create_subscription(&topic("/streamed"), qos).unwrap();
+    let len = nros_rmw_local::sizes::SLOT_BYTES.min(700);
+    let msg: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+    let (r, max_cap) = publish_stream(&p, msg.clone(), usize::MAX);
+    r.unwrap();
+    assert!(
+        max_cap < len,
+        "filled in chunks, not one message-sized buffer"
+    );
+    let mut buf = vec![0u8; nros_rmw_local::sizes::SLOT_BYTES];
+    let n = sub.take_serialized(&mut buf).unwrap().expect("one sample");
+    assert_eq!(&buf[..n], &msg[..], "the sample arrives byte for byte");
+    assert!(
+        sub.take_serialized(&mut buf).unwrap().is_none(),
+        "exactly one"
+    );
+    // Negative control: a message past the slot is refused, never truncated.
+    let (r, _) = publish_stream(
+        &p,
+        vec![0; nros_rmw_local::sizes::SLOT_BYTES + 1],
+        usize::MAX,
+    );
+    assert!(matches!(r, Err(TransportError::MessageTooLarge)), "{r:?}");
+}
+
+#[test]
+fn an_unmatched_or_broken_streamed_publish_returns_its_slot() {
+    let _t = turn();
+    let mut s = session();
+    let qos = QoSProfile::QOS_PROFILE_DEFAULT;
+    let p = s.create_publisher(&topic("/streamed-free"), qos).unwrap();
+    // Far more rounds than the pool has slots (it is sized from the rings):
+    // a reserved slot that is never released would exhaust it.
+    for _ in 0..1000 {
+        let (r, _) = publish_stream(&p, vec![1; 300], usize::MAX);
+        r.unwrap();
+        let (r, _) = publish_stream(&p, vec![1; 300], 100);
+        assert!(matches!(r, Err(TransportError::BufferTooSmall)), "{r:?}");
+    }
+    // Unmatched, a stream wider than a slot keeps nothing and refuses
+    // nothing, as an unmatched `publish_raw` (GitHub #7833).
+    let (r, _) = publish_stream(
+        &p,
+        vec![2; nros_rmw_local::sizes::SLOT_BYTES + 1],
+        usize::MAX,
+    );
+    r.unwrap();
+    // The pool still serves a matched publish.
+    let mut sub = s
+        .create_subscription(&topic("/streamed-free"), qos)
+        .unwrap();
+    let (r, _) = publish_stream(&p, vec![9; 4], usize::MAX);
+    r.unwrap();
+    assert_eq!(drain(&mut sub), vec![9]);
+}

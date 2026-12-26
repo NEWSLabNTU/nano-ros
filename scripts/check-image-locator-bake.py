@@ -68,7 +68,10 @@ policed by `check-entry-locator-ssot`):
 Scope (phase-484 W4e): a single-package cargo LEAF row — no `image`, a
 `system.toml` beside its `Cargo.toml` declaring its one image — is an image row
 too; `nros::main!` reads its `system.toml` exactly as a bringup's. Rows that
-dial no router on purpose are listed in `NO_ROUTER` with why.
+dial no router on purpose are listed in `NO_ROUTER` with why. A row whose RMW
+has no wire (its descriptor states `[rmw.facts] wire = false`, as `local`
+does) dials nothing either; that is read from the descriptor, never listed
+(GitHub #7695).
 
 "Which boards read the env" is a CLAIM in `READS_ENV`, and the gate VERIFIES it
 against the board crates' sources in both directions, so the table cannot drift
@@ -244,6 +247,25 @@ def _fixture_rows():
     return fixture_rows
 
 
+def wireless_rmws(root=ROOT):
+    """GitHub #7695 -- the RMW names whose descriptor states
+    `[rmw.facts] wire = false`. Such a backend keeps every endpoint in the
+    image, so its image dials no router and has no locator to bake. The name
+    is the backend's directory, `packages/rmw/<name>/`."""
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python < 3.11
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    out = set()
+    for path in sorted(Path(root, "packages", "rmw").glob("*/*/nros-rmw.toml")):
+        with open(path, "rb") as f:
+            facts = tomllib.load(f).get("rmw", {}).get("facts", {})
+        if facts.get("wire") is False:
+            out.add(path.parent.parent.name)
+    return out
+
+
 def in_scope(row):
     if ("image" not in row and not row.get("_leaf")) or row.get("platform") == "linux":
         return False
@@ -352,8 +374,9 @@ def verify_overlay(table, root):
     return problems
 
 
-def check_rows(rows, table, locate):
-    """Apply rules 1-3. `locate(row) -> (locator|None, path, error|None)`."""
+def check_rows(rows, table, locate, wireless=frozenset()):
+    """Apply rules 1-3. `locate(row) -> (locator|None, path, error|None)`.
+    `wireless` names the RMWs with no wire (`wireless_rmws`)."""
     problems, audit = [], []
     for row in rows:
         if not in_scope(row):
@@ -391,7 +414,7 @@ def check_rows(rows, table, locate):
             )
             continue
         if stated is None and env is None:
-            if row.get("dir") in NO_ROUTER:
+            if row.get("dir") in NO_ROUTER or row.get("rmw") in wireless:
                 continue
             problems.append(
                 f"{rid}: the image states no locator and the row carries none, so it bakes the "
@@ -609,7 +632,9 @@ def self_test():
     table = {"brd": (False, []), "envbrd": (True, [])}
 
     def run(row, stated):
-        return check_rows([row], table, lambda r: (stated, "x/system.toml", None))[0]
+        return check_rows(
+            [row], table, lambda r: (stated, "x/system.toml", None), frozenset({"nowire"})
+        )[0]
 
     base = {"id": "r", "dir": "d", "image": "i", "platform": "brd", "lang": "rust"}
     cases = [
@@ -621,6 +646,8 @@ def self_test():
         ("carriers disagree", dict(base, platform="envbrd", env={"NROS_ENTRY_LOCATOR": "tcp/a:1"}), "tcp/a:2", 1),
         ("carriers restate one fact", dict(base, platform="envbrd", env={"NROS_ENTRY_LOCATOR": "tcp/a:1"}), "tcp/a:1", 1),
         ("no router, on purpose", dict(base, dir=next(iter(NO_ROUTER))), None, 0),
+        ("an RMW with no wire dials nothing", dict(base, rmw="nowire"), None, 0),
+        ("an RMW with a wire still needs one", dict(base, rmw="wired"), None, 1),
         ("unclassified platform", dict(base, platform="newos"), "tcp/a:1", 1),
         ("a build-only row (board example) is never run", dict(base, build_only=True), None, 0),
         ("cmake row out of scope", dict(base, cmake_defs={}), None, 0),
@@ -706,7 +733,9 @@ def main(argv):
             r["_leaf"] = True
 
     problems = verify_table(READS_ENV, ROOT) + verify_overlay(READS_ENV, ROOT)
-    row_problems, audit = check_rows(rows, READS_ENV, lambda r: image_locator(r, ROOT))
+    row_problems, audit = check_rows(
+        rows, READS_ENV, lambda r: image_locator(r, ROOT), frozenset(wireless_rmws())
+    )
     problems += row_problems
     sources = []
     for path in just_sources(ROOT):

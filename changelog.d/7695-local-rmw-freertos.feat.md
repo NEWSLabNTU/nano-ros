@@ -1,0 +1,1 @@
+The `local` RMW backend now runs on the mps2-an385 FreeRTOS and bare-metal boards. An image with `rmw = "local"` builds the board's transport-less form on its own, so it links no lwIP, smoltcp or Ethernet driver. Measured on mps2-an385 bare metal at `nros-minsizerel`, the test image takes 281,708 B of flash on `local` against 453,976 B for the same image on zenoh.

@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-local"
+kind = "block"
+from = 0
+delta = 2
+reason = "the local backend overrides Publisher::publish_streamed (a trait unsafe fn) to stream into a pool slot instead of the default 4 KiB stack stage, which put the FreeRTOS image over the frame cap; the new blocks call the caller-supplied size/chunk callbacks under their documented contract, and the extern counts are those callback types"
+
+[[change]]
+crate = "nros-rmw-local"
+kind = "fn"
+from = 0
+delta = 1
+reason = "the local backend overrides Publisher::publish_streamed (a trait unsafe fn) to stream into a pool slot instead of the default 4 KiB stack stage, which put the FreeRTOS image over the frame cap; the new blocks call the caller-supplied size/chunk callbacks under their documented contract, and the extern counts are those callback types"
+
+[[change]]
+crate = "nros-rmw-local"
+kind = "extern"
+from = 0
+delta = 2
+reason = "the local backend overrides Publisher::publish_streamed (a trait unsafe fn) to stream into a pool slot instead of the default 4 KiB stack stage, which put the FreeRTOS image over the frame cap; the new blocks call the caller-supplied size/chunk callbacks under their documented contract, and the extern counts are those callback types"

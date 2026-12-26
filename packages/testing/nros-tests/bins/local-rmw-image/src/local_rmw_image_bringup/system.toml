@@ -21,3 +21,10 @@ name = "caller"
 [image.linux]
 board = "linux"
 producers = false
+
+# The same image on the FreeRTOS MPS2-AN385 board under QEMU. With no wire the
+# board builds its transport-less form: no lwIP, no LAN9118 driver.
+# `tests/local_rmw_image_e2e.rs` runs it with no network device at all.
+[image.freertos]
+board = "mps2-an385-freertos"
+panic = "own"

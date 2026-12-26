@@ -16,3 +16,7 @@ needs_cxx_linker = false
 
 [rmw.facts]
 services = true
+# No wire: every endpoint is in the image. A board that declares a
+# transport-less form (`no-transport`) builds it, so the image links no
+# network stack and no serial driver.
+wire = false
