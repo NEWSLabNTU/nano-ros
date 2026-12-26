@@ -33,9 +33,13 @@ cannot tell a gate host from any other session. What is checked:
      nothing more;
   2. not self-gated: a record whose `session` is a `Claude-Session:` trailer
      of any commit in the pull request was written by the session that wrote
-     the change, and does not count (the user may rule otherwise). A record
-     with no `session` does not count either;
-  3. the commit: a record counts for the current head, or for an older head
+     the change, and does not count. A record with no `session` does not
+     count either. Nor does one from the author's HOST (user ruling
+     2026-12-23): a record whose `host` names a host an `Assisted-by: Claude
+     Code (nros <host> session)` trailer of the pull request names;
+  3. full, never targeted (user ruling 2026-12-23): a `targeted` green does
+     not arm, whatever it covers. A targeted `red` still blocks;
+  4. the commit: a record counts for the current head, or for an older head
      with the same patch-id whose base is within WINDOW_COMMITS commits or
      WINDOW_HOURS hours of current main (a clean rebase keeps its gate; past
      the window, re-gate).
@@ -52,6 +56,10 @@ queue twice. It does not stop a session that misreports.
                                     --merge may be a batch's chain of merges
   Run it from a checkout's scripts/ci, or extract scripts/ whole first
   (`git archive origin/main scripts | tar -x`): it loads gate-tier.py and scripts/lib.
+  full_gate_record.py --census --repo OWNER/NAME --since 2026-12-22T10:29:00Z
+                                    how many records the gate hosts posted since a
+                                    time, per host, and how many blocks did not
+                                    parse: whether the hosts are ready for #7496
   full_gate_record.py --self-test   the cases alone
   full_gate_record.py --gate        rule `full-gate-record` of `just check workflow-lint`
 """
@@ -95,6 +103,11 @@ _PATCH_ID = re.compile(r"[0-9a-f]{40}")
 _SESSION = re.compile(r"https://claude\.ai/code/session_[A-Za-z0-9]+")
 _RAN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _TRAILER = re.compile(r"^Claude-Session:\s*(\S+)\s*$", re.MULTILINE)
+# GitHub #7496 (user ruling 2026-12-23): the host a commit was written on.
+_HOST_TRAILER = re.compile(
+    r"^Assisted-by:\s*Claude Code \((?:nros\s+)?(\S+?)(?:\s+session)?\)\s*$",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)
@@ -175,13 +188,32 @@ def trailers(messages: list[str]) -> set[str]:
     return out
 
 
+def author_hosts(messages: list[str]) -> set[str]:
+    """The hosts the pull request's commits were written on, from their
+    `Assisted-by: Claude Code (nros <host> session)` trailers."""
+    out: set[str] = set()
+    for msg in messages:
+        out.update(_HOST_TRAILER.findall(msg))
+    return out
+
+
+def _host(h: str) -> str:
+    """A host as a record or a trailer names it, compared without `nros`."""
+    return h.removeprefix("nros").strip()
+
+
 def counted(
-    posts: list[dict[str, Any]], authors_trusted, sessions: set[str]
+    posts: list[dict[str, Any]],
+    authors_trusted,
+    sessions: set[str],
+    hosts: set[str] = frozenset(),
 ) -> tuple[list[Record], list[str]]:
     """The records that count, from `posts` (each `{"body", "association",
     "author"}`, oldest first), and why each other one does not.
     `authors_trusted(post)` is the arm job's trust rule; `sessions` the pull
-    request's `Claude-Session:` trailers."""
+    request's `Claude-Session:` trailers; `hosts` the hosts its commits were
+    written on ([`author_hosts`])."""
+    hosts = {_host(h) for h in hosts}
     out: list[Record] = []
     lines: list[str] = []
     for post in posts:
@@ -201,6 +233,11 @@ def counted(
                     f"not counted — the {r.host} record at {r.head[:10]} is self-gated: its "
                     f"session wrote a commit of this pull request"
                 )
+            elif _host(r.host) in hosts:
+                lines.append(
+                    f"not counted — the {r.host} record at {r.head[:10]} is from the author's "
+                    f"host: a full gate has to come from another host"
+                )
             else:
                 out.append(r)
     return out, lines
@@ -215,16 +252,14 @@ def decide(
     A record matches by head, or by patch-id when `base_in_window(base)` says
     its base is behind current main by at most the window. Newest first: a
     `void` is skipped, and so is a `red` attributed to main; any other `red`
-    blocks; a `targeted` green counts only when a matching full green covers
-    it; a full `green` arms. So a red is cleared only by a newer green."""
+    blocks, targeted or full; a `targeted` green is skipped (user ruling
+    2026-12-23: only a full gate arms); a full `green` arms. So a red is
+    cleared only by a newer full green."""
 
     def matches(r: Record) -> bool:
         return r.head == head or (r.patch_id == patch_id and base_in_window(r.base))
 
     matching = [r for r in records if matches(r)]
-    full_green = {
-        r.head for r in matching if r.verdict == "green" and r.scope == "full"
-    }
     for r in reversed(matching):
         how = "at this head" if r.head == head else f"at {r.head[:10]}, same patch"
         if r.verdict == "void":
@@ -233,7 +268,7 @@ def decide(
             if r.attributed.startswith("main"):
                 continue
             return "red", f"red full gate by {r.host} {how} ({r.ran})"
-        if r.scope == "targeted" and r.covers not in full_green:
+        if r.scope == "targeted":
             continue
         note = f"; excepted {r.excepted}" if r.excepted else ""
         return "green", f"green {r.scope} gate by {r.host} {how} ({r.ran}){note}"
@@ -369,6 +404,92 @@ def refuse_self_gated(verdict: str, session: str, messages: list[str]) -> str | 
             "another gate host has to gate it"
         )
     return None
+
+
+def refuse_author_host(verdict: str, host: str, messages: list[str]) -> str | None:
+    """Why a host must not print this record, or None: a green from the host
+    a commit of the pull request was written on would not count."""
+    if verdict == "green" and _host(host) in {_host(h) for h in author_hosts(messages)}:
+        return (
+            f"refusing: a commit of this pull request was written on host {host} "
+            "(its Assisted-by trailer), so its green would not count; "
+            "another gate host has to gate it"
+        )
+    return None
+
+
+# GitHub #7496 -- are the hosts writing records?
+
+
+def census(posts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Over `posts` (`{"body", "pr"}`): the records that parse, per host and
+    verdict, the pull requests they name, and the blocks that do not parse.
+    A verdict posted with no block at all cannot be told from any other
+    comment, so it is not counted; the hosts' own logs answer that."""
+    hosts: dict[str, dict[str, int]] = {}
+    prs: set[int] = set()
+    bad: list[str] = []
+    for post in posts:
+        records, problems = parse(post.get("body") or "")
+        for r in records:
+            per = hosts.setdefault(r.host, {})
+            per[r.verdict] = per.get(r.verdict, 0) + 1
+            prs.add(post["pr"])
+        bad.extend(f"#{post['pr']}: {p}" for p in problems)
+    return {"hosts": hosts, "prs": sorted(prs), "malformed": bad}
+
+
+def fetch_posts_since(repo: str, since: str) -> list[dict[str, Any]]:
+    """Every review and issue comment on a pull request since `since`."""
+    import json
+    import subprocess
+
+    def gh(args: list[str]) -> str:
+        return subprocess.run(
+            ["gh", *args], capture_output=True, text=True, check=True
+        ).stdout
+
+    out: list[dict[str, Any]] = []
+    for line in gh(
+        [
+            "api",
+            "--paginate",
+            f"repos/{repo}/issues/comments?since={since}&per_page=100",
+            "--jq",
+            '.[] | select(.html_url | test("/pull/")) | {pr: (.issue_url | split("/") | last | tonumber), body}',
+        ]
+    ).splitlines():
+        out.append(json.loads(line))
+    numbers = gh(
+        [
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "all",
+            "--limit",
+            "300",
+            "--search",
+            f"updated:>={since[:10]}",
+            "--json",
+            "number",
+            "--jq",
+            ".[].number",
+        ]
+    ).split()
+    for n in numbers:
+        for line in gh(
+            [
+                "api",
+                "--paginate",
+                f"repos/{repo}/pulls/{n}/reviews",
+                "--jq",
+                f'.[] | select(.submitted_at >= "{since}") | {{pr: {n}, body}}',
+            ]
+        ).splitlines():
+            out.append(json.loads(line))
+    return out
 
 
 # GitHub #7495 -- which pull requests need a record at all.
@@ -583,6 +704,24 @@ def self_test(quiet: bool = False) -> int:
         "an untrusted author's record does not count",
         not recs and "untrusted" in lines[0],
     )
+    chk(
+        "an author's host is read from its Assisted-by trailer",
+        author_hosts(["x\n\nAssisted-by: Claude Code (nros 118 session)\n"]) == {"118"},
+    )
+    recs, lines = counted([post(block(host="118"))], trusted, set(), {"118"})
+    chk(
+        "a record from the author's host does not count",
+        not recs and "author's host" in lines[0],
+    )
+    recs, lines = counted([post(block(host="175"))], trusted, set(), {"118"})
+    chk("a record from another host counts", len(recs) == 1)
+    chk(
+        "the helper refuses a green from the author's host",
+        refuse_author_host("green", "118", ["Assisted-by: Claude Code (nros 118 session)"])
+        is not None
+        and refuse_author_host("green", "175", ["Assisted-by: Claude Code (nros 118 session)"])
+        is None,
+    )
     recs, lines = counted([post(block(head="xyz"))], trusted, set())
     chk("a malformed block is logged", not recs and "malformed" in lines[0])
 
@@ -614,12 +753,17 @@ def self_test(quiet: bool = False) -> int:
     chk("a void is skipped", v([green, void]) == "green" and v([void]) == "none")
     chk("a red attributed to main is skipped", v([green, mains]) == "green")
     chk(
-        "a targeted green over a matching full green is green",
+        "a targeted green after a full green leaves that full green deciding",
         v([green, targeted]) == "green",
     )
     chk("a targeted green alone is none", v([targeted]) == "none")
+    chk("a targeted green covering the head alone is none", v([targeted]) == "none")
     chk("a targeted green over no full green is skipped", v([orphan]) == "none")
-    chk("a targeted green does not clear a red", v([green, red, orphan]) == "red")
+    chk("a targeted green does not clear a red", v([green, red, targeted]) == "red")
+    chk(
+        "a targeted red blocks",
+        v([green, one(verdict="red", scope="targeted", covers=head)]) == "red",
+    )
     _, why = decide([one(excepted="#7483")], head, pid, near)
     chk("an exception is named in the reason", "#7483" in why)
 
@@ -648,6 +792,24 @@ def self_test(quiet: bool = False) -> int:
         "an emitted block reads back as the record",
         len(recs) == 1 and not probs and recs[0].batch,
     )
+    c = census(
+        [
+            {"pr": 1, "body": block()},
+            {"pr": 2, "body": block(host="142", verdict="red") + block(host="142")},
+            {"pr": 3, "body": block(head="nope")},
+            {"pr": 4, "body": "GREEN, no block"},
+        ]
+    )
+    chk(
+        "the census counts records per host and verdict",
+        c["hosts"] == {"175": {"green": 1}, "142": {"red": 1, "green": 1}},
+    )
+    chk("it names the pull requests with a record", c["prs"] == [1, 2])
+    chk(
+        "it lists the blocks that do not parse",
+        len(c["malformed"]) == 1 and c["malformed"][0].startswith("#3:"),
+    )
+
     mine = [f"fix\n\nClaude-Session: {gate}\n"]
     chk(
         "a green from the change's own session is refused",
@@ -685,6 +847,9 @@ def main(argv: list[str]) -> int:
     g.add_argument("--self-test", action="store_true")
     g.add_argument("--gate", action="store_true")
     g.add_argument("--emit", action="store_true")
+    g.add_argument("--census", action="store_true")
+    p.add_argument("--repo")
+    p.add_argument("--since", help="with --census: UTC, ...Z")
     p.add_argument(
         "--merge", help="the commit the gate ran (the merge onto main, or the head)"
     )
@@ -701,6 +866,23 @@ def main(argv: list[str]) -> int:
         return self_test()
     if self_test(quiet=True):
         return 1
+    if a.census:
+        if not (a.repo and a.since):
+            p.error("--census needs --repo and --since")
+        c = census(fetch_posts_since(a.repo, a.since))
+        total = sum(sum(v.values()) for v in c["hosts"].values())
+        print(
+            f"since {a.since}: {total} record(s) that parse, on {len(c['prs'])} pull request(s)"
+        )
+        for host, verdicts in sorted(c["hosts"].items()):
+            print(
+                f"  host {host}: "
+                + ", ".join(f"{n} {v}" for v, n in sorted(verdicts.items()))
+            )
+        print(f"  {len(c['malformed'])} block(s) that do not parse")
+        for line in c["malformed"]:
+            print(f"    {line}")
+        return 0
     if a.emit:
         from datetime import datetime, timezone
 
@@ -716,8 +898,9 @@ def main(argv: list[str]) -> int:
         except ValueError as e:
             print(f"full_gate_record --emit: {e}", file=sys.stderr)
             return 1
-        why = refuse_self_gated(
-            a.verdict, a.session, pr_messages(fields["base"], fields["head"])
+        messages = pr_messages(fields["base"], fields["head"])
+        why = refuse_self_gated(a.verdict, a.session, messages) or refuse_author_host(
+            a.verdict, a.host, messages
         )
         if why:
             print(why, file=sys.stderr)
