@@ -667,10 +667,13 @@ capability-conditionals:
 # lwIP's overflow checks assert with a variable, so turning them on to chase
 # memory corruption failed to compile. Host `-fsyntax-only` of `mem.c` and
 # `memp.c` through an in-tree board's headers; the self-test requires the old
-# macro to fail. Needs the lwIP and FreeRTOS sources and a C compiler, so
-# where they are absent it is a RECORDED skip, not an OK. ~1 s.
+# macro to fail. Needs the provisioned lwIP and FreeRTOS kernel sources (store
+# rows, found through `nros locate`) and a C compiler: the capabilities below,
+# so a lane without them leaves it out of scope. ~1 s.
 [private]
-[group('needs:submodules')]
+[group('needs:lwip')]
+[group('needs:freertos-kernel')]
+[group('needs:cc')]
 [metadata("topic", "platforms")]
 [metadata("issue", "#7853")]
 [metadata("guideline", "none", "a regression test for one macro's shape (#7853), not a general rule")]
