@@ -6,7 +6,7 @@ Behavioural parity with [`nros-platform-freertos`](../nros-platform-freertos)'s 
 
 | Capability | FreeRTOS primitive |
 |---|---|
-| Clock      | `xTaskGetTickCount()` scaled by `configTICK_RATE_HZ` |
+| Clock      | `xTaskGetTickCount()` scaled by `configTICK_RATE_HZ`; below a tick from SysTick on Cortex-M; the generic timer's `CNTPCT` at `CNTFRQ` on ARMv8-R (Cortex-R52) |
 | Allocation | `pvPortMalloc` / `vPortFree`. `realloc` emulated (malloc + memcpy + free; copies up to `new_size`). |
 | Sleep      | `vTaskDelay(pdMS_TO_TICKS(ms))` |
 | Yield      | `vTaskDelay(1)` (tick-quantum reschedule; matches Rust impl) |

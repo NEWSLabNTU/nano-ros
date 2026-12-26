@@ -4,8 +4,9 @@
  *
  * Behavioural parity with `nros-platform-freertos`'s Rust impl:
  *
- *   - Clock        — xTaskGetTickCount() scaled to ms / us by
- *                    configTICK_RATE_HZ.
+ *   - Clock        — xTaskGetTickCount() scaled by configTICK_RATE_HZ,
+ *                    refined below a tick by SysTick on Cortex-M and
+ *                    replaced by the generic timer's CNTPCT on ARMv8-R.
  *   - Allocation   — pvPortMalloc / vPortFree. realloc is emulated
  *                    via malloc + memcpy + free since FreeRTOS has
  *                    no `pvPortRealloc`; the copy length is the old
@@ -137,7 +138,44 @@ static BaseType_t freertos_task_create_fpu_suspended(TaskFunction_t code, const 
 #define NROS_SYSTICK_SUBTICK 1
 #endif
 
+/* An ARMv8-R core (Cortex-R52: S32Z2, mps3-an536) has no SysTick, so the
+ * clock above fell back to the tick, 1 ms at 1 kHz: timer releases, the
+ * executor's callback timing and the contract monitors' latencies all had
+ * tick resolution there. It has the generic timer instead: `CNTPCT`, a 64-bit
+ * physical count at `CNTFRQ` (40 MHz on S32Z2, 25 ns), free-running and
+ * monotonic, so there is no tick to interpolate and no boundary to retry on.
+ * Reading it at EL1 needs `CNTHCTL.EL1PCTEN`, which the boot code sets with
+ * `EL1PCEN`, the bit the boards' CNTP tick timer already needs; a board that
+ * leaves it clear defines NROS_PLATFORM_FREERTOS_NO_SUBTICK and keeps the tick.
+ * ARMv7-R (Cortex-R5) has no generic timer and keeps the tick. */
+#if defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'R') && defined(__ARM_ARCH) &&           \
+    (__ARM_ARCH >= 8) && !defined(NROS_PLATFORM_FREERTOS_NO_SUBTICK)
+#define NROS_GENERIC_TIMER_CLOCK 1
+#include "counter_ns.h"
+
+static inline uint32_t nros_read_cntfrq(void) {
+    uint32_t v;
+    __asm volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(v));
+    return v;
+}
+
+static inline uint64_t nros_read_cntpct(void) {
+    uint32_t lo, hi;
+    /* The ISB keeps the read from being taken early, ahead of the code
+     * before it, which would let two reads straddle an event out of order. */
+    __asm volatile("isb\n\tmrrc p15, 0, %0, %1, c14" : "=r"(lo), "=r"(hi) : : "memory");
+    return ((uint64_t)hi << 32) | lo;
+}
+#endif
+
 uint64_t nros_platform_clock_ns(void) {
+#ifdef NROS_GENERIC_TIMER_CLOCK
+    const uint32_t freq = nros_read_cntfrq();
+    if (freq != 0U) {
+        return nros_counter_to_ns(nros_read_cntpct(), freq);
+    }
+    /* CNTFRQ unprogrammed: no frequency to convert by, so keep the tick. */
+#endif
 #ifdef NROS_SYSTICK_SUBTICK
     volatile uint32_t *const syst_load = (volatile uint32_t *) 0xE000E014UL;
     volatile uint32_t *const syst_val = (volatile uint32_t *) 0xE000E018UL;
@@ -173,6 +211,12 @@ uint64_t nros_platform_clock_ns(void) {
 }
 
 uint64_t nros_platform_clock_resolution_ns(void) {
+#ifdef NROS_GENERIC_TIMER_CLOCK
+    const uint32_t freq = nros_read_cntfrq();
+    if (freq != 0U) {
+        return nros_counter_resolution_ns(freq);
+    }
+#endif
 #ifdef NROS_SYSTICK_SUBTICK
     volatile uint32_t *const syst_load = (volatile uint32_t *) 0xE000E014UL;
     if ((*syst_load & 0x00FFFFFFUL) != 0U) {
