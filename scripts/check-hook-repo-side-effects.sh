@@ -533,8 +533,21 @@ build_checkout() {
 # it, and a probe that starts after it is TIMEOUT at once. 82 probes at 120 s
 # each could otherwise run past the CI job's 40-minute limit, and a job the
 # runner cancels names no probe at all, which is what issue 2669 measured.
+#
+# GitHub #7860 -- both are IDLE-host numbers, and both scale by how contended
+# the host is now: `scripts/lib/host_contention.py`, a fixed probe's wall time
+# over its CPU time, clamped to [1, 4]. On a 4-core host at load 20-25 from
+# other tenants the gate ran 957-1074 s of wall for 136-183 s of CPU, and
+# probes were killed at 120 s that pass in seconds idle. The factor is measured
+# at the start and again before a probe once a minute has passed, and a
+# budget only grows with it. Scaled, a budget is still finite: a probe that
+# hangs is still killed, and every verdict line names the factor it ran at.
+# The gate's scaled budget never passes `NROS_HOOK_GATE_BUDGET_MAX` (2100 s),
+# so it stays inside a CI job's 40-minute limit.
 PROBE_TIMEOUT="${NROS_HOOK_PROBE_TIMEOUT:-120}"
 GATE_BUDGET="${NROS_HOOK_GATE_BUDGET:-900}"
+GATE_BUDGET_MAX="${NROS_HOOK_GATE_BUDGET_MAX:-2100}"
+HOST_CONTENTION="$(dirname "${BASH_SOURCE[0]}")/lib/host_contention.py"
 # Every scratch file and directory below, and every one a probed script or
 # the self-test's offenders make, lands under one root that the EXIT trap
 # removes. Several are made in subshells or by probes that are killed, so no
@@ -557,7 +570,31 @@ now_ms() {
     fi
 }
 
-GATE_DEADLINE_MS=$(( $(now_ms) + GATE_BUDGET * 1000 ))
+GATE_START_MS="$(now_ms)"
+# CONTENTION_PCT -- the contention factor in hundredths (`2.35` -> 235), the
+# largest measured so far; CONTENTION_AT_MS -- when it was last measured.
+CONTENTION_PCT=100
+CONTENTION_AT_MS=0
+# measure_contention -- re-measure, keep the larger factor, and move the
+# gate's deadline to match. A failed probe leaves the factor where it was.
+measure_contention() {
+    local f
+    f="$(python3 "$HOST_CONTENTION" 2>/dev/null | awk '{printf "%d", $1 * 100}')"
+    CONTENTION_AT_MS="$(now_ms)"
+    if [ -n "$f" ] && [ "$f" -gt "$CONTENTION_PCT" ]; then
+        CONTENTION_PCT="$f"
+    fi
+    local budget=$(( GATE_BUDGET * CONTENTION_PCT / 100 ))
+    [ "$budget" -gt "$GATE_BUDGET_MAX" ] && budget="$GATE_BUDGET_MAX"
+    [ "$budget" -lt "$GATE_BUDGET" ] && budget="$GATE_BUDGET"
+    GATE_BUDGET_SCALED="$budget"
+    GATE_DEADLINE_MS=$(( GATE_START_MS + budget * 1000 ))
+}
+# contention -- `x2.35`, for a verdict line.
+contention() { printf 'x%d.%02d' "$(( CONTENTION_PCT / 100 ))" "$(( CONTENTION_PCT % 100 ))"; }
+measure_contention
+echo "check-hook-repo-side-effects: host contention $(contention): probe budget" \
+    "$(( PROBE_TIMEOUT * CONTENTION_PCT / 100 )) s, gate budget ${GATE_BUDGET_SCALED} s"
 
 # secs <ms> — `12.3s`.
 secs() { printf '%d.%ds' "$(( $1 / 1000 ))" "$(( ($1 % 1000) / 100 ))"; }
@@ -580,11 +617,17 @@ run_probe() {
     local v before after rc reuse=0 t0 t1 t2
     local budget="${PROBE_BUDGET:-$PROBE_TIMEOUT}" left
     t0="$(now_ms)"
+    if [ $(( t0 - CONTENTION_AT_MS )) -ge 60000 ]; then
+        measure_contention
+        t0="$(now_ms)"
+    fi
+    budget=$(( budget * CONTENTION_PCT / 100 ))
+    [ "$budget" -lt 1 ] && budget=1
     printf '0 0 0\n' > "$PROBE_TIME_FILE"
     left=$(( (GATE_DEADLINE_MS - t0) / 1000 ))
     if [ "$left" -le 0 ]; then
         echo "TIMEOUT"
-        echo "      [$shape] not started: the gate's ${GATE_BUDGET} s budget was already spent."
+        echo "      [$shape] not started: the gate's ${GATE_BUDGET_SCALED} s budget (${GATE_BUDGET} s at host contention $(contention)) was already spent."
         return 0
     fi
     [ "$left" -lt "$budget" ] && budget="$left"
@@ -684,7 +727,7 @@ run_probe() {
     # ignored and `--kill-after` sent the KILL. Either way the subject did not finish.
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
         echo "TIMEOUT"
-        echo "      [$shape] still running after its ${budget} s budget, so it was killed."
+        echo "      [$shape] still running after its ${budget} s budget (at host contention $(contention)), so it was killed."
         echo "      Its last output:"
         tail -n 8 "$PROBE_LOG" | sed 's/^/        /'
         rm -rf "$v"
@@ -939,6 +982,29 @@ EOF
         *) echo "  selftest: a probe that finished inside its budget was reported" >&2
            echo "       '${verdict%%$'\n'*}' (issue 2669)." >&2; errs=1 ;;
     esac
+
+    # --- the budget scales with contention (GitHub #7860), and still bounds -
+    # At x3.00 a 1 s budget is 3 s: a 2 s probe finishes inside it, and one
+    # that sleeps 60 s is still killed. The factor is set, not measured, so
+    # the case does not depend on this host's load.
+    local saved_pct="$CONTENTION_PCT" saved_at="$CONTENTION_AT_MS"
+    CONTENTION_PCT=300 CONTENTION_AT_MS="$(now_ms)"
+    printf '#!/usr/bin/env bash\nexec sleep 2\n' > "$t/two.sh"
+    verdict="$(PROBE_BUDGET=1 run_probe worktree "$t" bash "$t/two.sh")"
+    case "$verdict" in
+        CLEAN) ;;
+        *) echo "  selftest: a 2 s probe at host contention x3.00 overran its 1 s budget:" >&2
+           echo "       '${verdict%%$'\n'*}', so the budget did not scale (GitHub #7860)." >&2
+           errs=1 ;;
+    esac
+    verdict="$(PROBE_BUDGET=1 run_probe worktree "$t" bash "$t/slow.sh")"
+    case "$verdict" in
+        TIMEOUT*"host contention x3.00"*) ;;
+        *) echo "  selftest: a probe that hangs at host contention x3.00 was reported" >&2
+           echo "       '${verdict%%$'\n'*}', not a TIMEOUT naming the factor (GitHub #7860)." >&2
+           errs=1 ;;
+    esac
+    CONTENTION_PCT="$saved_pct" CONTENTION_AT_MS="$saved_at"
 
     rm -rf "$t"
     [ "$errs" -eq 0 ] || { echo "check-hook-repo-side-effects: SELFTEST FAILED" >&2; return 1; }
