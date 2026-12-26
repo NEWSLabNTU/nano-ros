@@ -157,7 +157,10 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
   - **W4a-3:** the acceptance below.
   - **W4b (after W3b):** `Slot<T>`, slot views, and the per-class typed modules
     (inference, 2D operation, camera frame, sensor batch). The component tier
-    (R2) and its extension accessor land with it or before it. So do the
+    (R2) and its extension accessor land with it or before it: first the
+    Rust stage route (`worker`, `stage`, `result`, `submit_for_name` over the
+    hidden `nros::extension` seam), then its C++ counterpart, sources, and
+    `StageOptions` with the per-stage timeout. So do the
     mocks' timed modes (D11): a configured job time and a source's configured
     rate, from a timer interrupt on an RTOS image and a thread on a host. W4a's
     mocks complete at once, or when a test (or an interrupt handler) says so.
