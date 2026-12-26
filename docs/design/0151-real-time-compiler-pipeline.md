@@ -4,7 +4,7 @@ title: "The real-time compiler: layered IRs from launch and contract to RTOS, an
 status: Accepted
 area: build-toolchain-codegen
 since: 2026-12
-last-reviewed: 2026-12-25
+last-reviewed: 2026-12-26
 tracked-by: ["#6300"]
 amends: [0129]
 supersedes: []
@@ -375,6 +375,14 @@ conditions it was measured in, so the profile records them: a measured profile m
 conditions record (`RunConditions` in the timing profile), and a verdict that rests on a measured term names
 the run. How each term is charged in the bound, per job and per preemption, is RFC-0150 S7's `I_os`. RTEMS's qualification makes the same point: a pre-qualified kernel still needs its tests repeated on
 the project's own hardware.
+
+The two executor overheads, the contract-monitor check (`monitor_check_us`) and the end-of-pass chores
+(`[pass_chores]`), are measured by the executor itself rather than by a separate benchmark, because their cost
+depends on what the executor holds. With the `pass-timing-probe` feature (on `nros`, `nros-c` and `nros-cpp`), every
+pass brackets both with a counter: the platform clock, or a cycle counter the board installs through
+`nros::pass_probe::set_cycle_reader`. The probe keeps the least and greatest reading per executor shape, and
+prints them as `NROS_TIMING_V1` lines when the executor closes. The same writer
+(`scripts/bench/timing-log-to-profile.py`) turns them into the profile's terms (GitHub #7830).
 
 ### D10 — Inspection and visualisation, in the views real-time engineers already use
 

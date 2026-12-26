@@ -154,6 +154,9 @@ pub(crate) mod slot_mask;
 mod types;
 #[cfg(all(any(has_rmw, test), feature = "wake-latency-probe"))]
 pub mod wake_probe;
+// GitHub #7830 -- the executor's own monitor-check and pass-chores timing.
+#[cfg(all(any(has_rmw, test), feature = "pass-timing-probe"))]
+pub mod pass_probe;
 // GitHub #6832 -- the executor's statement of its wake sources (RFC-0150
 // P-wake), copied by the metadata probe.
 pub mod wake_sources;

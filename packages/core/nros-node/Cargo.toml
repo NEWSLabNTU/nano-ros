@@ -142,6 +142,14 @@ signal-fd-wake = ["dep:libc"]
 # the host harness drains over UART (141.C). Off by default —
 # production builds stay clean.
 wake-latency-probe = ["portable-atomic/fallback"]
+# GitHub #7830 -- the executor's own timing probe (`executor::pass_probe`):
+# brackets the contract-monitor check and the end-of-pass chores with a cycle
+# counter (the platform clock unless a board installs a finer one), keeps the
+# least and greatest reading per executor shape, and prints them as
+# `NROS_TIMING_V1` lines when the executor closes, for
+# `scripts/bench/timing-log-to-profile.py`. Off by default: the brackets sit on
+# every pass and must vanish in production.
+pass-timing-probe = ["portable-atomic/fallback"]
 # Phase 8 (autoware-safety-island `docs/design/callback_tracing.rst`) —
 # callback-level dispatch tracing. Emits `nros_callback_register(handle,
 # kind, name)` once per executor entry at registration, then

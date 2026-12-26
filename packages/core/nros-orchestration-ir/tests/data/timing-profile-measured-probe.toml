@@ -1,0 +1,19 @@
+[timing.profiles."probe"]
+board = "mps2-an385"
+source = "measured"
+run = "an385-2026-12-13-a"
+monitor_check_us = 3
+
+[timing.profiles."probe".pass_chores]
+base_ns = 3000
+per_entry_ns = 0
+per_slot_ns = 251
+measured_entries = 6
+measured_capacity = 16
+
+[timing.profiles."probe".conditions]
+runner = "hardware"
+commit = "c0ffee"
+build = "release"
+load = "the suite alone"
+clock_hz = 1000000000

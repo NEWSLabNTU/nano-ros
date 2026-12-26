@@ -21,8 +21,21 @@ reads those lines plus the run record the harness wrote, and writes
     NROS_TIMING_V1  term  <term>  <min_cycles>  <max_cycles>  <iterations>
 
 `<term>` is one of the profile's overheads: release, scheduling,
-context_switch, tick_handler, interrupt, ipi, crpd. A term the suite did not
-measure is absent from the profile, which the analysis reports as a gap.
+context_switch, tick_handler, interrupt, ipi, crpd, monitor_check. A term the
+suite did not measure is absent from the profile, which the analysis reports
+as a gap.
+
+The executor's own probe (`nros-node`'s `pass-timing-probe` feature, #7830)
+adds per-shape lines:
+
+    NROS_TIMING_V1  shape  monitor_check  <rows>  <min>  <max>  <iterations>
+    NROS_TIMING_V1  shape  pass_chores  <entries>  <capacity>  <min>  <max>  <iterations>
+
+`monitor_check` rows go to the run JSON (the profile's `monitor_check_us` comes
+from the `term` line the probe prints beside them). `pass_chores` rows become
+the profile's `[pass_chores]` line over the executor's shape (`chores_line`):
+an upper bound on every row, measured up to the largest entries and capacity
+seen, never a fit through the middle.
 
 # Run record (JSON, written by the harness that launched the run)
 
@@ -86,16 +99,23 @@ GOLDEN = os.path.join(
     "data",
     "timing-profile-measured.toml",
 )
+# The same for a run of the executor's own probe, which writes `[pass_chores]`.
+GOLDEN_PROBE = os.path.join(os.path.dirname(GOLDEN), "timing-profile-measured-probe.toml")
 
 
 class Refused(Exception):
     """The run cannot become a measured profile; nothing is written."""
 
 
+SHAPE_KEYS = {"monitor_check": ("rows",), "pass_chores": ("entries", "capacity")}
+
+
 def parse(text):
-    """`(conditions, terms)` from the marked lines of a suite log."""
+    """`(conditions, terms)` from the marked lines of a suite log. Shape rows,
+    if any, are under `terms["shapes"]`."""
     conditions = {}
     terms = {}
+    shapes = {}
     for lineno, raw in enumerate(text.splitlines(), 1):
         idx = raw.find(MARKER)
         if idx < 0:
@@ -118,9 +138,62 @@ def parse(text):
             if fields[2] in terms:
                 raise Refused(f"line {lineno}: `{fields[2]}` measured twice")
             terms[fields[2]] = {"min_cycles": mn, "max_cycles": mx, "iterations": it}
+        elif kind == "shape":
+            keys = SHAPE_KEYS.get(fields[2] if len(fields) > 2 else "")
+            if keys is None or len(fields) != 3 + len(keys) + 3:
+                raise Refused(f"line {lineno}: not a known shape line: {raw!r}")
+            try:
+                nums = [int(v) for v in fields[3:]]
+            except ValueError:
+                raise Refused(f"line {lineno}: shape, cycles and iterations are integers: {raw!r}")
+            at, (mn, mx, it) = tuple(nums[: len(keys)]), nums[len(keys):]
+            if it <= 0 or mn < 0 or mx < mn or min(at) < 0:
+                raise Refused(f"line {lineno}: min <= max and iterations > 0: {raw!r}")
+            rows = shapes.setdefault(fields[2], {})
+            if at in rows:
+                raise Refused(f"line {lineno}: `{fields[2]}` at {at} measured twice")
+            rows[at] = {"min_cycles": mn, "max_cycles": mx, "iterations": it}
         else:
             raise Refused(f"line {lineno}: unknown `{MARKER}` line: {raw!r}")
+    if shapes:
+        terms["shapes"] = shapes
     return conditions, terms
+
+
+def ns_up(cycles, clock_hz):
+    """Cycles to whole nanoseconds, rounded up."""
+    return -(-cycles * 1_000_000_000 // clock_hz)
+
+
+def chores_line(rows, clock_hz):
+    """`[pass_chores]` from `{(entries, capacity): stats}`: a line
+    `base + per_entry * e + per_slot * c` at or above every row's maximum.
+
+    The base is the greatest maximum among the rows of least capacity (then
+    fewest entries); each slot is charged what the worst row needs above that
+    base, spread over its capacity, and entries are charged nothing apart from
+    their slots. That over-charges an executor with many free slots, never
+    under-charges a row the run measured, and claims nothing past the largest
+    shape measured."""
+    pts = sorted((c, e, ns_up(v["max_cycles"], clock_hz)) for (e, c), v in rows.items())
+    c0, e0, _ = pts[0]
+    base = max(y for c, e, y in pts if (c, e) == (c0, e0))
+    per_slot = 0
+    for c, e, y in pts:
+        if y > base:
+            if c == 0:
+                base = y
+            else:
+                per_slot = max(per_slot, -(-(y - base) // c))
+    # A raised base may have left an earlier slot rate higher than it needs;
+    # it still bounds every row, which is all the line promises.
+    return {
+        "base_ns": base,
+        "per_entry_ns": 0,
+        "per_slot_ns": per_slot,
+        "measured_entries": max(e for c, e, y in pts),
+        "measured_capacity": max(c for c, e, y in pts),
+    }
 
 
 def us_up(cycles, clock_hz):
@@ -154,7 +227,9 @@ def build(conditions, terms, record, name):
         clock_hz = 0
     if clock_hz <= 0:
         raise Refused("no clock rate: cycles convert to microseconds only through one")
-    if not terms:
+    shapes = terms.get("shapes", {})
+    plain = {t: v for t, v in terms.items() if t != "shapes"}
+    if not plain and "pass_chores" not in shapes:
         raise Refused("the log measured no term")
 
     lines = [
@@ -166,8 +241,12 @@ def build(conditions, terms, record, name):
     if "tick_us" in conditions:
         lines.append(f"tick_us = {int(conditions['tick_us'])}")
     for t in TERMS:
-        if t in terms:
-            lines.append(f"{t}_us = {us_up(terms[t]['max_cycles'], clock_hz)}")
+        if t in plain:
+            lines.append(f"{t}_us = {us_up(plain[t]['max_cycles'], clock_hz)}")
+    if "pass_chores" in shapes:
+        line = chores_line(shapes["pass_chores"], clock_hz)
+        lines += ["", f"[timing.profiles.{toml_str(name)}.pass_chores]"]
+        lines += [f"{k} = {v}" for k, v in line.items()]
     lines += [
         "",
         f"[timing.profiles.{toml_str(name)}.conditions]",
@@ -191,8 +270,13 @@ def build(conditions, terms, record, name):
         "build": record["build"],
         "load": record["load"],
         "conditions": conditions,
-        "terms": terms,
+        "terms": plain,
     }
+    if shapes:
+        run["shapes"] = {
+            t: [dict(zip(SHAPE_KEYS[t], at), **v) for at, v in sorted(rows.items())]
+            for t, rows in sorted(shapes.items())
+        }
     return profile, json.dumps(run, indent=2, sort_keys=True) + "\n"
 
 
@@ -286,6 +370,43 @@ def self_test(quiet=False):
             "a term measured twice")
     refused(SAMPLE_LOG.replace("\t80\t101\t", "\t101\t80\t"), SAMPLE_RECORD,
             "max below min")
+
+    # The executor probe's shape lines (#7830): 1 GHz counter, so cycles are ns.
+    probe_log = "\n".join([
+        f"{MARKER}\tcondition\tclock_hz\t1000000000",
+        f"{MARKER}\tcondition\tcounter_valid\t1",
+        f"{MARKER}\tterm\tmonitor_check\t300\t2500\t900",
+        f"{MARKER}\tshape\tmonitor_check\t0\t300\t400\t300",
+        f"{MARKER}\tshape\tmonitor_check\t4\t900\t2500\t600",
+        f"{MARKER}\tshape\tpass_chores\t2\t4\t1000\t3000\t500",
+        f"{MARKER}\tshape\tpass_chores\t6\t16\t2000\t7001\t500",
+    ])
+    profile_p, run_p = build(*parse(probe_log), SAMPLE_RECORD, "probe")
+    if os.environ.get("NROS_TIMING_WRITE_GOLDEN") == "1":
+        with open(GOLDEN_PROBE, "w", encoding="utf-8") as f:
+            f.write(profile_p)
+    with open(GOLDEN_PROBE, encoding="utf-8") as f:
+        check(profile_p == f.read(), f"output differs from {GOLDEN_PROBE}")
+    check("monitor_check_us = 3\n" in profile_p, "2500 ns of monitor check is 3 us, up")
+    check("[timing.profiles.\"probe\".pass_chores]\nbase_ns = 3000\n" in profile_p,
+          "the chores base is the smallest shape's maximum")
+    # (7001 - 3000) / 16 = 250.06, up to 251: 3000 + 251 * 16 = 7016 >= 7001.
+    check("per_slot_ns = 251\n" in profile_p, "the slot rate bounds the larger shape")
+    check("measured_entries = 6\nmeasured_capacity = 16\n" in profile_p,
+          "the line claims only up to the largest shape measured")
+    rp = json.loads(run_p)
+    check(rp["shapes"]["monitor_check"][1] == {"rows": 4, "min_cycles": 900,
+          "max_cycles": 2500, "iterations": 600}, "the run keeps each row count")
+    for (e, c), v in parse(probe_log)[1]["shapes"]["pass_chores"].items():
+        line = chores_line(parse(probe_log)[1]["shapes"]["pass_chores"], 1_000_000_000)
+        bound = line["base_ns"] + line["per_entry_ns"] * e + line["per_slot_ns"] * c
+        check(bound >= v["max_cycles"], f"the line bounds the row at ({e}, {c})")
+    refused(probe_log + f"\n{MARKER}\tshape\tpass_chores\t2\t4\t1\t2\t3", SAMPLE_RECORD,
+            "a shape measured twice")
+    refused(probe_log + f"\n{MARKER}\tshape\tpass_chores\t2\t1\t2\t3", SAMPLE_RECORD,
+            "a chores row without its capacity")
+    refused(probe_log + f"\n{MARKER}\tshape\tidle_poll\t1\t1\t2\t3", SAMPLE_RECORD,
+            "an unknown shape")
 
     # A refused run writes nothing.
     with tempfile.TemporaryDirectory() as d:

@@ -108,6 +108,10 @@ lending = ["rmw-cffi", "nros/lending"]
 trace-callbacks = ["nros/trace-callbacks"]
 # GitHub #7073 -- the portable timestamped trace ring; see `nros/trace-ring`.
 trace-ring = ["trace-callbacks", "nros/trace-ring"]
+# GitHub #7830 -- the executor's monitor-check and pass-chores timing probe;
+# see `nros/pass-timing-probe`. A CMake image turns it on with
+# `-DNROS_EXTRA_C_FEATURES=pass-timing-probe`. Off by default.
+pass-timing-probe = ["nros/pass-timing-probe"]
 
 # RFC-0071 D9 (phase-506 W4d) — this crate names NO backend. It used to carry
 # a feature per backend (`rmw-zenoh`, `rmw-xrce`, `rmw-cyclonedds`), three

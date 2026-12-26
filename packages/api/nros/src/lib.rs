@@ -175,6 +175,10 @@ pub use nros_node::executor::profile;
 /// The portable timestamped trace ring and its capture file.
 #[cfg(all(feature = "trace-ring", feature = "rmw-cffi"))]
 pub use nros_node::executor::trace_ring;
+// GitHub #7830.
+/// The executor's own monitor-check and pass-chores timing probe.
+#[cfg(all(feature = "pass-timing-probe", feature = "rmw-cffi"))]
+pub use nros_node::executor::pass_probe;
 // phase-562 W10.
 /// The run-to-completion level runner's deadlines.
 pub mod level_wake;

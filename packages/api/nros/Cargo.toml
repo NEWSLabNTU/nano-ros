@@ -204,6 +204,9 @@ trace-callbacks = ["nros-node/trace-callbacks"]
 # GitHub #7073 -- the portable timestamped trace ring (RFC-0142 D7), the
 # default sink on boards with no platform recorder. Pure forward.
 trace-ring = ["trace-callbacks", "nros-node/trace-ring"]
+# GitHub #7830 -- the executor's monitor-check and pass-chores timing probe.
+# Pure forward; see `nros-node/pass-timing-probe`. Off by default.
+pass-timing-probe = ["nros-node/pass-timing-probe"]
 
 # Phase 128.G — bridge surface. `bridge` re-exports `nros_bridge`'s
 # Rust API (PubSubBridge etc.); `config` additionally pulls the TOML
